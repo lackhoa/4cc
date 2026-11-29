@@ -469,9 +469,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     add_frame_timing("frame.total", frame_started_ms);
   }
 
-  // Names live in an HTML overlay (no text rendering in WebGL): only the selected
-  // stroke's name shows, placed at the curve's midpoint each frame; a named vertex
-  // (landmark) shows its name beside its dot only while hot or selected.
+  // Names live in an HTML overlay (no text rendering in WebGL): a named vertex
+  // (landmark) shows its name beside its dot only while hot or selected. A stroke's
+  // name is not drawn on the line (it covered it); the selection readout shows it.
   const stroke_labels = document.getElementById("stroke_labels") as HTMLDivElement;
   function rebuild_stroke_labels(): void {
     const labels: HTMLDivElement[] = [];
@@ -484,10 +484,6 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       label.style.top = `${screen.y}px`;
       labels.push(label);
     };
-    const stroke = edit_state === null ? null : stroke_by_id(tablet_document, edit_state.stroke_id);
-    if (stroke !== null && stroke.name !== undefined) {
-      push_label(stroke.name, stroke_drawn_point(stroke, tablet_document, 0.5), 0);
-    }
     // A vertex's name shows only while it is hot (hovered) or selected — the
     // landmarks would otherwise paper the skull with text.
     const hot_vertex = hot_item !== null && hot_item.kind === "vertex" ? hot_item.vertex : null;
