@@ -461,6 +461,7 @@ export function split_stroke(
   if (stroke.is_hidden === true) stroke_by_id(tablet_document, second_stroke).is_hidden = true;
   if (stroke.is_one_sided === true) stroke_by_id(tablet_document, second_stroke).is_one_sided = true;
   if (stroke.is_always_drawn === true) stroke_by_id(tablet_document, second_stroke).is_always_drawn = true;
+  if (stroke.drawn_whole_within_turns !== undefined) stroke_by_id(tablet_document, second_stroke).drawn_whole_within_turns = stroke.drawn_whole_within_turns;
   if (stroke.line_color !== undefined) stroke_by_id(tablet_document, second_stroke).line_color = { ...stroke.line_color };
   if (stroke.lightness_additions !== undefined) {
     const halves = split_stroke_radii(stroke.lightness_additions, cut_length_fraction);
@@ -558,6 +559,18 @@ export function set_strokes_always_drawn(tablet_document: TabletDocument, stroke
     } else {
       delete stroke.is_always_drawn;
     }
+  }
+}
+
+// Set the picture view's limit of one stroke (Stroke.drawn_whole_within_turns), kept
+// within 0 to 0.25 turn. 0 removes the field: absent and 0 both mean never whole.
+export function set_stroke_drawn_whole_within_turns(tablet_document: TabletDocument, stroke_id: StrokeId, turns: number): void {
+  const stroke = stroke_by_id(tablet_document, stroke_id);
+  const clamped_turns = Math.min(Math.max(turns, 0), 0.25);
+  if (clamped_turns > 0) {
+    stroke.drawn_whole_within_turns = clamped_turns;
+  } else {
+    delete stroke.drawn_whole_within_turns;
   }
 }
 
@@ -1109,6 +1122,7 @@ export function copy_layer_strokes(tablet_document: TabletDocument, from_layer: 
     if (source.is_one_sided === true) copy.is_one_sided = true;
     if (source.has_one_handle === true) copy.has_one_handle = true;
     if (source.is_always_drawn === true) copy.is_always_drawn = true;
+    if (source.drawn_whole_within_turns !== undefined) copy.drawn_whole_within_turns = source.drawn_whole_within_turns;
     if (source.line_color !== undefined) copy.line_color = { ...source.line_color };
     if (source.lightness_additions !== undefined) copy.lightness_additions = [...source.lightness_additions];
     copied_stroke.set(source.id, copy_id);
