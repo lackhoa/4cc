@@ -25,7 +25,9 @@ import { PatchGeometry, SurfaceGrid, append_grid_mesh_with_normals, append_flat_
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import { BorderContours, BorderPieceLook, BorderSurface, border_contours_of, border_runs_of } from "./boundary_contour";
 import { cached_contour_width_blend, create_contour_width_blend_cache } from "./contour_width";
-import { append_outline_chains, append_outline_ribbons, create_outline_pieces, outline_lines_of, set_outline_width_rule_from_url } from "./outline_lines";
+import {
+  append_outline_chains, append_outline_ribbons, create_outline_pieces, next_outline_join_mode, outline_lines_of, set_outline_width_rule_from_url,
+} from "./outline_lines";
 import { describe_selection } from "./selection_readout";
 import { V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
@@ -2417,7 +2419,18 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (event.key === "s") toggle_surface_drawn();
     if (event.key === "v") toggle_picture_view();
     if (event.key === "k") document_toggle_always_drawn();
+    if (event.key === "j") step_outline_join_mode();
   });
+  // Outline join mode (outline_lines.ts): the j key steps through the three, to compare
+  // them live. The label after the picture button (made below, with that button) shows the
+  // mode from the first press on.
+  function step_outline_join_mode(): void {
+    const mode = next_outline_join_mode();
+    outline_join_mode_label.textContent = `join: ${mode} (J)`;
+    outline_join_mode_label.hidden = false;
+    console.log(`outline join mode: ${mode}`);
+    request_render();
+  }
   // Eyeballs with the reference (Q9): the mesh is fetched on the first arm only.
   const eyeball_button = document.getElementById("eyeball_button") as HTMLButtonElement | null;
   if (eyeball_button !== null && setup.load_eyeball_mesh !== undefined) {
@@ -2478,6 +2491,16 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     clear_selection_after_history_jump();
   }
   picture_button.addEventListener("click", toggle_picture_view);
+  const outline_join_mode_label = document.createElement("span");
+  // A dark pill like the selection readout, so it reads on the head and on the canvas;
+  // hidden until the first press of j.
+  outline_join_mode_label.style.cssText = [
+    "align-self: center; padding: 6px 10px; border-radius: 6px; border: 1px solid #444;",
+    "background: #222228cc; color: #ccc; font-size: 13px; white-space: nowrap;",
+  ].join(" ");
+  outline_join_mode_label.hidden = true;
+  outline_join_mode_label.title = "outline join mode (J)";
+  picture_button.after(outline_join_mode_label);
 
   // Layer bar (plan-skin-over-skull-study.md): per layer a name button (tap =
   // active layer), a lock toggle and a hide toggle. Pages without a `#layer_bar`

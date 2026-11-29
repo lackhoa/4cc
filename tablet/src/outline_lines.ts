@@ -173,16 +173,22 @@ export function outline_join_is_cusp(
 
 // The pieces joined into lines: first every line with two ends, from the piece whose start
 // or end is free, then the closed ones. A join at a cusp is not made.
+// How much is joined follows outline_join_mode: in pieces_alone nothing (every piece is its
+// own line), in joined_everywhere the cusps too.
 export function outline_lines_of(
   pieces: OutlinePieces, border_contours: BorderContours, tablet_document: TabletDocument, camera: OrbitCamera,
 ): OutlineLine[] {
   const joined = joined_piece_ends(pieces, border_contours, camera);
-  for (let end = 0; end < joined.length; end++) {
-    const other_end = joined[end];
-    if (other_end < end) continue;
-    if (!outline_join_is_cusp(pieces, end, other_end, tablet_document, camera)) continue;
-    joined[end] = -1;
-    joined[other_end] = -1;
+  if (outline_join_mode === "pieces_alone") {
+    joined.fill(-1);
+  } else if (outline_join_mode === "joined_except_turn_backs") {
+    for (let end = 0; end < joined.length; end++) {
+      const other_end = joined[end];
+      if (other_end < end) continue;
+      if (!outline_join_is_cusp(pieces, end, other_end, tablet_document, camera)) continue;
+      joined[end] = -1;
+      joined[other_end] = -1;
+    }
   }
   const piece_count = pieces.chains.length + pieces.runs.length;
   const is_in_line = new Uint8Array(piece_count);
@@ -250,6 +256,34 @@ export function set_outline_width_rule_from_url(): void {
     return;
   }
   console.warn(`outline_width_rule=${asked} is not a rule (as_today, even, slow_swell): drawing as_today`);
+}
+
+// How much of the outline is joined into lines (outline_lines_of), to compare them live:
+// - pieces_alone: nothing, each chain or run is its own line with its own ends (the
+//   picture as before the join was built);
+// - joined_everywhere: every join joined_piece_ends finds, also where the line turns back;
+// - joined_except_turn_backs: those joins less the cusps (outline_join_is_cusp).
+// Stepped through by a key on the page (next_outline_join_mode).
+export type OutlineJoinMode = "pieces_alone" | "joined_everywhere" | "joined_except_turn_backs";
+
+const OUTLINE_JOIN_MODES: OutlineJoinMode[] = ["pieces_alone", "joined_everywhere", "joined_except_turn_backs"];
+
+// The mode every outline is drawn with.
+let outline_join_mode: OutlineJoinMode = "joined_except_turn_backs";
+
+export function current_outline_join_mode(): OutlineJoinMode {
+  return outline_join_mode;
+}
+
+export function set_outline_join_mode(mode: OutlineJoinMode): void {
+  outline_join_mode = mode;
+}
+
+// Steps to the mode after the current one (pieces_alone after the last) and returns it.
+export function next_outline_join_mode(): OutlineJoinMode {
+  const index = OUTLINE_JOIN_MODES.indexOf(outline_join_mode);
+  outline_join_mode = OUTLINE_JOIN_MODES[(index + 1) % OUTLINE_JOIN_MODES.length];
+  return outline_join_mode;
 }
 
 // The widths `rule` gives a line whose knots have `knot_widths` at `knot_arc_lengths`

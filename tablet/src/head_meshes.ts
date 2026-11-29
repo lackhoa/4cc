@@ -9,7 +9,9 @@ import { extract_placed_contour_chains, surface_partials } from "./contour";
 import { ContourWidthBlend, contour_width_blend_of } from "./contour_width";
 import { mirrored_surface_grid, on_surface_stroke_samples, patch_surface_grid, resolve_patch_fill } from "./patch";
 import { BorderContours, BorderPieceLookOf, BorderSurface, border_contours_of, border_runs_of } from "./boundary_contour";
-import { append_outline_chains, append_outline_ribbons, create_outline_pieces, outline_lines_of, set_outline_width_rule_from_url } from "./outline_lines";
+import {
+  append_outline_chains, append_outline_ribbons, create_outline_pieces, current_outline_join_mode, outline_lines_of, set_outline_width_rule_from_url,
+} from "./outline_lines";
 import { ReferenceMesh, append_reference_mesh, reference_mesh_from_positions } from "./reference";
 import { ray_triangle_distance } from "./reference_skull_view";
 import { FLOATS_PER_TRANSLUCENT_VERTEX, TranslucentMesh, create_translucent_mesh, draw_mesh_translucent, draw_mesh_translucent_on_top, draw_mesh_translucent_writing_depth, set_translucent_mesh } from "./render";
@@ -193,7 +195,8 @@ export function update_head_meshes(meshes: HeadMeshes, tablet_document: TabletDo
   const built_for = `${document_revision} ${JSON.stringify(options)}`;
   // A computed contour depends on where the eye is, not only on the direction it looks in.
   const eye = camera_eye(camera);
-  const shaded_for = `${built_for} ${camera.yaw} ${camera.pitch} ${eye.x} ${eye.y} ${eye.z}`;
+  // The outline join mode last: the lines are joined anew on every shading.
+  const shaded_for = `${built_for} ${camera.yaw} ${camera.pitch} ${eye.x} ${eye.y} ${eye.z} ${current_outline_join_mode()}`;
   if (shaded_for === meshes.shaded_for) return;
   if (meshes.surface_triangles === null || !meshes.shaded_for.startsWith(built_for + " ")) {
     meshes.surface_triangles = surface_triangles_of(tablet_document, options);
