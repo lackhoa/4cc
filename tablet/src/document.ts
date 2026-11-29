@@ -558,7 +558,8 @@ export function set_strokes_always_drawn(tablet_document: TabletDocument, stroke
 }
 
 // Make two strokes that share an endpoint vertex smooth there: a knot record
-// with `stroke_a` leading, and stroke_b's tangent re-aimed once to match.
+// with `stroke_a` leading, and stroke_b's tangent re-aimed once to match, its width
+// and lightness at the knot made stroke_a's (enforce_smooth_knot_profile).
 // Returns the knot vertex, or null if they share no endpoint (a stroke's own
 // two ends never count) or are already smooth at it.
 export function smooth_strokes(tablet_document: TabletDocument, stroke_a: StrokeId, stroke_b: StrokeId): VertexId | null {
@@ -569,6 +570,8 @@ export function smooth_strokes(tablet_document: TabletDocument, stroke_a: Stroke
   const knot: SmoothKnot = { vertex: shared, stroke_a, stroke_b };
   tablet_document.smooth_knots.push(knot);
   enforce_smooth_knot(tablet_document, knot, stroke_a);
+  enforce_smooth_knot_profile(tablet_document, knot, stroke_a, "radii");
+  enforce_smooth_knot_profile(tablet_document, knot, stroke_a, "lightness_additions");
   return shared;
 }
 
@@ -637,6 +640,81 @@ export function enforce_smooth_knots_of_stroke(tablet_document: TabletDocument, 
   }
 }
 
+// Width and lightness at a smooth knot: the two strokes have the same width and the same
+// lightness where they meet. Of each profile's four numbers only the one at the knot's
+// end follows (number 0 at the stroke's p0 vertex, number 3 at its p3 vertex, since the
+// profile is read at the length fraction from p0); the other three stay. Who leads is the
+// same as for the handles: stroke_a when the knot is made, afterwards the stroke whose
+// width or lightness was edited. Run only by those edits (and smooth_strokes), never by
+// the handle enforcement: that one also runs for every vertex move, pins included, with
+// stroke_a leading, which would equalise every knot of a document the first time it is
+// drawn. So a knot whose two numbers differ in a saved file stays that way until one of
+// its strokes has its width or lightness edited.
+export type StrokeProfileKind = "radii" | "lightness_additions";
+
+const NO_LIGHTNESS_ADDITIONS: StrokeRadii = [0, 0, 0, 0];
+
+function stroke_profile(stroke: Stroke, kind: StrokeProfileKind): StrokeRadii {
+  if (kind === "radii") return stroke_radii(stroke);
+  return stroke.lightness_additions ?? NO_LIGHTNESS_ADDITIONS;
+}
+
+// The default profile is stored as no profile at all, as the width panel does.
+function store_stroke_profile(stroke: Stroke, kind: StrokeProfileKind, profile: StrokeRadii): void {
+  let default_profile = NO_LIGHTNESS_ADDITIONS;
+  if (kind === "radii") default_profile = DEFAULT_STROKE_RADII;
+  const is_default = profile.every((value, index) => value === default_profile[index]);
+  if (is_default) {
+    delete stroke[kind];
+  } else {
+    stroke[kind] = profile;
+  }
+}
+
+// Which of the four profile numbers sits at the stroke's end on `vertex_id`. The same end
+// as handle_key_at_vertex picks, so a stroke whose two ends are both on the vertex uses
+// its p0 end, the end whose handle the knot locks.
+function stroke_profile_index_at_vertex(stroke: Stroke, vertex_id: VertexId): number {
+  if (handle_key_at_vertex(stroke, vertex_id) === "d0") return 0;
+  return 3;
+}
+
+// The follower's number at the knot becomes the leader's. When it changed, the follower
+// leads its other knots whose end is that same number (other knots at the same vertex);
+// a knot at the follower's other end holds another number and is left alone.
+// `strokes_already_leading` stops a closed ring: a stroke that led is never overwritten.
+// Callers leave it out.
+export function enforce_smooth_knot_profile(
+  tablet_document: TabletDocument, knot: SmoothKnot, leader_stroke: StrokeId, kind: StrokeProfileKind,
+  strokes_already_leading: Set<StrokeId> = new Set<StrokeId>(),
+): void {
+  strokes_already_leading.add(leader_stroke);
+  const leader = stroke_by_id(tablet_document, leader_stroke);
+  const follower = stroke_by_id(tablet_document, leader_stroke === knot.stroke_a ? knot.stroke_b : knot.stroke_a);
+  if (strokes_already_leading.has(follower.id)) return;
+  const leader_value = stroke_profile(leader, kind)[stroke_profile_index_at_vertex(leader, knot.vertex)];
+  const follower_index = stroke_profile_index_at_vertex(follower, knot.vertex);
+  const follower_profile = stroke_profile(follower, kind);
+  if (follower_profile[follower_index] === leader_value) return;
+  const changed_profile: StrokeRadii = [follower_profile[0], follower_profile[1], follower_profile[2], follower_profile[3]];
+  changed_profile[follower_index] = leader_value;
+  store_stroke_profile(follower, kind, changed_profile);
+  for (const other_knot of tablet_document.smooth_knots) {
+    if (other_knot === knot) continue;
+    if (other_knot.stroke_a !== follower.id && other_knot.stroke_b !== follower.id) continue;
+    if (stroke_profile_index_at_vertex(follower, other_knot.vertex) !== follower_index) continue;
+    enforce_smooth_knot_profile(tablet_document, other_knot, follower.id, kind, strokes_already_leading);
+  }
+}
+
+// After an edit of the stroke's width (kind "radii") or lightness: every knot the stroke
+// takes part in follows it.
+export function enforce_smooth_knot_profiles_of_stroke(tablet_document: TabletDocument, stroke_id: StrokeId, kind: StrokeProfileKind): void {
+  for (const knot of tablet_document.smooth_knots) {
+    if (knot.stroke_a === stroke_id || knot.stroke_b === stroke_id) enforce_smooth_knot_profile(tablet_document, knot, stroke_id, kind);
+  }
+}
+
 // Make each stroke the straight segment between its endpoints (both handles back on
 // the chord's thirds). A smooth knot between two of the straightened strokes is
 // dropped, since two straight lines cannot both keep it; a knot with any other
@@ -655,7 +733,8 @@ export function straighten_strokes(tablet_document: TabletDocument, stroke_ids: 
 
 // Give each target stroke the width profile and the lightness of the source stroke (not
 // its color). A target that runs the other way than the source (its chord points against
-// the source's chord) gets both profiles reversed, so the same end stays thin.
+// the source's chord) gets both profiles reversed, so the same end stays thin. The
+// targets' smooth knots then follow the targets.
 export function transfer_stroke_style(tablet_document: TabletDocument, source_stroke_id: StrokeId, target_stroke_ids: StrokeId[]): void {
   const source = stroke_by_id(tablet_document, source_stroke_id);
   const source_chord = v3_sub(vertex_position(tablet_document, source.p3_vertex), vertex_position(tablet_document, source.p0_vertex));
@@ -675,6 +754,12 @@ export function transfer_stroke_style(tablet_document: TabletDocument, source_st
       target.lightness_additions = [...source.lightness_additions];
       if (!runs_the_same_way) target.lightness_additions.reverse();
     }
+  }
+  // Each target was edited, so it leads its smooth knots (the source's too, when the
+  // source is knotted to a target).
+  for (const target_stroke_id of target_stroke_ids) {
+    enforce_smooth_knot_profiles_of_stroke(tablet_document, target_stroke_id, "radii");
+    enforce_smooth_knot_profiles_of_stroke(tablet_document, target_stroke_id, "lightness_additions");
   }
 }
 

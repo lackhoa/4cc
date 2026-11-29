@@ -7,7 +7,7 @@
 // smooth knots of stroke B carry over to the joined stroke
 // (plan-join-lines-through-patches.html).
 
-import { StrokeId, StrokeRadii, TabletDocument, VertexId, bezier_point, delete_stroke, drop_surface_pins_of_missing_patches, enforce_smooth_knots_of_stroke, nearest_point_on_stroke_world, pin_by_vertex, stroke_by_id, stroke_control_points, stroke_handles_from_control_points, stroke_radii, stroke_radii_at, vertex_by_id, vertex_position } from "./document";
+import { StrokeId, StrokeRadii, TabletDocument, VertexId, bezier_point, delete_stroke, drop_surface_pins_of_missing_patches, enforce_smooth_knot_profiles_of_stroke, enforce_smooth_knots_of_stroke, nearest_point_on_stroke_world, pin_by_vertex, stroke_by_id, stroke_control_points, stroke_handles_from_control_points, stroke_radii, stroke_radii_at, vertex_by_id, vertex_position } from "./document";
 import { V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import { resolve_patch_fill, update_pinned_vertex_positions } from "./patch";
 import { drawn_stroke_points, polyline_length_fractions } from "./ribbon";
@@ -273,6 +273,10 @@ export function merge_adjacent_strokes(
   delete_stroke(tablet_document, stroke_b_id);
   // The fit changed the tangents at both far ends: the strokes knotted there follow.
   enforce_smooth_knots_of_stroke(tablet_document, stroke_a_id);
+  // The joined stroke's width was fitted anew and its lightness now spans B's end too:
+  // the strokes knotted at its far ends follow both.
+  enforce_smooth_knot_profiles_of_stroke(tablet_document, stroke_a_id, "radii");
+  enforce_smooth_knot_profiles_of_stroke(tablet_document, stroke_a_id, "lightness_additions");
   update_pinned_vertex_positions(tablet_document);
   return stroke_a_id;
 }
