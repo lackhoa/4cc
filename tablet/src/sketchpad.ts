@@ -29,6 +29,8 @@ import {
   append_outline_chains, append_outline_ribbons, create_outline_pieces, next_outline_join_mode, outline_lines_of, set_outline_width_rule_from_url,
 } from "./outline_lines";
 import { describe_selection } from "./selection_readout";
+import { Tweaks, load_tweaks } from "./tweaks";
+import { stroke_is_drawn_whole_in_picture } from "./document";
 import { V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
 import { WORLD_PER_MM } from "./reference_skull_view";
@@ -129,8 +131,11 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   let surface_drawn = true; // "surf" button: off = no fill, the reference shows through everywhere
   // "picture" button / V key (plan-head-picture-from-contours-and-chosen-lines Q1): on = draw
   // and pick only the strokes marked is_always_drawn, plus the computed contours. A view
-  // state, never saved in the document.
+  // state, never saved in the document. Strokes the eye looks at within their limit are
+  // drawn too (stroke_is_drawn_whole_in_picture, plan-stroke-drawn-by-camera-angle).
   let is_picture_view = false;
+  // The app-wide tweaks (tweaks.ts), loaded once at start; none set until they arrive.
+  let tweaks: Tweaks = {};
   // Layers (plan-skin-over-skull-study.md): new strokes and their vertices go to
   // active_layer; locked layers are ignored by every pick and snap; hidden
   // layers are not drawn (and not picked either). A vertex is on the layers of
@@ -541,6 +546,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const selected_vertex_pin = selected_vertex === null ? null : pin_by_vertex(tablet_document, selected_vertex);
     strokes_drawn_on_stored_side.clear();
     strokes_drawn_on_mirrored_side.clear();
+    const eye = camera_eye(camera);
     for (const stroke of tablet_document.strokes) {
       if (hidden_layers.has(stroke.layer)) continue;
       if (stroke.is_hidden === true) continue;
@@ -551,9 +557,18 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       // is still picked, and is drawn on its stored side only while it is hot or selected.
       // The contours below are drawn either way
       // (plan-head-picture-from-contours-and-chosen-lines Q1, Q2).
-      const is_in_picture = !is_picture_view || stroke.is_always_drawn === true;
+      // A stroke is also drawn whole on a side while the eye is within its limit on that
+      // side, each side on its own (stroke_is_drawn_whole_in_picture,
+      // plan-stroke-drawn-by-camera-angle); re-tested every frame, so a camera move counts.
+      let is_in_picture_on_stored_side = true;
+      let is_in_picture_on_mirrored_side = true;
+      if (is_picture_view) {
+        const default_turns = tweaks.default_drawn_whole_within_turns;
+        is_in_picture_on_stored_side = stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ false, default_turns);
+        is_in_picture_on_mirrored_side = stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ true, default_turns);
+      }
       const is_shown_for_picking = hot || highlighted || (stroke_width_tint !== null && stroke_width_tint.stroke_id === stroke.id);
-      if (!is_in_picture && !is_shown_for_picking) continue;
+      if (!is_in_picture_on_stored_side && !is_in_picture_on_mirrored_side && !is_shown_for_picking) continue;
       // The stroke's own color and lightness: what its mirrored side always shows, and
       // its stored side while it is neither hot, selected, nor the host of a pin.
       const own_color = stroke_own_color(stroke);
@@ -575,9 +590,11 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         color = PIN_HOST_STROKE_COLOR;
         lightness_additions = null;
       }
-      append_stroke_ribbon(stroke, tablet_document, camera, color, lightness_additions, tint, /* is_mirrored_side */ false, vertices);
-      strokes_drawn_on_stored_side.add(stroke.id);
-      const is_drawn_on_mirrored_side = is_in_picture && tablet_document.is_mirrored_across_midline === true && stroke.midline !== true && stroke.is_one_sided !== true;
+      if (is_in_picture_on_stored_side || is_shown_for_picking) {
+        append_stroke_ribbon(stroke, tablet_document, camera, color, lightness_additions, tint, /* is_mirrored_side */ false, vertices);
+        strokes_drawn_on_stored_side.add(stroke.id);
+      }
+      const is_drawn_on_mirrored_side = is_in_picture_on_mirrored_side && tablet_document.is_mirrored_across_midline === true && stroke.midline !== true && stroke.is_one_sided !== true;
       if (is_drawn_on_mirrored_side) {
         append_stroke_ribbon(stroke, tablet_document, camera, own_color, own_lightness_additions, tint, /* is_mirrored_side */ true, vertices);
         strokes_drawn_on_mirrored_side.add(stroke.id);
@@ -2838,6 +2855,11 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   });
 
   resize_canvas_to_display();
+  // The picture view's default limit; a frame drawn before it arrives draws as if unset.
+  void load_tweaks().then((loaded_tweaks) => {
+    tweaks = loaded_tweaks;
+    request_render();
+  });
   void load_current_document_on_startup(persistence, tablet_document, camera).then(() => {
     if (setup.active_layer === "first_layer_with_strokes") active_layer = first_layer_with_strokes(tablet_document);
     request_render();

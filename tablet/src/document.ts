@@ -98,6 +98,10 @@ export type Stroke = {
   // Absent = drawn in the edit view only; in the picture view it is still picked, and
   // shows while it is hot or selected.
   is_always_drawn?: boolean;
+  // Drawn whole in the picture view while the eye is within this angle of the stroke
+  // plane's normal, in turns (0 to 0.25): stroke_is_drawn_whole_in_picture. Absent = the
+  // app's default (Tweaks.default_drawn_whole_within_turns); 0 = never whole.
+  drawn_whole_within_turns?: number;
 };
 
 // Width profile of a stroke, same as the C++ `Curve.radii`: four scalar bezier
@@ -981,6 +985,43 @@ export function stroke_plane_normal(stroke: Stroke, tablet_document: TabletDocum
     if (v3_length(candidate) > COLLINEAR_EPSILON) return v3_normalize(candidate);
   }
   return fallback_perpendicular(u);
+}
+
+// The angle between the stroke plane's normal (either direction: which way it points
+// depends only on which end is p0) and the line from the chord's middle to the eye, in
+// turns, 0 to 0.25. On the mirrored side the stroke is mirrored through the midline
+// first. A straight stroke has no plane of its own: null.
+export function stroke_view_angle_turns(stroke: Stroke, tablet_document: TabletDocument, eye: V3, is_mirrored_side: boolean): number | null {
+  const p0 = vertex_position(tablet_document, stroke.p0_vertex);
+  const p3 = vertex_position(tablet_document, stroke.p3_vertex);
+  const u = chord_direction(p0, p3);
+  const is_straight = v3_length(v3_cross(u, stroke.d0)) <= COLLINEAR_EPSILON && v3_length(v3_cross(u, stroke.d3)) <= COLLINEAR_EPSILON;
+  if (is_straight) return null;
+  let chord_middle = v3_scale(v3_add(p0, p3), 0.5);
+  // Not straight, so the normal comes from the handles and the camera direction passed is never used.
+  let normal = stroke_plane_normal(stroke, tablet_document, v3(0, 0, 1));
+  if (is_mirrored_side) {
+    // Mirroring the plane mirrors its normal (up to its sign, which does not count here).
+    chord_middle = v3(-chord_middle.x, chord_middle.y, chord_middle.z);
+    normal = v3(-normal.x, normal.y, normal.z);
+  }
+  const view_line = v3_normalize(v3_sub(eye, chord_middle));
+  const alignment = Math.min(1, Math.abs(v3_dot(normal, view_line)));
+  return Math.acos(alignment) / (2 * Math.PI);
+}
+
+// Whether the picture view draws the stroke whole on one side at this eye: always drawn,
+// or the eye within its limit (its own drawn_whole_within_turns, else `default_turns`).
+// No limit, a limit of 0, or a straight stroke: not whole, only its contour pieces.
+export function stroke_is_drawn_whole_in_picture(
+  stroke: Stroke, tablet_document: TabletDocument, eye: V3, is_mirrored_side: boolean, default_turns: number | undefined,
+): boolean {
+  if (stroke.is_always_drawn === true) return true;
+  const limit_turns = stroke.drawn_whole_within_turns ?? default_turns;
+  if (limit_turns === undefined || limit_turns <= 0) return false;
+  const angle_turns = stroke_view_angle_turns(stroke, tablet_document, eye, is_mirrored_side);
+  if (angle_turns === null) return false;
+  return angle_turns <= limit_turns;
 }
 
 // With d0 = d3 = 0 the control points land at the 1/3 and 2/3 points of a

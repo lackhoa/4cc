@@ -11,6 +11,8 @@
 //                                    the file on disk is not the revision the save is based on
 //   GET  /api/fit-landmarks/<name> -> fit-landmarks/<name>.json (src/loomis_girl_plate.ts), 404 when there is none
 //   POST /api/fit-landmarks/<name> -> write body to fit-landmarks/<name>.json (after document_backup)
+//   GET  /api/tweaks              -> tweaks.json, the app-wide tweaks (src/tweaks.ts); {} when there is none
+//   POST /api/tweaks              -> write body to tweaks.json
 // A document's `revision` is the SHA-256 of its file's bytes: computed here only, never
 // written to disk, and compared for equality only.
 
@@ -26,6 +28,8 @@ import { default_document_backup_root, document_backup } from "./document_backup
 const documents_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "documents");
 const fit_landmarks_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "fit-landmarks");
 const reference_models_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "../data/reference-models");
+// Beside documents/, not in it: every .json in documents/ is listed as a document.
+const tweaks_file_path = path.join(path.dirname(fileURLToPath(import.meta.url)), "tweaks.json");
 
 // Document names come from URLs — restrict to a safe charset so they can never
 // escape the documents directory.
@@ -202,6 +206,42 @@ function handle_fit_landmarks_save(name: string, request: IncomingMessage, respo
   });
 }
 
+// No file yet means no tweak is set.
+function handle_tweaks_load(response: ServerResponse): void {
+  if (!fs.existsSync(tweaks_file_path)) {
+    send_json(response, 200, {});
+    return;
+  }
+  response.setHeader("Content-Type", "application/json");
+  response.end(fs.readFileSync(tweaks_file_path));
+}
+
+// The last write wins: the tweaks page is the one writer.
+function handle_tweaks_save(request: IncomingMessage, response: ServerResponse): void {
+  const chunks: Buffer[] = [];
+  request.on("data", (chunk: Buffer) => chunks.push(chunk));
+  request.on("end", () => {
+    const body_bytes = Buffer.concat(chunks);
+    try {
+      JSON.parse(body_bytes.toString("utf8")); // refuse to persist a corrupt payload
+    } catch {
+      send_json(response, 400, { error: "body is not valid JSON" });
+      return;
+    }
+    // Temp file + rename: a reader never sees a half-written file.
+    const temporary_path = `${tweaks_file_path}.tmp-${process.pid}`;
+    try {
+      fs.writeFileSync(temporary_path, body_bytes);
+      fs.renameSync(temporary_path, tweaks_file_path);
+    } catch (error) {
+      console.error("writing tweaks failed", error);
+      send_json(response, 500, { error: `writing tweaks failed: ${error}` });
+      return;
+    }
+    send_json(response, 200, { ok: true });
+  });
+}
+
 function tablet_api_middleware(request: IncomingMessage, response: ServerResponse, next: () => void): void {
   const url = request.url ?? "";
   if (url.startsWith("/reference/") && request.method === "GET") {
@@ -214,6 +254,14 @@ function tablet_api_middleware(request: IncomingMessage, response: ServerRespons
   }
   if (url === "/api/documents" && request.method === "GET") {
     handle_document_list(response);
+    return;
+  }
+  if (url === "/api/tweaks" && request.method === "GET") {
+    handle_tweaks_load(response);
+    return;
+  }
+  if (url === "/api/tweaks" && request.method === "POST") {
+    handle_tweaks_save(request, response);
     return;
   }
   if (url.startsWith("/api/fit-landmarks/")) {

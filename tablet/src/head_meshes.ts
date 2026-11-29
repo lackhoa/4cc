@@ -3,7 +3,7 @@
 // Shading follows the camera, so the meshes are shaded again when it turns. The document
 // holds one side of the head; `mirrored` adds the other side.
 import { OrbitCamera, camera_eye } from "./camera";
-import { TabletDocument, patch_layer, stroke_control_points, stroke_radii } from "./document";
+import { TabletDocument, patch_layer, stroke_control_points, stroke_is_drawn_whole_in_picture, stroke_radii } from "./document";
 import { Mat4, V3, v3, v3_length, v3_normalize, v3_sub } from "./math";
 import { extract_placed_contour_chains, surface_partials } from "./contour";
 import { ContourWidthBlend, contour_width_blend_of } from "./contour_width";
@@ -44,7 +44,8 @@ type ContourSurface = BorderSurface & { color: Rgb; width_blend: ContourWidthBle
 export type HeadMeshOptions = {
   // On: the picture, as the draw page's picture view shows it: the strokes marked
   // `is_always_drawn` plus the computed contours of
-  // the patches. Off: every stroke and no contours, for the views where points are chosen.
+  // the patches; and, per side, the strokes the eye looks at within their limit
+  // (stroke_is_drawn_whole_in_picture, default_drawn_whole_within_turns below). Off: every stroke and no contours, for the views where points are chosen.
   is_picture_view: boolean;
   skull_visible: boolean;
   surfaces_visible: boolean;
@@ -60,6 +61,11 @@ export type HeadMeshOptions = {
   // plan-hairline-reference-plate Q14); off, they show through everything (the plate
   // views: a marker under a translucent surface must stay visible).
   markers_depth_tested?: boolean;
+  // The picture view's default limit (Tweaks, src/tweaks.ts): a stroke is also drawn whole
+  // on a side while the eye is this close to its plane's normal
+  // (stroke_is_drawn_whole_in_picture). Absent = no default. Part of the options, so a
+  // changed default rebuilds the meshes.
+  default_drawn_whole_within_turns?: number;
 };
 
 export function create_head_meshes(gl: WebGLRenderingContext): HeadMeshes {
@@ -142,10 +148,11 @@ function contour_surfaces_of(tablet_document: TabletDocument, options: HeadMeshO
 }
 
 // A border piece in the picture view: the stroke in its layer's color without lightness,
-// as the strokes are drawn here, unless it is drawn whole already (always drawn).
-function head_border_piece_look_of(options: HeadMeshOptions): BorderPieceLookOf {
-  return (stroke) => {
-    if (stroke.is_always_drawn === true) return null;
+// as the strokes are drawn here, unless it is drawn whole already on that side at this
+// eye (stroke_is_drawn_whole_in_picture, as update_head_meshes asks it).
+function head_border_piece_look_of(tablet_document: TabletDocument, eye: V3, options: HeadMeshOptions): BorderPieceLookOf {
+  return (stroke, is_mirrored_side) => {
+    if (stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, is_mirrored_side, options.default_drawn_whole_within_turns)) return null;
     if (stroke.layer === "skull" && !options.skull_visible) return null;
     const color = stroke.layer === "skin" ? options.skin_stroke_color : options.skull_stroke_color;
     return { color, lightness_additions: null };
@@ -212,20 +219,30 @@ export function update_head_meshes(meshes: HeadMeshes, tablet_document: TabletDo
     for (const stroke of tablet_document.strokes) {
       if (stroke.layer === "skull" && !options.skull_visible) continue;
       if (stroke.is_hidden === true) continue;
-      if (options.is_picture_view && stroke.is_always_drawn !== true) continue;
+      // The picture view draws a stroke whole on each side on its own: always drawn, or the
+      // eye within its limit on that side (stroke_is_drawn_whole_in_picture); elsewhere
+      // only its border pieces below. The other views draw every stroke.
+      let is_drawn_on_stored_side = true;
+      let is_drawn_on_mirrored_side = options.mirrored;
+      if (options.is_picture_view) {
+        const default_turns = options.default_drawn_whole_within_turns;
+        is_drawn_on_stored_side = stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ false, default_turns);
+        is_drawn_on_mirrored_side = options.mirrored && stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ true, default_turns);
+      }
+      if (!is_drawn_on_stored_side && !is_drawn_on_mirrored_side) continue;
       const color = stroke.layer === "skin" ? options.skin_stroke_color : options.skull_stroke_color;
       const radii = stroke_radii(stroke);
       if (stroke.on_surface === true) {
         // Drawn through its samples projected onto the surface: the chord between its
         // ends would run inside the head and be hidden by the skin.
         const centers = on_surface_stroke_samples(stroke, tablet_document);
-        append_sampled_ribbon(centers, radii, camera, color, meshes.shaded_vertices);
-        if (options.mirrored) append_sampled_ribbon(centers.map(mirror), radii, camera, color, meshes.shaded_vertices);
+        if (is_drawn_on_stored_side) append_sampled_ribbon(centers, radii, camera, color, meshes.shaded_vertices);
+        if (is_drawn_on_mirrored_side) append_sampled_ribbon(centers.map(mirror), radii, camera, color, meshes.shaded_vertices);
         continue;
       }
       const points = stroke_control_points(stroke, tablet_document);
-      append_bezier_ribbon(points, radii, WHOLE_STROKE, camera, color, meshes.shaded_vertices);
-      if (options.mirrored) {
+      if (is_drawn_on_stored_side) append_bezier_ribbon(points, radii, WHOLE_STROKE, camera, color, meshes.shaded_vertices);
+      if (is_drawn_on_mirrored_side) {
         const mirrored_points = { p0: mirror(points.p0), p1: mirror(points.p1), p2: mirror(points.p2), p3: mirror(points.p3) };
         append_bezier_ribbon(mirrored_points, radii, WHOLE_STROKE, camera, color, meshes.shaded_vertices);
       }
@@ -239,7 +256,7 @@ export function update_head_meshes(meshes: HeadMeshes, tablet_document: TabletDo
         outline_pieces, chains, contour_surface.partials, contour_surface.grid, contour_surface.width_blend, /* has_lightness */ false, contour_surface.color,
       );
     }
-    outline_pieces.runs = border_runs_of(meshes.border_contours, camera, head_border_piece_look_of(options));
+    outline_pieces.runs = border_runs_of(meshes.border_contours, camera, head_border_piece_look_of(tablet_document, eye, options));
     const outline_lines = outline_lines_of(outline_pieces, meshes.border_contours, tablet_document, camera);
     append_outline_ribbons(outline_pieces, outline_lines, tablet_document, camera, meshes.shaded_vertices);
   }

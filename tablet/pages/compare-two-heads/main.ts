@@ -13,6 +13,7 @@ import { HeadMeshes, create_head_meshes, draw_head_meshes, update_head_meshes } 
 import { v3 } from "../../src/math";
 import { next_outline_join_mode } from "../../src/outline_lines";
 import { apply_document_state } from "../../src/persistence";
+import { Tweaks, load_tweaks } from "../../src/tweaks";
 import { Rgb } from "../../src/vertex_sink";
 
 const PAGE_NAME = "compare-two-heads";
@@ -49,6 +50,8 @@ if (gl === null) console.error(`${PAGE_NAME}: no WebGL, the heads cannot be show
 let first_head: ComparedHead | null = null;
 let second_head: ComparedHead | null = null;
 let shown_heads: ShownHeads = "first";
+// The app-wide tweaks (src/tweaks.ts), loaded once in start().
+let tweaks: Tweaks = {};
 
 async function fetch_compared_head(webgl: WebGLRenderingContext, document_name: string, stroke_color: Rgb): Promise<ComparedHead | null> {
   const response = await fetch(`/api/documents/${encodeURIComponent(document_name)}`, { cache: "no-store" });
@@ -81,6 +84,7 @@ function draw_compared_head(head: ComparedHead, surfaces_visible: boolean, aspec
     surface_opacity: 1,
     skin_stroke_color: head.stroke_color,
     skull_stroke_color: { r: 0.55, g: 0.6, b: 0.7 },
+    default_drawn_whole_within_turns: tweaks.default_drawn_whole_within_turns,
   });
   draw_head_meshes(head.meshes, camera_view_projection(camera, aspect), camera);
 }
@@ -165,6 +169,7 @@ attach_orbit_controls([canvas], camera, draw);
 
 async function start(): Promise<void> {
   if (gl === null) return;
+  tweaks = await load_tweaks();
   first_head = await fetch_compared_head(gl, first_document_name, { r: 1, g: 0.42, b: 0.43 });
   second_head = await fetch_compared_head(gl, second_document_name, { r: 0.5, g: 0.7, b: 1 });
   if (first_head === null || second_head === null) shown_name_label.textContent = "a document did not load, see the console";
