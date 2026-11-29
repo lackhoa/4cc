@@ -269,7 +269,7 @@ export type OutlineJoinMode = "pieces_alone" | "joined_everywhere" | "joined_exc
 const OUTLINE_JOIN_MODES: OutlineJoinMode[] = ["pieces_alone", "joined_everywhere", "joined_except_turn_backs"];
 
 // The mode every outline is drawn with.
-let outline_join_mode: OutlineJoinMode = "joined_except_turn_backs";
+let outline_join_mode: OutlineJoinMode = "pieces_alone";
 
 export function current_outline_join_mode(): OutlineJoinMode {
   return outline_join_mode;
