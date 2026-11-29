@@ -40,7 +40,7 @@ function stroke_text(tablet_document: TabletDocument, stroke_id: StrokeId): stri
   if (stroke.on_surface === true) parts.push("on surface");
   if (stroke.has_one_handle === true) parts.push("one handle");
   if (stroke.is_always_drawn === true) parts.push("always drawn");
-  if (stroke.drawn_whole_within_turns !== undefined) parts.push(`whole within ${stroke.drawn_whole_within_turns.toFixed(4)} turn`);
+  if (stroke.drawn_whole_facing_within_turns !== undefined) parts.push(`facing within ${stroke.drawn_whole_facing_within_turns.toFixed(4)} turn`);
   return parts.join("  ");
 }
 

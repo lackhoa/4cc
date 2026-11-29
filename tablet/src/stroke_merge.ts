@@ -242,7 +242,7 @@ export function merge_adjacent_strokes(
   // Always drawn if either part was (plan-head-picture-from-contours-and-chosen-lines):
   // joining a picture line to a construction line must not drop it from the picture.
   if (stroke_b.is_always_drawn === true) stroke_a.is_always_drawn = true;
-  // The picture view's limit (drawn_whole_within_turns) stays stroke_a's, the one that survives.
+  // The picture view's limit (drawn_whole_facing_within_turns) stays stroke_a's, the one that survives.
 
   for (const { pin, world_position } of riding_pins) {
     pin.host_stroke = stroke_a_id;

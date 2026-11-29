@@ -14,7 +14,7 @@
 // Z-Anatomy skull). The page's HTML supplies the canvas and the toolbar buttons by id.
 
 import { CameraSnapState, camera_basis, camera_eye, camera_orbit, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
-import { ALL_LAYERS, DEFAULT_STROKE_RADII, Layer, Patch, SKULL_BONE_ID, StrokeId, StrokeRadii, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, enforce_smooth_knot_profiles_of_stroke, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_radii, stroke_radii_at, stroke_radii_with_width_change_at, strongest_stroke_radii_index_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_within_turns, stroke_view_angle_turns, stroke_single_handle_point, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { ALL_LAYERS, DEFAULT_STROKE_RADII, Layer, Patch, SKULL_BONE_ID, StrokeId, StrokeRadii, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, enforce_smooth_knot_profiles_of_stroke, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_radii, stroke_radii_at, stroke_radii_with_width_change_at, strongest_stroke_radii_index_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_single_handle_point, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_weld_into, weld_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, pick_stroke, pick_stroke_point, pick_vertex } from "./edit_mode";
 import { begin_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
@@ -1613,7 +1613,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // (keeps its taper), `taper` picks a preset end shape at that width, `raw`
   // shows the four multipliers (read only; a width drag on the line changes one of
   // them, and the one it changes or would change is highlighted; hovering a number tints its
-  // place on the line), `whole within` the stroke's drawn_whole_within_turns. The wheel
+  // place on the line), `facing within` the stroke's drawn_whole_facing_within_turns. The wheel
   // steps the control under the pointer. One history entry per
   // slider drag or per picked value; consecutive edits of one stroke merge into one entry.
   // While the panel is open the sketchpad is in width mode (see stroke_width_drag_begin).
@@ -1655,22 +1655,22 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     return row;
   }
   // The angle within which the picture view draws the line whole, not only its contour
-  // pieces (drawn_whole_within_turns): 0 to a quarter turn, 0 = never whole. Hidden for a
+  // pieces (drawn_whole_facing_within_turns): 0 to a quarter turn, 0 = never whole. Hidden for a
   // straight line, which has no plane to measure the angle from.
-  const WHOLE_WITHIN_MAX_TURNS = 0.25;
-  const whole_within_slider = document.createElement("input");
-  whole_within_slider.type = "range";
-  whole_within_slider.min = "0";
-  whole_within_slider.max = String(WHOLE_WITHIN_MAX_TURNS);
-  whole_within_slider.step = "0.0005";
-  whole_within_slider.title = "the line is drawn whole when the eye is within this angle of the line's plane normal (1 turn = 360°)";
-  const whole_within_readout = document.createElement("span");
-  const whole_within_row = labelled_row("whole within", whole_within_slider, whole_within_readout);
+  const FACING_WITHIN_MAX_TURNS = 0.25;
+  const facing_within_slider = document.createElement("input");
+  facing_within_slider.type = "range";
+  facing_within_slider.min = "0";
+  facing_within_slider.max = String(FACING_WITHIN_MAX_TURNS);
+  facing_within_slider.step = "0.0005";
+  facing_within_slider.title = "the line is drawn whole when the eye is within this angle of the line's plane normal (1 turn = 360°)";
+  const facing_within_readout = document.createElement("span");
+  const facing_within_row = labelled_row("facing within", facing_within_slider, facing_within_readout);
   width_panel_controls.append(
     labelled_row("width", width_slider, width_readout),
     labelled_row("taper", taper_select),
     labelled_row("raw", ...raw_numbers),
-    whole_within_row,
+    facing_within_row,
   );
   // Transfer style: the first selected line (the one this panel shows) gives its width
   // and lightness to the other selected lines.
@@ -1711,13 +1711,13 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     // Don't fight the control being dragged/typed into.
     const active = document.activeElement;
     const is_straight_stroke = stroke_view_angle_turns(stroke, tablet_document, camera_eye(camera), false) === null;
-    whole_within_row.style.display = is_straight_stroke ? "none" : "";
-    const whole_within_turns = stroke.drawn_whole_within_turns ?? 0;
-    if (active !== whole_within_slider) whole_within_slider.value = String(whole_within_turns);
-    if (whole_within_turns > 0) {
-      whole_within_readout.textContent = `${whole_within_turns.toFixed(4)} turn (${(whole_within_turns * 360).toFixed(1)}°)`;
+    facing_within_row.style.display = is_straight_stroke ? "none" : "";
+    const facing_within_turns = stroke.drawn_whole_facing_within_turns ?? 0;
+    if (active !== facing_within_slider) facing_within_slider.value = String(facing_within_turns);
+    if (facing_within_turns > 0) {
+      facing_within_readout.textContent = `${facing_within_turns.toFixed(4)} turn (${(facing_within_turns * 360).toFixed(1)}°)`;
     } else {
-      whole_within_readout.textContent = "off";
+      facing_within_readout.textContent = "off";
     }
     if (active !== width_slider) {
       const clamped = Math.min(Math.max(width, WIDTH_SLIDER_MIN), WIDTH_SLIDER_MAX);
@@ -1780,28 +1780,28 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   }
   width_slider.addEventListener("input", () => apply_width_slider_position(Number(width_slider.value)));
   width_slider.addEventListener("change", commit_radii_edit);
-  // The whole within slider, the same way: one history step per drag, and consecutive
+  // The facing within slider, the same way: one history step per drag, and consecutive
   // edits of one stroke merge into one entry.
-  let whole_within_edit_pending = false;
-  function apply_whole_within_to_selected_stroke(turns: number): void {
+  let facing_within_edit_pending = false;
+  function apply_facing_within_to_selected_stroke(turns: number): void {
     if (edit_state === null) return;
-    if (!whole_within_edit_pending) {
+    if (!facing_within_edit_pending) {
       begin_history_step(history, tablet_document);
-      whole_within_edit_pending = true;
+      facing_within_edit_pending = true;
     }
-    set_stroke_drawn_whole_within_turns(tablet_document, edit_state.stroke_id, turns);
+    set_stroke_drawn_whole_facing_within_turns(tablet_document, edit_state.stroke_id, turns);
     request_render();
   }
-  function commit_whole_within_edit(): void {
-    if (!whole_within_edit_pending || edit_state === null) return;
-    whole_within_edit_pending = false;
-    end_history_step(history, tablet_document, `set whole within stroke ${edit_state.stroke_id}`, true);
+  function commit_facing_within_edit(): void {
+    if (!facing_within_edit_pending || edit_state === null) return;
+    facing_within_edit_pending = false;
+    end_history_step(history, tablet_document, `set facing within stroke ${edit_state.stroke_id}`, true);
     request_render();
   }
-  whole_within_slider.addEventListener("input", () => apply_whole_within_to_selected_stroke(Number(whole_within_slider.value)));
-  whole_within_slider.addEventListener("change", commit_whole_within_edit);
+  facing_within_slider.addEventListener("input", () => apply_facing_within_to_selected_stroke(Number(facing_within_slider.value)));
+  facing_within_slider.addEventListener("change", commit_facing_within_edit);
 
-  // The scroll wheel on a panel control (the four `raw` numbers, `width`, `whole within`):
+  // The scroll wheel on a panel control (the four `raw` numbers, `width`, `facing within`):
   // one notch one step, Shift a fifth of it, only on the control under the pointer. Each
   // notch is a history step of its own under the control's merge label, so a run of notches
   // is one entry.
@@ -1844,14 +1844,14 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     apply_width_slider_position(position);
     commit_radii_edit();
   }, { passive: false });
-  whole_within_slider.addEventListener("wheel", (event) => {
+  facing_within_slider.addEventListener("wheel", (event) => {
     event.preventDefault();
     if (edit_state === null) return;
-    const stored_turns = stroke_by_id(tablet_document, edit_state.stroke_id).drawn_whole_within_turns ?? 0;
-    const turns = round_wheel_value(Math.min(Math.max(stored_turns + wheel_step(event, 0.0025), 0), WHOLE_WITHIN_MAX_TURNS));
-    whole_within_slider.value = String(turns);
-    apply_whole_within_to_selected_stroke(turns);
-    commit_whole_within_edit();
+    const stored_turns = stroke_by_id(tablet_document, edit_state.stroke_id).drawn_whole_facing_within_turns ?? 0;
+    const turns = round_wheel_value(Math.min(Math.max(stored_turns + wheel_step(event, 0.0025), 0), FACING_WITHIN_MAX_TURNS));
+    facing_within_slider.value = String(turns);
+    apply_facing_within_to_selected_stroke(turns);
+    commit_facing_within_edit();
   }, { passive: false });
   taper_select.addEventListener("change", () => {
     if (edit_state === null || taper_select.selectedIndex >= TAPER_PRESETS.length) return;

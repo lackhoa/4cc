@@ -101,7 +101,7 @@ export type Stroke = {
   // Drawn whole in the picture view while the eye is within this angle of the stroke
   // plane's normal, in turns (0 to 0.25): stroke_is_drawn_whole_in_picture. Absent = never
   // whole (a 0 is not stored).
-  drawn_whole_within_turns?: number;
+  drawn_whole_facing_within_turns?: number;
 };
 
 // Width profile of a stroke, same as the C++ `Curve.radii`: four scalar bezier
@@ -461,7 +461,7 @@ export function split_stroke(
   if (stroke.is_hidden === true) stroke_by_id(tablet_document, second_stroke).is_hidden = true;
   if (stroke.is_one_sided === true) stroke_by_id(tablet_document, second_stroke).is_one_sided = true;
   if (stroke.is_always_drawn === true) stroke_by_id(tablet_document, second_stroke).is_always_drawn = true;
-  if (stroke.drawn_whole_within_turns !== undefined) stroke_by_id(tablet_document, second_stroke).drawn_whole_within_turns = stroke.drawn_whole_within_turns;
+  if (stroke.drawn_whole_facing_within_turns !== undefined) stroke_by_id(tablet_document, second_stroke).drawn_whole_facing_within_turns = stroke.drawn_whole_facing_within_turns;
   if (stroke.line_color !== undefined) stroke_by_id(tablet_document, second_stroke).line_color = { ...stroke.line_color };
   if (stroke.lightness_additions !== undefined) {
     const halves = split_stroke_radii(stroke.lightness_additions, cut_length_fraction);
@@ -562,15 +562,15 @@ export function set_strokes_always_drawn(tablet_document: TabletDocument, stroke
   }
 }
 
-// Set the picture view's limit of one stroke (Stroke.drawn_whole_within_turns), kept
+// Set the picture view's limit of one stroke (Stroke.drawn_whole_facing_within_turns), kept
 // within 0 to 0.25 turn. 0 removes the field: absent and 0 both mean never whole.
-export function set_stroke_drawn_whole_within_turns(tablet_document: TabletDocument, stroke_id: StrokeId, turns: number): void {
+export function set_stroke_drawn_whole_facing_within_turns(tablet_document: TabletDocument, stroke_id: StrokeId, turns: number): void {
   const stroke = stroke_by_id(tablet_document, stroke_id);
   const clamped_turns = Math.min(Math.max(turns, 0), 0.25);
   if (clamped_turns > 0) {
-    stroke.drawn_whole_within_turns = clamped_turns;
+    stroke.drawn_whole_facing_within_turns = clamped_turns;
   } else {
-    delete stroke.drawn_whole_within_turns;
+    delete stroke.drawn_whole_facing_within_turns;
   }
 }
 
@@ -1024,13 +1024,13 @@ export function stroke_view_angle_turns(stroke: Stroke, tablet_document: TabletD
 }
 
 // Whether the picture view draws the stroke whole on one side at this eye: always drawn,
-// or the eye within its limit (its drawn_whole_within_turns).
+// or the eye within its limit (its drawn_whole_facing_within_turns).
 // No limit, a limit of 0, or a straight stroke: not whole, only its contour pieces.
 export function stroke_is_drawn_whole_in_picture(
   stroke: Stroke, tablet_document: TabletDocument, eye: V3, is_mirrored_side: boolean,
 ): boolean {
   if (stroke.is_always_drawn === true) return true;
-  const limit_turns = stroke.drawn_whole_within_turns;
+  const limit_turns = stroke.drawn_whole_facing_within_turns;
   if (limit_turns === undefined || limit_turns <= 0) return false;
   const angle_turns = stroke_view_angle_turns(stroke, tablet_document, eye, is_mirrored_side);
   if (angle_turns === null) return false;
@@ -1122,7 +1122,7 @@ export function copy_layer_strokes(tablet_document: TabletDocument, from_layer: 
     if (source.is_one_sided === true) copy.is_one_sided = true;
     if (source.has_one_handle === true) copy.has_one_handle = true;
     if (source.is_always_drawn === true) copy.is_always_drawn = true;
-    if (source.drawn_whole_within_turns !== undefined) copy.drawn_whole_within_turns = source.drawn_whole_within_turns;
+    if (source.drawn_whole_facing_within_turns !== undefined) copy.drawn_whole_facing_within_turns = source.drawn_whole_facing_within_turns;
     if (source.line_color !== undefined) copy.line_color = { ...source.line_color };
     if (source.lightness_additions !== undefined) copy.lightness_additions = [...source.lightness_additions];
     copied_stroke.set(source.id, copy_id);
