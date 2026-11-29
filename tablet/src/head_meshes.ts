@@ -6,12 +6,9 @@ import { OrbitCamera, camera_eye } from "./camera";
 import { TabletDocument, patch_layer, stroke_control_points, stroke_is_drawn_whole_in_picture, stroke_radii } from "./document";
 import { Mat4, V3, v3, v3_length, v3_normalize, v3_sub } from "./math";
 import { extract_placed_contour_chains, surface_partials } from "./contour";
-import { ContourWidthBlend, contour_width_blend_of } from "./contour_width";
+import { ContourWidthBlend, append_contour_ribbons_with_blend, contour_width_blend_of } from "./contour_width";
 import { mirrored_surface_grid, on_surface_stroke_samples, patch_surface_grid, resolve_patch_fill } from "./patch";
-import { BorderContours, BorderPieceLookOf, BorderSurface, border_contours_of, border_runs_of } from "./boundary_contour";
-import {
-  append_outline_chains, append_outline_ribbons, create_outline_pieces, current_outline_join_mode, outline_lines_of, set_outline_width_rule_from_url,
-} from "./outline_lines";
+import { BorderContours, BorderPieceLookOf, BorderSurface, append_border_contour_ribbons, border_contours_of } from "./boundary_contour";
 import { ReferenceMesh, append_reference_mesh, reference_mesh_from_positions } from "./reference";
 import { ray_triangle_distance } from "./reference_skull_view";
 import { FLOATS_PER_TRANSLUCENT_VERTEX, TranslucentMesh, create_translucent_mesh, draw_mesh_translucent, draw_mesh_translucent_on_top, draw_mesh_translucent_writing_depth, set_translucent_mesh } from "./render";
@@ -64,7 +61,6 @@ export type HeadMeshOptions = {
 };
 
 export function create_head_meshes(gl: WebGLRenderingContext): HeadMeshes {
-  set_outline_width_rule_from_url();
   return {
     surfaces: create_translucent_mesh(gl),
     strokes: create_translucent_mesh(gl),
@@ -73,7 +69,7 @@ export function create_head_meshes(gl: WebGLRenderingContext): HeadMeshes {
     shaded_vertices: create_vertex_sink(1024),
     surface_triangles: null,
     contour_surfaces: [],
-    border_contours: { bordered_strokes: [], uses_by_partials: new Map() },
+    border_contours: { bordered_strokes: [] },
     shaded_for: "",
   };
 }
@@ -197,8 +193,7 @@ export function update_head_meshes(meshes: HeadMeshes, tablet_document: TabletDo
   const built_for = `${document_revision} ${JSON.stringify(options)}`;
   // A computed contour depends on where the eye is, not only on the direction it looks in.
   const eye = camera_eye(camera);
-  // The outline join mode last: the lines are joined anew on every shading.
-  const shaded_for = `${built_for} ${camera.yaw} ${camera.pitch} ${eye.x} ${eye.y} ${eye.z} ${current_outline_join_mode()}`;
+  const shaded_for = `${built_for} ${camera.yaw} ${camera.pitch} ${eye.x} ${eye.y} ${eye.z}`;
   if (shaded_for === meshes.shaded_for) return;
   if (meshes.surface_triangles === null || !meshes.shaded_for.startsWith(built_for + " ")) {
     meshes.surface_triangles = surface_triangles_of(tablet_document, options);
@@ -243,16 +238,11 @@ export function update_head_meshes(meshes: HeadMeshes, tablet_document: TabletDo
     }
     // Blended width, no lightness: the strokes and the border pieces here are drawn in
     // their layer's flat color.
-    const outline_pieces = create_outline_pieces();
     for (const contour_surface of meshes.contour_surfaces) {
       const chains = extract_placed_contour_chains(contour_surface.grid, eye, contour_surface.partials);
-      append_outline_chains(
-        outline_pieces, chains, contour_surface.partials, contour_surface.grid, contour_surface.width_blend, /* has_lightness */ false, contour_surface.color,
-      );
+      append_contour_ribbons_with_blend(chains, contour_surface.width_blend, /* has_lightness */ false, camera, contour_surface.color, meshes.shaded_vertices);
     }
-    outline_pieces.runs = border_runs_of(meshes.border_contours, camera, head_border_piece_look_of(tablet_document, eye, options));
-    const outline_lines = outline_lines_of(outline_pieces, meshes.border_contours, tablet_document, camera);
-    append_outline_ribbons(outline_pieces, outline_lines, tablet_document, camera, meshes.shaded_vertices);
+    append_border_contour_ribbons(meshes.border_contours, tablet_document, camera, head_border_piece_look_of(tablet_document, eye, options), meshes.shaded_vertices);
   }
   set_translucent_mesh(meshes.strokes, translucent_vertices_of(meshes.shaded_vertices, 1));
 

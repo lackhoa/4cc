@@ -23,11 +23,8 @@ import { join_refusal_reason, merge_adjacent_strokes } from "./stroke_merge";
 import { SPHERE_COLOR, sphere_drawn_grids } from "./sphere";
 import { PatchGeometry, SurfaceGrid, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, pick_patch, patch_junction_vertices, resolve_patch_fill, pin_is_locked, point_is_visible_past_surfaces, stroke_bounds_a_patch, stroke_drawn_point, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
-import { BorderContours, BorderPieceLook, BorderSurface, border_contours_of, border_runs_of } from "./boundary_contour";
-import { cached_contour_width_blend, create_contour_width_blend_cache } from "./contour_width";
-import {
-  append_outline_chains, append_outline_ribbons, create_outline_pieces, next_outline_join_mode, outline_lines_of, set_outline_width_rule_from_url,
-} from "./outline_lines";
+import { BorderContours, BorderPieceLook, BorderSurface, append_border_contour_ribbons, border_contours_of } from "./boundary_contour";
+import { append_contour_ribbons_with_blend, cached_contour_width_blend, create_contour_width_blend_cache } from "./contour_width";
 import { describe_selection } from "./selection_readout";
 import { ALWAYS_DRAWN_FACING_WITHIN_TURNS, stroke_is_always_drawn, stroke_is_drawn_whole_in_picture } from "./document";
 import { V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
@@ -104,7 +101,6 @@ const HANDLE_SIZE_PIXELS = 9;
 const HOT_SIZE_SCALE = 1.5; // hot markers grow by this much
 
 export function start_sketchpad(setup: SketchpadSetup): void {
-  set_outline_width_rule_from_url();
   const canvas = document.getElementById("canvas") as HTMLCanvasElement;
   const gl = canvas.getContext("webgl");
   if (!gl) {
@@ -626,7 +622,6 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // and draw order as drawn strokes; they are derived per frame, never stored.
   function append_contour_ribbons(vertices: VertexSink): void {
     const eye = camera_eye(camera);
-    const outline_pieces = create_outline_pieces();
     frame_contour_geometries.length = 0;
     frame_contour_mirroring.length = 0;
     for (const patch of tablet_document.patches) {
@@ -645,14 +640,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       const color = locked_layers.has(layer) ? LOCKED_LAYER_STROKE_COLOR : STROKE_COLOR;
       // Width and lightness from the patch's boundary strokes (plan Q8), the same on both sides.
       const blend = timed("contours.widths", () => cached_contour_width_blend(contour_width_blends, geometry.fill, grid, tablet_document));
-      const partials = cached_surface_partials(grid);
-      const chains = timed("contours.extract", () => extract_placed_contour_chains(grid, eye, partials));
-      append_outline_chains(outline_pieces, chains, partials, grid, blend, /* has_lightness */ true, color);
+      const chains = timed("contours.extract", () => extract_placed_contour_chains(grid, eye, cached_surface_partials(grid)));
+      timed("contours.ribbons", () => append_contour_ribbons_with_blend(chains, blend, /* has_lightness */ true, camera, color, vertices));
       if (is_mirrored) {
         const mirrored_grid = timed("contours.grids", () => cached_mirrored_grid(geometry));
-        const mirrored_partials = cached_surface_partials(mirrored_grid);
-        const mirrored_chains = timed("contours.extract", () => extract_placed_contour_chains(mirrored_grid, eye, mirrored_partials));
-        append_outline_chains(outline_pieces, mirrored_chains, mirrored_partials, mirrored_grid, blend, /* has_lightness */ true, color);
+        const mirrored_chains = timed("contours.extract", () => extract_placed_contour_chains(mirrored_grid, eye, cached_surface_partials(mirrored_grid)));
+        timed("contours.ribbons", () => append_contour_ribbons_with_blend(mirrored_chains, blend, /* has_lightness */ true, camera, color, vertices));
       }
     }
     // The contours lying on the strokes between patches (boundary_contour.ts).
@@ -660,10 +653,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       border_contours = timed("contours.borders.build", () => build_border_contours());
     }
     const built_border_contours = border_contours;
-    outline_pieces.runs = timed("contours.borders", () => border_runs_of(built_border_contours, camera, border_piece_look_of));
-    // The chains and the runs joined into lines (outline_lines.ts), drawn line by line.
-    const outline_lines = timed("contours.lines", () => outline_lines_of(outline_pieces, built_border_contours, tablet_document, camera));
-    timed("contours.ribbons", () => append_outline_ribbons(outline_pieces, outline_lines, tablet_document, camera, vertices));
+    timed("contours.borders", () => append_border_contour_ribbons(built_border_contours, tablet_document, camera, border_piece_look_of, vertices));
   }
   function frame_contours_match_built_border_contours(): boolean {
     if (frame_contour_geometries.length !== border_contours_built_from_geometries.length) return false;
@@ -2665,18 +2655,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (event.key === "s") toggle_surface_drawn();
     if (event.key === "v") toggle_picture_view();
     if (event.key === "k") document_toggle_always_drawn();
-    if (event.key === "j") step_outline_join_mode();
   });
-  // Outline join mode (outline_lines.ts): the j key steps through the three, to compare
-  // them live. The label after the picture button (made below, with that button) shows the
-  // mode from the first press on.
-  function step_outline_join_mode(): void {
-    const mode = next_outline_join_mode();
-    outline_join_mode_label.textContent = `join: ${mode} (J)`;
-    outline_join_mode_label.hidden = false;
-    console.log(`outline join mode: ${mode}`);
-    request_render();
-  }
   // Eyeballs with the reference (Q9): the mesh is fetched on the first arm only.
   const eyeball_button = document.getElementById("eyeball_button") as HTMLButtonElement | null;
   if (eyeball_button !== null && setup.load_eyeball_mesh !== undefined) {
@@ -2747,16 +2726,6 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     clear_selection_after_history_jump();
   }
   picture_button.addEventListener("click", toggle_picture_view);
-  const outline_join_mode_label = document.createElement("span");
-  // A dark pill like the selection readout, so it reads on the head and on the canvas;
-  // hidden until the first press of j.
-  outline_join_mode_label.style.cssText = [
-    "align-self: center; padding: 6px 10px; border-radius: 6px; border: 1px solid #444;",
-    "background: #222228cc; color: #ccc; font-size: 13px; white-space: nowrap;",
-  ].join(" ");
-  outline_join_mode_label.hidden = true;
-  outline_join_mode_label.title = "outline join mode (J)";
-  picture_button.after(outline_join_mode_label);
 
   // Layer bar (plan-skin-over-skull-study.md): per layer a name button (tap =
   // active layer), a lock toggle and a hide toggle. Pages without a `#layer_bar`

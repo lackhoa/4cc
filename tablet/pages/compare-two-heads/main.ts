@@ -11,7 +11,6 @@ import { TabletDocument, empty_document } from "../../src/document";
 import { attach_orbit_controls } from "../../src/explainer/orbit_controls";
 import { HeadMeshes, create_head_meshes, draw_head_meshes, update_head_meshes } from "../../src/head_meshes";
 import { v3 } from "../../src/math";
-import { next_outline_join_mode } from "../../src/outline_lines";
 import { apply_document_state } from "../../src/persistence";
 import { Rgb } from "../../src/vertex_sink";
 
@@ -117,18 +116,6 @@ function swap_shown_head(): void {
   else show_heads("first");
 }
 
-// Outline join mode (src/outline_lines.ts): the j key steps through the three, to compare
-// them live. The label after the view buttons shows the mode from the first press on.
-const outline_join_mode_label = document.createElement("span");
-outline_join_mode_label.title = "outline join mode (J)";
-document.getElementById("view_profile")!.after(outline_join_mode_label);
-function step_outline_join_mode(): void {
-  const mode = next_outline_join_mode();
-  outline_join_mode_label.textContent = `join: ${mode} (J)`;
-  console.log(`${PAGE_NAME}: outline join mode: ${mode}`);
-  draw();
-}
-
 function look_from(yaw: number): void {
   camera.yaw = yaw;
   camera.pitch = 0;
@@ -155,7 +142,6 @@ window.addEventListener("keydown", (event) => {
   else if (key === "f") look_from(0);
   else if (key === "t") look_from(0.6);
   else if (key === "p") look_from(Math.PI / 2);
-  else if (key === "j" && !event.ctrlKey && !event.metaKey && !event.altKey) step_outline_join_mode();
 });
 window.addEventListener("keyup", (event) => {
   if (event.key === " ") event.preventDefault();

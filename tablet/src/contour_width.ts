@@ -22,7 +22,7 @@ import { OrbitCamera } from "./camera";
 import { GridEdgePlace, PlacedContourChain, corner_index } from "./contour";
 import { Stroke, TabletDocument, stroke_radii, stroke_radii_at } from "./document";
 import { PatchFill, Side, SurfaceGrid, side_piece_at } from "./patch";
-import { RibbonEndCaps, append_chain_ribbon_with_knot_values, length_fraction_at, stroke_length_fractions } from "./ribbon";
+import { append_chain_ribbon_with_knot_values, length_fraction_at, stroke_length_fractions } from "./ribbon";
 import { Rgb, VertexSink } from "./vertex_sink";
 
 // A width (in Stroke.radii units) and a lightness addition.
@@ -273,29 +273,23 @@ export function contour_knot_values_at(blend: ContourWidthBlend, place: GridEdge
 let knot_radii = new Float64Array(64);
 let knot_lightness_additions = new Float64Array(64);
 
-// One chain of one side of one patch, drawn with its knots' blended width, and with its
-// lightness unless `has_lightness` is false (the flat color). Capped at the ends named in
-// `end_caps`. With `given_knot_widths` (one per knot) those are its widths instead.
-export function append_contour_chain_ribbon_with_blend(
-  placed: PlacedContourChain, blend: ContourWidthBlend, has_lightness: boolean,
-  camera: OrbitCamera, color: Rgb, out: VertexSink, end_caps: RibbonEndCaps, given_knot_widths: Float64Array | null,
+// The chains of one side of one patch, each drawn with its knots' blended width, and with
+// their lightness unless `has_lightness` is false (the flat color).
+export function append_contour_ribbons_with_blend(
+  placed_chains: PlacedContourChain[], blend: ContourWidthBlend, has_lightness: boolean,
+  camera: OrbitCamera, color: Rgb, out: VertexSink,
 ): void {
-  const knot_count = placed.knot_places.length;
-  if (knot_radii.length < knot_count) {
-    knot_radii = new Float64Array(2 * knot_count);
-    knot_lightness_additions = new Float64Array(2 * knot_count);
+  for (const placed of placed_chains) {
+    const knot_count = placed.knot_places.length;
+    if (knot_radii.length < knot_count) {
+      knot_radii = new Float64Array(2 * knot_count);
+      knot_lightness_additions = new Float64Array(2 * knot_count);
+    }
+    for (let knot = 0; knot < knot_count; knot++) {
+      const values = contour_knot_values_at(blend, placed.knot_places[knot]);
+      knot_radii[knot] = values.radius;
+      knot_lightness_additions[knot] = values.lightness_addition;
+    }
+    append_chain_ribbon_with_knot_values(placed.chain, knot_radii, has_lightness ? knot_lightness_additions : null, camera, color, out);
   }
-  for (let knot = 0; knot < knot_count; knot++) {
-    const values = contour_knot_values_at(blend, placed.knot_places[knot]);
-    knot_radii[knot] = values.radius;
-    knot_lightness_additions[knot] = values.lightness_addition;
-  }
-  const drawn_knot_radii = given_knot_widths === null ? knot_radii : given_knot_widths;
-  append_chain_ribbon_with_knot_values(placed.chain, drawn_knot_radii, has_lightness ? knot_lightness_additions : null, camera, color, out, end_caps);
-}
-
-// The width (a stroke width value, as in Stroke.radii) at each knot of the chain, as
-// append_contour_chain_ribbon_with_blend draws it.
-export function contour_chain_knot_widths(placed: PlacedContourChain, blend: ContourWidthBlend): Float64Array {
-  return Float64Array.from(placed.knot_places, (place) => contour_knot_values_at(blend, place).radius);
 }
