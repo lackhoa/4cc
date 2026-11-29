@@ -265,7 +265,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     | { kind: "patch"; patch: number } // index into tablet_document.patches
     | { kind: "nothing" };
   function pick_tap_target(screen: V2): TapTarget {
-    if (edit_state !== null) {
+    // In width mode the handles are not drawn, so a tap does not pick them.
+    if (edit_state !== null && !width_mode_is_on()) {
       const stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
       const key = pick_stroke_point(stroke, tablet_document, camera, screen, canvas);
       if (key === "p1" || key === "p2") return { kind: "handle", key };
@@ -912,7 +913,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         append_billboard_disc(world_position, handle_half * HOT_SIZE_SCALE, basis.right, basis.up, HOT_COLOR, triangle_vertices);
       }
     }
-    if (edit_state === null) {
+    // Width mode draws no control points of the selected line: no handles, handle lines
+    // or end markers (its own width tint on the line stays).
+    if (edit_state === null || width_mode_is_on()) {
       set_overlay_lines(renderer, new Float32Array(0));
       set_overlay_triangles(renderer, new Float32Array(triangle_vertices));
       return;
@@ -2129,6 +2132,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // of an on-surface line refits that line (refit_on_surface_stroke_control_points).
   function nudge_selected_handle(right_steps: number, up_steps: number, forward_steps: number, shift: boolean, in_plane: boolean): void {
     if (edit_state === null || edit_state.selected_handle === null || pen_down_screen !== null) return;
+    if (width_mode_is_on()) return; // the handle is not drawn in width mode
     const handle = edit_state.selected_handle;
     const step_pixels = NUDGE_STEP_PIXELS * (shift ? NUDGE_SHIFT_MULTIPLIER : 1);
     begin_history_step(history, tablet_document);
