@@ -4,7 +4,7 @@
 // server is unreachable. Debounced autosave, no save button.
 
 import { OrbitCamera } from "./camera";
-import { SKULL_BONE_ID, Stroke, TabletDocument, Vertex, add_patch, fallback_perpendicular, skull_bone, stroke_handles_from_control_points } from "./document";
+import { ALWAYS_DRAWN_FACING_WITHIN_TURNS, SKULL_BONE_ID, Stroke, TabletDocument, Vertex, add_patch, fallback_perpendicular, skull_bone, stroke_handles_from_control_points } from "./document";
 import { drop_unused_patch_strokes } from "./patch";
 import { V2, V3, v3, v3_add, v3_cross, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 
@@ -227,6 +227,13 @@ export function apply_document_state(json: string, tablet_document: TabletDocume
     tablet_document.bones.push(...parsed.document.bones);
     tablet_document.vertices.push(...parsed.document.vertices);
     tablet_document.strokes.push(...parsed.document.strokes);
+  }
+  // Files saved while "always drawn" was its own flag carry `is_always_drawn` on strokes:
+  // it is the full facing within limit now, and the flag is dropped on the next save.
+  for (const stroke of tablet_document.strokes) {
+    const stored_stroke = stroke as Stroke & { is_always_drawn?: boolean };
+    if (stored_stroke.is_always_drawn === true) stroke.drawn_whole_facing_within_turns = ALWAYS_DRAWN_FACING_WITHIN_TURNS;
+    delete stored_stroke.is_always_drawn;
   }
   // vertex_pins arrived after the v2 bump — absent in v1 docs and early v2 saves.
   tablet_document.vertex_pins.push(...(parsed.document.vertex_pins ?? []));

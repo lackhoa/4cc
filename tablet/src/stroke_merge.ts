@@ -239,10 +239,11 @@ export function merge_adjacent_strokes(
   if (stroke_a.on_surface === true && stroke_b.on_surface !== true) delete stroke_a.on_surface;
   // The fit is a full cubic: the merged stroke has two handles, whatever the parts had.
   delete stroke_a.has_one_handle;
-  // Always drawn if either part was (plan-head-picture-from-contours-and-chosen-lines):
+  // The picture view's limit (drawn_whole_facing_within_turns) is the larger of the two, so
+  // always drawn if either part was (plan-head-picture-from-contours-and-chosen-lines):
   // joining a picture line to a construction line must not drop it from the picture.
-  if (stroke_b.is_always_drawn === true) stroke_a.is_always_drawn = true;
-  // The picture view's limit (drawn_whole_facing_within_turns) stays stroke_a's, the one that survives.
+  const merged_facing_within_turns = Math.max(stroke_a.drawn_whole_facing_within_turns ?? 0, stroke_b.drawn_whole_facing_within_turns ?? 0);
+  if (merged_facing_within_turns > 0) stroke_a.drawn_whole_facing_within_turns = merged_facing_within_turns;
 
   for (const { pin, world_position } of riding_pins) {
     pin.host_stroke = stroke_a_id;

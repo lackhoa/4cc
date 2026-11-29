@@ -43,7 +43,7 @@ type ContourSurface = BorderSurface & { color: Rgb; width_blend: ContourWidthBle
 
 export type HeadMeshOptions = {
   // On: the picture, as the draw page's picture view shows it: the strokes marked
-  // `is_always_drawn` plus the computed contours of
+  // always drawn (stroke_is_always_drawn) plus the computed contours of
   // the patches; and, per side, the strokes the eye looks at within their limit
   // (stroke_is_drawn_whole_in_picture). Off: every stroke and no contours, for the views where points are chosen.
   is_picture_view: boolean;

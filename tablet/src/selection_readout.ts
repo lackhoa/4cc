@@ -2,7 +2,7 @@
 // ("line 22", "vertex 107", "patch 4"), so a bug report can name the items.
 
 import { resolve_patch_fill } from "./patch";
-import { StrokeId, TabletDocument, VertexId, pin_by_vertex, pins_on_stroke, smooth_knots_at_vertex, stroke_by_id, surface_pin_by_vertex, vertex_by_id } from "./document";
+import { StrokeId, TabletDocument, VertexId, pin_by_vertex, pins_on_stroke, smooth_knots_at_vertex, stroke_by_id, stroke_is_always_drawn, surface_pin_by_vertex, vertex_by_id } from "./document";
 
 export type SelectionSnapshot = {
   stroke: StrokeId | null; // the primary selected line
@@ -39,8 +39,8 @@ function stroke_text(tablet_document: TabletDocument, stroke_id: StrokeId): stri
   if (stroke.midline === true) parts.push("midline");
   if (stroke.on_surface === true) parts.push("on surface");
   if (stroke.has_one_handle === true) parts.push("one handle");
-  if (stroke.is_always_drawn === true) parts.push("always drawn");
-  if (stroke.drawn_whole_facing_within_turns !== undefined) parts.push(`facing within ${stroke.drawn_whole_facing_within_turns.toFixed(4)} turn`);
+  if (stroke_is_always_drawn(stroke)) parts.push("always drawn");
+  else if (stroke.drawn_whole_facing_within_turns !== undefined) parts.push(`facing within ${stroke.drawn_whole_facing_within_turns.toFixed(4)} turn`);
   return parts.join("  ");
 }
 

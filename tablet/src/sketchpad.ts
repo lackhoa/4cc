@@ -29,7 +29,7 @@ import {
   append_outline_chains, append_outline_ribbons, create_outline_pieces, next_outline_join_mode, outline_lines_of, set_outline_width_rule_from_url,
 } from "./outline_lines";
 import { describe_selection } from "./selection_readout";
-import { stroke_is_drawn_whole_in_picture } from "./document";
+import { ALWAYS_DRAWN_FACING_WITHIN_TURNS, stroke_is_always_drawn, stroke_is_drawn_whole_in_picture } from "./document";
 import { V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
 import { WORLD_PER_MM } from "./reference_skull_view";
@@ -129,7 +129,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   const clip_plane: ClipPlane = { normal: v3(1, 0, 0), offset: 0, enabled: false };
   let surface_drawn = true; // "surf" button: off = no fill, the reference shows through everywhere
   // "picture" button / V key (plan-head-picture-from-contours-and-chosen-lines Q1): on = draw
-  // and pick only the strokes marked is_always_drawn, plus the computed contours. A view
+  // and pick only the always drawn strokes (stroke_is_always_drawn), plus the computed contours. A view
   // state, never saved in the document. Strokes the eye looks at within their limit are
   // drawn too (stroke_is_drawn_whole_in_picture, plan-stroke-drawn-by-camera-angle).
   let is_picture_view = false;
@@ -1279,20 +1279,23 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   });
   const always_drawn_button = document.getElementById("always_drawn_button") as HTMLButtonElement;
   // Like the one handle button: marks the selected lines as always drawn, or unmarks them
-  // (all to the opposite of the primary's), lit by the primary's flag. Also the K key.
+  // (all to the opposite of the primary's), lit when the primary has the full facing
+  // within limit (stroke_is_always_drawn). Also the K key.
   // In the picture view an unmarked line stops being drawn, but stays selected with its
   // handles until the selection changes (plan-head-picture-from-contours-and-chosen-lines Q3).
   function refresh_always_drawn_button_armed(): void {
-    const armed = edit_state !== null && stroke_by_id(tablet_document, edit_state.stroke_id).is_always_drawn === true;
+    const armed = edit_state !== null && stroke_is_always_drawn(stroke_by_id(tablet_document, edit_state.stroke_id));
     always_drawn_button.classList.toggle("armed", armed);
   }
   function document_toggle_always_drawn(): void {
     if (edit_state === null) return;
     const strokes = selected_strokes();
-    const turn_on = stroke_by_id(tablet_document, edit_state.stroke_id).is_always_drawn !== true;
+    const turn_on = !stroke_is_always_drawn(stroke_by_id(tablet_document, edit_state.stroke_id));
     begin_history_step(history, tablet_document);
     set_strokes_always_drawn(tablet_document, strokes, turn_on);
     end_history_step(history, tablet_document, `${turn_on ? "always drawn" : "construction"} on strokes ${strokes.join(" ")}`);
+    refresh_always_drawn_button_armed();
+    refresh_width_panel(); // its facing within row shows the same limit
     request_render();
   }
   always_drawn_button.addEventListener("click", document_toggle_always_drawn);
@@ -1655,9 +1658,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     return row;
   }
   // The angle within which the picture view draws the line whole, not only its contour
-  // pieces (drawn_whole_facing_within_turns): 0 to a quarter turn, 0 = never whole. Hidden for a
-  // straight line, which has no plane to measure the angle from.
-  const FACING_WITHIN_MAX_TURNS = 0.25;
+  // pieces (drawn_whole_facing_within_turns): 0 to a quarter turn, 0 = never whole, the full
+  // quarter = always drawn, the same as the "always" button. Hidden for a
+  // straight line, which has no plane to measure the angle from (the button still works on it).
+  const FACING_WITHIN_MAX_TURNS = ALWAYS_DRAWN_FACING_WITHIN_TURNS;
   const facing_within_slider = document.createElement("input");
   facing_within_slider.type = "range";
   facing_within_slider.min = "0";
@@ -1714,7 +1718,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     facing_within_row.style.display = is_straight_stroke ? "none" : "";
     const facing_within_turns = stroke.drawn_whole_facing_within_turns ?? 0;
     if (active !== facing_within_slider) facing_within_slider.value = String(facing_within_turns);
-    if (facing_within_turns > 0) {
+    if (stroke_is_always_drawn(stroke)) {
+      facing_within_readout.textContent = "always";
+    } else if (facing_within_turns > 0) {
       facing_within_readout.textContent = `${facing_within_turns.toFixed(4)} turn (${(facing_within_turns * 360).toFixed(1)}°)`;
     } else {
       facing_within_readout.textContent = "off";
@@ -1790,6 +1796,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       facing_within_edit_pending = true;
     }
     set_stroke_drawn_whole_facing_within_turns(tablet_document, edit_state.stroke_id, turns);
+    refresh_always_drawn_button_armed(); // the full limit lights the "always" button
     request_render();
   }
   function commit_facing_within_edit(): void {

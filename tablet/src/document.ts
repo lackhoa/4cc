@@ -93,16 +93,20 @@ export type Stroke = {
   // Edited through one handle, like a parabola (stroke_single_handle_point): the cubic
   // is stored as usual, with d0 equal to d3. Absent = two handles.
   has_one_handle?: boolean;
-  // Drawn in the picture view too (plan-head-picture-from-contours-and-chosen-lines Q2):
-  // only the marked strokes are drawn there, besides the computed contours.
-  // Absent = drawn in the edit view only; in the picture view it is still picked, and
-  // shows while it is hot or selected.
-  is_always_drawn?: boolean;
   // Drawn whole in the picture view while the eye is within this angle of the stroke
   // plane's normal, in turns (0 to 0.25): stroke_is_drawn_whole_in_picture. Absent = never
-  // whole (a 0 is not stored).
+  // whole (a 0 is not stored): drawn in the edit view only; in the picture view it is
+  // still picked, and shows while it is hot or selected, and its contour pieces are drawn.
+  // The full 0.25 = always drawn (plan-head-picture-from-contours-and-chosen-lines Q2),
+  // from every angle, also a straight stroke: stroke_is_always_drawn, the "always" button.
   drawn_whole_facing_within_turns?: number;
 };
+
+export const ALWAYS_DRAWN_FACING_WITHIN_TURNS = 0.25;
+
+export function stroke_is_always_drawn(stroke: Stroke): boolean {
+  return stroke.drawn_whole_facing_within_turns !== undefined && stroke.drawn_whole_facing_within_turns >= ALWAYS_DRAWN_FACING_WITHIN_TURNS;
+}
 
 // Width profile of a stroke, same as the C++ `Curve.radii`: four scalar bezier
 // control values, multipliers of the base ribbon radius, read at the length
@@ -460,7 +464,6 @@ export function split_stroke(
   }
   if (stroke.is_hidden === true) stroke_by_id(tablet_document, second_stroke).is_hidden = true;
   if (stroke.is_one_sided === true) stroke_by_id(tablet_document, second_stroke).is_one_sided = true;
-  if (stroke.is_always_drawn === true) stroke_by_id(tablet_document, second_stroke).is_always_drawn = true;
   if (stroke.drawn_whole_facing_within_turns !== undefined) stroke_by_id(tablet_document, second_stroke).drawn_whole_facing_within_turns = stroke.drawn_whole_facing_within_turns;
   if (stroke.line_color !== undefined) stroke_by_id(tablet_document, second_stroke).line_color = { ...stroke.line_color };
   if (stroke.lightness_additions !== undefined) {
@@ -549,15 +552,15 @@ export function set_strokes_have_one_handle(tablet_document: TabletDocument, str
   }
 }
 
-// Mark or unmark strokes as always drawn (the "always" button). Unmarking removes the
-// field, so a document never stores `false`.
+// Mark or unmark strokes as always drawn (the "always" button): the full limit
+// (ALWAYS_DRAWN_FACING_WITHIN_TURNS), or no limit at all.
 export function set_strokes_always_drawn(tablet_document: TabletDocument, stroke_ids: StrokeId[], is_always_drawn: boolean): void {
   for (const stroke_id of stroke_ids) {
     const stroke = stroke_by_id(tablet_document, stroke_id);
     if (is_always_drawn) {
-      stroke.is_always_drawn = true;
+      stroke.drawn_whole_facing_within_turns = ALWAYS_DRAWN_FACING_WITHIN_TURNS;
     } else {
-      delete stroke.is_always_drawn;
+      delete stroke.drawn_whole_facing_within_turns;
     }
   }
 }
@@ -566,7 +569,7 @@ export function set_strokes_always_drawn(tablet_document: TabletDocument, stroke
 // within 0 to 0.25 turn. 0 removes the field: absent and 0 both mean never whole.
 export function set_stroke_drawn_whole_facing_within_turns(tablet_document: TabletDocument, stroke_id: StrokeId, turns: number): void {
   const stroke = stroke_by_id(tablet_document, stroke_id);
-  const clamped_turns = Math.min(Math.max(turns, 0), 0.25);
+  const clamped_turns = Math.min(Math.max(turns, 0), ALWAYS_DRAWN_FACING_WITHIN_TURNS);
   if (clamped_turns > 0) {
     stroke.drawn_whole_facing_within_turns = clamped_turns;
   } else {
@@ -1023,13 +1026,15 @@ export function stroke_view_angle_turns(stroke: Stroke, tablet_document: TabletD
   return Math.acos(alignment) / (2 * Math.PI);
 }
 
-// Whether the picture view draws the stroke whole on one side at this eye: always drawn,
-// or the eye within its limit (its drawn_whole_facing_within_turns).
-// No limit, a limit of 0, or a straight stroke: not whole, only its contour pieces.
+// Whether the picture view draws the stroke whole on one side at this eye: always drawn
+// (the full limit, which needs no angle, so a straight stroke counts too), or the eye
+// within its limit (its drawn_whole_facing_within_turns).
+// No limit, a limit of 0, or a straight stroke below the full limit: not whole, only its
+// contour pieces.
 export function stroke_is_drawn_whole_in_picture(
   stroke: Stroke, tablet_document: TabletDocument, eye: V3, is_mirrored_side: boolean,
 ): boolean {
-  if (stroke.is_always_drawn === true) return true;
+  if (stroke_is_always_drawn(stroke)) return true;
   const limit_turns = stroke.drawn_whole_facing_within_turns;
   if (limit_turns === undefined || limit_turns <= 0) return false;
   const angle_turns = stroke_view_angle_turns(stroke, tablet_document, eye, is_mirrored_side);
@@ -1121,7 +1126,6 @@ export function copy_layer_strokes(tablet_document: TabletDocument, from_layer: 
     if (source.is_hidden === true) copy.is_hidden = true;
     if (source.is_one_sided === true) copy.is_one_sided = true;
     if (source.has_one_handle === true) copy.has_one_handle = true;
-    if (source.is_always_drawn === true) copy.is_always_drawn = true;
     if (source.drawn_whole_facing_within_turns !== undefined) copy.drawn_whole_facing_within_turns = source.drawn_whole_facing_within_turns;
     if (source.line_color !== undefined) copy.line_color = { ...source.line_color };
     if (source.lightness_additions !== undefined) copy.lightness_additions = [...source.lightness_additions];
