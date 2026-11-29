@@ -1621,8 +1621,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   const taper_select = document.createElement("select");
   for (const preset of TAPER_PRESETS) taper_select.appendChild(new Option(preset.name));
   taper_select.appendChild(new Option("custom"));
-  const raw_numbers: HTMLSpanElement[] = [0, 1, 2, 3].map(() => {
-    const number = document.createElement("span");
+  // The four width numbers, typed into (Enter or leaving the field sets one; Escape or a
+  // value that is not a number puts the shown value back), or changed by a width drag.
+  const raw_numbers: HTMLInputElement[] = [0, 1, 2, 3].map(() => {
+    const number = document.createElement("input");
+    number.type = "text";
+    number.inputMode = "decimal";
     number.className = "raw_number";
     return number;
   });
@@ -1677,7 +1681,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const preset_index = TAPER_PRESETS.findIndex((preset) => width > 0 && radii_equal(radii, preset.radii.map((r) => r * width) as StrokeRadii));
     taper_select.selectedIndex = preset_index >= 0 ? preset_index : TAPER_PRESETS.length;
     raw_numbers.forEach((number, index) => {
-      number.textContent = radii[index].toFixed(2);
+      if (number === active) return;
+      number.value = radii[index].toFixed(2);
     });
   }
   // Highlights the number a width drag changes, or a hovering pen would grab, when that
@@ -1731,6 +1736,54 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     apply_radii_to_selected_stroke(TAPER_PRESETS[taper_select.selectedIndex].radii.map((r) => r * width) as StrokeRadii);
     commit_radii_edit();
   });
+  // A typed width number: the line it was typed for (the panel's line when the field took
+  // the focus), so a selection changed meanwhile does not get it.
+  let raw_number_typed_for: StrokeId | null = null;
+  function raw_number_has_focus(): boolean {
+    return raw_numbers.some((number) => number === document.activeElement);
+  }
+  function set_typed_raw_number(index: number): void {
+    const number = raw_numbers[index];
+    if (edit_state === null || edit_state.stroke_id !== raw_number_typed_for) return;
+    const typed = Number(number.value.trim());
+    const stored = stroke_radii(stroke_by_id(tablet_document, edit_state.stroke_id));
+    if (number.value.trim() === "" || !Number.isFinite(typed)) {
+      number.value = stored[index].toFixed(2);
+      return;
+    }
+    // A copy: stroke_radii gives the stroke's own array (or DEFAULT_STROKE_RADII).
+    const radii: StrokeRadii = [stored[0], stored[1], stored[2], stored[3]];
+    // The same lower bound as a width drag: not below zero (or below where it is, for a
+    // number that is already negative).
+    const lowest_number = Math.min(stored[index], 0);
+    radii[index] = Math.max(typed, lowest_number);
+    apply_radii_to_selected_stroke(radii);
+    commit_radii_edit();
+    number.value = radii[index].toFixed(2);
+  }
+  raw_numbers.forEach((number, index) => {
+    number.addEventListener("focus", () => {
+      raw_number_typed_for = edit_state === null ? null : edit_state.stroke_id;
+    });
+    number.addEventListener("change", () => set_typed_raw_number(index));
+    number.addEventListener("keydown", (event) => {
+      // The field is left by now when the page's key handler would see the key: Escape
+      // there would drop the selection.
+      if (event.key === "Enter" || event.key === "Escape") event.stopPropagation();
+      if (event.key === "Enter") {
+        number.blur(); // the change, if any, comes with it
+      } else if (event.key === "Escape") {
+        if (edit_state !== null) number.value = stroke_radii(stroke_by_id(tablet_document, edit_state.stroke_id))[index].toFixed(2);
+        number.blur();
+      }
+    });
+    number.addEventListener("blur", refresh_width_panel);
+  });
+  // gestures.ts cancels the canvas's pointerdown, which may keep the focus in the field (and
+  // the page's keys off): a pen or finger on the canvas leaves the field, as a click would.
+  canvas.addEventListener("pointerdown", () => {
+    for (const number of raw_numbers) if (number === document.activeElement) number.blur();
+  }, true);
   width_button.addEventListener("click", () => {
     width_panel.classList.toggle("open");
     width_button.classList.toggle("armed", width_panel.classList.contains("open"));
@@ -1929,6 +1982,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   }
   window.addEventListener("keydown", (event) => {
     if (!owns_keyboard()) return;
+    if (raw_number_has_focus()) return; // the keys are the number being typed
     // The only modifier chord the sketchpad takes: Ctrl/cmd + a nudge key while a
     // handle is selected = nudge inside the line's plane (a bare nudge swings).
     // Every other chord is the browser's.
@@ -2347,6 +2401,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   });
   window.addEventListener("keydown", (event) => {
     if (!owns_keyboard()) return;
+    if (raw_number_has_focus()) return; // the keys are the number being typed
     if (event.key === "a" && !event.repeat && !event.ctrlKey && !event.metaKey) {
       camera_snap_to_axis_view(camera, camera_snap_state);
       request_render();
@@ -2395,6 +2450,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   }
   window.addEventListener("keydown", (event) => {
     if (!owns_keyboard()) return;
+    if (raw_number_has_focus()) return; // Ctrl+Z undoes the typing there
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
       event.preventDefault();
       if (event.shiftKey) perform_redo();
