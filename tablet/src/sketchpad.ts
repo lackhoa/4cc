@@ -92,10 +92,24 @@ const SURFACE_COLOR = { r: 0.45, g: 0.55, b: 0.7 };
 // colours, so it reads as the thing drawn over, not the thing being drawn.
 const LOCKED_LAYER_STROKE_COLOR = { r: 0.4, g: 0.27, b: 0.13 };
 const LOCKED_LAYER_SURFACE_COLOR = { r: 0.66, g: 0.6, b: 0.48 };
-// An inhibited stroke (stroke_is_inhibited) in the edit view: a constant width, and a gray
-// most of the way from STROKE_COLOR to the background.
+// An inhibited stroke (stroke_is_inhibited) in the edit view: a gray most of the way from
+// STROKE_COLOR to the background.
 const INHIBITED_STROKE_COLOR = { r: 0.33, g: 0.33, b: 0.33 };
-const INHIBITED_STROKE_RADII: StrokeRadii = [0.3, 0.3, 0.3, 0.3];
+// The edit view, and a hot or selected line in the picture view, draw no line thinner than
+// this (the default width), so a thin or inhibited line can be seen and tapped. The four
+// width numbers are raised one by one, which raises the whole width curve between them.
+const EDIT_VIEW_LOWEST_DRAWN_RADIUS = 0.25;
+function stroke_with_lowest_drawn_radius(stroke: Stroke): Stroke {
+  const radii = stroke_radii(stroke);
+  if (radii.every((radius) => radius >= EDIT_VIEW_LOWEST_DRAWN_RADIUS)) return stroke;
+  const raised: StrokeRadii = [
+    Math.max(radii[0], EDIT_VIEW_LOWEST_DRAWN_RADIUS),
+    Math.max(radii[1], EDIT_VIEW_LOWEST_DRAWN_RADIUS),
+    Math.max(radii[2], EDIT_VIEW_LOWEST_DRAWN_RADIUS),
+    Math.max(radii[3], EDIT_VIEW_LOWEST_DRAWN_RADIUS),
+  ];
+  return { ...stroke, radii: raised };
+}
 const ANCHOR_SIZE_PIXELS = 12;
 const HANDLE_SIZE_PIXELS = 9;
 const HOT_SIZE_SCALE = 1.5; // hot markers grow by this much
@@ -566,7 +580,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       let is_in_picture_on_stored_side = true;
       let is_in_picture_on_mirrored_side = true;
       // An inhibited stroke is never drawn whole in the picture view; the edit view draws
-      // it thin and faint (drawn_stroke), in the highlight colors while hot or selected.
+      // it faint, in the highlight colors while hot or selected.
       const is_inhibited = stroke_is_inhibited(stroke);
       if (is_picture_view && is_inhibited) {
         is_in_picture_on_stored_side = false;
@@ -581,12 +595,15 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       // its stored side while it is neither hot, selected, nor the host of a pin.
       let own_color = stroke_own_color(stroke);
       let own_lightness_additions = stroke.lightness_additions ?? null;
-      let drawn_stroke = stroke;
       if (is_inhibited) {
         own_color = INHIBITED_STROKE_COLOR;
         own_lightness_additions = null;
-        drawn_stroke = { ...stroke, radii: INHIBITED_STROKE_RADII };
       }
+      // The picture view draws the real widths, except on a line shown for picking.
+      let stored_side_stroke = stroke;
+      let mirrored_side_stroke = stroke;
+      if (!is_picture_view || is_shown_for_picking) stored_side_stroke = stroke_with_lowest_drawn_radius(stroke);
+      if (!is_picture_view) mirrored_side_stroke = stored_side_stroke;
       let color = own_color;
       let lightness_additions = own_lightness_additions;
       // The line a width drag changes, or a hovering pen in width mode would grab: its own
@@ -605,12 +622,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         lightness_additions = null;
       }
       if (is_in_picture_on_stored_side || is_shown_for_picking) {
-        append_stroke_ribbon(drawn_stroke,tablet_document, camera, color, lightness_additions, tint, /* is_mirrored_side */ false, vertices);
+        append_stroke_ribbon(stored_side_stroke, tablet_document, camera, color, lightness_additions, tint, /* is_mirrored_side */ false, vertices);
         strokes_drawn_on_stored_side.add(stroke.id);
       }
       const is_drawn_on_mirrored_side = is_in_picture_on_mirrored_side && tablet_document.is_mirrored_across_midline === true && stroke.midline !== true && stroke.is_one_sided !== true;
       if (is_drawn_on_mirrored_side) {
-        append_stroke_ribbon(drawn_stroke, tablet_document, camera, own_color, own_lightness_additions, tint, /* is_mirrored_side */ true, vertices);
+        append_stroke_ribbon(mirrored_side_stroke, tablet_document, camera, own_color, own_lightness_additions, tint, /* is_mirrored_side */ true, vertices);
         strokes_drawn_on_mirrored_side.add(stroke.id);
       }
     }
