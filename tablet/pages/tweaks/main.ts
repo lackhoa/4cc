@@ -5,6 +5,7 @@
 // One tweak so far: default_drawn_whole_within_turns, a slider from 0 to 0.25 turn. The
 // head redraws while it moves, the value is saved when it is let go; the mouse wheel over
 // it steps the value (Q13).
+// Colors as in the sketchpad, except the strokes drawn whole only because of the angle: red.
 import "../../pages.css";
 import { OrbitCamera, camera_view_projection, default_camera } from "../../src/camera";
 import { TabletDocument, empty_document } from "../../src/document";
@@ -13,6 +14,7 @@ import { HeadMeshes, create_head_meshes, draw_head_meshes, update_head_meshes } 
 import { v3 } from "../../src/math";
 import { apply_document_state } from "../../src/persistence";
 import { Tweaks, load_tweaks, save_tweaks } from "../../src/tweaks";
+import { Rgb } from "../../src/vertex_sink";
 
 const PAGE_NAME = "tweaks";
 const DOCUMENT_NAME = "head-corrected";
@@ -22,6 +24,9 @@ const TURNS_PER_WHEEL_NOTCH = 0.0025;
 const SHIFT_WHEEL_FRACTION = 1 / 5;
 // A run of wheel notches is saved once, this long after the last notch.
 const WHEEL_SAVE_DELAY_MILLISECONDS = 500;
+// The sketchpad's stroke color (src/sketchpad.ts STROKE_COLOR, one for both layers).
+const NORMAL_STROKE_COLOR: Rgb = { r: 0.196, g: 0.196, b: 0.196 };
+const DRAWN_BY_ANGLE_STROKE_COLOR: Rgb = { r: 0.91, g: 0.15, b: 0.16 };
 
 type ShownHead = {
   tablet_document: TabletDocument;
@@ -68,7 +73,8 @@ function draw(): void {
   canvas.width = Math.round(canvas.clientWidth * device_pixel_ratio);
   canvas.height = Math.round(canvas.clientHeight * device_pixel_ratio);
   gl.viewport(0, 0, canvas.width, canvas.height);
-  gl.clearColor(0.078, 0.086, 0.11, 1);
+  // The sketchpad's grey (src/render.ts), so the dark strokes show with surfaces off.
+  gl.clearColor(0.384, 0.384, 0.384, 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   if (canvas.height === 0) return;
   if (shown_head === null) return;
@@ -80,8 +86,9 @@ function draw(): void {
     strokes_visible: true,
     mirrored: shown_head.tablet_document.is_mirrored_across_midline === true,
     surface_opacity: 1,
-    skin_stroke_color: { r: 1, g: 0.42, b: 0.43 },
-    skull_stroke_color: { r: 0.55, g: 0.6, b: 0.7 },
+    skin_stroke_color: NORMAL_STROKE_COLOR,
+    skull_stroke_color: NORMAL_STROKE_COLOR,
+    drawn_by_angle_stroke_color: DRAWN_BY_ANGLE_STROKE_COLOR,
     default_drawn_whole_within_turns: tweaks.default_drawn_whole_within_turns,
   });
   draw_head_meshes(shown_head.meshes, camera_view_projection(camera, aspect), camera);
