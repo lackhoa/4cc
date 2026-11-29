@@ -37,7 +37,7 @@ import { RIBBON_RADIUS, RibbonTint, append_stroke_ribbon, drawn_stroke_points, p
 import { FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, append_reference_mesh } from "./reference";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
-import { ClipPlane, FLOATS_PER_TRANSLUCENT_VERTEX, FloatRange, create_line_renderer, create_translucent_mesh, draw_mesh_translucent, render_frame, set_overlay_lines, set_overlay_triangles, set_preview_line, set_reference_mesh, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges, set_translucent_mesh } from "./render";
+import { BACKGROUND_COLOR, ClipPlane, FLOATS_PER_TRANSLUCENT_VERTEX, FloatRange, create_line_renderer, create_translucent_mesh, draw_mesh_translucent, render_frame, set_overlay_lines, set_overlay_triangles, set_preview_line, set_reference_mesh, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges, set_translucent_mesh } from "./render";
 
 // One vertex moved by wrap_skull_onto_skin: how it reached the mesh and how far it went.
 type WrapRow = { vertex: VertexId; method: MeshProjectionMethod; push_mm: number };
@@ -128,6 +128,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // slider; parked at its max it cuts nothing.
   const clip_plane: ClipPlane = { normal: v3(1, 0, 0), offset: 0, enabled: false };
   let surface_drawn = true; // "surf" button: off = no fill, the reference shows through everywhere
+  let patches_shaded = false; // "shade" button: off = a patch without its own fill color is filled flat in the background color
   // "picture" button / V key (plan-head-picture-from-contours-and-chosen-lines Q1): on = draw
   // and pick only the always drawn strokes (stroke_is_always_drawn), plus the computed contours. A view
   // state, never saved in the document. Strokes the eye looks at within their limit are
@@ -760,8 +761,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       const is_drawn_on_mirrored_side = surface_drawn && tablet_document.is_mirrored_across_midline === true && patch.is_one_sided !== true;
       const geometry = cached_patch_geometry(patch_geometry_cache, patch, tablet_document);
       if (geometry === null) return;
-      // The patch's own look: flat in its fill color when it has one, else shaded.
-      const fill_color = patch.fill_color;
+      // The patch's own look: flat in its fill color when it has one; else flat in the
+      // background color, or shaded while the "shade" button is on.
+      let fill_color = patch.fill_color;
+      if (fill_color === undefined && !patches_shaded) fill_color = BACKGROUND_COLOR;
       const own_shaded_color = locked_layers.has(layer) ? LOCKED_LAYER_SURFACE_COLOR : SURFACE_COLOR;
       // The stored side: a patch with its own fill color is drawn flat in it, unless it is the selected (or hot) one.
       if (fill_color !== undefined && !is_selected_or_hot) {
@@ -795,7 +798,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     // The spheres are rebuilt from the document each frame: always written.
     const spheres_start = vertices.length;
     if (surface_drawn) {
-      for (const grid of drawn_sphere_grids()) append_grid_mesh_with_normals(grid, SPHERE_COLOR, vertices);
+      for (const grid of drawn_sphere_grids()) {
+        if (patches_shaded) append_grid_mesh_with_normals(grid, SPHERE_COLOR, vertices);
+        else append_flat_grid_mesh_with_normals(grid, BACKGROUND_COLOR, vertices);
+      }
     }
     mark_changed(spheres_start, vertices.length);
     uploaded_surface_slices = slices;
@@ -2699,6 +2705,16 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   }
   surface_button.addEventListener("click", toggle_surface_drawn);
   refresh_surface_button();
+
+  // Patch shading on/off: the "shade" button, optional per page.
+  const shade_button = document.getElementById("shade_button") as HTMLButtonElement | null;
+  if (shade_button !== null) {
+    shade_button.addEventListener("click", () => {
+      patches_shaded = !patches_shaded;
+      shade_button.classList.toggle("armed", patches_shaded);
+      request_render();
+    });
+  }
 
   // Picture view on/off: the "picture" button, or the v key. It drops the selection, like
   // a layer toggle: the selected line or vertex may just have stopped being drawn and picked.

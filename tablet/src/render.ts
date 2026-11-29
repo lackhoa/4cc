@@ -36,6 +36,10 @@ void main() {${CLIP_SHADER_DISCARD}
   gl_FragColor = vec4(v_color, 1.0);
 }`;
 
+// Desktop app background: tweaks->background_rgb = gray 0.12 linear -> 0.384 sRGB.
+// Also the fill of an unshaded patch (sketchpad.ts), which then only hides what is behind it.
+export const BACKGROUND_COLOR = { r: 0.384, g: 0.384, b: 0.384 };
+
 // Headlight on the patch fills and the spheres: brightness
 // SURFACE_AMBIENT + (1 - SURFACE_AMBIENT) * |dot(unit normal, camera forward)|, two-sided
 // through the abs. Lit by SHADED_SURFACE_VERTEX_SHADER; patch.ts brightness_of_normal is
@@ -328,8 +332,7 @@ function draw_shaded_surfaces(renderer: LineRenderer, view_projection: Mat4, cli
 // before the overlay so handles stay on top of it.
 export function render_frame(renderer: LineRenderer, view_projection: Mat4, clip: ClipPlane | null = null, draw_translucent: (() => void) | null = null): void {
   const gl = renderer.gl;
-  // Desktop app background: tweaks->background_rgb = gray 0.12 linear -> 0.384 sRGB.
-  gl.clearColor(0.384, 0.384, 0.384, 1.0);
+  gl.clearColor(BACKGROUND_COLOR.r, BACKGROUND_COLOR.g, BACKGROUND_COLOR.b, 1.0);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST);
 
