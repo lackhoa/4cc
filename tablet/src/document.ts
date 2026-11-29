@@ -120,6 +120,13 @@ export function stroke_radii(stroke: Stroke): StrokeRadii {
   return stroke.radii ?? DEFAULT_STROKE_RADII;
 }
 
+// An inhibited stroke has all four width numbers at 0: the picture view never draws it
+// (only while hot or selected), and the outline thins to 0 where it meets or runs along
+// it, by the usual width blend. The edit view draws it thin and faint, to see and tap it.
+export function stroke_is_inhibited(stroke: Stroke): boolean {
+  return stroke_radii(stroke).every((radius) => radius === 0);
+}
+
 export function stroke_radii_at(radii: StrokeRadii, t: number): number {
   const s = 1 - t;
   return s * s * s * radii[0] + 3 * s * s * t * radii[1] + 3 * s * t * t * radii[2] + t * t * t * radii[3];

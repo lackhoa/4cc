@@ -14,7 +14,7 @@
 // Z-Anatomy skull). The page's HTML supplies the canvas and the toolbar buttons by id.
 
 import { CameraSnapState, camera_basis, camera_eye, camera_orbit, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
-import { ALL_LAYERS, DEFAULT_STROKE_RADII, Layer, Patch, SKULL_BONE_ID, StrokeId, StrokeRadii, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, enforce_smooth_knot_profiles_of_stroke, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_radii, stroke_radii_at, stroke_radii_with_width_change_at, strongest_stroke_radii_index_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_single_handle_point, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { ALL_LAYERS, DEFAULT_STROKE_RADII, Layer, Patch, SKULL_BONE_ID, StrokeId, StrokeRadii, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, enforce_smooth_knot_profiles_of_stroke, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, stroke_radii, stroke_radii_at, stroke_radii_with_width_change_at, strongest_stroke_radii_index_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_single_handle_point, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_weld_into, weld_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, pick_stroke, pick_stroke_point, pick_vertex } from "./edit_mode";
 import { begin_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
@@ -95,6 +95,10 @@ const SURFACE_COLOR = { r: 0.45, g: 0.55, b: 0.7 };
 // colours, so it reads as the thing drawn over, not the thing being drawn.
 const LOCKED_LAYER_STROKE_COLOR = { r: 0.4, g: 0.27, b: 0.13 };
 const LOCKED_LAYER_SURFACE_COLOR = { r: 0.66, g: 0.6, b: 0.48 };
+// An inhibited stroke (stroke_is_inhibited) in the edit view: thin, constant, and a gray
+// most of the way from STROKE_COLOR to the background.
+const INHIBITED_STROKE_COLOR = { r: 0.33, g: 0.33, b: 0.33 };
+const INHIBITED_STROKE_RADII: StrokeRadii = [0.1, 0.1, 0.1, 0.1];
 const ANCHOR_SIZE_PIXELS = 12;
 const HANDLE_SIZE_PIXELS = 9;
 const HOT_SIZE_SCALE = 1.5; // hot markers grow by this much
@@ -565,7 +569,13 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       // plan-stroke-drawn-by-camera-angle); re-tested every frame, so a camera move counts.
       let is_in_picture_on_stored_side = true;
       let is_in_picture_on_mirrored_side = true;
-      if (is_picture_view) {
+      // An inhibited stroke is never drawn whole in the picture view; the edit view draws
+      // it thin and faint (drawn_stroke), in the highlight colors while hot or selected.
+      const is_inhibited = stroke_is_inhibited(stroke);
+      if (is_picture_view && is_inhibited) {
+        is_in_picture_on_stored_side = false;
+        is_in_picture_on_mirrored_side = false;
+      } else if (is_picture_view) {
         is_in_picture_on_stored_side = stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ false);
         is_in_picture_on_mirrored_side = stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ true);
       }
@@ -573,8 +583,14 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       if (!is_in_picture_on_stored_side && !is_in_picture_on_mirrored_side && !is_shown_for_picking) continue;
       // The stroke's own color and lightness: what its mirrored side always shows, and
       // its stored side while it is neither hot, selected, nor the host of a pin.
-      const own_color = stroke_own_color(stroke);
-      const own_lightness_additions = stroke.lightness_additions ?? null;
+      let own_color = stroke_own_color(stroke);
+      let own_lightness_additions = stroke.lightness_additions ?? null;
+      let drawn_stroke = stroke;
+      if (is_inhibited) {
+        own_color = INHIBITED_STROKE_COLOR;
+        own_lightness_additions = null;
+        drawn_stroke = { ...stroke, radii: INHIBITED_STROKE_RADII };
+      }
       let color = own_color;
       let lightness_additions = own_lightness_additions;
       // The line a width drag changes, or a hovering pen in width mode would grab: its own
@@ -593,12 +609,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         lightness_additions = null;
       }
       if (is_in_picture_on_stored_side || is_shown_for_picking) {
-        append_stroke_ribbon(stroke, tablet_document, camera, color, lightness_additions, tint, /* is_mirrored_side */ false, vertices);
+        append_stroke_ribbon(drawn_stroke, tablet_document, camera, color, lightness_additions, tint, /* is_mirrored_side */ false, vertices);
         strokes_drawn_on_stored_side.add(stroke.id);
       }
       const is_drawn_on_mirrored_side = is_in_picture_on_mirrored_side && tablet_document.is_mirrored_across_midline === true && stroke.midline !== true && stroke.is_one_sided !== true;
       if (is_drawn_on_mirrored_side) {
-        append_stroke_ribbon(stroke, tablet_document, camera, own_color, own_lightness_additions, tint, /* is_mirrored_side */ true, vertices);
+        append_stroke_ribbon(drawn_stroke, tablet_document, camera, own_color, own_lightness_additions, tint, /* is_mirrored_side */ true, vertices);
         strokes_drawn_on_mirrored_side.add(stroke.id);
       }
     }
@@ -1787,7 +1803,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // The width at the slider's position (0 to 1, log scale), keeping the stroke's taper.
   function apply_width_slider_position(position: number): void {
     if (edit_state === null) return;
-    const new_width = WIDTH_SLIDER_MIN * Math.pow(WIDTH_SLIDER_MAX / WIDTH_SLIDER_MIN, position);
+    // The far left end is width 0 (an inhibited line, stroke_is_inhibited), below the log scale.
+    let new_width = 0;
+    if (position > 0) new_width = WIDTH_SLIDER_MIN * Math.pow(WIDTH_SLIDER_MAX / WIDTH_SLIDER_MIN, position);
     const radii = stroke_radii(stroke_by_id(tablet_document, edit_state.stroke_id));
     const width = width_of_radii(radii);
     const scaled = width > 0 ? radii.map((r) => r * new_width / width) : [1, 1, 1, 1].map((r) => r * new_width);
