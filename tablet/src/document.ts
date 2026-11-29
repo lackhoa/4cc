@@ -99,8 +99,8 @@ export type Stroke = {
   // shows while it is hot or selected.
   is_always_drawn?: boolean;
   // Drawn whole in the picture view while the eye is within this angle of the stroke
-  // plane's normal, in turns (0 to 0.25): stroke_is_drawn_whole_in_picture. Absent = the
-  // app's default (Tweaks.default_drawn_whole_within_turns); 0 = never whole.
+  // plane's normal, in turns (0 to 0.25): stroke_is_drawn_whole_in_picture. Absent = never
+  // whole (a 0 is not stored).
   drawn_whole_within_turns?: number;
 };
 
@@ -1011,13 +1011,13 @@ export function stroke_view_angle_turns(stroke: Stroke, tablet_document: TabletD
 }
 
 // Whether the picture view draws the stroke whole on one side at this eye: always drawn,
-// or the eye within its limit (its own drawn_whole_within_turns, else `default_turns`).
+// or the eye within its limit (its drawn_whole_within_turns).
 // No limit, a limit of 0, or a straight stroke: not whole, only its contour pieces.
 export function stroke_is_drawn_whole_in_picture(
-  stroke: Stroke, tablet_document: TabletDocument, eye: V3, is_mirrored_side: boolean, default_turns: number | undefined,
+  stroke: Stroke, tablet_document: TabletDocument, eye: V3, is_mirrored_side: boolean,
 ): boolean {
   if (stroke.is_always_drawn === true) return true;
-  const limit_turns = stroke.drawn_whole_within_turns ?? default_turns;
+  const limit_turns = stroke.drawn_whole_within_turns;
   if (limit_turns === undefined || limit_turns <= 0) return false;
   const angle_turns = stroke_view_angle_turns(stroke, tablet_document, eye, is_mirrored_side);
   if (angle_turns === null) return false;

@@ -29,7 +29,6 @@ import {
   append_outline_chains, append_outline_ribbons, create_outline_pieces, next_outline_join_mode, outline_lines_of, set_outline_width_rule_from_url,
 } from "./outline_lines";
 import { describe_selection } from "./selection_readout";
-import { Tweaks, load_tweaks } from "./tweaks";
 import { stroke_is_drawn_whole_in_picture } from "./document";
 import { V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
@@ -134,8 +133,6 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // state, never saved in the document. Strokes the eye looks at within their limit are
   // drawn too (stroke_is_drawn_whole_in_picture, plan-stroke-drawn-by-camera-angle).
   let is_picture_view = false;
-  // The app-wide tweaks (tweaks.ts), loaded once at start; none set until they arrive.
-  let tweaks: Tweaks = {};
   // Layers (plan-skin-over-skull-study.md): new strokes and their vertices go to
   // active_layer; locked layers are ignored by every pick and snap; hidden
   // layers are not drawn (and not picked either). A vertex is on the layers of
@@ -563,9 +560,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       let is_in_picture_on_stored_side = true;
       let is_in_picture_on_mirrored_side = true;
       if (is_picture_view) {
-        const default_turns = tweaks.default_drawn_whole_within_turns;
-        is_in_picture_on_stored_side = stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ false, default_turns);
-        is_in_picture_on_mirrored_side = stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ true, default_turns);
+        is_in_picture_on_stored_side = stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ false);
+        is_in_picture_on_mirrored_side = stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ true);
       }
       const is_shown_for_picking = hot || highlighted || (stroke_width_tint !== null && stroke_width_tint.stroke_id === stroke.id);
       if (!is_in_picture_on_stored_side && !is_in_picture_on_mirrored_side && !is_shown_for_picking) continue;
@@ -2855,11 +2851,6 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   });
 
   resize_canvas_to_display();
-  // The picture view's default limit; a frame drawn before it arrives draws as if unset.
-  void load_tweaks().then((loaded_tweaks) => {
-    tweaks = loaded_tweaks;
-    request_render();
-  });
   void load_current_document_on_startup(persistence, tablet_document, camera).then(() => {
     if (setup.active_layer === "first_layer_with_strokes") active_layer = first_layer_with_strokes(tablet_document);
     request_render();

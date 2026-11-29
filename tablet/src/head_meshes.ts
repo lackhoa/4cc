@@ -45,7 +45,7 @@ export type HeadMeshOptions = {
   // On: the picture, as the draw page's picture view shows it: the strokes marked
   // `is_always_drawn` plus the computed contours of
   // the patches; and, per side, the strokes the eye looks at within their limit
-  // (stroke_is_drawn_whole_in_picture, default_drawn_whole_within_turns below). Off: every stroke and no contours, for the views where points are chosen.
+  // (stroke_is_drawn_whole_in_picture). Off: every stroke and no contours, for the views where points are chosen.
   is_picture_view: boolean;
   skull_visible: boolean;
   surfaces_visible: boolean;
@@ -54,11 +54,6 @@ export type HeadMeshOptions = {
   surface_opacity: number;
   skin_stroke_color: Rgb;
   skull_stroke_color: Rgb;
-  // In the picture view, a stroke drawn whole on a side only because the eye is within its
-  // limit there (stroke_is_drawn_whole_in_picture; not `is_always_drawn`) is drawn in this
-  // color on that side, to show which lines the angle forces in (the tweaks page).
-  // Absent = its layer's color. Border pieces and contours keep theirs.
-  drawn_by_angle_stroke_color?: Rgb;
   // Points marked on the head itself (landmarks), drawn as small octahedra on top of the
   // surfaces and strokes, mirrored with them. World units.
   markers?: { position: V3; color: Rgb; radius: number }[];
@@ -66,11 +61,6 @@ export type HeadMeshOptions = {
   // plan-hairline-reference-plate Q14); off, they show through everything (the plate
   // views: a marker under a translucent surface must stay visible).
   markers_depth_tested?: boolean;
-  // The picture view's default limit (Tweaks, src/tweaks.ts): a stroke is also drawn whole
-  // on a side while the eye is this close to its plane's normal
-  // (stroke_is_drawn_whole_in_picture). Absent = no default. Part of the options, so a
-  // changed default rebuilds the meshes.
-  default_drawn_whole_within_turns?: number;
 };
 
 export function create_head_meshes(gl: WebGLRenderingContext): HeadMeshes {
@@ -157,7 +147,7 @@ function contour_surfaces_of(tablet_document: TabletDocument, options: HeadMeshO
 // eye (stroke_is_drawn_whole_in_picture, as update_head_meshes asks it).
 function head_border_piece_look_of(tablet_document: TabletDocument, eye: V3, options: HeadMeshOptions): BorderPieceLookOf {
   return (stroke, is_mirrored_side) => {
-    if (stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, is_mirrored_side, options.default_drawn_whole_within_turns)) return null;
+    if (stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, is_mirrored_side)) return null;
     if (stroke.layer === "skull" && !options.skull_visible) return null;
     const color = stroke.layer === "skin" ? options.skin_stroke_color : options.skull_stroke_color;
     return { color, lightness_additions: null };
@@ -230,32 +220,25 @@ export function update_head_meshes(meshes: HeadMeshes, tablet_document: TabletDo
       let is_drawn_on_stored_side = true;
       let is_drawn_on_mirrored_side = options.mirrored;
       if (options.is_picture_view) {
-        const default_turns = options.default_drawn_whole_within_turns;
-        is_drawn_on_stored_side = stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ false, default_turns);
-        is_drawn_on_mirrored_side = options.mirrored && stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ true, default_turns);
+        is_drawn_on_stored_side = stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ false);
+        is_drawn_on_mirrored_side = options.mirrored && stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ true);
       }
       if (!is_drawn_on_stored_side && !is_drawn_on_mirrored_side) continue;
       const color = stroke.layer === "skin" ? options.skin_stroke_color : options.skull_stroke_color;
-      // A picture-view stroke that is not always drawn is drawn here only because of the
-      // angle (on whichever side it is drawn): drawn_by_angle_stroke_color, when the page
-      // gives one.
-      const is_forced_by_angle = options.is_picture_view && stroke.is_always_drawn !== true;
-      let drawn_color = color;
-      if (options.drawn_by_angle_stroke_color !== undefined && is_forced_by_angle) drawn_color = options.drawn_by_angle_stroke_color;
       const radii = stroke_radii(stroke);
       if (stroke.on_surface === true) {
         // Drawn through its samples projected onto the surface: the chord between its
         // ends would run inside the head and be hidden by the skin.
         const centers = on_surface_stroke_samples(stroke, tablet_document);
-        if (is_drawn_on_stored_side) append_sampled_ribbon(centers, radii, camera, drawn_color, meshes.shaded_vertices);
-        if (is_drawn_on_mirrored_side) append_sampled_ribbon(centers.map(mirror), radii, camera, drawn_color, meshes.shaded_vertices);
+        if (is_drawn_on_stored_side) append_sampled_ribbon(centers, radii, camera, color, meshes.shaded_vertices);
+        if (is_drawn_on_mirrored_side) append_sampled_ribbon(centers.map(mirror), radii, camera, color, meshes.shaded_vertices);
         continue;
       }
       const points = stroke_control_points(stroke, tablet_document);
-      if (is_drawn_on_stored_side) append_bezier_ribbon(points, radii, WHOLE_STROKE, camera, drawn_color, meshes.shaded_vertices);
+      if (is_drawn_on_stored_side) append_bezier_ribbon(points, radii, WHOLE_STROKE, camera, color, meshes.shaded_vertices);
       if (is_drawn_on_mirrored_side) {
         const mirrored_points = { p0: mirror(points.p0), p1: mirror(points.p1), p2: mirror(points.p2), p3: mirror(points.p3) };
-        append_bezier_ribbon(mirrored_points, radii, WHOLE_STROKE, camera, drawn_color, meshes.shaded_vertices);
+        append_bezier_ribbon(mirrored_points, radii, WHOLE_STROKE, camera, color, meshes.shaded_vertices);
       }
     }
     // Blended width, no lightness: the strokes and the border pieces here are drawn in
