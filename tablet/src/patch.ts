@@ -15,7 +15,7 @@
 // (append_patch_mesh, append_grid_mesh, ...) compute the same colors.
 
 import { OrbitCamera, camera_basis, camera_eye, camera_screen_projector } from "./camera";
-import { Layer, Patch, PatchId, SmoothKnot, Stroke, StrokeControlPoints, StrokeId, TabletDocument, VertexId, bezier_point, bezier_tangent, enforce_smooth_knot, fallback_perpendicular, move_vertex, patch_layer, pins_on_stroke, set_stroke_single_handle_point, smooth_knots_at_vertex, stroke_by_id, stroke_control_points, surface_pin_by_vertex, unpin_vertices, vertex_by_id, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
+import { Layer, Patch, PatchId, SmoothKnot, Stroke, StrokeControlPoints, StrokeId, TabletDocument, VertexId, bezier_point, bezier_tangent, enforce_smooth_knot, fallback_perpendicular, move_vertex, patch_layer, pins_on_stroke, set_stroke_single_handle_point, set_stroke_world_handle_offsets, smooth_knots_at_vertex, stroke_by_id, stroke_control_points, surface_pin_by_vertex, unpin_vertices, vertex_by_id, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
 import { V2, V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { ray_triangle_distance } from "./reference_skull_view";
 import { SURFACE_AMBIENT } from "./render";
@@ -1304,8 +1304,7 @@ function write_handle_fit(tablet_document: TabletDocument, target: RefitTarget, 
     set_stroke_single_handle_point(target.stroke, tablet_document, handle_point);
     return;
   }
-  target.stroke.d0 = fit.d0;
-  target.stroke.d3 = fit.d3;
+  set_stroke_world_handle_offsets(target.stroke, tablet_document, { d0: fit.d0, d3: fit.d3 });
 }
 
 // Refit the handles of the on-surface strokes among `strokes`, the strokes of one

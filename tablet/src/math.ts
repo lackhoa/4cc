@@ -70,6 +70,24 @@ export function mat4_transform_point(m: Mat4, p: V3): V3 {
   };
 }
 
+// Apply only the linear part (rotation, scale) of an affine transform: to an offset,
+// a direction, anything that is not moved by the translation.
+export function mat4_transform_direction(m: Mat4, v: V3): V3 {
+  return {
+    x: m[0] * v.x + m[4] * v.y + m[8] * v.z,
+    y: m[1] * v.x + m[5] * v.y + m[9] * v.z,
+    z: m[2] * v.x + m[6] * v.y + m[10] * v.z,
+  };
+}
+
+// Whether the transform neither turns nor scales: its linear part is exactly the identity
+// (a pure translation, or the identity itself).
+export function mat4_has_identity_linear_part(m: Mat4): boolean {
+  return m[0] === 1 && m[1] === 0 && m[2] === 0
+    && m[4] === 0 && m[5] === 1 && m[6] === 0
+    && m[8] === 0 && m[9] === 0 && m[10] === 1;
+}
+
 // General 4x4 inverse by cofactors. Throws on a singular matrix: a bone
 // transform that cannot be undone is a bug in whoever built it.
 export function mat4_invert(m: Mat4): Mat4 {

@@ -14,7 +14,7 @@
 // Z-Anatomy skull). The page's HTML supplies the canvas and the toolbar buttons by id.
 
 import { CameraSnapState, camera_basis, camera_eye, camera_orbit, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
-import { ALL_LAYERS, DEFAULT_STROKE_RADII, Layer, Patch, SKULL_BONE_ID, StrokeId, StrokeRadii, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, enforce_smooth_knot_profiles_of_stroke, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, stroke_radii, stroke_radii_at, stroke_radii_with_width_change_at, strongest_stroke_radii_index_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_single_handle_point, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { ALL_LAYERS, DEFAULT_STROKE_RADII, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_bone_turns, StrokeId, StrokeRadii, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, enforce_smooth_knot_profiles_of_stroke, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, stroke_radii, stroke_radii_at, stroke_radii_with_width_change_at, strongest_stroke_radii_index_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_single_handle_point, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_weld_into, weld_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, pick_stroke, pick_stroke_point, pick_vertex } from "./edit_mode";
 import { begin_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
@@ -148,6 +148,16 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // state, never saved in the document. Strokes the eye looks at within their limit are
   // drawn too (stroke_is_drawn_whole_in_picture, plan-stroke-drawn-by-camera-angle).
   let is_picture_view = false;
+  // Eye direction (plan-native-head-pose.md Q4): two pose numbers held by the page, in turns,
+  // 0 when the page opens and never saved. They turn the document's `eyeball` bone through
+  // set_bone_turns, which keeps them beside the document, where autosave, the crash buffer
+  // and the history snapshots cannot see them: the file always holds the eye at rest. Set
+  // by the page's optional `#eye_yaw_slider` / `#eye_pitch_slider`, shown only while the
+  // document has the bone (refresh_eye_sliders).
+  let eye_yaw_turns = 0;
+  let eye_pitch_turns = 0;
+  const eye_yaw_slider = document.getElementById("eye_yaw_slider") as HTMLInputElement | null;
+  const eye_pitch_slider = document.getElementById("eye_pitch_slider") as HTMLInputElement | null;
   // Layers (plan-skin-over-skull-study.md): new strokes and their vertices go to
   // active_layer; locked layers are ignored by every pick and snap; hidden
   // layers are not drawn (and not picked either). A vertex is on the layers of
@@ -371,6 +381,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     // goes first: a pin may ride a midline stroke, never the other way round (Q71).
     const request_started_ms = performance.now();
     frame_timings.full_request_count++;
+    // First: a document without the eyeball bone puts the eye back at rest, and the passes
+    // below read the bones as turned.
+    refresh_eye_sliders();
     timed("request.midline", () => enforce_midline(tablet_document));
     timed("request.pins", () => update_pinned_vertex_positions(tablet_document));
     // Anything may have changed the document since the last full request: each patch's
@@ -2702,6 +2715,43 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     clip_offset_slider.addEventListener("input", () => {
       clip_plane.offset = Number(clip_offset_slider.value);
       clip_plane.enabled = clip_plane.offset < Number(clip_offset_slider.max);
+      request_render();
+    });
+  }
+
+  // Eye direction sliders (Q4), optional per page: the slider value is the pose number in
+  // turns. A browser may bring back a slider's old value on reload, so both start at 0.
+  function apply_eye_turns(): void {
+    set_bone_turns(tablet_document, [{ bone_id: EYEBALL_BONE_ID, yaw_turns: eye_yaw_turns, pitch_turns: eye_pitch_turns }]);
+  }
+  // The sliders show only while the document has the eyeball bone (after a load, a switch,
+  // an undo or a pull too: every one of them ends in request_render, which calls this).
+  // Without the bone the eye goes back to rest, so a document that gets it later starts at rest.
+  function refresh_eye_sliders(): void {
+    const document_has_eyeball_bone = tablet_document.bones.some((bone) => bone.id === EYEBALL_BONE_ID);
+    if (eye_yaw_slider !== null) eye_yaw_slider.hidden = !document_has_eyeball_bone;
+    if (eye_pitch_slider !== null) eye_pitch_slider.hidden = !document_has_eyeball_bone;
+    if (document_has_eyeball_bone) return;
+    if (eye_yaw_turns === 0 && eye_pitch_turns === 0) return;
+    eye_yaw_turns = 0;
+    eye_pitch_turns = 0;
+    if (eye_yaw_slider !== null) eye_yaw_slider.value = "0";
+    if (eye_pitch_slider !== null) eye_pitch_slider.value = "0";
+    apply_eye_turns();
+  }
+  if (eye_yaw_slider !== null) {
+    eye_yaw_slider.value = "0";
+    eye_yaw_slider.addEventListener("input", () => {
+      eye_yaw_turns = Number(eye_yaw_slider.value);
+      apply_eye_turns();
+      request_render();
+    });
+  }
+  if (eye_pitch_slider !== null) {
+    eye_pitch_slider.value = "0";
+    eye_pitch_slider.addEventListener("input", () => {
+      eye_pitch_turns = Number(eye_pitch_slider.value);
+      apply_eye_turns();
       request_render();
     });
   }

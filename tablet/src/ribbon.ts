@@ -10,7 +10,7 @@
 import { OrbitCamera, camera_basis, camera_eye } from "./camera";
 import {
   DEFAULT_STROKE_RADII, Stroke, StrokeControlPoints, StrokeRadii, TabletDocument,
-  bezier_point, stroke_control_points, stroke_radii, stroke_radii_at, stroke_radii_influence_at,
+  bezier_point, stroke_control_points, stroke_control_points_of_side, stroke_radii, stroke_radii_at, stroke_radii_influence_at,
 } from "./document";
 import { V3, v3_lerp } from "./math";
 import { on_surface_stroke_samples } from "./patch";
@@ -42,7 +42,9 @@ export type RibbonTint = { color: Rgb; radii_index: number };
 // samples, tangents by finite differences between them.
 // `lightness_additions` (the stroke's own, or null for a flat color) changes the color along
 // the line, and `tint` (or null) is mixed in on top. With `is_mirrored_side` the ribbon is
-// the stroke's mirror image across the midline (x negated), built for the same camera.
+// the stroke's mirror image across the midline (x negated), built for the same camera; a
+// stroke on a turned bone is mirrored from the mirrored side's own turn
+// (stroke_control_points_of_side), so both eyes look the same way.
 export function append_stroke_ribbon(
   stroke: Stroke, tablet_document: TabletDocument, camera: OrbitCamera, color: Rgb,
   lightness_additions: StrokeRadii | null, tint: RibbonTint | null, is_mirrored_side: boolean, out: VertexSink,
@@ -53,7 +55,8 @@ export function append_stroke_ribbon(
     append_sampled_ribbon(centers, stroke_radii(stroke), camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, tint);
     return;
   }
-  let points = stroke_control_points(stroke, tablet_document);
+  // The mirrored side's own points (its bones turned the other way), then mirrored.
+  let points = stroke_control_points_of_side(stroke, tablet_document, is_mirrored_side);
   if (is_mirrored_side) {
     points = {
       p0: mirrored_across_midline(points.p0), p1: mirrored_across_midline(points.p1),
@@ -211,7 +214,7 @@ export function append_stroke_part_ribbon(
     append_sampled_ribbon(centers, stroke_radii(stroke), camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, null, taper_window);
     return;
   }
-  let points = cubic_between(stroke_control_points(stroke, tablet_document), t_start, t_end);
+  let points = cubic_between(stroke_control_points_of_side(stroke, tablet_document, is_mirrored_side), t_start, t_end);
   if (is_mirrored_side) {
     points = {
       p0: mirrored_across_midline(points.p0), p1: mirrored_across_midline(points.p1),

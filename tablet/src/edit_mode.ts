@@ -13,7 +13,7 @@
 // consumed — the caller orbits the camera instead (Q35).
 
 import { OrbitCamera, camera_basis, camera_pen_ray, camera_screen_projector, camera_world_to_screen, camera_world_units_per_pixel } from "./camera";
-import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, stroke_by_id, stroke_control_points, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, vertex_by_id, vertex_is_on_layers, vertex_position, vertex_world_position } from "./document";
+import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, vertex_by_id, vertex_is_on_layers, vertex_position, vertex_world_position } from "./document";
 import { V2, V3, v3_add, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { drag_surface_pin, stroke_drawn_point, stroke_drawn_polyline } from "./patch";
 
@@ -361,7 +361,9 @@ export function edit_nudge_handle(
         return;
       }
       const dragged_key = handle === "p1" ? "d0" : "d3";
-      stroke[dragged_key] = v3_add(stroke[dragged_key], v3_sub(world_delta, v3_scale(normal, v3_dot(world_delta, normal))));
+      const world_offsets = { ...stroke_world_handle_offsets(stroke, tablet_document) };
+      world_offsets[dragged_key] = v3_add(world_offsets[dragged_key], v3_sub(world_delta, v3_scale(normal, v3_dot(world_delta, normal))));
+      set_stroke_world_handle_offsets(stroke, tablet_document, world_offsets);
     });
   }
   state.dragging = null;
@@ -398,7 +400,9 @@ function drag_handle(
     const third_point = state.dragging === "p1"
       ? v3_scale(v3_add(v3_scale(p0, 2), p3), 1 / 3)
       : v3_scale(v3_add(p0, v3_scale(p3, 2)), 1 / 3);
-    stroke[dragged_key] = v3_sub(hit, third_point);
+    const world_offsets = { ...stroke_world_handle_offsets(stroke, tablet_document) };
+    world_offsets[dragged_key] = v3_sub(hit, third_point);
+    set_stroke_world_handle_offsets(stroke, tablet_document, world_offsets);
   }
 }
 
@@ -412,10 +416,14 @@ function swing_dragged_handle(state: EditState, stroke: Stroke, tablet_document:
   }
   const dragged_key = state.dragging === "p1" ? "d0" : "d3";
   const other_key = state.dragging === "p1" ? "d3" : "d0";
-  stroke[dragged_key] = v3_add(stroke[dragged_key], world_delta);
+  const world_offsets = { ...stroke_world_handle_offsets(stroke, tablet_document) };
+  world_offsets[dragged_key] = v3_add(world_offsets[dragged_key], world_delta);
   const chord = v3_sub(vertex_position(tablet_document, stroke.p3_vertex), vertex_position(tablet_document, stroke.p0_vertex));
-  if (v3_length(chord) < 1e-9) return; // no chord, no plane to keep
-  stroke[other_key] = swing_offset_into_plane(v3_normalize(chord), stroke[dragged_key], stroke[other_key]);
+  // No chord, no plane to keep: only the dragged handle moves.
+  if (v3_length(chord) >= 1e-9) {
+    world_offsets[other_key] = swing_offset_into_plane(v3_normalize(chord), world_offsets[dragged_key], world_offsets[other_key]);
+  }
+  set_stroke_world_handle_offsets(stroke, tablet_document, world_offsets);
 }
 
 // Whether `vertex` may be welded into `target_vertex`: not when it is pinned (the
@@ -444,10 +452,17 @@ export function weld_vertex_into(tablet_document: TabletDocument, vertex: Vertex
   // Move first so the strokes ending on the vertex rotate their offsets with
   // the chord change (Q4), then rewire them to the target.
   move_vertex(tablet_document, vertex, vertex_position(tablet_document, target_vertex));
+  // A rewired stroke can change handle space (the target may be on another bone,
+  // stroke_handle_bone_id): its offsets are carried over in world space, so it keeps its shape.
+  const rewired_strokes = tablet_document.strokes.filter((stroke) => stroke.p0_vertex === vertex || stroke.p3_vertex === vertex);
+  const world_offsets_of_rewired_strokes = rewired_strokes.map((stroke) => stroke_world_handle_offsets(stroke, tablet_document));
   const remap = (other: VertexId) => (other === vertex ? target_vertex : other);
   for (const stroke of tablet_document.strokes) {
     stroke.p0_vertex = remap(stroke.p0_vertex);
     stroke.p3_vertex = remap(stroke.p3_vertex);
+  }
+  for (let index = 0; index < rewired_strokes.length; index++) {
+    set_stroke_world_handle_offsets(rewired_strokes[index], tablet_document, world_offsets_of_rewired_strokes[index]);
   }
   // A knot at the vertex rides along (a crossing = two knots, Q4).
   for (const knot of tablet_document.smooth_knots) knot.vertex = remap(knot.vertex);

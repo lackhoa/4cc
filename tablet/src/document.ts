@@ -24,8 +24,12 @@
 // the skull it was drawn over. The skull was drawn in the Frankfurt frame,
 // which is the `skull` bone's identity transform, so bone space = world space
 // for everything drawn so far.
+// A stroke whose two end vertices are on one bone stores its handle offsets in that bone's
+// space too (stroke_handle_bone_id), so the whole line turns with the bone; the eyeball bone
+// (plan-native-head-pose.md Q3) is the first bone that turns. The page turns it without
+// saving the turn: set_bone_turns.
 
-import { Mat4, V3, mat4_identity, mat4_invert, mat4_multiply, mat4_transform_point, v3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_rotate_between_directions, v3_scale, v3_sub } from "./math";
+import { Mat4, V3, mat4_has_identity_linear_part, mat4_identity, mat4_invert, mat4_multiply, mat4_transform_direction, mat4_transform_point, v3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_rotate_between_directions, v3_scale, v3_sub } from "./math";
 import type { Rgb } from "./vertex_sink";
 
 export type StrokeId = number;
@@ -40,6 +44,10 @@ export type Bone = {
 
 // The one bone every document starts with; the migration from format 4 puts every vertex on it.
 export const SKULL_BONE_ID: BoneId = "skull";
+// The bone under the skull at the centre of the eyeball sphere, with no rotation at rest;
+// the iris is on it, the eye sliders turn it (plan-native-head-pose.md Q3, Q4). Added to a
+// document by a script (tmp/add_eyeball_bone_and_iris.ts); most documents have none.
+export const EYEBALL_BONE_ID: BoneId = "eyeball";
 
 // Which drawing a stroke belongs to. Layers are shown, hidden and locked
 // separately (plan-skin-over-skull-study.md Q10); the active layer decides the
@@ -69,10 +77,12 @@ export type Stroke = {
   layer: Layer;
   p0_vertex: VertexId;
   p3_vertex: VertexId;
-  // TODO(kv): handle offsets are world-space; with a bone that is not the identity a
-  // stroke between two bones has no single bone to store them in. Revisit with the
-  // mandible bone.
-  d0: V3; // p1 = (2*p0 + p3)/3 + d0 (world units)
+  // Handle offsets are in the space of the bone both ends are on (stroke_handle_bone_id),
+  // read and written in world space through stroke_world_handle_offsets and
+  // set_stroke_world_handle_offsets. TODO(kv): a stroke between two bones has no single
+  // bone to store them in, so its offsets are world-space and do not follow either bone.
+  // Revisit with the mandible bone.
+  d0: V3; // p1 = (2*p0 + p3)/3 + d0 (world units, turned by the bone)
   d3: V3; // p2 = (p0 + 2*p3)/3 + d3
   name?: string; // optional label drawn at the curve's midpoint (absent = unnamed)
   midline?: boolean; // the whole curve lies in x = 0: both endpoints and both handles (Q69)
@@ -259,13 +269,75 @@ export function bone_by_id(tablet_document: TabletDocument, bone_id: BoneId): Bo
   return bone;
 }
 
-// Compose parent_from_bone up the chain to the root (same as the C++
-// make_bone, which composes the parent off the bone stack).
+// A bone turned away from its rest placement about its own origin, by the page (the eye
+// sliders, plan-native-head-pose.md Q4), in turns (1 = a full circle). Positive yaw turns
+// the bone's +z toward its +x, positive pitch turns its +z toward its +y; pitch is applied
+// first, so +z turns to (cos(pitch) sin(yaw), sin(pitch), cos(pitch) cos(yaw)).
+export type BoneTurn = { bone_id: BoneId; yaw_turns: number; pitch_turns: number };
+
+// The turns of one document, for each side of a document mirrored across the midline.
+// The mirrored side is computed with the yaw reversed and then mirrored, as the native
+// eyeball of the second side is (driver.kc), so its mirror image turns the same way in the
+// world and both eyes look the same way. That holds for a bone whose x axis is the world's
+// (the mirror plane is its x = 0), as the eyeball's is; pitch is the same on both sides.
+type DocumentBoneTurns = { on_stored_side: BoneTurn[]; on_mirrored_side: BoneTurn[] };
+
+// The turns a page set on its document (set_bone_turns), kept beside the document and not
+// in it: the document's own fields are what autosave, the crash buffer and the history
+// snapshots write (JSON.stringify), so a turn can never reach the file, and the file always
+// holds every bone at rest. A document no page turned (every script, every other view, a
+// structuredClone) is at rest.
+// TODO: only the strokes follow the mirrored side's turns (stroke_control_points_of_side).
+// The patch grids, their contours and the on-surface samples of the mirrored side are the
+// stored side's mirrored, so a patch or an on-surface stroke on a turned bone would turn
+// the wrong way there; none exists yet (the iris is four plain strokes).
+const bone_turns_by_document = new WeakMap<TabletDocument, DocumentBoneTurns>();
+const NO_BONE_TURNS: DocumentBoneTurns = { on_stored_side: [], on_mirrored_side: [] };
+
+// Replace the turns of the document's bones; a bone not listed is at rest.
+export function set_bone_turns(tablet_document: TabletDocument, bone_turns: BoneTurn[]): void {
+  const on_mirrored_side = bone_turns.map((turn): BoneTurn => ({ bone_id: turn.bone_id, yaw_turns: -turn.yaw_turns, pitch_turns: turn.pitch_turns }));
+  bone_turns_by_document.set(tablet_document, { on_stored_side: bone_turns, on_mirrored_side });
+}
+
+function bone_turns_of_side(tablet_document: TabletDocument, is_mirrored_side: boolean): readonly BoneTurn[] {
+  const bone_turns = bone_turns_by_document.get(tablet_document) ?? NO_BONE_TURNS;
+  if (is_mirrored_side) return bone_turns.on_mirrored_side;
+  return bone_turns.on_stored_side;
+}
+
+// The rotation of a turn (see BoneTurn), column-major.
+function bone_turn_rotation(turn: BoneTurn): Mat4 {
+  const yaw = turn.yaw_turns * 2 * Math.PI;
+  const pitch = turn.pitch_turns * 2 * Math.PI;
+  const cos_yaw = Math.cos(yaw), sin_yaw = Math.sin(yaw);
+  const cos_pitch = Math.cos(pitch), sin_pitch = Math.sin(pitch);
+  // prettier-ignore
+  return new Float32Array([
+    cos_yaw, 0, -sin_yaw, 0,
+    -sin_pitch * sin_yaw, cos_pitch, -sin_pitch * cos_yaw, 0,
+    cos_pitch * sin_yaw, sin_pitch, cos_pitch * cos_yaw, 0,
+    0, 0, 0, 1,
+  ]);
+}
+
+// World transform of a bone as the stored side draws it, the page's turns included.
 export function world_from_bone(tablet_document: TabletDocument, bone_id: BoneId): Mat4 {
+  return world_from_bone_with_turns(tablet_document, bone_id, bone_turns_of_side(tablet_document, false));
+}
+
+// Compose parent_from_bone, then the bone's turn, up the chain to the root (same as the
+// C++ make_bone, which composes the parent off the bone stack; the native eyeball is
+// to_eyeball * scale * rotation the same way). A bone with no turn, or a turn of zero, is
+// exactly its rest transform.
+function world_from_bone_with_turns(tablet_document: TabletDocument, bone_id: BoneId, bone_turns: readonly BoneTurn[]): Mat4 {
   const bone = bone_by_id(tablet_document, bone_id);
-  const parent_from_bone = new Float32Array(bone.parent_from_bone);
+  let parent_from_bone: Mat4 = new Float32Array(bone.parent_from_bone);
+  const turn = bone_turns.find((candidate) => candidate.bone_id === bone_id);
+  const is_turned = turn !== undefined && (turn.yaw_turns !== 0 || turn.pitch_turns !== 0);
+  if (is_turned) parent_from_bone = mat4_multiply(parent_from_bone, bone_turn_rotation(turn));
   if (bone.parent_id === "") return parent_from_bone;
-  return mat4_multiply(world_from_bone(tablet_document, bone.parent_id), parent_from_bone);
+  return mat4_multiply(world_from_bone_with_turns(tablet_document, bone.parent_id, bone_turns), parent_from_bone);
 }
 
 // World position of a vertex record (the loops over tablet_document.vertices
@@ -279,6 +351,85 @@ export function vertex_world_position(tablet_document: TabletDocument, vertex: V
 export function set_vertex_world_position(tablet_document: TabletDocument, vertex_id: VertexId, world_position: V3): void {
   const vertex = vertex_by_id(tablet_document, vertex_id);
   vertex.position = mat4_transform_point(mat4_invert(world_from_bone(tablet_document, vertex.bone_id)), world_position);
+}
+
+// The bone a stroke's handle offsets d0, d3 are stored in: the bone of both its end
+// vertices when they are on one bone, so the whole line turns with that bone (its cubic is
+// the bone-space cubic carried by world_from_bone); null for a line between two bones,
+// whose offsets are in world space.
+export function stroke_handle_bone_id(stroke: Stroke, tablet_document: TabletDocument): BoneId | null {
+  const p0_bone_id = vertex_by_id(tablet_document, stroke.p0_vertex).bone_id;
+  const p3_bone_id = vertex_by_id(tablet_document, stroke.p3_vertex).bone_id;
+  if (p0_bone_id !== p3_bone_id) return null;
+  return p0_bone_id;
+}
+
+// A stroke's two handle offsets, in world space unless said otherwise.
+export type StrokeHandleOffsets = { d0: V3; d3: V3 };
+
+// A bone-space offset in world space: turned (and scaled) by the linear part of the bone's
+// world transform. A transform that neither turns nor scales (every bone at rest so far)
+// gives back the offset itself, so its numbers stay exactly the stored ones.
+function bone_offset_in_world(world_from_bone_transform: Mat4, offset: V3): V3 {
+  if (mat4_has_identity_linear_part(world_from_bone_transform)) return offset;
+  return mat4_transform_direction(world_from_bone_transform, offset);
+}
+
+// A stroke's ends and handle offsets in world space, with the bones turned by `bone_turns`.
+// The one place stored offsets are turned into world space: stroke_control_points,
+// stroke_world_handle_offsets, the single handle point and the plane normals all come
+// through here. (enforce_midline and average_stroke_handle_offsets work on the stored
+// numbers on purpose: x = 0 of the bone's space, and an average, mean the same in it.)
+type StrokeWorldEndsAndOffsets = { p0: V3; p3: V3; d0: V3; d3: V3 };
+
+function stroke_world_ends_and_offsets(stroke: Stroke, tablet_document: TabletDocument, bone_turns: readonly BoneTurn[]): StrokeWorldEndsAndOffsets {
+  const p0_vertex = vertex_by_id(tablet_document, stroke.p0_vertex);
+  const p3_vertex = vertex_by_id(tablet_document, stroke.p3_vertex);
+  const p0_world_from_bone = world_from_bone_with_turns(tablet_document, p0_vertex.bone_id, bone_turns);
+  const p0 = mat4_transform_point(p0_world_from_bone, p0_vertex.position);
+  if (p3_vertex.bone_id !== p0_vertex.bone_id) {
+    // Between two bones: the offsets are world-space (stroke_handle_bone_id).
+    const p3_world_from_bone = world_from_bone_with_turns(tablet_document, p3_vertex.bone_id, bone_turns);
+    const p3 = mat4_transform_point(p3_world_from_bone, p3_vertex.position);
+    return { p0, p3, d0: stroke.d0, d3: stroke.d3 };
+  }
+  const p3 = mat4_transform_point(p0_world_from_bone, p3_vertex.position);
+  const d0 = bone_offset_in_world(p0_world_from_bone, stroke.d0);
+  const d3 = bone_offset_in_world(p0_world_from_bone, stroke.d3);
+  return { p0, p3, d0, d3 };
+}
+
+// The stroke's handle offsets in world space, as the stored side draws them. They may be
+// the stroke's own d0 / d3 objects: read them, don't change them in place.
+export function stroke_world_handle_offsets(stroke: Stroke, tablet_document: TabletDocument): StrokeHandleOffsets {
+  const ends_and_offsets = stroke_world_ends_and_offsets(stroke, tablet_document, bone_turns_of_side(tablet_document, false));
+  return { d0: ends_and_offsets.d0, d3: ends_and_offsets.d3 };
+}
+
+// Store world-space handle offsets in the stroke's handle space (stroke_handle_bone_id):
+// turned back by its bone as the stored side draws it, so an edit made while the bone is
+// turned stays where it was put and is at rest with the bone. Call after the stroke's end
+// vertices are final: they decide the space.
+export function set_stroke_world_handle_offsets(stroke: Stroke, tablet_document: TabletDocument, world_offsets: StrokeHandleOffsets): void {
+  const world_to_handle_space = stroke_world_to_handle_space(stroke, tablet_document);
+  if (world_to_handle_space === null) {
+    stroke.d0 = world_offsets.d0;
+    stroke.d3 = world_offsets.d3;
+    return;
+  }
+  stroke.d0 = mat4_transform_direction(world_to_handle_space, world_offsets.d0);
+  stroke.d3 = mat4_transform_direction(world_to_handle_space, world_offsets.d3);
+}
+
+// What takes a world offset into the stroke's handle space, or null when the stored numbers
+// are the world numbers: a stroke between two bones, or a bone whose world transform
+// neither turns nor scales (bone_offset_in_world reads those as they are too).
+function stroke_world_to_handle_space(stroke: Stroke, tablet_document: TabletDocument): Mat4 | null {
+  const bone_id = stroke_handle_bone_id(stroke, tablet_document);
+  if (bone_id === null) return null;
+  const bone_to_world = world_from_bone(tablet_document, bone_id);
+  if (mat4_has_identity_linear_part(bone_to_world)) return null;
+  return mat4_invert(bone_to_world);
 }
 
 // A dangling id is a bug in whoever stored it (delete_stroke drops every
@@ -437,12 +588,14 @@ export function split_stroke(
     tablet_document.vertex_pins = tablet_document.vertex_pins.filter((pin) => pin.vertex !== pinned_vertex);
   }
   const far_vertex = stroke.p3_vertex;
+  // The halves' offsets are world-space; each is stored once its ends are set (a pinned
+  // knot may be on another bone than the stroke's ends).
   const first_half = stroke_handles_from_control_points(p0, p01, p012, knot_position);
   stroke.p3_vertex = knot_vertex;
-  stroke.d0 = first_half.d0;
-  stroke.d3 = first_half.d3;
+  set_stroke_world_handle_offsets(stroke, tablet_document, first_half);
   const second_half = stroke_handles_from_control_points(knot_position, p123, p23, p3);
   const second_stroke = add_stroke(tablet_document, knot_vertex, far_vertex, second_half.d0, second_half.d3, stroke.layer);
+  set_stroke_world_handle_offsets(stroke_by_id(tablet_document, second_stroke), tablet_document, second_half);
   if (stroke.has_one_handle === true) {
     // Both halves of a one-handle stroke are one-handle strokes; the average only
     // removes the rounding of the cut.
@@ -505,14 +658,17 @@ function set_handle_point_at_vertex(stroke: Stroke, tablet_document: TabletDocum
   const third_point = key === "d0"
     ? v3_scale(v3_add(v3_scale(p0, 2), p3), 1 / 3)
     : v3_scale(v3_add(p0, v3_scale(p3, 2)), 1 / 3);
-  stroke[key] = v3_sub(handle_point, third_point);
+  // In world space, like the points; stored back in the stroke's handle space at the end.
+  const world_offsets = { ...stroke_world_handle_offsets(stroke, tablet_document) };
+  world_offsets[key] = v3_sub(handle_point, third_point);
   const other_key = key === "d0" ? "d3" : "d0";
   if (stroke.has_one_handle === true) {
     // The one handle moved: the offset at the other end is the same offset.
-    stroke[other_key] = { ...stroke[key] };
-    return;
+    world_offsets[other_key] = { ...world_offsets[key] };
+  } else {
+    world_offsets[other_key] = swing_offset_into_plane(chord_direction(p0, p3), world_offsets[key], world_offsets[other_key]);
   }
-  stroke[other_key] = swing_offset_into_plane(chord_direction(p0, p3), stroke[key], stroke[other_key]);
+  set_stroke_world_handle_offsets(stroke, tablet_document, world_offsets);
 }
 
 // The single handle of a one-handle stroke, in world space: the point both end
@@ -520,9 +676,8 @@ function set_handle_point_at_vertex(stroke: Stroke, tablet_document: TabletDocum
 // p1 = p0 + 2/3 (handle - p0) and p2 = p3 + 2/3 (handle - p3), which in offset form
 // is d0 = d3 = 2/3 (handle - chord midpoint).
 export function stroke_single_handle_point(stroke: Stroke, tablet_document: TabletDocument): V3 {
-  const p0 = vertex_position(tablet_document, stroke.p0_vertex);
-  const p3 = vertex_position(tablet_document, stroke.p3_vertex);
-  return v3_add(v3_lerp(p0, p3, 0.5), v3_scale(stroke.d0, 1.5));
+  const ends_and_offsets = stroke_world_ends_and_offsets(stroke, tablet_document, bone_turns_of_side(tablet_document, false));
+  return v3_add(v3_lerp(ends_and_offsets.p0, ends_and_offsets.p3, 0.5), v3_scale(ends_and_offsets.d0, 1.5));
 }
 
 // Place the single handle of a one-handle stroke at a world point.
@@ -530,8 +685,7 @@ export function set_stroke_single_handle_point(stroke: Stroke, tablet_document: 
   const p0 = vertex_position(tablet_document, stroke.p0_vertex);
   const p3 = vertex_position(tablet_document, stroke.p3_vertex);
   const offset = v3_scale(v3_sub(handle_point, v3_lerp(p0, p3, 0.5)), 2 / 3);
-  stroke.d0 = offset;
-  stroke.d3 = { ...offset };
+  set_stroke_world_handle_offsets(stroke, tablet_document, { d0: offset, d3: { ...offset } });
 }
 
 // Both handle offsets become their average: the one-handle stroke nearest a
@@ -846,12 +1000,15 @@ export function enforce_midline(tablet_document: TabletDocument): void {
 // a stroke whose two end vertices are new, so no other geometry moves.
 export function reflect_new_stroke_onto_stored_side(tablet_document: TabletDocument, stroke_id: StrokeId): void {
   const stroke = stroke_by_id(tablet_document, stroke_id);
+  const world_offsets = stroke_world_handle_offsets(stroke, tablet_document);
   for (const vertex_id of [stroke.p0_vertex, stroke.p3_vertex]) {
     const position = vertex_position(tablet_document, vertex_id);
     set_vertex_world_position(tablet_document, vertex_id, v3(-position.x, position.y, position.z));
   }
-  stroke.d0 = v3(-stroke.d0.x, stroke.d0.y, stroke.d0.z);
-  stroke.d3 = v3(-stroke.d3.x, stroke.d3.y, stroke.d3.z);
+  set_stroke_world_handle_offsets(stroke, tablet_document, {
+    d0: v3(-world_offsets.d0.x, world_offsets.d0.y, world_offsets.d0.z),
+    d3: v3(-world_offsets.d3.x, world_offsets.d3.y, world_offsets.d3.z),
+  });
 }
 
 // Nearest point of a stroke's curve to a world point: coarse t sweep, then a
@@ -956,8 +1113,12 @@ export function move_vertex(tablet_document: TabletDocument, vertex_id: VertexId
     const from = v3_normalize(old_chord);
     const to = v3_normalize(new_chord);
     const flip_axis = fallback_perpendicular(from);
-    stroke.d0 = v3_rotate_between_directions(stroke.d0, from, to, flip_axis);
-    stroke.d3 = v3_rotate_between_directions(stroke.d3, from, to, flip_axis);
+    // The chords are world-space, so the offsets are turned in world space too.
+    const world_offsets = stroke_world_handle_offsets(stroke, tablet_document);
+    set_stroke_world_handle_offsets(stroke, tablet_document, {
+      d0: v3_rotate_between_directions(world_offsets.d0, from, to, flip_axis),
+      d3: v3_rotate_between_directions(world_offsets.d3, from, to, flip_axis),
+    });
   }
   set_vertex_world_position(tablet_document, vertex_id, new_position);
   // The chord rotations above changed the tangents at both ends of every
@@ -1001,10 +1162,14 @@ function perpendicular_to_chord(u: V3, offset: V3): V3 {
 // no plane of its own — the plane through the chord that faces the camera
 // (camera_forward with its along-chord part removed), else any perpendicular.
 export function stroke_plane_normal(stroke: Stroke, tablet_document: TabletDocument, camera_forward: V3): V3 {
-  const u = chord_direction(
-    vertex_position(tablet_document, stroke.p0_vertex), vertex_position(tablet_document, stroke.p3_vertex),
-  );
-  for (const candidate of [v3_cross(u, stroke.d0), v3_cross(u, stroke.d3), perpendicular_to_chord(u, camera_forward)]) {
+  const ends_and_offsets = stroke_world_ends_and_offsets(stroke, tablet_document, bone_turns_of_side(tablet_document, false));
+  return plane_normal_of_ends_and_offsets(ends_and_offsets, camera_forward);
+}
+
+// stroke_plane_normal of world ends and offsets.
+function plane_normal_of_ends_and_offsets(ends_and_offsets: StrokeWorldEndsAndOffsets, camera_forward: V3): V3 {
+  const u = chord_direction(ends_and_offsets.p0, ends_and_offsets.p3);
+  for (const candidate of [v3_cross(u, ends_and_offsets.d0), v3_cross(u, ends_and_offsets.d3), perpendicular_to_chord(u, camera_forward)]) {
     if (v3_length(candidate) > COLLINEAR_EPSILON) return v3_normalize(candidate);
   }
   return fallback_perpendicular(u);
@@ -1013,16 +1178,17 @@ export function stroke_plane_normal(stroke: Stroke, tablet_document: TabletDocum
 // The angle between the stroke plane's normal (either direction: which way it points
 // depends only on which end is p0) and the line from the chord's middle to the eye, in
 // turns, 0 to 0.25. On the mirrored side the stroke is mirrored through the midline
-// first. A straight stroke has no plane of its own: null.
+// first, with that side's bone turns (stroke_control_points_of_side). A straight stroke
+// has no plane of its own: null.
 export function stroke_view_angle_turns(stroke: Stroke, tablet_document: TabletDocument, eye: V3, is_mirrored_side: boolean): number | null {
-  const p0 = vertex_position(tablet_document, stroke.p0_vertex);
-  const p3 = vertex_position(tablet_document, stroke.p3_vertex);
+  const ends_and_offsets = stroke_world_ends_and_offsets(stroke, tablet_document, bone_turns_of_side(tablet_document, is_mirrored_side));
+  const { p0, p3, d0, d3 } = ends_and_offsets;
   const u = chord_direction(p0, p3);
-  const is_straight = v3_length(v3_cross(u, stroke.d0)) <= COLLINEAR_EPSILON && v3_length(v3_cross(u, stroke.d3)) <= COLLINEAR_EPSILON;
+  const is_straight = v3_length(v3_cross(u, d0)) <= COLLINEAR_EPSILON && v3_length(v3_cross(u, d3)) <= COLLINEAR_EPSILON;
   if (is_straight) return null;
   let chord_middle = v3_scale(v3_add(p0, p3), 0.5);
   // Not straight, so the normal comes from the handles and the camera direction passed is never used.
-  let normal = stroke_plane_normal(stroke, tablet_document, v3(0, 0, 1));
+  let normal = plane_normal_of_ends_and_offsets(ends_and_offsets, v3(0, 0, 1));
   if (is_mirrored_side) {
     // Mirroring the plane mirrors its normal (up to its sign, which does not count here).
     chord_middle = v3(-chord_middle.x, chord_middle.y, chord_middle.z);
@@ -1050,12 +1216,19 @@ export function stroke_is_drawn_whole_in_picture(
 }
 
 // With d0 = d3 = 0 the control points land at the 1/3 and 2/3 points of a
-// straight line.
+// straight line. As the stored side draws them, the page's bone turns included.
 export function stroke_control_points(stroke: Stroke, tablet_document: TabletDocument): StrokeControlPoints {
-  const p0 = vertex_position(tablet_document, stroke.p0_vertex);
-  const p3 = vertex_position(tablet_document, stroke.p3_vertex);
-  const p1 = v3_add(v3_scale(v3_add(v3_scale(p0, 2), p3), 1 / 3), stroke.d0);
-  const p2 = v3_add(v3_scale(v3_add(p0, v3_scale(p3, 2)), 1 / 3), stroke.d3);
+  return stroke_control_points_of_side(stroke, tablet_document, false);
+}
+
+// The control points one side is drawn from, before any mirroring: the mirrored side of a
+// document mirrored across the midline turns its bones the other way (DocumentBoneTurns),
+// and the caller mirrors the result across x = 0 as before. With no bone turned the two
+// sides give the same points.
+export function stroke_control_points_of_side(stroke: Stroke, tablet_document: TabletDocument, is_mirrored_side: boolean): StrokeControlPoints {
+  const { p0, p3, d0, d3 } = stroke_world_ends_and_offsets(stroke, tablet_document, bone_turns_of_side(tablet_document, is_mirrored_side));
+  const p1 = v3_add(v3_scale(v3_add(v3_scale(p0, 2), p3), 1 / 3), d0);
+  const p2 = v3_add(v3_scale(v3_add(p0, v3_scale(p3, 2)), 1 / 3), d3);
   return { p0, p1, p2, p3 };
 }
 

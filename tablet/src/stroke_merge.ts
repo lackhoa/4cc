@@ -7,7 +7,7 @@
 // smooth knots of stroke B carry over to the joined stroke
 // (plan-join-lines-through-patches.html).
 
-import { StrokeId, StrokeRadii, TabletDocument, VertexId, bezier_point, delete_stroke, drop_surface_pins_of_missing_patches, enforce_smooth_knot_profiles_of_stroke, enforce_smooth_knots_of_stroke, nearest_point_on_stroke_world, pin_by_vertex, stroke_by_id, stroke_control_points, stroke_handles_from_control_points, stroke_radii, stroke_radii_at, vertex_by_id, vertex_position } from "./document";
+import { StrokeId, StrokeRadii, TabletDocument, VertexId, bezier_point, delete_stroke, drop_surface_pins_of_missing_patches, enforce_smooth_knot_profiles_of_stroke, enforce_smooth_knots_of_stroke, nearest_point_on_stroke_world, pin_by_vertex, set_stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_handles_from_control_points, stroke_radii, stroke_radii_at, vertex_by_id, vertex_position } from "./document";
 import { V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import { resolve_patch_fill, update_pinned_vertex_positions } from "./patch";
 import { drawn_stroke_points, polyline_length_fractions } from "./ribbon";
@@ -231,8 +231,8 @@ export function merge_adjacent_strokes(
   // Reshape A into the merged stroke.
   stroke_a.p0_vertex = a_far_vertex;
   stroke_a.p3_vertex = b_far_vertex;
-  stroke_a.d0 = fit.d0;
-  stroke_a.d3 = fit.d3;
+  // The fit is world-space; stored in the merged stroke's handle space, now that its ends are set.
+  set_stroke_world_handle_offsets(stroke_a, tablet_document, { d0: fit.d0, d3: fit.d3 });
   // The merged stroke is on the midline only if both parts were (plan-sketchpad-midline.md Q75).
   if (stroke_a.midline === true && stroke_b.midline !== true) delete stroke_a.midline;
   // Likewise on the surface (plan-hairline-drawn-on-surface Q4).
