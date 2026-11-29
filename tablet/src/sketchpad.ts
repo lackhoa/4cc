@@ -92,11 +92,10 @@ const SURFACE_COLOR = { r: 0.45, g: 0.55, b: 0.7 };
 // colours, so it reads as the thing drawn over, not the thing being drawn.
 const LOCKED_LAYER_STROKE_COLOR = { r: 0.4, g: 0.27, b: 0.13 };
 const LOCKED_LAYER_SURFACE_COLOR = { r: 0.66, g: 0.6, b: 0.48 };
-// An inhibited stroke (stroke_is_inhibited) in the edit view: thin, constant, and a gray
+// An inhibited stroke (stroke_is_inhibited) in the edit view: a constant width, and a gray
 // most of the way from STROKE_COLOR to the background.
 const INHIBITED_STROKE_COLOR = { r: 0.33, g: 0.33, b: 0.33 };
-const INHIBITED_STROKE_RADII: StrokeRadii = [0.1, 0.1, 0.1, 0.1];
-const INHIBITED_STROKE_SHOWN_FOR_PICKING_RADII: StrokeRadii = [0.3, 0.3, 0.3, 0.3];
+const INHIBITED_STROKE_RADII: StrokeRadii = [0.3, 0.3, 0.3, 0.3];
 const ANCHOR_SIZE_PIXELS = 12;
 const HANDLE_SIZE_PIXELS = 9;
 const HOT_SIZE_SCALE = 1.5; // hot markers grow by this much
@@ -606,10 +605,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         lightness_additions = null;
       }
       if (is_in_picture_on_stored_side || is_shown_for_picking) {
-        let stored_side_stroke = drawn_stroke;
-        // Wider while hot, selected or tinted, so the highlight is easy to see.
-        if (is_inhibited && is_shown_for_picking) stored_side_stroke = { ...stroke, radii: INHIBITED_STROKE_SHOWN_FOR_PICKING_RADII };
-        append_stroke_ribbon(stored_side_stroke, tablet_document, camera, color, lightness_additions, tint, /* is_mirrored_side */ false, vertices);
+        append_stroke_ribbon(drawn_stroke,tablet_document, camera, color, lightness_additions, tint, /* is_mirrored_side */ false, vertices);
         strokes_drawn_on_stored_side.add(stroke.id);
       }
       const is_drawn_on_mirrored_side = is_in_picture_on_mirrored_side && tablet_document.is_mirrored_across_midline === true && stroke.midline !== true && stroke.is_one_sided !== true;
