@@ -2729,8 +2729,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // Without the bone the eye goes back to rest, so a document that gets it later starts at rest.
   function refresh_eye_sliders(): void {
     const document_has_eyeball_bone = tablet_document.bones.some((bone) => bone.id === EYEBALL_BONE_ID);
-    if (eye_yaw_slider !== null) eye_yaw_slider.hidden = !document_has_eyeball_bone;
-    if (eye_pitch_slider !== null) eye_pitch_slider.hidden = !document_has_eyeball_bone;
+    // A slider inside a <label> (its name on the page) is shown and hidden with that label.
+    for (const slider of [eye_yaw_slider, eye_pitch_slider]) {
+      if (slider === null) continue;
+      const shown_element: HTMLElement = slider.closest("label") ?? slider;
+      shown_element.hidden = !document_has_eyeball_bone;
+    }
     if (document_has_eyeball_bone) return;
     if (eye_yaw_turns === 0 && eye_pitch_turns === 0) return;
     eye_yaw_turns = 0;
