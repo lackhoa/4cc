@@ -698,7 +698,6 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // `pull_borders`: this frame's outline pull pieces.
   function append_contour_ribbons(pull_borders: OutlinePullBorders, vertices: VertexSink): void {
     const eye = camera_eye(camera);
-    const has_outline_pull = true;
     frame_contour_geometries.length = 0;
     frame_contour_mirroring.length = 0;
     for (const patch of tablet_document.patches) {
@@ -718,11 +717,11 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       // Width and lightness from the patch's boundary strokes (plan Q8), the same on both sides.
       const blend = timed("contours.widths", () => cached_contour_width_blend(contour_width_blends, geometry.fill, grid, tablet_document));
       const chains = timed("contours.extract", () => extract_placed_contour_chains(grid, eye, cached_surface_partials(grid)));
-      timed("contours.ribbons", () => append_contour_ribbons_with_blend(chains, blend, /* has_lightness */ true, camera, color, vertices, has_outline_pull));
+      timed("contours.ribbons", () => append_contour_ribbons_with_blend(chains, blend, /* has_lightness */ true, camera, color, vertices, /* has_outline_pull */ true));
       if (is_mirrored) {
         const mirrored_grid = timed("contours.grids", () => cached_mirrored_grid(geometry));
         const mirrored_chains = timed("contours.extract", () => extract_placed_contour_chains(mirrored_grid, eye, cached_surface_partials(mirrored_grid)));
-        timed("contours.ribbons", () => append_contour_ribbons_with_blend(mirrored_chains, blend, /* has_lightness */ true, camera, color, vertices, has_outline_pull));
+        timed("contours.ribbons", () => append_contour_ribbons_with_blend(mirrored_chains, blend, /* has_lightness */ true, camera, color, vertices, /* has_outline_pull */ true));
       }
     }
     // The contours lying on the strokes between patches (boundary_contour.ts).

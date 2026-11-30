@@ -1,5 +1,6 @@
 // Raw-WebGL renderer: reference model, stroke ribbons, fills and the edit overlay.
 
+import { DEFAULT_LINE_HALF_WIDTH, LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES, SURFACE_DEPTH_PUSH_FIXED } from "./line_depth";
 import { Mat4, V3 } from "./math";
 import { FLOATS_PER_SHADED_VERTEX, UNLIT_NORMAL_WITH_DIRECTION_LENGTH } from "./vertex_sink";
 
@@ -53,16 +54,6 @@ export const SURFACE_AMBIENT = 0.35;
 // Below this squared length a non-zero normal is a lit unit normal.
 const LIT_NORMAL_LENGTH_SQUARED_LIMIT = (1 + UNLIT_NORMAL_WITH_DIRECTION_LENGTH) * (1 + UNLIT_NORMAL_WITH_DIRECTION_LENGTH) / 4;
 
-// A line lying on a patch keeps out of the patch in the depth test: every patch fill and
-// sphere vertex is tested farther from the camera by
-// SURFACE_DEPTH_PUSH_FIXED + SURFACE_DEPTH_PUSH_LINE_HALF_WIDTH * tan(tilt), tilt capped at
-// SURFACE_DEPTH_PUSH_MAX_TILT_DEGREES. Only the depth each vertex is tested with changes,
-// never where it lands on screen. Tablet units (about 0.1 m each, WORLD_PER_MM = 0.01).
-// The default line's half-width: RIBBON_RADIUS (ribbon.ts) * DEFAULT_STROKE_RADII (0.25).
-const SURFACE_DEPTH_PUSH_LINE_HALF_WIDTH = 0.0025;
-const SURFACE_DEPTH_PUSH_MAX_TILT_DEGREES = 70;
-const SURFACE_DEPTH_PUSH_FIXED = 0.0005;
-
 // GLSL: the clip position of `world` whose depth is that of `world` moved
 // `distance_toward_camera` world units against u_camera_forward (negative = away from the
 // camera); x, y and w stay those of `world`, so nothing moves on screen. Moving along the
@@ -78,7 +69,7 @@ vec4 clip_position_with_shifted_depth(vec3 world, float distance_toward_camera) 
 }`;
 
 // The fill program's vertex shader, lit as above, its depth tested farther from the camera
-// by the tilt-scaled push. A line is a band in
+// by the tilt-scaled push of line_depth.ts. A line is a band in
 // the camera's screen plane (ribbon.ts), so a patch tilted by `tilt` from u_camera_forward
 // rises in front of the band's edge by half-width * tan(tilt) along the forward:
 // tan(acos(facing)) = sqrt(1 - facing^2) / facing, facing clamped at cos(max tilt). A flat
@@ -100,9 +91,9 @@ void main() {
   float facing = has_normal ? abs(dot(a_normal, u_camera_forward)) / sqrt(normal_length_squared) : 0.0;
   float push_away_from_camera = ${SURFACE_DEPTH_PUSH_FIXED.toFixed(8)};
   if (has_normal) {
-    float capped_facing = clamp(facing, ${Math.cos(SURFACE_DEPTH_PUSH_MAX_TILT_DEGREES * Math.PI / 180).toFixed(8)}, 1.0);
+    float capped_facing = clamp(facing, ${Math.cos(LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES * Math.PI / 180).toFixed(8)}, 1.0);
     float tan_tilt = sqrt(1.0 - capped_facing * capped_facing) / capped_facing;
-    push_away_from_camera += ${SURFACE_DEPTH_PUSH_LINE_HALF_WIDTH.toFixed(8)} * tan_tilt;
+    push_away_from_camera += ${DEFAULT_LINE_HALF_WIDTH.toFixed(8)} * tan_tilt;
   }
   gl_Position = clip_position_with_shifted_depth(a_position, -push_away_from_camera);
   float brightness = is_lit ? ${SURFACE_AMBIENT.toFixed(6)} + ${(1 - SURFACE_AMBIENT).toFixed(6)} * facing : 1.0;

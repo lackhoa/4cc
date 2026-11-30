@@ -12,6 +12,7 @@ import {
   DEFAULT_STROKE_RADII, Stroke, StrokeControlPoints, StrokeRadii, TabletDocument,
   bezier_point, stroke_control_points, stroke_control_points_of_side, stroke_radii, stroke_radii_at, stroke_radii_influence_at,
 } from "./document";
+import { DEFAULT_LINE_HALF_WIDTH, LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES, OUTLINE_LINE_DEPTH_PULL } from "./line_depth";
 import { V3, v3_lerp } from "./math";
 import { on_surface_stroke_samples } from "./patch";
 import { Rgb, VertexSink, push_vertex_components } from "./vertex_sink";
@@ -92,18 +93,20 @@ function ribbon_camera_basis(camera: OrbitCamera): CameraBasis {
   return { right, up, forward, eye: camera_eye(camera), is_orthographic: camera.is_orthographic === true };
 }
 
-// A patch fill is drawn behind its own surface by enough for a line of this half-width
-// lying on the surface to stay in front of it (render.ts, SURFACE_DEPTH_PUSH_LINE_HALF_WIDTH:
-// the same number). A wider line's edge reaches further up a tilted surface, so the part of
-// a ribbon wider than this is drawn nearer the camera by
-// (half-width - this) * WIDE_LINE_DEPTH_PULL_PER_EXTRA_HALF_WIDTH, each vertex moved along
-// its own view ray, so nothing moves on screen. A line of this width or thinner is not moved.
-const SURFACE_CLEARED_LINE_HALF_WIDTH = 0.0025;
-// tan(70 degrees), the steepest tilt the patch fills' own push covers.
-const WIDE_LINE_DEPTH_PULL_PER_EXTRA_HALF_WIDTH = 2.75;
+// The steepest tilt the patch fills' own push covers (line_depth.ts), and its tangent: how far
+// a patch at that tilt rises in front of a band's edge per unit of half-width.
+const STEEPEST_PUSHED_TILT_RADIANS = (LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES * Math.PI) / 180;
+const COSINE_OF_STEEPEST_PUSHED_TILT = Math.cos(STEEPEST_PUSHED_TILT_RADIANS);
+const TANGENT_OF_STEEPEST_PUSHED_TILT = Math.tan(STEEPEST_PUSHED_TILT_RADIANS);
 
+// The wide-line pull (line_depth.ts): a wider line's edge reaches further up a tilted surface
+// than the patch fills' push covers, so the part of a ribbon wider than
+// DEFAULT_LINE_HALF_WIDTH is drawn nearer the camera by
+// (half-width - DEFAULT_LINE_HALF_WIDTH) * TANGENT_OF_STEEPEST_PUSHED_TILT, each vertex moved
+// along its own view ray, so nothing moves on screen. A line of the default width or
+// thinner is not moved.
 function wide_line_depth_pull(half_width: number): number {
-  return Math.max(0, half_width - SURFACE_CLEARED_LINE_HALF_WIDTH) * WIDE_LINE_DEPTH_PULL_PER_EXTRA_HALF_WIDTH;
+  return Math.max(0, half_width - DEFAULT_LINE_HALF_WIDTH) * TANGENT_OF_STEEPEST_PUSHED_TILT;
 }
 
 // Pushes the vertex at (x, y, z) moved `depth_pull` world units of view depth toward the
@@ -129,37 +132,32 @@ function push_vertex_pulled_toward_camera(out: VertexSink, x: number, y: number,
 // patch it bounds, the patch bulges toward the camera just inside the outline, further than
 // the patch's own push covers, and hides the inner part of the band. There the ribbon is
 // drawn nearer the camera, on top of the wide-line pull and along the same view rays, by
-//   half-width * (tan(tilt) - tan(OUTLINE_PULL_FROM_TILT_RADIANS)),
+//   half-width * (tan(tilt) - TANGENT_OF_STEEPEST_PUSHED_TILT),
 // tilt the angle between the patch's normal at that place and the view ray, and never by
-// more than OUTLINE_LINE_DEPTH_PULL * sqrt(half-width / SURFACE_CLEARED_LINE_HALF_WIDTH): a
+// more than OUTLINE_LINE_DEPTH_PULL * sqrt(half-width / DEFAULT_LINE_HALF_WIDTH): a
 // default line at most OUTLINE_LINE_DEPTH_PULL, a wider one more, as the bulge in front of
-// the band's edge grows with the square root of the width. Up to that tilt the patch's own
-// push keeps the band clear: no pull.
+// the band's edge grows with the square root of the width. Up to the steepest pushed tilt
+// the patch's own push keeps the band clear: no pull.
 // The fills are two-sided and a patch's normal points to either side, so "the patch faces
 // away" is read from where the patch goes: it counts only where it rises toward the camera
 // from the line (the grid corner next in from the border is nearer the eye). A patch that
 // runs away from the camera there lies behind the band and does not hide it.
-const OUTLINE_LINE_DEPTH_PULL = 0.06;
-// The tilt the patch fills' push stops growing at (render.ts SURFACE_DEPTH_PUSH_MAX_TILT_DEGREES).
-const OUTLINE_PULL_FROM_TILT_RADIANS = (70 * Math.PI) / 180;
-const COSINE_OF_OUTLINE_PULL_FROM_TILT = Math.cos(OUTLINE_PULL_FROM_TILT_RADIANS);
-const TANGENT_OF_OUTLINE_PULL_FROM_TILT = Math.tan(OUTLINE_PULL_FROM_TILT_RADIANS);
 // The tangent of the tilt is computed from a cosine no smaller than this, so a patch seen
 // exactly edge-on gives a large finite pull that the largest pull then holds, never Infinity.
 const SMALLEST_OUTLINE_TILT_COSINE = 1e-6;
 
 // The most a band of `half_width` is pulled on an outline: all of it, for a contour chain.
 function outline_line_largest_depth_pull(half_width: number): number {
-  return OUTLINE_LINE_DEPTH_PULL * Math.sqrt(half_width / SURFACE_CLEARED_LINE_HALF_WIDTH);
+  return OUTLINE_LINE_DEPTH_PULL * Math.sqrt(half_width / DEFAULT_LINE_HALF_WIDTH);
 }
 
 // The outline pull of a band of `half_width` (0 or more) on a patch tilted from the view ray
 // by the angle whose cosine is `tilt_cosine` (0 to 1).
 function outline_line_depth_pull(half_width: number, tilt_cosine: number): number {
-  if (tilt_cosine >= COSINE_OF_OUTLINE_PULL_FROM_TILT) return 0;
+  if (tilt_cosine >= COSINE_OF_STEEPEST_PUSHED_TILT) return 0;
   const cosine = Math.max(tilt_cosine, SMALLEST_OUTLINE_TILT_COSINE);
   const tilt_tangent = Math.sqrt(1 - cosine * cosine) / cosine;
-  const pull = half_width * (tilt_tangent - TANGENT_OF_OUTLINE_PULL_FROM_TILT);
+  const pull = half_width * (tilt_tangent - TANGENT_OF_STEEPEST_PUSHED_TILT);
   return Math.min(pull, outline_line_largest_depth_pull(half_width));
 }
 
