@@ -669,18 +669,254 @@ function format_local_date_time(date) {
     + " " + two_digits(date.getHours()) + ":" + two_digits(date.getMinutes());
 }
 
+// ---------------------------------------------------------------------------
+// Syntax highlighting of code blocks: the TypeScript scanner cuts the shown
+// text into tokens, each token gets a `tok-...` class or none, and the result
+// is split per line so a block can fold at any line.
+
+function is_trivia_kind(kind) {
+  if (kind === ts.SyntaxKind.WhitespaceTrivia) return true;
+  if (kind === ts.SyntaxKind.NewLineTrivia) return true;
+  if (kind === ts.SyntaxKind.SingleLineCommentTrivia) return true;
+  if (kind === ts.SyntaxKind.MultiLineCommentTrivia) return true;
+  if (kind === ts.SyntaxKind.ShebangTrivia) return true;
+  if (kind === ts.SyntaxKind.ConflictMarkerTrivia) return true;
+  return false;
+}
+
+function is_keyword_kind(kind) {
+  return kind >= ts.SyntaxKind.FirstKeyword && kind <= ts.SyntaxKind.LastKeyword;
+}
+
+// Contextual keywords (`type`, `get`, `from`, `number`, ...) are also valid
+// names, unlike reserved words such as `if` or `return`.
+function is_contextual_keyword_kind(kind) {
+  return kind >= ts.SyntaxKind.FirstContextualKeyword && kind <= ts.SyntaxKind.LastContextualKeyword;
+}
+
+// After a token of one of these kinds an expression has just ended, so a `/`
+// is a division; after any other token a `/` starts a regex literal.
+function ends_an_expression(kind) {
+  if (kind === ts.SyntaxKind.Identifier) return true;
+  if (kind === ts.SyntaxKind.PrivateIdentifier) return true;
+  if (kind === ts.SyntaxKind.NumericLiteral) return true;
+  if (kind === ts.SyntaxKind.BigIntLiteral) return true;
+  if (kind === ts.SyntaxKind.StringLiteral) return true;
+  if (kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral) return true;
+  if (kind === ts.SyntaxKind.TemplateTail) return true;
+  if (kind === ts.SyntaxKind.RegularExpressionLiteral) return true;
+  if (kind === ts.SyntaxKind.CloseParenToken) return true;
+  if (kind === ts.SyntaxKind.CloseBracketToken) return true;
+  if (kind === ts.SyntaxKind.CloseBraceToken) return true;
+  if (kind === ts.SyntaxKind.PlusPlusToken) return true;
+  if (kind === ts.SyntaxKind.MinusMinusToken) return true;
+  if (kind === ts.SyntaxKind.ThisKeyword) return true;
+  if (kind === ts.SyntaxKind.SuperKeyword) return true;
+  if (kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (kind === ts.SyntaxKind.FalseKeyword) return true;
+  if (kind === ts.SyntaxKind.NullKeyword) return true;
+  if (kind === ts.SyntaxKind.UndefinedKeyword) return true;
+  if (is_contextual_keyword_kind(kind)) return true;
+  return false;
+}
+
+// Cuts `text` into raw tokens { start, end, kind }, trivia included, that
+// cover the text without gaps. The scanner is fed only the shown text, which
+// may be a fragment of a file; the rescans the parser would normally ask for
+// are done here: `}` that closes a `${` of a template continues the template,
+// and `/` where no expression has just ended is a regex literal. A `>` is never
+// rescanned, so `>>` and `>=` come out as separate tokens. Text the scanner
+// does not cover, or the rest after a scanner failure, is one token of kind
+// Unknown.
+function scan_typescript_tokens(text) {
+  const raw_tokens = [];
+  let covered_end = 0;
+  function push_token(start, end, kind) {
+    if (start > covered_end) raw_tokens.push({ start: covered_end, end: start, kind: ts.SyntaxKind.Unknown });
+    raw_tokens.push({ start, end, kind });
+    covered_end = end;
+  }
+
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, text);
+  // One entry per open `{` or open template `${`, so a `}` knows what it closes.
+  const open_brace_stack = [];
+  let previous_significant_kind = null;
+  try {
+    while (true) {
+      let kind = scanner.scan();
+      if (kind === ts.SyntaxKind.EndOfFileToken) break;
+      if (kind === ts.SyntaxKind.CloseBraceToken) {
+        const closed_brace = open_brace_stack.pop();
+        if (closed_brace === "template") {
+          kind = scanner.reScanTemplateToken(false);
+          if (kind === ts.SyntaxKind.TemplateMiddle) open_brace_stack.push("template");
+        }
+      } else if (kind === ts.SyntaxKind.OpenBraceToken) {
+        open_brace_stack.push("brace");
+      } else if (kind === ts.SyntaxKind.TemplateHead) {
+        open_brace_stack.push("template");
+      } else if (kind === ts.SyntaxKind.SlashToken || kind === ts.SyntaxKind.SlashEqualsToken) {
+        const is_division = previous_significant_kind !== null && ends_an_expression(previous_significant_kind);
+        if (!is_division) kind = scanner.reScanSlashToken();
+      }
+      const start = scanner.getTokenStart();
+      const end = scanner.getTokenEnd();
+      if (start < covered_end || end <= start) break;
+      push_token(start, end, kind);
+      if (!is_trivia_kind(kind)) previous_significant_kind = kind;
+    }
+  } catch (error) {
+    // The rest of the text is added below as one plain token.
+  }
+  if (covered_end < text.length) raw_tokens.push({ start: covered_end, end: text.length, kind: ts.SyntaxKind.Unknown });
+  return raw_tokens;
+}
+
+// The index of the next token after `index` that is not trivia, or -1.
+function next_significant_index(raw_tokens, index) {
+  for (let next_index = index + 1; next_index < raw_tokens.length; next_index++) {
+    if (!is_trivia_kind(raw_tokens[next_index].kind)) return next_index;
+  }
+  return -1;
+}
+
+// The index of the last token before `index` that is not trivia, or -1.
+function previous_significant_index(raw_tokens, index) {
+  for (let previous_index = index - 1; previous_index >= 0; previous_index--) {
+    if (!is_trivia_kind(raw_tokens[previous_index].kind)) return previous_index;
+  }
+  return -1;
+}
+
+function is_primitive_type_keyword_kind(kind) {
+  if (kind === ts.SyntaxKind.AnyKeyword) return true;
+  if (kind === ts.SyntaxKind.UnknownKeyword) return true;
+  if (kind === ts.SyntaxKind.NeverKeyword) return true;
+  if (kind === ts.SyntaxKind.NumberKeyword) return true;
+  if (kind === ts.SyntaxKind.BigIntKeyword) return true;
+  if (kind === ts.SyntaxKind.BooleanKeyword) return true;
+  if (kind === ts.SyntaxKind.StringKeyword) return true;
+  if (kind === ts.SyntaxKind.SymbolKeyword) return true;
+  if (kind === ts.SyntaxKind.ObjectKeyword) return true;
+  return false;
+}
+
+// Tokens after which a contextual keyword other than a primitive type is used
+// as a name: `const type`, `let out`.
+function declares_a_name(kind) {
+  if (kind === ts.SyntaxKind.ConstKeyword) return true;
+  if (kind === ts.SyntaxKind.LetKeyword) return true;
+  if (kind === ts.SyntaxKind.VarKeyword) return true;
+  return false;
+}
+
+// Tokens before which a contextual keyword other than a primitive type is used
+// as a name: `f(type, out)`, `type === "x"`, `out.length`, `out = []`,
+// `{ type, out }`.
+function follows_a_name(kind) {
+  if (kind === ts.SyntaxKind.CommaToken) return true;
+  if (kind === ts.SyntaxKind.CloseParenToken) return true;
+  if (kind === ts.SyntaxKind.CloseBracketToken) return true;
+  if (kind === ts.SyntaxKind.CloseBraceToken) return true;
+  if (kind === ts.SyntaxKind.SemicolonToken) return true;
+  if (kind === ts.SyntaxKind.DotToken) return true;
+  if (kind === ts.SyntaxKind.QuestionDotToken) return true;
+  if (kind === ts.SyntaxKind.EqualsToken) return true;
+  if (kind === ts.SyntaxKind.EqualsEqualsToken) return true;
+  if (kind === ts.SyntaxKind.EqualsEqualsEqualsToken) return true;
+  if (kind === ts.SyntaxKind.ExclamationEqualsToken) return true;
+  if (kind === ts.SyntaxKind.ExclamationEqualsEqualsToken) return true;
+  return false;
+}
+
+// The `tok-...` class name of one token, or null for plain text.
+// Any keyword right after `.` or `?.` is a property name (`map.delete(...)`).
+// A contextual keyword right before `:` is a name (`{ type: ... }`), and so is
+// one that is not a primitive type and stands where a name stands (see
+// `declares_a_name` and `follows_a_name`); a name is classified like an
+// identifier. These are guesses from the neighbouring tokens, not a parse.
+function classify_token(raw_tokens, index) {
+  const kind = raw_tokens[index].kind;
+  const SyntaxKind = ts.SyntaxKind;
+  if (kind === SyntaxKind.SingleLineCommentTrivia || kind === SyntaxKind.MultiLineCommentTrivia) return "comment";
+  if (kind === SyntaxKind.StringLiteral || kind === SyntaxKind.RegularExpressionLiteral) return "string";
+  if (kind === SyntaxKind.NoSubstitutionTemplateLiteral || kind === SyntaxKind.TemplateHead) return "string";
+  if (kind === SyntaxKind.TemplateMiddle || kind === SyntaxKind.TemplateTail) return "string";
+  if (kind === SyntaxKind.NumericLiteral || kind === SyntaxKind.BigIntLiteral) return "number";
+  if (kind === SyntaxKind.TrueKeyword || kind === SyntaxKind.FalseKeyword) return "constant";
+  if (kind === SyntaxKind.NullKeyword || kind === SyntaxKind.UndefinedKeyword) return "constant";
+
+  const previous_index = previous_significant_index(raw_tokens, index);
+  const next_index = next_significant_index(raw_tokens, index);
+  let previous_kind = null;
+  if (previous_index !== -1) previous_kind = raw_tokens[previous_index].kind;
+  let next_kind = null;
+  if (next_index !== -1) next_kind = raw_tokens[next_index].kind;
+
+  let is_name = kind === SyntaxKind.Identifier;
+  const is_after_dot = previous_kind === SyntaxKind.DotToken || previous_kind === SyntaxKind.QuestionDotToken;
+  if (is_keyword_kind(kind) && is_after_dot) is_name = true;
+  if (is_contextual_keyword_kind(kind)) {
+    if (next_kind === SyntaxKind.ColonToken) is_name = true;
+    if (!is_primitive_type_keyword_kind(kind)) {
+      if (previous_kind !== null && declares_a_name(previous_kind)) is_name = true;
+      if (next_kind !== null && follows_a_name(next_kind)) is_name = true;
+    }
+  }
+  if (!is_name) {
+    if (is_keyword_kind(kind)) return "keyword";
+    return null;
+  }
+
+  const name_text = raw_tokens[index].text;
+  const first_character = name_text.charAt(0);
+  const starts_uppercase = first_character !== first_character.toLowerCase();
+  if (starts_uppercase) return "type";
+  if (next_kind === SyntaxKind.OpenParenToken) return "function";
+  if (previous_kind === SyntaxKind.FunctionKeyword) return "function";
+  return null;
+}
+
+// Highlighted HTML of `text`, one string per line of `text`. A token that
+// spans lines is closed at each line end and reopened on the next line, so any
+// slice of the lines is balanced HTML.
+function highlight_typescript_lines(text) {
+  const raw_tokens = scan_typescript_tokens(text);
+  for (const raw_token of raw_tokens) raw_token.text = text.slice(raw_token.start, raw_token.end);
+  const joined_text = raw_tokens.map((raw_token) => raw_token.text).join("");
+  if (joined_text !== text) {
+    console.error("syntax highlighting: the tokens do not cover the text, the block is shown without colours");
+    return text.split("\n").map(escape_html);
+  }
+
+  const line_parts = [[]];
+  for (let index = 0; index < raw_tokens.length; index++) {
+    const class_name = classify_token(raw_tokens, index);
+    const pieces = raw_tokens[index].text.split("\n");
+    for (let piece_index = 0; piece_index < pieces.length; piece_index++) {
+      if (piece_index > 0) line_parts.push([]);
+      const piece = pieces[piece_index];
+      if (piece === "") continue;
+      let piece_html = escape_html(piece);
+      if (class_name !== null) piece_html = "<span class=\"tok-" + class_name + "\">" + piece_html + "</span>";
+      line_parts[line_parts.length - 1].push(piece_html);
+    }
+  }
+  return line_parts.map((parts) => parts.join(""));
+}
+
 function render_code_block(anchor) {
   const label = anchor.relative_path + ":" + anchor.node_start_line;
-  const lines = anchor.display_lines;
+  const lines = highlight_typescript_lines(anchor.display_lines.join("\n"));
   let body_html = "";
   if (lines.length > fold_after_lines + fold_margin_lines) {
     const shown_lines = lines.slice(0, fold_after_lines);
     const folded_lines = lines.slice(fold_after_lines);
-    body_html = "<pre><code>" + escape_html(shown_lines.join("\n")) + "</code></pre>"
+    body_html = "<pre><code>" + shown_lines.join("\n") + "</code></pre>"
       + "<details><summary>show " + folded_lines.length + " more lines</summary>"
-      + "<pre class=\"folded\"><code>" + escape_html(folded_lines.join("\n")) + "</code></pre></details>";
+      + "<pre class=\"folded\"><code>" + folded_lines.join("\n") + "</code></pre></details>";
   } else {
-    body_html = "<pre><code>" + escape_html(lines.join("\n")) + "</code></pre>";
+    body_html = "<pre><code>" + lines.join("\n") + "</code></pre>";
   }
   return "<figure class=\"code-block\"><figcaption>" + escape_html(label) + "</figcaption>" + body_html + "</figure>";
 }
@@ -717,11 +953,15 @@ const page_css = `
 :root {
   --text: #1f2328; --muted: #656d76; --line: #d0d7de; --background: #ffffff; --panel: #f6f8fa;
   --link: #0969da; --open: #9a6700; --mark: #fff3b0; --mismatch: #cf222e; --mismatch-background: #ffebe9;
+  --token-keyword: #cf222e; --token-string: #0a3069; --token-comment: #6e7781; --token-number: #0550ae;
+  --token-function: #8250df; --token-type: #953800;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --text: #e6edf3; --muted: #8d96a0; --line: #30363d; --background: #0d1117; --panel: #161b22;
     --link: #4493f8; --open: #d29922; --mark: #5a4a00; --mismatch: #f85149; --mismatch-background: #3c1618;
+    --token-keyword: #ff7b72; --token-string: #a5d6ff; --token-comment: #8b949e; --token-number: #79c0ff;
+    --token-function: #d2a8ff; --token-type: #ffa657;
   }
 }
 * { box-sizing: border-box; }
@@ -746,6 +986,12 @@ img { max-width: 100%; }
 .code-block pre { margin: 0; }
 .code-block details summary { cursor: pointer; font-size: 13px; color: var(--muted); padding: 4px 0; }
 .code-block details pre { margin-top: 0; }
+.tok-keyword { color: var(--token-keyword); }
+.tok-string { color: var(--token-string); }
+.tok-comment { color: var(--token-comment); }
+.tok-number, .tok-constant { color: var(--token-number); }
+.tok-function { color: var(--token-function); }
+.tok-type { color: var(--token-type); }
 `;
 
 function render_tour_page(tour, results, git_state, built_at) {
