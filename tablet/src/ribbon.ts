@@ -45,14 +45,23 @@ export type RibbonTint = { color: Rgb; radii_index: number };
 // the stroke's mirror image across the midline (x negated), built for the same camera; a
 // stroke on a turned bone is mirrored from the mirrored side's own turn
 // (stroke_control_points_of_side), so both eyes look the same way.
+// `outline_pull_borders`: the pieces of drawn patch sides along the stroke on this side
+// (boundary_contour.ts outline_pull_borders_of_stroke), which pull the ribbon nearer the
+// camera where it lies on their outline; null or empty draws it without that pull.
 export function append_stroke_ribbon(
   stroke: Stroke, tablet_document: TabletDocument, camera: OrbitCamera, color: Rgb,
   lightness_additions: StrokeRadii | null, tint: RibbonTint | null, is_mirrored_side: boolean, out: VertexSink,
+  outline_pull_borders: OutlinePullBorder[] | null = null,
 ): void {
   if (stroke.on_surface === true) {
     let centers = on_surface_stroke_samples(stroke, tablet_document);
     if (is_mirrored_side) centers = centers.map(mirrored_across_midline);
-    append_sampled_ribbon(centers, stroke_radii(stroke), camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, tint);
+    // On-surface sample i is at t = i / (count - 1) (drawn_stroke_points).
+    let outline_pull = NO_OUTLINE_PULL;
+    if (outline_pull_borders !== null && outline_pull_borders.length > 0) {
+      outline_pull = { kind: "along_borders", borders: outline_pull_borders, sample_t: evenly_spaced_sample_t(0, 1, centers.length) };
+    }
+    append_sampled_ribbon(centers, stroke_radii(stroke), camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, tint, WHOLE_TAPER_WINDOW, outline_pull);
     return;
   }
   // The mirrored side's own points (its bones turned the other way), then mirrored.
@@ -63,7 +72,11 @@ export function append_stroke_ribbon(
       p2: mirrored_across_midline(points.p2), p3: mirrored_across_midline(points.p3),
     };
   }
-  append_bezier_ribbon(points, stroke_radii(stroke), { start: 0, end: 1 }, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, tint);
+  let outline_pull = NO_OUTLINE_PULL;
+  if (outline_pull_borders !== null && outline_pull_borders.length > 0) {
+    outline_pull = { kind: "along_borders", borders: outline_pull_borders, sample_t: evenly_spaced_sample_t(0, 1, RIBBON_SAMPLES + 1) };
+  }
+  append_bezier_ribbon(points, stroke_radii(stroke), { start: 0, end: 1 }, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, tint, outline_pull);
 }
 
 function mirrored_across_midline(point: V3): V3 {
@@ -112,11 +125,180 @@ function push_vertex_pulled_toward_camera(out: VertexSink, x: number, y: number,
   push_vertex_components(out, eye.x + from_eye_x * kept, eye.y + from_eye_y * kept, eye.z + from_eye_z * kept, color);
 }
 
+// The outline pull (plan-line-not-hidden-by-own-patch). Where a line lies on the outline of a
+// patch it bounds, the patch bulges toward the camera just inside the outline, further than
+// the patch's own push covers, and hides the inner part of the band. There the ribbon is
+// drawn nearer the camera, on top of the wide-line pull and along the same view rays, by
+//   half-width * (tan(tilt) - tan(OUTLINE_PULL_FROM_TILT_RADIANS)),
+// tilt the angle between the patch's normal at that place and the view ray, and never by
+// more than OUTLINE_LINE_DEPTH_PULL * sqrt(half-width / SURFACE_CLEARED_LINE_HALF_WIDTH): a
+// default line at most OUTLINE_LINE_DEPTH_PULL, a wider one more, as the bulge in front of
+// the band's edge grows with the square root of the width. Up to that tilt the patch's own
+// push keeps the band clear: no pull.
+// The fills are two-sided and a patch's normal points to either side, so "the patch faces
+// away" is read from where the patch goes: it counts only where it rises toward the camera
+// from the line (the grid corner next in from the border is nearer the eye). A patch that
+// runs away from the camera there lies behind the band and does not hide it.
+const OUTLINE_LINE_DEPTH_PULL = 0.06;
+// The tilt the patch fills' push stops growing at (render.ts SURFACE_DEPTH_PUSH_MAX_TILT_DEGREES).
+const OUTLINE_PULL_FROM_TILT_RADIANS = (70 * Math.PI) / 180;
+const COSINE_OF_OUTLINE_PULL_FROM_TILT = Math.cos(OUTLINE_PULL_FROM_TILT_RADIANS);
+const TANGENT_OF_OUTLINE_PULL_FROM_TILT = Math.tan(OUTLINE_PULL_FROM_TILT_RADIANS);
+// The tangent of the tilt is computed from a cosine no smaller than this, so a patch seen
+// exactly edge-on gives a large finite pull that the largest pull then holds, never Infinity.
+const SMALLEST_OUTLINE_TILT_COSINE = 1e-6;
+
+// The most a band of `half_width` is pulled on an outline: all of it, for a contour chain.
+function outline_line_largest_depth_pull(half_width: number): number {
+  return OUTLINE_LINE_DEPTH_PULL * Math.sqrt(half_width / SURFACE_CLEARED_LINE_HALF_WIDTH);
+}
+
+// The outline pull of a band of `half_width` (0 or more) on a patch tilted from the view ray
+// by the angle whose cosine is `tilt_cosine` (0 to 1).
+function outline_line_depth_pull(half_width: number, tilt_cosine: number): number {
+  if (tilt_cosine >= COSINE_OF_OUTLINE_PULL_FROM_TILT) return 0;
+  const cosine = Math.max(tilt_cosine, SMALLEST_OUTLINE_TILT_COSINE);
+  const tilt_tangent = Math.sqrt(1 - cosine * cosine) / cosine;
+  const pull = half_width * (tilt_tangent - TANGENT_OF_OUTLINE_PULL_FROM_TILT);
+  return Math.min(pull, outline_line_largest_depth_pull(half_width));
+}
+
+// One piece of a patch side along a stroke, as the outline pull reads it (built by
+// boundary_contour.ts outline_pull_borders_of): knot k at stroke parameter knot_t[k]
+// (monotone in k, rising or falling), and there, x, y, z at 3k, the patch's unit normal and
+// the unit direction from the border into the patch. On the mirrored side, the mirrored
+// patch's. t_low and t_high are the smaller and the larger end of knot_t.
+export type OutlinePullBorder = {
+  t_low: number;
+  t_high: number;
+  knot_t: Float64Array;
+  knot_normals: Float64Array;
+  knot_inward_directions: Float64Array;
+};
+
+// How a ribbon's samples are pulled nearer the camera where they lie on an outline:
+// - none: not at all;
+// - along_borders: sample i, at stroke parameter sample_t[i], by the pieces of patch sides
+//   along the stroke there (outline_pull_along_borders);
+// - full: every sample by the largest pull for its width (a contour chain inside a patch,
+//   which lies on the patch's outline by definition).
+export type RibbonOutlinePull =
+  | { kind: "none" }
+  | { kind: "along_borders"; borders: OutlinePullBorder[]; sample_t: Float64Array }
+  | { kind: "full" };
+const NO_OUTLINE_PULL: RibbonOutlinePull = { kind: "none" };
+const FULL_OUTLINE_PULL: RibbonOutlinePull = { kind: "full" };
+
+// The stroke parameters of a ribbon's samples for an along_borders pull, reused by every
+// ribbon (one is built at a time).
+let outline_pull_sample_t = new Float64Array(RIBBON_SAMPLES + 1);
+
+function outline_pull_sample_t_with_room(sample_count: number): Float64Array {
+  if (outline_pull_sample_t.length < sample_count) outline_pull_sample_t = new Float64Array(sample_count);
+  return outline_pull_sample_t;
+}
+
+// `sample_count` stroke parameters evenly spaced from t_start to t_end: the samples of a
+// cubic, or of the part of one between t_start and t_end (cubic_between keeps the parameter
+// linear), or of an on-surface stroke's whole sample list.
+function evenly_spaced_sample_t(t_start: number, t_end: number, sample_count: number): Float64Array {
+  const sample_t = outline_pull_sample_t_with_room(sample_count);
+  const last = sample_count - 1;
+  for (let i = 0; i <= last; i++) sample_t[i] = t_start + ((t_end - t_start) * i) / last;
+  return sample_t;
+}
+
+// The stroke parameters of the samples samples_between takes from a list of `sample_count`
+// samples at evenly spaced t: t_start, each sample strictly between, t_end.
+function samples_between_sample_t(sample_count: number, t_start: number, t_end: number): Float64Array {
+  const last = sample_count - 1;
+  const sample_t = outline_pull_sample_t_with_room(sample_count + 2);
+  let part_count = 0;
+  sample_t[part_count++] = t_start;
+  for (let i = Math.floor(t_start * last) + 1; i < t_end * last; i++) sample_t[part_count++] = i / last;
+  sample_t[part_count++] = t_end;
+  return sample_t;
+}
+
+// The outline pull of the band of `half_width` around the center (x, y, z), at stroke
+// parameter t: the largest pull of the pieces in `borders` that reach t.
+function outline_pull_along_borders(
+  borders: OutlinePullBorder[], t: number, x: number, y: number, z: number, half_width: number, basis: CameraBasis,
+): number {
+  let largest_pull = 0;
+  for (const border of borders) {
+    if (t < border.t_low || t > border.t_high) continue;
+    const pull = outline_pull_of_border_at(border, t, x, y, z, half_width, basis);
+    if (pull > largest_pull) largest_pull = pull;
+  }
+  return largest_pull;
+}
+
+// One piece's outline pull at stroke parameter t inside its range: its normal and inward
+// direction linear between the two knots around t, the view ray through the center (x, y, z)
+// as push_vertex_pulled_toward_camera moves it.
+function outline_pull_of_border_at(
+  border: OutlinePullBorder, t: number, x: number, y: number, z: number, half_width: number, basis: CameraBasis,
+): number {
+  const knot_t = border.knot_t;
+  let knot_from = knot_t.length - 2;
+  let fraction = 1;
+  for (let knot = 0; knot + 1 < knot_t.length; knot++) {
+    const t_from = knot_t[knot];
+    const t_to = knot_t[knot + 1];
+    if ((t - t_from) * (t - t_to) > 0) continue;
+    knot_from = knot;
+    fraction = 0;
+    if (t_to !== t_from) fraction = (t - t_from) / (t_to - t_from);
+    break;
+  }
+  const k = 3 * knot_from;
+  const normals = border.knot_normals;
+  const inward = border.knot_inward_directions;
+  const normal_x = normals[k] + (normals[k + 3] - normals[k]) * fraction;
+  const normal_y = normals[k + 1] + (normals[k + 4] - normals[k + 1]) * fraction;
+  const normal_z = normals[k + 2] + (normals[k + 5] - normals[k + 2]) * fraction;
+  const inward_x = inward[k] + (inward[k + 3] - inward[k]) * fraction;
+  const inward_y = inward[k + 1] + (inward[k + 4] - inward[k + 1]) * fraction;
+  const inward_z = inward[k + 2] + (inward[k + 5] - inward[k + 2]) * fraction;
+  // Toward the camera along the view ray: against the forward, or toward the eye.
+  let toward_eye_x = -basis.forward.x;
+  let toward_eye_y = -basis.forward.y;
+  let toward_eye_z = -basis.forward.z;
+  if (!basis.is_orthographic) {
+    toward_eye_x = basis.eye.x - x;
+    toward_eye_y = basis.eye.y - y;
+    toward_eye_z = basis.eye.z - z;
+  }
+  const rise_toward_eye = inward_x * toward_eye_x + inward_y * toward_eye_y + inward_z * toward_eye_z;
+  if (rise_toward_eye <= 0) return 0;
+  const normal_length = Math.sqrt(normal_x * normal_x + normal_y * normal_y + normal_z * normal_z);
+  // Two knot normals pointing exactly opposite would interpolate to nothing: no tilt to read.
+  if (normal_length === 0) return 0;
+  const toward_eye_length = Math.sqrt(toward_eye_x * toward_eye_x + toward_eye_y * toward_eye_y + toward_eye_z * toward_eye_z);
+  const normal_along_view = normal_x * toward_eye_x + normal_y * toward_eye_y + normal_z * toward_eye_z;
+  const tilt_cosine = Math.abs(normal_along_view) / (normal_length * toward_eye_length);
+  return outline_line_depth_pull(half_width, tilt_cosine);
+}
+
+// The outline pull of ribbon sample `sample` (its center in ribbon_samples.centers), whose
+// band has `half_width`.
+function sample_outline_pull(outline_pull: RibbonOutlinePull, sample: number, half_width: number, basis: CameraBasis): number {
+  if (outline_pull.kind === "none") return 0;
+  if (outline_pull.kind === "full") return outline_line_largest_depth_pull(half_width);
+  const centers = ribbon_samples.centers;
+  const x = centers[3 * sample];
+  const y = centers[3 * sample + 1];
+  const z = centers[3 * sample + 2];
+  return outline_pull_along_borders(outline_pull.borders, outline_pull.sample_t[sample], x, y, z, half_width, basis);
+}
+
 // One ribbon's samples, in flat arrays reused by every ribbon (one is built at a time, and
 // nothing outside this file sees them): x, y, z per sample for centers, tangents and
-// offsets; radius, color and length fraction per sample.
+// offsets; radius, color, length fraction and outline pull per sample.
 type RibbonSamples = {
   centers: Float64Array; tangents: Float64Array; offsets: Float64Array; radii: Float64Array; colors: Rgb[]; length_fractions: Float64Array;
+  outline_pulls: Float64Array;
 };
 const ribbon_samples: RibbonSamples = {
   centers: new Float64Array(3 * (RIBBON_SAMPLES + 1)),
@@ -125,6 +307,7 @@ const ribbon_samples: RibbonSamples = {
   radii: new Float64Array(RIBBON_SAMPLES + 1),
   colors: [],
   length_fractions: new Float64Array(RIBBON_SAMPLES + 1),
+  outline_pulls: new Float64Array(RIBBON_SAMPLES + 1),
 };
 
 function ensure_ribbon_sample_room(sample_count: number): void {
@@ -134,6 +317,7 @@ function ensure_ribbon_sample_room(sample_count: number): void {
   ribbon_samples.offsets = new Float64Array(3 * sample_count);
   ribbon_samples.radii = new Float64Array(sample_count);
   ribbon_samples.length_fractions = new Float64Array(sample_count);
+  ribbon_samples.outline_pulls = new Float64Array(sample_count);
 }
 
 // Writes into `fractions` how far along the polyline each of the first `point_count` points
@@ -202,16 +386,24 @@ export function length_fraction_at(fractions: Float64Array, t: number): number {
 // stroke's whole ribbon (append_stroke_ribbon) is: the width and the lightness are read
 // through a taper window running between the part's two length fractions in
 // `length_fractions` (stroke_length_fractions). Both ends are capped. With
-// `is_mirrored_side` it is the part's mirror image across the midline.
+// `is_mirrored_side` it is the part's mirror image across the midline. `outline_pull_borders`
+// as in append_stroke_ribbon.
 export function append_stroke_part_ribbon(
   stroke: Stroke, tablet_document: TabletDocument, length_fractions: Float64Array, t_start: number, t_end: number,
   camera: OrbitCamera, color: Rgb, lightness_additions: StrokeRadii | null, is_mirrored_side: boolean, out: VertexSink,
+  outline_pull_borders: OutlinePullBorder[] | null = null,
 ): void {
   const taper_window: TaperWindow = { start: length_fraction_at(length_fractions, t_start), end: length_fraction_at(length_fractions, t_end) };
+  const has_outline_pull = outline_pull_borders !== null && outline_pull_borders.length > 0;
   if (stroke.on_surface === true) {
-    let centers = samples_between(on_surface_stroke_samples(stroke, tablet_document), t_start, t_end);
+    const all_centers = on_surface_stroke_samples(stroke, tablet_document);
+    let centers = samples_between(all_centers, t_start, t_end);
     if (is_mirrored_side) centers = centers.map(mirrored_across_midline);
-    append_sampled_ribbon(centers, stroke_radii(stroke), camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, null, taper_window);
+    let outline_pull = NO_OUTLINE_PULL;
+    if (has_outline_pull) {
+      outline_pull = { kind: "along_borders", borders: outline_pull_borders, sample_t: samples_between_sample_t(all_centers.length, t_start, t_end) };
+    }
+    append_sampled_ribbon(centers, stroke_radii(stroke), camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, null, taper_window, outline_pull);
     return;
   }
   let points = cubic_between(stroke_control_points_of_side(stroke, tablet_document, is_mirrored_side), t_start, t_end);
@@ -221,7 +413,11 @@ export function append_stroke_part_ribbon(
       p2: mirrored_across_midline(points.p2), p3: mirrored_across_midline(points.p3),
     };
   }
-  append_bezier_ribbon(points, stroke_radii(stroke), taper_window, camera, color, out, lightness_additions);
+  let outline_pull = NO_OUTLINE_PULL;
+  if (has_outline_pull) {
+    outline_pull = { kind: "along_borders", borders: outline_pull_borders, sample_t: evenly_spaced_sample_t(t_start, t_end, RIBBON_SAMPLES + 1) };
+  }
+  append_bezier_ribbon(points, stroke_radii(stroke), taper_window, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, null, outline_pull);
 }
 
 // The cubic's two halves at t, by de Casteljau: together they are the same curve.
@@ -294,7 +490,8 @@ const round_cap_rim: RoundCapRim = ((): RoundCapRim => {
 // samples), tangents by finite differences between them.
 export function append_sampled_ribbon(
   centers: V3[], radii: StrokeRadii, camera: OrbitCamera, color: Rgb, out: VertexSink, lightness_additions: StrokeRadii | null = null,
-  end_caps: RibbonEndCaps = BOTH_ENDS_CAPPED, tint: RibbonTint | null = null, taper_window: TaperWindow = { start: 0, end: 1 },
+  end_caps: RibbonEndCaps = BOTH_ENDS_CAPPED, tint: RibbonTint | null = null, taper_window: TaperWindow = WHOLE_TAPER_WINDOW,
+  outline_pull: RibbonOutlinePull = NO_OUTLINE_PULL,
 ): void {
   if (centers.length < 2) return;
   ensure_ribbon_sample_room(centers.length);
@@ -312,7 +509,7 @@ export function append_sampled_ribbon(
     sample_tangents[3 * i + 1] = ahead.y - behind.y;
     sample_tangents[3 * i + 2] = ahead.z - behind.z;
   }
-  append_polyline_ribbon(centers.length, radii, taper_window, ribbon_camera_basis(camera), color, lightness_additions, end_caps, tint, out);
+  append_polyline_ribbon(centers.length, radii, taper_window, ribbon_camera_basis(camera), color, lightness_additions, end_caps, tint, outline_pull, out);
 }
 
 function linear_from_srgb(value: number): number {
@@ -349,12 +546,16 @@ function mixed_color(color: Rgb, toward: Rgb, amount: number): Rgb {
 // contour chain spreads one taper over all its cubics by chord length, and
 // inside each cubic by its length fraction.
 export type TaperWindow = { start: number; end: number };
+const WHOLE_TAPER_WINDOW: TaperWindow = { start: 0, end: 1 };
 
+// `outline_pull` along_borders: sample_t holds the stroke parameter of each of the
+// RIBBON_SAMPLES + 1 samples.
 export function append_bezier_ribbon(
   points: StrokeControlPoints, radii: StrokeRadii, taper_window: TaperWindow, camera: OrbitCamera, color: Rgb, out: VertexSink,
   lightness_additions: StrokeRadii | null = null, end_caps: RibbonEndCaps = BOTH_ENDS_CAPPED, tint: RibbonTint | null = null,
+  outline_pull: RibbonOutlinePull = NO_OUTLINE_PULL,
 ): void {
-  append_cubic_ribbon(points, radii, taper_window, ribbon_camera_basis(camera), color, lightness_additions, end_caps, tint, RIBBON_SAMPLES, out);
+  append_cubic_ribbon(points, radii, taper_window, ribbon_camera_basis(camera), color, lightness_additions, end_caps, tint, RIBBON_SAMPLES, outline_pull, out);
 }
 
 // The cubic sampled at piece_count + 1 evenly spaced t: bezier_point and bezier_tangent
@@ -362,7 +563,8 @@ export function append_bezier_ribbon(
 // divide RIBBON_SAMPLES (the weight table is read with that stride).
 function append_cubic_ribbon(
   points: StrokeControlPoints, radii: StrokeRadii, taper_window: TaperWindow, basis: CameraBasis, color: Rgb,
-  lightness_additions: StrokeRadii | null, end_caps: RibbonEndCaps, tint: RibbonTint | null, piece_count: number, out: VertexSink,
+  lightness_additions: StrokeRadii | null, end_caps: RibbonEndCaps, tint: RibbonTint | null, piece_count: number,
+  outline_pull: RibbonOutlinePull, out: VertexSink,
 ): void {
   const { p0, p1, p2, p3 } = points;
   const point_weights = bezier_sample_weights.point;
@@ -381,7 +583,7 @@ function append_cubic_ribbon(
     tangents[3 * i + 1] = ((p1.y - p0.y) * w0 + (p2.y - p1.y) * w1) + (p3.y - p2.y) * w2;
     tangents[3 * i + 2] = ((p1.z - p0.z) * w0 + (p2.z - p1.z) * w1) + (p3.z - p2.z) * w2;
   }
-  append_polyline_ribbon(piece_count + 1, radii, taper_window, basis, color, lightness_additions, end_caps, tint, out);
+  append_polyline_ribbon(piece_count + 1, radii, taper_window, basis, color, lightness_additions, end_caps, tint, outline_pull, out);
 }
 
 // The first `sample_count` samples in ribbon_samples.centers / .tangents. The taper and the
@@ -393,11 +595,13 @@ function append_cubic_ribbon(
 // plane, centred on the end sample with that sample's radius and color, so two strokes
 // meeting at an angle leave no wedge gap at the corner. An end whose radius is zero
 // (a tapered point) gets no cap.
+// Each sample, its cap included, is pulled nearer the camera by the wide-line pull and by its
+// outline pull (`outline_pull`).
 function append_polyline_ribbon(
   sample_count: number, radii: StrokeRadii, taper_window: TaperWindow, basis: CameraBasis, color: Rgb,
-  lightness_additions: StrokeRadii | null, end_caps: RibbonEndCaps, tint: RibbonTint | null, out: VertexSink,
+  lightness_additions: StrokeRadii | null, end_caps: RibbonEndCaps, tint: RibbonTint | null, outline_pull: RibbonOutlinePull, out: VertexSink,
 ): void {
-  const { centers, tangents, offsets, radii: sample_radii, colors, length_fractions } = ribbon_samples;
+  const { centers, tangents, offsets, radii: sample_radii, colors, length_fractions, outline_pulls } = ribbon_samples;
   const { right, up } = basis;
   polyline_length_fractions(centers, sample_count, length_fractions);
   for (let i = 0; i < sample_count; i++) {
@@ -410,6 +614,7 @@ function append_polyline_ribbon(
     const taper_t = taper_window.start + (taper_window.end - taper_window.start) * length_fraction;
     const radius = Math.max(0, RIBBON_RADIUS * stroke_radii_at(radii, taper_t));
     sample_radii[i] = radius;
+    outline_pulls[i] = sample_outline_pull(outline_pull, i, radius, basis);
     const own_color = lightness_additions === null ? color : lightened_color(color, stroke_radii_at(lightness_additions, taper_t));
     if (tint === null) {
       colors[i] = own_color;
@@ -438,8 +643,8 @@ function append_polyline_ribbon(
     const b0_x = centers[c0] - offsets[c0], b0_y = centers[c0 + 1] - offsets[c0 + 1], b0_z = centers[c0 + 2] - offsets[c0 + 2];
     const a1_x = centers[c1] + offsets[c1], a1_y = centers[c1 + 1] + offsets[c1 + 1], a1_z = centers[c1 + 2] + offsets[c1 + 2];
     const b1_x = centers[c1] - offsets[c1], b1_y = centers[c1 + 1] - offsets[c1 + 1], b1_z = centers[c1 + 2] - offsets[c1 + 2];
-    const pull0 = wide_line_depth_pull(sample_radii[i]);
-    const pull1 = wide_line_depth_pull(sample_radii[i + 1]);
+    const pull0 = wide_line_depth_pull(sample_radii[i]) + outline_pulls[i];
+    const pull1 = wide_line_depth_pull(sample_radii[i + 1]) + outline_pulls[i + 1];
     push_vertex_pulled_toward_camera(out, a0_x, a0_y, a0_z, pull0, colors[i], basis);
     push_vertex_pulled_toward_camera(out, b0_x, b0_y, b0_z, pull0, colors[i], basis);
     push_vertex_pulled_toward_camera(out, a1_x, a1_y, a1_z, pull1, colors[i + 1], basis);
@@ -453,7 +658,7 @@ function append_polyline_ribbon(
 }
 
 // A filled disc around center sample `sample` in the camera's screen plane, as a triangle
-// fan pushed as a triangle list. Nothing for a zero radius.
+// fan pushed as a triangle list, pulled as its sample is. Nothing for a zero radius.
 function append_round_cap(sample: number, radius: number, color: Rgb, basis: CameraBasis, out: VertexSink): void {
   if (radius <= 0) return;
   const { right, up } = basis;
@@ -461,7 +666,7 @@ function append_round_cap(sample: number, radius: number, color: Rgb, basis: Cam
   const center_x = ribbon_samples.centers[3 * sample];
   const center_y = ribbon_samples.centers[3 * sample + 1];
   const center_z = ribbon_samples.centers[3 * sample + 2];
-  const depth_pull = wide_line_depth_pull(radius);
+  const depth_pull = wide_line_depth_pull(radius) + ribbon_samples.outline_pulls[sample];
   const push_rim_vertex = (rim_segment: number): void => {
     const along_right = cosines[rim_segment] * radius;
     const along_up = sines[rim_segment] * radius;
@@ -511,7 +716,7 @@ export function append_chain_ribbon(
     // Caps only at the two ends of the whole chain, not at the seams between cubics.
     const end_caps: RibbonEndCaps = { at_start: index === 0, at_end: index === last_index };
     // A chain cubic spans one patch grid cell, a short and nearly straight piece of line.
-    append_cubic_ribbon(points, radii, { start, end: covered / total }, basis, color, null, end_caps, null, CHAIN_CUBIC_PIECES, out);
+    append_cubic_ribbon(points, radii, { start, end: covered / total }, basis, color, null, end_caps, null, CHAIN_CUBIC_PIECES, NO_OUTLINE_PULL, out);
   }
 }
 
@@ -531,11 +736,16 @@ const chain_cubic_lightness_additions: StrokeRadii = [0, 0, 0, 0];
 // from knot k to knot k + 1 of `knot_radii` (stroke width values, as in Stroke.radii) and
 // `knot_lightness_additions` (null: the flat color), each linear in length along the
 // cubic between its two knots. Caps only at the two ends of the whole chain.
+// With `has_outline_pull` the whole chain is drawn nearer the camera by the largest outline
+// pull for its width (outline_line_largest_depth_pull): a contour chain inside a patch lies
+// on the patch's outline by definition.
 export function append_chain_ribbon_with_knot_values(
   chain: StrokeControlPoints[], knot_radii: Float64Array, knot_lightness_additions: Float64Array | null,
-  camera: OrbitCamera, color: Rgb, out: VertexSink,
+  camera: OrbitCamera, color: Rgb, out: VertexSink, has_outline_pull: boolean = false,
 ): void {
   const basis = ribbon_camera_basis(camera);
+  let outline_pull = NO_OUTLINE_PULL;
+  if (has_outline_pull) outline_pull = FULL_OUTLINE_PULL;
   const last_index = chain.length - 1;
   for (let index = 0; index <= last_index; index++) {
     const radii = linear_profile(knot_radii[index], knot_radii[index + 1], chain_cubic_radii);
@@ -543,6 +753,6 @@ export function append_chain_ribbon_with_knot_values(
       ? null
       : linear_profile(knot_lightness_additions[index], knot_lightness_additions[index + 1], chain_cubic_lightness_additions);
     const end_caps: RibbonEndCaps = { at_start: index === 0, at_end: index === last_index };
-    append_cubic_ribbon(chain[index], radii, { start: 0, end: 1 }, basis, color, lightness_additions, end_caps, null, CHAIN_CUBIC_PIECES, out);
+    append_cubic_ribbon(chain[index], radii, { start: 0, end: 1 }, basis, color, lightness_additions, end_caps, null, CHAIN_CUBIC_PIECES, outline_pull, out);
   }
 }

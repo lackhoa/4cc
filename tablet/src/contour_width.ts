@@ -274,10 +274,11 @@ let knot_radii = new Float64Array(64);
 let knot_lightness_additions = new Float64Array(64);
 
 // The chains of one side of one patch, each drawn with its knots' blended width, and with
-// their lightness unless `has_lightness` is false (the flat color).
+// their lightness unless `has_lightness` is false (the flat color). `has_outline_pull`: drawn
+// nearer the camera as an outline (append_chain_ribbon_with_knot_values).
 export function append_contour_ribbons_with_blend(
   placed_chains: PlacedContourChain[], blend: ContourWidthBlend, has_lightness: boolean,
-  camera: OrbitCamera, color: Rgb, out: VertexSink,
+  camera: OrbitCamera, color: Rgb, out: VertexSink, has_outline_pull: boolean = false,
 ): void {
   for (const placed of placed_chains) {
     const knot_count = placed.knot_places.length;
@@ -290,6 +291,6 @@ export function append_contour_ribbons_with_blend(
       knot_radii[knot] = values.radius;
       knot_lightness_additions[knot] = values.lightness_addition;
     }
-    append_chain_ribbon_with_knot_values(placed.chain, knot_radii, has_lightness ? knot_lightness_additions : null, camera, color, out);
+    append_chain_ribbon_with_knot_values(placed.chain, knot_radii, has_lightness ? knot_lightness_additions : null, camera, color, out, has_outline_pull);
   }
 }

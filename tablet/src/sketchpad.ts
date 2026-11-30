@@ -23,7 +23,10 @@ import { join_refusal_reason, merge_adjacent_strokes } from "./stroke_merge";
 import { SPHERE_COLOR, sphere_drawn_grids } from "./sphere";
 import { PatchGeometry, SurfaceGrid, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, pick_patch, patch_junction_vertices, resolve_patch_fill, pin_is_locked, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
-import { BorderContours, BorderPieceLook, BorderSurface, append_border_contour_ribbons, border_contours_of } from "./boundary_contour";
+import {
+  BorderContours, BorderPieceLook, BorderSurface, OutlinePullBorders, append_border_contour_ribbons, border_contours_of, outline_pull_borders_of,
+  outline_pull_borders_of_stroke,
+} from "./boundary_contour";
 import { append_contour_ribbons_with_blend, cached_contour_width_blend, create_contour_width_blend_cache } from "./contour_width";
 import { describe_selection } from "./selection_readout";
 import { ALWAYS_DRAWN_FACING_WITHIN_TURNS, stroke_is_always_drawn, stroke_is_drawn_whole_in_picture } from "./document";
@@ -230,6 +233,19 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // This frame's patch geometries and mirroring, compared with the ones above.
   const frame_contour_geometries: (PatchGeometry | null)[] = [];
   const frame_contour_mirroring: boolean[] = [];
+  // The outline pull (plan-line-not-hidden-by-own-patch): a line is drawn nearer the camera
+  // where it lies on the outline of a drawn patch it bounds, and a contour chain all along.
+  // `?outline_pull=off` in the page's address draws every line without it, to compare; read
+  // once, when the page starts.
+  const is_outline_pull_on = new URLSearchParams(window.location.search).get("outline_pull") !== "off";
+  // The pieces of patch sides the pull reads (outline_pull_borders_of), over every patch drawn
+  // on a visible layer, flat fills too, and what they were built from, as for the border
+  // contours above. Built again when any of that changes.
+  let outline_pull_borders: OutlinePullBorders | null = null;
+  const outline_pull_borders_built_from_geometries: (PatchGeometry | null)[] = [];
+  const outline_pull_borders_built_from_mirroring: boolean[] = [];
+  const frame_outline_pull_geometries: (PatchGeometry | null)[] = [];
+  const frame_outline_pull_mirroring: boolean[] = [];
   // The strokes rebuild_stroke_mesh drew whole on each side this frame: their border
   // contours are not drawn again there.
   const strokes_drawn_on_stored_side = new Set<StrokeId>();
@@ -573,6 +589,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     strokes_drawn_on_stored_side.clear();
     strokes_drawn_on_mirrored_side.clear();
     const eye = camera_eye(camera);
+    let pull_borders: OutlinePullBorders | null = null;
+    if (is_outline_pull_on) pull_borders = timed("frame.outline_pull_borders", () => current_outline_pull_borders());
     for (const stroke of tablet_document.strokes) {
       if (hidden_layers.has(stroke.layer)) continue;
       if (stroke.is_hidden === true) continue;
@@ -631,23 +649,60 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         lightness_additions = null;
       }
       if (is_in_picture_on_stored_side || is_shown_for_picking) {
-        append_stroke_ribbon(stored_side_stroke, tablet_document, camera, color, lightness_additions, tint, /* is_mirrored_side */ false, vertices);
+        const stored_side_pull_borders = outline_pull_borders_of_stroke(pull_borders, stroke.id, /* is_mirrored_side */ false);
+        append_stroke_ribbon(stored_side_stroke, tablet_document, camera, color, lightness_additions, tint, /* is_mirrored_side */ false, vertices, stored_side_pull_borders);
         strokes_drawn_on_stored_side.add(stroke.id);
       }
       const is_drawn_on_mirrored_side = is_in_picture_on_mirrored_side && tablet_document.is_mirrored_across_midline === true && stroke.midline !== true && stroke.is_one_sided !== true;
       if (is_drawn_on_mirrored_side) {
-        append_stroke_ribbon(mirrored_side_stroke, tablet_document, camera, own_color, own_lightness_additions, tint, /* is_mirrored_side */ true, vertices);
+        const mirrored_side_pull_borders = outline_pull_borders_of_stroke(pull_borders, stroke.id, /* is_mirrored_side */ true);
+        append_stroke_ribbon(mirrored_side_stroke, tablet_document, camera, own_color, own_lightness_additions, tint, /* is_mirrored_side */ true, vertices, mirrored_side_pull_borders);
         strokes_drawn_on_mirrored_side.add(stroke.id);
       }
     }
-    timed("frame.contours", () => append_contour_ribbons(vertices));
+    timed("frame.contours", () => append_contour_ribbons(pull_borders, vertices));
     timed("frame.upload", () => set_stroke_mesh(renderer, vertex_sink_view(vertices)));
+  }
+
+  // The outline pull's pieces for this frame's patches (outline_pull_borders), built again
+  // when a patch's geometry, its mirroring or its layer's visibility changed.
+  function current_outline_pull_borders(): OutlinePullBorders {
+    frame_outline_pull_geometries.length = 0;
+    frame_outline_pull_mirroring.length = 0;
+    for (const patch of tablet_document.patches) {
+      let geometry: PatchGeometry | null = null;
+      if (!hidden_layers.has(patch_layer(patch, tablet_document))) geometry = cached_patch_geometry(patch_geometry_cache, patch, tablet_document);
+      frame_outline_pull_geometries.push(geometry);
+      frame_outline_pull_mirroring.push(tablet_document.is_mirrored_across_midline === true && patch.is_one_sided !== true);
+    }
+    const is_built_from_frame_patches = patch_geometry_lists_match(
+      frame_outline_pull_geometries, frame_outline_pull_mirroring, outline_pull_borders_built_from_geometries, outline_pull_borders_built_from_mirroring,
+    );
+    if (outline_pull_borders !== null && is_built_from_frame_patches) return outline_pull_borders;
+    outline_pull_borders_built_from_geometries.length = 0;
+    outline_pull_borders_built_from_mirroring.length = 0;
+    outline_pull_borders_built_from_geometries.push(...frame_outline_pull_geometries);
+    outline_pull_borders_built_from_mirroring.push(...frame_outline_pull_mirroring);
+    const surfaces: BorderSurface[] = [];
+    for (let index = 0; index < frame_outline_pull_geometries.length; index++) {
+      const geometry = frame_outline_pull_geometries[index];
+      if (geometry === null) continue;
+      surfaces.push({ fill: geometry.fill, grid: geometry.grid, partials: cached_surface_partials(geometry.grid), is_mirrored_side: false });
+      if (!frame_outline_pull_mirroring[index]) continue;
+      const mirrored_grid = cached_mirrored_grid(geometry);
+      surfaces.push({ fill: geometry.fill, grid: mirrored_grid, partials: cached_surface_partials(mirrored_grid), is_mirrored_side: true });
+    }
+    const built = outline_pull_borders_of(surfaces);
+    outline_pull_borders = built;
+    return built;
   }
 
   // Computed contours share the stroke mesh so they get the same depth bias
   // and draw order as drawn strokes; they are derived per frame, never stored.
-  function append_contour_ribbons(vertices: VertexSink): void {
+  // `pull_borders`: this frame's outline pull pieces, null while the pull is off.
+  function append_contour_ribbons(pull_borders: OutlinePullBorders | null, vertices: VertexSink): void {
     const eye = camera_eye(camera);
+    const has_outline_pull = pull_borders !== null;
     frame_contour_geometries.length = 0;
     frame_contour_mirroring.length = 0;
     for (const patch of tablet_document.patches) {
@@ -667,25 +722,31 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       // Width and lightness from the patch's boundary strokes (plan Q8), the same on both sides.
       const blend = timed("contours.widths", () => cached_contour_width_blend(contour_width_blends, geometry.fill, grid, tablet_document));
       const chains = timed("contours.extract", () => extract_placed_contour_chains(grid, eye, cached_surface_partials(grid)));
-      timed("contours.ribbons", () => append_contour_ribbons_with_blend(chains, blend, /* has_lightness */ true, camera, color, vertices));
+      timed("contours.ribbons", () => append_contour_ribbons_with_blend(chains, blend, /* has_lightness */ true, camera, color, vertices, has_outline_pull));
       if (is_mirrored) {
         const mirrored_grid = timed("contours.grids", () => cached_mirrored_grid(geometry));
         const mirrored_chains = timed("contours.extract", () => extract_placed_contour_chains(mirrored_grid, eye, cached_surface_partials(mirrored_grid)));
-        timed("contours.ribbons", () => append_contour_ribbons_with_blend(mirrored_chains, blend, /* has_lightness */ true, camera, color, vertices));
+        timed("contours.ribbons", () => append_contour_ribbons_with_blend(mirrored_chains, blend, /* has_lightness */ true, camera, color, vertices, has_outline_pull));
       }
     }
     // The contours lying on the strokes between patches (boundary_contour.ts).
-    if (border_contours === null || !frame_contours_match_built_border_contours()) {
+    const is_built_from_frame_patches = patch_geometry_lists_match(
+      frame_contour_geometries, frame_contour_mirroring, border_contours_built_from_geometries, border_contours_built_from_mirroring,
+    );
+    if (border_contours === null || !is_built_from_frame_patches) {
       border_contours = timed("contours.borders.build", () => build_border_contours());
     }
     const built_border_contours = border_contours;
-    timed("contours.borders", () => append_border_contour_ribbons(built_border_contours, tablet_document, camera, border_piece_look_of, vertices));
+    timed("contours.borders", () => append_border_contour_ribbons(built_border_contours, tablet_document, camera, border_piece_look_of, vertices, pull_borders));
   }
-  function frame_contours_match_built_border_contours(): boolean {
-    if (frame_contour_geometries.length !== border_contours_built_from_geometries.length) return false;
-    for (let index = 0; index < frame_contour_geometries.length; index++) {
-      if (frame_contour_geometries[index] !== border_contours_built_from_geometries[index]) return false;
-      if (frame_contour_mirroring[index] !== border_contours_built_from_mirroring[index]) return false;
+  // Whether this frame's patch geometries and mirroring are the ones a cached build was made from.
+  function patch_geometry_lists_match(
+    frame_geometries: (PatchGeometry | null)[], frame_mirroring: boolean[], built_geometries: (PatchGeometry | null)[], built_mirroring: boolean[],
+  ): boolean {
+    if (frame_geometries.length !== built_geometries.length) return false;
+    for (let index = 0; index < frame_geometries.length; index++) {
+      if (frame_geometries[index] !== built_geometries[index]) return false;
+      if (frame_mirroring[index] !== built_mirroring[index]) return false;
     }
     return true;
   }

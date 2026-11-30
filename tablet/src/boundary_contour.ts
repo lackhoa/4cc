@@ -24,13 +24,16 @@
 // What does not depend on the eye (which border corners each part of each stroke reads,
 // and how far between them) is built once by border_contours_of; a frame only reads f at
 // those corners.
+//
+// The same pieces of patch sides, over every drawn patch, are what the outline pull of a
+// stroke's ribbon reads (outline_pull_borders_of, ribbon.ts OutlinePullBorder).
 
 import { OrbitCamera, camera_eye } from "./camera";
 import { SurfacePartials, corner_index } from "./contour";
-import { Stroke, StrokeRadii, TabletDocument } from "./document";
+import { Stroke, StrokeId, StrokeRadii, TabletDocument } from "./document";
 import { V3 } from "./math";
 import { PatchFill, Side, SurfaceGrid } from "./patch";
-import { append_stroke_part_ribbon, append_stroke_ribbon, stroke_length_fractions } from "./ribbon";
+import { OutlinePullBorder, append_stroke_part_ribbon, append_stroke_ribbon, stroke_length_fractions } from "./ribbon";
 import { Rgb, VertexSink } from "./vertex_sink";
 
 // One side of one patch whose border is followed: its fill (which strokes its sides run
@@ -40,8 +43,10 @@ export type BorderSurface = { fill: PatchFill; grid: SurfaceGrid; partials: Surf
 
 // One piece of one patch side, along one stroke: knot k is at stroke parameter knot_t[k]
 // (monotone in k), where f is knot_weight[k] of the way from border corner
-// knot_corner_from[k] to knot_corner_to[k]. knot_values holds g at each knot, written by
-// each frame.
+// knot_corner_from[k] to knot_corner_to[k]. knot_inner_corner_from[k] and
+// knot_inner_corner_to[k] are the grid corners one step into the patch from those two
+// (the outline pull reads which way the patch runs). knot_values holds g at each knot,
+// written by each frame.
 type BorderUse = {
   is_mirrored_side: boolean;
   partials: SurfacePartials;
@@ -51,6 +56,8 @@ type BorderUse = {
   knot_t: Float64Array;
   knot_corner_from: Int32Array;
   knot_corner_to: Int32Array;
+  knot_inner_corner_from: Int32Array;
+  knot_inner_corner_to: Int32Array;
   knot_weight: Float64Array;
   knot_values: Float64Array;
 };
@@ -82,50 +89,60 @@ export function border_contours_of(surfaces: BorderSurface[], tablet_document: T
     if (use.is_mirrored_side) bordered.mirrored_uses.push(use);
     else bordered.stored_uses.push(use);
   };
-  for (const surface of surfaces) {
-    const grid = surface.grid;
-    const last_column = grid.columns;
-    const last_row = grid.rows;
-    if (surface.fill.kind === "loft") {
-      // Side a along u at row 0, side b along u at the last row, both sampled from i = 0.
-      append_side_uses(surface, surface.fill.side_a, last_column, (k) => corner_index(grid, k, 0), 1, add_use);
-      append_side_uses(surface, surface.fill.side_b, last_column, (k) => corner_index(grid, k, last_row), -1, add_use);
-      continue;
-    }
-    // Coons, in loop order (coons_surface_grid): bottom, right, top backwards, left
-    // backwards. A three-sided patch has no left side: its i = 0 border is one point.
-    const sides = surface.fill.sides;
-    append_side_uses(surface, sides[0], last_column, (k) => corner_index(grid, k, 0), 1, add_use);
-    append_side_uses(surface, sides[1], last_row, (k) => corner_index(grid, last_column, k), 1, add_use);
-    append_side_uses(surface, sides[2], last_column, (k) => corner_index(grid, last_column - k, last_row), 1, add_use);
-    if (sides.length === 4) append_side_uses(surface, sides[3], last_row, (k) => corner_index(grid, 0, last_row - k), 1, add_use);
-  }
+  for (const surface of surfaces) append_surface_uses(surface, add_use);
   return { bordered_strokes: [...bordered_by_stroke.values()] };
 }
 
+// The uses of every side of the surface's patch.
+function append_surface_uses(surface: BorderSurface, add_use: (stroke: Stroke, use: BorderUse) => void): void {
+  const grid = surface.grid;
+  const last_column = grid.columns;
+  const last_row = grid.rows;
+  if (surface.fill.kind === "loft") {
+    // Side a along u at row 0, side b along u at the last row, both sampled from i = 0.
+    append_side_uses(surface, surface.fill.side_a, last_column, (k) => corner_index(grid, k, 0), (k) => corner_index(grid, k, 1), 1, add_use);
+    append_side_uses(surface, surface.fill.side_b, last_column, (k) => corner_index(grid, k, last_row), (k) => corner_index(grid, k, last_row - 1), -1, add_use);
+    return;
+  }
+  // Coons, in loop order (coons_surface_grid): bottom, right, top backwards, left
+  // backwards. A three-sided patch has no left side: its i = 0 border is one point.
+  const sides = surface.fill.sides;
+  append_side_uses(surface, sides[0], last_column, (k) => corner_index(grid, k, 0), (k) => corner_index(grid, k, 1), 1, add_use);
+  append_side_uses(surface, sides[1], last_row, (k) => corner_index(grid, last_column, k), (k) => corner_index(grid, last_column - 1, k), 1, add_use);
+  append_side_uses(surface, sides[2], last_column, (k) => corner_index(grid, last_column - k, last_row), (k) => corner_index(grid, last_column - k, last_row - 1), 1, add_use);
+  if (sides.length === 4) {
+    append_side_uses(surface, sides[3], last_row, (k) => corner_index(grid, 0, last_row - k), (k) => corner_index(grid, 1, last_row - k), 1, add_use);
+  }
+}
+
 // One use per piece of `side`, whose sample k of 0..last_node is at grid corner
-// corner_of_node(k). Piece p takes the side's parameter range [p / pieces, (p + 1) / pieces]
+// corner_of_node(k), and one step into the patch from there at inner_corner_of_node(k).
+// Piece p takes the side's parameter range [p / pieces, (p + 1) / pieces]
 // (side_point); its knots are the two ends of that range and every sample inside it.
 // A degenerate corner (the collapsed corner of a three-sided patch) reads the nearest
 // sample along the side that is not degenerate, as its f is noise.
 function append_side_uses(
-  surface: BorderSurface, side: Side, last_node: number, corner_of_node: (node: number) => number, side_sign: number,
-  add_use: (stroke: Stroke, use: BorderUse) => void,
+  surface: BorderSurface, side: Side, last_node: number, corner_of_node: (node: number) => number,
+  inner_corner_of_node: (node: number) => number, side_sign: number, add_use: (stroke: Stroke, use: BorderUse) => void,
 ): void {
   const is_degenerate = surface.partials.corner_is_degenerate;
   const usable_corners = new Int32Array(last_node + 1);
+  const usable_inner_corners = new Int32Array(last_node + 1);
   for (let node = 0; node <= last_node; node++) {
     let usable = -1;
+    let usable_inner = -1;
     for (let distance = 0; distance <= last_node && usable === -1; distance++) {
       for (const candidate of [node - distance, node + distance]) {
         if (candidate < 0 || candidate > last_node) continue;
         if (is_degenerate[corner_of_node(candidate)] === 1) continue;
         usable = corner_of_node(candidate);
+        usable_inner = inner_corner_of_node(candidate);
         break;
       }
     }
     if (usable === -1) return;
     usable_corners[node] = usable;
+    usable_inner_corners[node] = usable_inner;
   }
   const piece_count = side.length;
   for (let piece_index = 0; piece_index < piece_count; piece_index++) {
@@ -142,6 +159,8 @@ function append_side_uses(
     const knot_t = new Float64Array(knot_count);
     const knot_corner_from = new Int32Array(knot_count);
     const knot_corner_to = new Int32Array(knot_count);
+    const knot_inner_corner_from = new Int32Array(knot_count);
+    const knot_inner_corner_to = new Int32Array(knot_count);
     const knot_weight = new Float64Array(knot_count);
     for (let knot = 0; knot < knot_count; knot++) {
       const numerator = numerators[knot];
@@ -150,6 +169,8 @@ function append_side_uses(
       knot_t[knot] = piece.start.t + (piece.end.t - piece.start.t) * local;
       knot_corner_from[knot] = usable_corners[node_from];
       knot_corner_to[knot] = usable_corners[node_from + 1];
+      knot_inner_corner_from[knot] = usable_inner_corners[node_from];
+      knot_inner_corner_to[knot] = usable_inner_corners[node_from + 1];
       knot_weight[knot] = numerator / piece_count - node_from;
     }
     add_use(piece.stroke, {
@@ -161,29 +182,106 @@ function append_side_uses(
       knot_t,
       knot_corner_from,
       knot_corner_to,
+      knot_inner_corner_from,
+      knot_inner_corner_to,
       knot_weight,
       knot_values: new Float64Array(knot_count),
     });
   }
 }
 
+// Per stroke id, the pieces of the drawn patches' sides along it, as the outline pull of its
+// ribbon on each side of the head reads them. A midline stroke is drawn on the stored side
+// only, between a patch and that patch's mirror image: its stored list holds both.
+export type OutlinePullBorders = { stored_side: Map<StrokeId, OutlinePullBorder[]>; mirrored_side: Map<StrokeId, OutlinePullBorder[]> };
+
+// The outline pull's pieces of every side of every surface in `surfaces` (each patch the
+// frame draws, and its mirror image where that is drawn). Depends on the grids only, not on
+// the eye: build it again when a grid changes.
+export function outline_pull_borders_of(surfaces: BorderSurface[]): OutlinePullBorders {
+  const borders: OutlinePullBorders = { stored_side: new Map(), mirrored_side: new Map() };
+  const add_use = (stroke: Stroke, use: BorderUse): void => {
+    let by_stroke = borders.stored_side;
+    if (use.is_mirrored_side && stroke.midline !== true) by_stroke = borders.mirrored_side;
+    let stroke_borders = by_stroke.get(stroke.id);
+    if (stroke_borders === undefined) {
+      stroke_borders = [];
+      by_stroke.set(stroke.id, stroke_borders);
+    }
+    stroke_borders.push(outline_pull_border_of_use(use));
+  };
+  for (const surface of surfaces) append_surface_uses(surface, add_use);
+  return borders;
+}
+
+// The pieces the outline pull reads for `stroke_id` on one side; null when `borders` is null
+// (the pull is off) or the stroke borders no drawn patch there.
+export function outline_pull_borders_of_stroke(borders: OutlinePullBorders | null, stroke_id: StrokeId, is_mirrored_side: boolean): OutlinePullBorder[] | null {
+  if (borders === null) return null;
+  let by_stroke = borders.stored_side;
+  if (is_mirrored_side) by_stroke = borders.mirrored_side;
+  return by_stroke.get(stroke_id) ?? null;
+}
+
+// At each knot of `use`: the patch's normal and the direction into the patch, read at its
+// border corners and their inner corners as f is (knot_weight of the way from the
+// knot_corner_from pair to the knot_corner_to pair), each made unit length.
+function outline_pull_border_of_use(use: BorderUse): OutlinePullBorder {
+  const knot_count = use.knot_t.length;
+  const positions = use.partials.corner_positions;
+  const normals = use.partials.corner_normals;
+  const knot_normals = new Float64Array(3 * knot_count);
+  const knot_inward_directions = new Float64Array(3 * knot_count);
+  for (let knot = 0; knot < knot_count; knot++) {
+    const from = 3 * use.knot_corner_from[knot];
+    const to = 3 * use.knot_corner_to[knot];
+    const inner_from = 3 * use.knot_inner_corner_from[knot];
+    const inner_to = 3 * use.knot_inner_corner_to[knot];
+    const weight = use.knot_weight[knot];
+    for (let axis = 0; axis < 3; axis++) {
+      knot_normals[3 * knot + axis] = normals[from + axis] + (normals[to + axis] - normals[from + axis]) * weight;
+      const inward_from = positions[inner_from + axis] - positions[from + axis];
+      const inward_to = positions[inner_to + axis] - positions[to + axis];
+      knot_inward_directions[3 * knot + axis] = inward_from + (inward_to - inward_from) * weight;
+    }
+    scale_to_unit_length(knot_normals, 3 * knot);
+    scale_to_unit_length(knot_inward_directions, 3 * knot);
+  }
+  return { t_low: use.t_low, t_high: use.t_high, knot_t: use.knot_t, knot_normals, knot_inward_directions };
+}
+
+// The vector at `values[start]`, `[start + 1]`, `[start + 2]` scaled to length 1; a zero
+// vector stays zero.
+function scale_to_unit_length(values: Float64Array, start: number): void {
+  const length = Math.hypot(values[start], values[start + 1], values[start + 2]);
+  if (length === 0) return;
+  values[start] /= length;
+  values[start + 1] /= length;
+  values[start + 2] /= length;
+}
+
+// `outline_pull_borders` (outline_pull_borders_of, null = no outline pull) pulls each drawn
+// piece toward the camera where it lies on the outline of a drawn patch.
 export function append_border_contour_ribbons(
   border_contours: BorderContours, tablet_document: TabletDocument, camera: OrbitCamera, look_of: BorderPieceLookOf, out: VertexSink,
+  outline_pull_borders: OutlinePullBorders | null = null,
 ): void {
   const eye = camera_eye(camera);
   for (const bordered of border_contours.bordered_strokes) {
     const stroke = bordered.stroke;
     const stored_look = look_of(stroke, false);
+    const stored_pull_borders = outline_pull_borders_of_stroke(outline_pull_borders, stroke.id, false);
     if (stroke.midline === true) {
       // The patches on both sides of the head meet at a midline stroke.
-      if (stored_look !== null) append_drawn_parts(bordered, bordered.uses, eye, stored_look, false, tablet_document, camera, out);
+      if (stored_look !== null) append_drawn_parts(bordered, bordered.uses, eye, stored_look, false, tablet_document, camera, stored_pull_borders, out);
       continue;
     }
-    if (stored_look !== null) append_drawn_parts(bordered, bordered.stored_uses, eye, stored_look, false, tablet_document, camera, out);
+    if (stored_look !== null) append_drawn_parts(bordered, bordered.stored_uses, eye, stored_look, false, tablet_document, camera, stored_pull_borders, out);
     if (stroke.is_one_sided === true) continue;
     if (bordered.mirrored_uses.length === 0) continue;
     const mirrored_look = look_of(stroke, true);
-    if (mirrored_look !== null) append_drawn_parts(bordered, bordered.mirrored_uses, eye, mirrored_look, true, tablet_document, camera, out);
+    const mirrored_pull_borders = outline_pull_borders_of_stroke(outline_pull_borders, stroke.id, true);
+    if (mirrored_look !== null) append_drawn_parts(bordered, bordered.mirrored_uses, eye, mirrored_look, true, tablet_document, camera, mirrored_pull_borders, out);
   }
 }
 
@@ -220,7 +318,7 @@ function use_value_at(use: BorderUse, t: number): number {
 // between two cuts at its middle, and draws each run of drawn parts as one ribbon.
 function append_drawn_parts(
   bordered: BorderedStroke, uses: BorderUse[], eye: V3, look: BorderPieceLook, is_mirrored_side: boolean,
-  tablet_document: TabletDocument, camera: OrbitCamera, out: VertexSink,
+  tablet_document: TabletDocument, camera: OrbitCamera, outline_pull_borders: OutlinePullBorder[] | null, out: VertexSink,
 ): void {
   if (uses.length === 0) return;
   const cuts: number[] = [];
@@ -244,9 +342,12 @@ function append_drawn_parts(
     if (run_start < 0) return;
     const stroke = bordered.stroke;
     if (run_start <= STROKE_T_EPSILON && run_end >= 1 - STROKE_T_EPSILON) {
-      append_stroke_ribbon(stroke, tablet_document, camera, look.color, look.lightness_additions, null, is_mirrored_side, out);
+      append_stroke_ribbon(stroke, tablet_document, camera, look.color, look.lightness_additions, null, is_mirrored_side, out, outline_pull_borders);
     } else {
-      append_stroke_part_ribbon(stroke, tablet_document, bordered.length_fractions, run_start, run_end, camera, look.color, look.lightness_additions, is_mirrored_side, out);
+      append_stroke_part_ribbon(
+        stroke, tablet_document, bordered.length_fractions, run_start, run_end, camera, look.color, look.lightness_additions, is_mirrored_side, out,
+        outline_pull_borders,
+      );
     }
     run_start = -1;
   };
