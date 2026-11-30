@@ -235,9 +235,6 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   const frame_contour_mirroring: boolean[] = [];
   // The outline pull (plan-line-not-hidden-by-own-patch): a line is drawn nearer the camera
   // where it lies on the outline of a drawn patch it bounds, and a contour chain all along.
-  // `?outline_pull=off` in the page's address draws every line without it, to compare; read
-  // once, when the page starts.
-  const is_outline_pull_on = new URLSearchParams(window.location.search).get("outline_pull") !== "off";
   // The pieces of patch sides the pull reads (outline_pull_borders_of), over every patch drawn
   // on a visible layer, flat fills too, and what they were built from, as for the border
   // contours above. Built again when any of that changes.
@@ -589,8 +586,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     strokes_drawn_on_stored_side.clear();
     strokes_drawn_on_mirrored_side.clear();
     const eye = camera_eye(camera);
-    let pull_borders: OutlinePullBorders | null = null;
-    if (is_outline_pull_on) pull_borders = timed("frame.outline_pull_borders", () => current_outline_pull_borders());
+    const pull_borders = timed("frame.outline_pull_borders", () => current_outline_pull_borders());
     for (const stroke of tablet_document.strokes) {
       if (hidden_layers.has(stroke.layer)) continue;
       if (stroke.is_hidden === true) continue;
@@ -699,10 +695,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
 
   // Computed contours share the stroke mesh so they get the same depth bias
   // and draw order as drawn strokes; they are derived per frame, never stored.
-  // `pull_borders`: this frame's outline pull pieces, null while the pull is off.
-  function append_contour_ribbons(pull_borders: OutlinePullBorders | null, vertices: VertexSink): void {
+  // `pull_borders`: this frame's outline pull pieces.
+  function append_contour_ribbons(pull_borders: OutlinePullBorders, vertices: VertexSink): void {
     const eye = camera_eye(camera);
-    const has_outline_pull = pull_borders !== null;
+    const has_outline_pull = true;
     frame_contour_geometries.length = 0;
     frame_contour_mirroring.length = 0;
     for (const patch of tablet_document.patches) {
