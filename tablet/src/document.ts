@@ -507,6 +507,7 @@ export function smooth_knots_at_vertex(tablet_document: TabletDocument, vertex_i
 }
 
 // `world_position` is converted into the bone's space for storage.
+// TOUR pen-stroke-to-ribbon/stroke-enters-document
 export function add_vertex(tablet_document: TabletDocument, world_position: V3, bone_id: BoneId): VertexId {
   const id = tablet_document.next_vertex_id++;
   tablet_document.vertices.push({ id, bone_id, position: v3(0, 0, 0) });
@@ -532,6 +533,7 @@ export function add_patch(tablet_document: TabletDocument, strokes: StrokeId[]):
 // from each end, so the curve is the segment until the user bends it. d0/d3
 // are OFFSETS from those 1/3 and 2/3 points, so straight = zero offsets (a
 // chord-sized offset would put p1 at 2/3 and p2 at 1/3: crossed handles).
+// TOUR pen-stroke-to-ribbon/stroke-enters-document
 export function add_straight_stroke(tablet_document: TabletDocument, p0_vertex: VertexId, p3_vertex: VertexId, layer: Layer): StrokeId {
   return add_stroke(tablet_document, p0_vertex, p3_vertex, v3(0, 0, 0), v3(0, 0, 0), layer);
 }

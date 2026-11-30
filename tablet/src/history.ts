@@ -58,6 +58,7 @@ function restore_document_in_place(tablet_document: TabletDocument, snapshot: st
   if (parsed.is_mirrored_across_midline === true) tablet_document.is_mirrored_across_midline = true;
 }
 
+// TOUR pen-stroke-to-ribbon/one-drag-one-undo-entry
 export function begin_history_step(history: HistoryState, tablet_document: TabletDocument): void {
   history.pending = serialize_document(tablet_document);
 }
@@ -67,6 +68,12 @@ export function begin_history_step(history: HistoryState, tablet_document: Table
 // nudges of one vertex) collapses into the entry it extends: the snapshot is
 // replaced instead of a new entry pushed. Any other edit in between (or an
 // undo) ends the run.
+// TOUR pen-stroke-to-ribbon/one-drag-one-undo-entry
+// One pen gesture is at most one undo entry. Pen down keeps the whole document
+// as JSON, and pen up compares it with the document now: an entry is pushed
+// only when they differ, so a tap or an orbit leaves none. This runs after the
+// edit and before `request_render`, which reads the new entry's snapshot to
+// decide whether there is something to autosave.
 export function end_history_step(
   history: HistoryState, tablet_document: TabletDocument, label: string, merge_into_same_label: boolean = false,
 ): void {

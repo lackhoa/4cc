@@ -225,6 +225,7 @@ function upload_into_growing_buffer(gl: WebGLRenderingContext, buffer: WebGLBuff
 }
 
 // vertices: interleaved [x,y,z, r,g,b] triangle list of all stroke ribbons.
+// TOUR pen-stroke-to-ribbon/upload-and-draw
 export function set_stroke_mesh(renderer: LineRenderer, vertices: Float32Array): void {
   renderer.stroke_buffer_capacity_bytes = upload_into_growing_buffer(renderer.gl, renderer.stroke_buffer, renderer.stroke_buffer_capacity_bytes, vertices);
   renderer.stroke_vertex_count = vertices.length / 6;
@@ -321,6 +322,12 @@ function draw_shaded_surfaces(renderer: LineRenderer, view_projection: Mat4, cli
 // `clip`: the clipping plane for the geometry (null = none). `draw_translucent`: the
 // caller's blended pass (the translucent reference), run after the opaque geometry and
 // before the overlay so handles stay on top of it.
+// TOUR pen-stroke-to-ribbon/upload-and-draw
+// The stroke mesh is uploaded by `rebuild_stroke_mesh` earlier in the same
+// frame, so the draw never shows the previous frame's ribbons. All stroke
+// ribbons go out in one draw call. The line tool's preview is drawn right after
+// them, with the same depth test, so it can be hidden behind a fill. The edit
+// overlay comes last with the depth test off, so handles are never hidden.
 export function render_frame(renderer: LineRenderer, view_projection: Mat4, clip: ClipPlane | null = null, draw_translucent: (() => void) | null = null): void {
   const gl = renderer.gl;
   gl.clearColor(BACKGROUND_COLOR.r, BACKGROUND_COLOR.g, BACKGROUND_COLOR.b, 1.0);

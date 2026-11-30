@@ -49,6 +49,7 @@ export type RibbonTint = { color: Rgb; radii_index: number };
 // `outline_pull_borders`: the pieces of drawn patch sides along the stroke on this side
 // (boundary_contour.ts outline_pull_borders_of_stroke), which pull the ribbon nearer the
 // camera where it lies on their outline; null or empty draws it without that pull.
+// TOUR pen-stroke-to-ribbon/one-ribbon-per-stroke
 export function append_stroke_ribbon(
   stroke: Stroke, tablet_document: TabletDocument, camera: OrbitCamera, color: Rgb,
   lightness_additions: StrokeRadii | null, tint: RibbonTint | null, is_mirrored_side: boolean, out: VertexSink,

@@ -40,6 +40,7 @@ export type PenHandlers = {
 
 // A mouse acts as the pen so the prototype is testable on a desktop (drags on
 // empty space still orbit, via the caller's pen handlers). Fingers navigate.
+// TOUR pen-stroke-to-ribbon/pen-or-finger
 function is_pen_pointer(e: PointerEvent): boolean {
   return e.pointerType === "pen" || e.pointerType === "mouse";
 }
@@ -80,6 +81,12 @@ export function attach_gestures(
     return { x: e.clientX - rectangle.left, y: e.clientY - rectangle.top };
   }
 
+  // TOUR pen-stroke-to-ribbon/pen-or-finger
+  // Every pen stroke starts here, as a browser pointer event on the canvas. The
+  // pen and the mouse draw; fingers only move the camera, so the sketchpad never
+  // gets them as pen events. A pen down with alt or the middle button is a pan
+  // and stops here too. What reaches `on_pen_down` is a position in CSS pixels
+  // from the canvas corner, the space the camera projects into.
   canvas.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     // NOTE: throws NotFoundError for synthetic events (no active pointer) —
@@ -198,6 +205,7 @@ export function attach_gestures(
     }
   }, { passive: false });
 
+  // TOUR pen-stroke-to-ribbon/pen-up-commits-line
   for (const type of ["pointerup", "pointercancel"] as const) {
     canvas.addEventListener(type, (e) => {
       e.preventDefault();

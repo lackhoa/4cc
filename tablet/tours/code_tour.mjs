@@ -1,0 +1,821 @@
+// Code tours: a tour is a reading path through the tablet source, one stop at a
+// time. The source marks each stop with an anchor comment directly above the
+// code it is about:
+//
+//   // TOUR <tour-name>/<stop-id>
+//   // Optional prose in markdown, as many `//` lines as needed.
+//   export function the_marked_code() { ... }
+//
+// The tour file `tours/tour-<tour-name>.md` gives the order of the stops, a
+// heading for each, and a stamp: the first 8 hex chars of a sha256 over the
+// marked code. When the code changes, its stamp no longer matches and the stop
+// shows as stale until someone rereads the prose and stamps it again.
+//
+//   node tablet/tours/code_tour.mjs check
+//   node tablet/tours/code_tour.mjs build
+//   node tablet/tours/code_tour.mjs stamp <tour-name> <stop-id> [<stop-id>...]
+//
+// `check` lists every stop as ok, STALE or NOT FOUND and every anchor that no
+// tour file lists. `build` writes `docs/tour-<tour-name>.html` for every tour.
+// `stamp` rewrites the stamp of the named stops from the code as it is now.
+
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const require_from_here = createRequire(import.meta.url);
+const ts = require_from_here("typescript");
+
+const tours_dir = to_forward_slashes(path.dirname(fileURLToPath(import.meta.url)));
+const tablet_dir = to_forward_slashes(path.dirname(tours_dir));
+const docs_dir = tablet_dir + "/docs";
+
+// A code block longer than this many lines plus a margin folds after this many.
+const fold_after_lines = 60;
+const fold_margin_lines = 10;
+
+const kebab_name = "[a-z0-9]+(?:-[a-z0-9]+)*";
+const anchor_pattern = new RegExp("^\\s*// TOUR (" + kebab_name + ")/(" + kebab_name + ")\\s*$");
+const tour_file_pattern = new RegExp("^tour-(" + kebab_name + ")\\.md$");
+const stop_id_line_pattern = /^`([a-z0-9-]+)`(?:\s+([0-9a-f]{8}))?\s*$/;
+
+function to_forward_slashes(file_path) {
+  return file_path.replaceAll("\\", "/");
+}
+
+// Plain code-point order, so the order does not depend on the machine's locale.
+function compare_strings(left, right) {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
+
+function is_comment_line(line) {
+  return line.trim().startsWith("//");
+}
+
+function looks_like_anchor_line(line) {
+  return line.trim().startsWith("// TOUR ");
+}
+
+// `// some text` -> `some text`; a bare `//` is an empty line of markdown.
+function strip_comment_marker(line) {
+  const without_marker = line.trim().slice(2);
+  if (without_marker.startsWith(" ")) return without_marker.slice(1);
+  return without_marker;
+}
+
+// Drops nested anchor lines and the prose lines under them, so that the anchor
+// of another stop inside a marked node neither shows in its code block nor
+// changes its stamp.
+function remove_anchor_blocks(lines) {
+  const kept_lines = [];
+  let is_inside_anchor_block = false;
+  for (const line of lines) {
+    if (looks_like_anchor_line(line)) {
+      is_inside_anchor_block = true;
+      continue;
+    }
+    if (is_inside_anchor_block && is_comment_line(line)) continue;
+    is_inside_anchor_block = false;
+    kept_lines.push(line);
+  }
+  return kept_lines;
+}
+
+function remove_common_indentation(lines) {
+  let smallest_indentation = Infinity;
+  for (const line of lines) {
+    if (line.trim() === "") continue;
+    const indentation = line.length - line.trimStart().length;
+    if (indentation < smallest_indentation) smallest_indentation = indentation;
+  }
+  if (smallest_indentation === Infinity) return lines;
+  return lines.map((line) => line.slice(smallest_indentation));
+}
+
+// ---------------------------------------------------------------------------
+// Anchors in the source
+
+function list_source_files() {
+  const relative_paths = [];
+  for (const entry of fs.readdirSync(tablet_dir + "/src", { recursive: true })) {
+    const relative_path = "src/" + to_forward_slashes(entry);
+    if (relative_path.endsWith(".ts")) relative_paths.push(relative_path);
+  }
+  for (const entry of fs.readdirSync(tablet_dir)) {
+    if (entry.endsWith(".ts")) relative_paths.push(entry);
+  }
+  relative_paths.sort(compare_strings);
+  return relative_paths;
+}
+
+// The outermost node whose first token is at or after `offset`, or null.
+// A node that starts before `offset` but ends after it contains the offset, so
+// the search goes into its children; the first node found at a given start is
+// the outermost one, because parents are visited before their children.
+function find_outermost_node_starting_after(source_file, offset) {
+  let found_node = null;
+  let found_start = Infinity;
+  function visit(node) {
+    if (node.end <= offset) return;
+    const start = node.getStart(source_file);
+    if (start >= offset) {
+      if (start < found_start) {
+        found_node = node;
+        found_start = start;
+      }
+      return;
+    }
+    ts.forEachChild(node, visit);
+  }
+  ts.forEachChild(source_file, visit);
+  if (found_node !== null && found_node.kind === ts.SyntaxKind.EndOfFileToken) return null;
+  return found_node;
+}
+
+// Every anchor in one file, with its prose and the code it marks.
+// Returns { anchors, problems }: a problem is an anchor-like line that is
+// malformed or has no code under it.
+function read_anchors_in_file(relative_path) {
+  const text = fs.readFileSync(tablet_dir + "/" + relative_path, "utf8");
+  if (!text.includes("// TOUR ")) return { anchors: [], problems: [] };
+
+  const lines = text.split(/\r?\n/);
+  const source_file = ts.createSourceFile(relative_path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const line_starts = source_file.getLineStarts();
+  const anchors = [];
+  const problems = [];
+
+  for (let anchor_index = 0; anchor_index < lines.length; anchor_index++) {
+    const line = lines[anchor_index];
+    if (!looks_like_anchor_line(line)) continue;
+    const location = relative_path + ":" + (anchor_index + 1);
+    const match = anchor_pattern.exec(line);
+    if (match === null) {
+      problems.push({ location, reason: "malformed anchor (expected `// TOUR <tour-name>/<stop-id>` in kebab-case): " + line.trim() });
+      continue;
+    }
+
+    // Prose: the `//` lines right under the anchor, up to the next non-comment
+    // line or the next anchor.
+    let line_after_prose_index = anchor_index + 1;
+    const prose_lines = [];
+    while (line_after_prose_index < lines.length) {
+      const prose_line = lines[line_after_prose_index];
+      if (!is_comment_line(prose_line)) break;
+      if (looks_like_anchor_line(prose_line)) break;
+      prose_lines.push(strip_comment_marker(prose_line));
+      line_after_prose_index++;
+    }
+
+    // Pre-existing comment lines right above the anchor, shown with the code.
+    let first_comment_above_index = anchor_index;
+    while (first_comment_above_index > 0) {
+      const line_above = lines[first_comment_above_index - 1];
+      if (!is_comment_line(line_above)) break;
+      if (looks_like_anchor_line(line_above)) break;
+      first_comment_above_index--;
+    }
+    const comment_lines_above = lines.slice(first_comment_above_index, anchor_index);
+
+    // The marked node must start on the first code line under the anchor
+    // block. Further anchors stacked under this one are skipped over.
+    let code_line_index = line_after_prose_index;
+    while (code_line_index < lines.length) {
+      const candidate_line = lines[code_line_index];
+      if (candidate_line.trim() !== "" && !is_comment_line(candidate_line)) break;
+      code_line_index++;
+    }
+    if (line_after_prose_index >= lines.length) {
+      problems.push({ location, reason: "the anchor is at the end of the file, there is no code under it" });
+      continue;
+    }
+    const node = find_outermost_node_starting_after(source_file, line_starts[line_after_prose_index]);
+    if (node === null) {
+      problems.push({ location, reason: "no statement, declaration or member follows the anchor" });
+      continue;
+    }
+    const node_start = node.getStart(source_file);
+    const start_line_index = source_file.getLineAndCharacterOfPosition(node_start).line;
+    const end_line_index = source_file.getLineAndCharacterOfPosition(node.end).line;
+    if (start_line_index !== code_line_index) {
+      problems.push({
+        location,
+        reason: "the code under the anchor (line " + (code_line_index + 1) + ") is not the start of a statement, declaration or member; "
+          + "the next one starts at line " + (start_line_index + 1),
+      });
+      continue;
+    }
+
+    const node_text_lines = remove_anchor_blocks(text.slice(node_start, node.end).split(/\r?\n/));
+    const hashed_text = node_text_lines.join("\n").replace(/\s+/g, " ").trim();
+    const node_display_lines = remove_anchor_blocks(lines.slice(start_line_index, end_line_index + 1));
+    const display_lines = remove_common_indentation(comment_lines_above.concat(node_display_lines));
+
+    anchors.push({
+      tour_name: match[1],
+      stop_id: match[2],
+      relative_path,
+      anchor_line: anchor_index + 1,
+      node_start_line: start_line_index + 1,
+      prose_markdown: prose_lines.join("\n"),
+      hashed_text,
+      display_lines,
+    });
+  }
+  return { anchors, problems };
+}
+
+function read_all_anchors() {
+  const relative_paths = list_source_files();
+  const anchors = [];
+  const problems = [];
+  let files_with_anchors = 0;
+  for (const relative_path of relative_paths) {
+    const result = read_anchors_in_file(relative_path);
+    if (result.anchors.length > 0 || result.problems.length > 0) files_with_anchors++;
+    anchors.push(...result.anchors);
+    problems.push(...result.problems);
+  }
+  anchors.sort((left, right) => {
+    const by_path = compare_strings(left.relative_path, right.relative_path);
+    if (by_path !== 0) return by_path;
+    return left.anchor_line - right.anchor_line;
+  });
+  console.log("scanned " + relative_paths.length + " .ts files: " + anchors.length + " anchors in " + files_with_anchors + " files");
+  for (const problem of problems) {
+    console.error("anchor problem at " + problem.location + ": " + problem.reason);
+  }
+  return { anchors, problems };
+}
+
+// The anchors of one stop, already in file-then-position order.
+function anchors_of_stop(anchors, tour_name, stop_id) {
+  return anchors.filter((anchor) => anchor.tour_name === tour_name && anchor.stop_id === stop_id);
+}
+
+function compute_stamp(stop_anchors) {
+  const joined_text = stop_anchors.map((anchor) => anchor.hashed_text).join("\n");
+  return createHash("sha256").update(joined_text, "utf8").digest("hex").slice(0, 8);
+}
+
+// ---------------------------------------------------------------------------
+// Tour files
+
+function list_tour_file_names() {
+  const file_names = [];
+  for (const entry of fs.readdirSync(tours_dir)) {
+    if (tour_file_pattern.test(entry)) file_names.push(entry);
+  }
+  file_names.sort(compare_strings);
+  return file_names;
+}
+
+// Splits a tour file into title, intro and stops. A `## ` line inside a fenced
+// code block is not a stop heading.
+function read_tour_file(file_name) {
+  const tour_name = tour_file_pattern.exec(file_name)[1];
+  const file_path = tours_dir + "/" + file_name;
+  const text = fs.readFileSync(file_path, "utf8");
+  let line_ending = "\n";
+  if (text.includes("\r\n")) line_ending = "\r\n";
+  const lines = text.split(/\r?\n/);
+
+  let title = tour_name;
+  const intro_lines = [];
+  const stops = [];
+  let current_stop = null;
+  let has_seen_title = false;
+  let is_inside_fence = false;
+
+  for (let line_index = 0; line_index < lines.length; line_index++) {
+    const line = lines[line_index];
+    if (line.trim().startsWith("```")) is_inside_fence = !is_inside_fence;
+
+    if (!has_seen_title && !is_inside_fence && line.startsWith("# Tour: ")) {
+      title = line.slice("# Tour: ".length).trim();
+      has_seen_title = true;
+      continue;
+    }
+    if (!is_inside_fence && line.startsWith("## ")) {
+      current_stop = {
+        heading: line.slice(3).trim(),
+        heading_line: line_index + 1,
+        stop_id: null,
+        written_stamp: null,
+        id_line_index: null,
+        markdown_lines: [],
+      };
+      stops.push(current_stop);
+      continue;
+    }
+    if (current_stop === null) {
+      intro_lines.push(line);
+      continue;
+    }
+    // The first non-blank line under a heading is the stop id line.
+    if (current_stop.id_line_index === null && current_stop.markdown_lines.every((markdown_line) => markdown_line.trim() === "")) {
+      const id_match = stop_id_line_pattern.exec(line.trim());
+      if (id_match !== null) {
+        current_stop.stop_id = id_match[1];
+        if (id_match[2] !== undefined) current_stop.written_stamp = id_match[2];
+        current_stop.id_line_index = line_index;
+        continue;
+      }
+    }
+    current_stop.markdown_lines.push(line);
+  }
+
+  if (!has_seen_title) {
+    console.error(file_name + ": no `# Tour: <title>` line, using the tour name as title");
+  }
+  const stops_with_id = [];
+  for (const stop of stops) {
+    if (stop.stop_id === null) {
+      console.error(file_name + ":" + stop.heading_line + ": stop \"" + stop.heading + "\" has no `<stop-id>` line under its heading, skipped");
+      continue;
+    }
+    stop.number = stops_with_id.length + 1;
+    stop.markdown = stop.markdown_lines.join("\n").trim();
+    stops_with_id.push(stop);
+  }
+
+  return {
+    tour_name,
+    file_name,
+    file_path,
+    line_ending,
+    lines,
+    title,
+    intro_markdown: intro_lines.join("\n").trim(),
+    stops: stops_with_id,
+  };
+}
+
+function read_all_tours() {
+  const tours = list_tour_file_names().map(read_tour_file);
+  console.log("read " + tours.length + " tour files from " + tours_dir);
+  return tours;
+}
+
+// Status of one stop: "ok", "stale" or "not found", with its anchors.
+function evaluate_stop(stop, tour_name, anchors) {
+  const stop_anchors = anchors_of_stop(anchors, tour_name, stop.stop_id);
+  if (stop_anchors.length === 0) {
+    return { stop, status: "not found", current_stamp: null, stop_anchors };
+  }
+  const current_stamp = compute_stamp(stop_anchors);
+  if (stop.written_stamp === current_stamp) {
+    return { stop, status: "ok", current_stamp, stop_anchors };
+  }
+  return { stop, status: "stale", current_stamp, stop_anchors };
+}
+
+// Anchors whose tour has no tour file, or whose stop id the tour file lacks.
+function find_unlisted_anchors(anchors, tours) {
+  const listed_keys = new Set();
+  for (const tour of tours) {
+    for (const stop of tour.stops) listed_keys.add(tour.tour_name + "/" + stop.stop_id);
+  }
+  return anchors.filter((anchor) => !listed_keys.has(anchor.tour_name + "/" + anchor.stop_id));
+}
+
+// ---------------------------------------------------------------------------
+// check
+
+function run_check() {
+  const { anchors, problems } = read_all_anchors();
+  const tours = read_all_tours();
+  let ok_count = 0;
+  let stale_count = 0;
+  let not_found_count = 0;
+
+  for (const tour of tours) {
+    console.log("");
+    console.log("tour " + tour.tour_name + " (tours/" + tour.file_name + "): " + tour.title);
+    for (const stop of tour.stops) {
+      const result = evaluate_stop(stop, tour.tour_name, anchors);
+      const number_text = String(stop.number).padStart(3);
+      let detail = "";
+      if (result.status === "ok") {
+        ok_count++;
+      } else if (result.status === "stale") {
+        stale_count++;
+        if (stop.written_stamp === null) {
+          detail = "  (no stamp yet, code is " + result.current_stamp + ")";
+        } else {
+          detail = "  (stamp " + stop.written_stamp + ", code is now " + result.current_stamp + ")";
+        }
+      } else {
+        not_found_count++;
+        detail = "  (no anchor `// TOUR " + tour.tour_name + "/" + stop.stop_id + "` in the source)";
+      }
+      const status_text = result.status === "ok" ? "ok" : result.status.toUpperCase();
+      console.log(number_text + "  " + status_text.padEnd(9) + "  " + stop.stop_id + detail);
+      for (const anchor of result.stop_anchors) {
+        console.log("                " + anchor.relative_path + ":" + anchor.node_start_line);
+      }
+    }
+  }
+
+  const unlisted_anchors = find_unlisted_anchors(anchors, tours);
+  if (unlisted_anchors.length > 0) {
+    console.log("");
+    console.log("anchors listed in no tour file:");
+    for (const anchor of unlisted_anchors) {
+      console.log("  " + anchor.relative_path + ":" + anchor.anchor_line + "  // TOUR " + anchor.tour_name + "/" + anchor.stop_id);
+    }
+  }
+
+  console.log("");
+  console.log(
+    "summary: " + ok_count + " ok, " + stale_count + " stale, " + not_found_count + " not found, "
+      + unlisted_anchors.length + " unlisted anchors, " + problems.length + " anchor problems",
+  );
+}
+
+// ---------------------------------------------------------------------------
+// stamp
+
+function run_stamp(command_arguments) {
+  if (command_arguments.length < 2) {
+    console.error("stamp needs a tour name and at least one stop id: stamp <tour-name> <stop-id> [<stop-id>...]");
+    process.exitCode = 1;
+    return;
+  }
+  const tour_name = command_arguments[0];
+  const stop_ids = command_arguments.slice(1);
+  const file_name = "tour-" + tour_name + ".md";
+  if (!fs.existsSync(tours_dir + "/" + file_name)) {
+    console.error("no tour file " + tours_dir + "/" + file_name);
+    process.exitCode = 1;
+    return;
+  }
+
+  const { anchors } = read_all_anchors();
+  const tour = read_tour_file(file_name);
+  let has_changed_lines = false;
+
+  for (const stop_id of stop_ids) {
+    const stop = tour.stops.find((candidate) => candidate.stop_id === stop_id);
+    if (stop === undefined) {
+      console.error("not stamped " + stop_id + ": " + file_name + " has no stop with this id");
+      process.exitCode = 1;
+      continue;
+    }
+    const stop_anchors = anchors_of_stop(anchors, tour_name, stop_id);
+    if (stop_anchors.length === 0) {
+      console.error("not stamped " + stop_id + ": no anchor `// TOUR " + tour_name + "/" + stop_id + "` in the source");
+      process.exitCode = 1;
+      continue;
+    }
+    const new_stamp = compute_stamp(stop_anchors);
+    tour.lines[stop.id_line_index] = "`" + stop_id + "` " + new_stamp;
+    has_changed_lines = true;
+    const old_stamp_text = stop.written_stamp === null ? "(none)" : stop.written_stamp;
+    console.log("stamped " + stop_id + ": " + old_stamp_text + " -> " + new_stamp);
+  }
+
+  if (has_changed_lines) {
+    fs.writeFileSync(tour.file_path, tour.lines.join(tour.line_ending), "utf8");
+    console.log("wrote " + tour.file_path);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Markdown: paragraphs, inline code, bold, italics, links, bullet and numbered
+// lists, fenced code, tables and images.
+
+function escape_html(text) {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("\"", "&quot;");
+}
+
+// Expects text that is already HTML-escaped. Italics need a non-word character
+// on both sides, so snake_case names keep their underscores.
+function render_emphasis(escaped_text) {
+  return escaped_text
+    .replace(/\*\*([^*]+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^\w*])\*([^*\s](?:[^*]*?[^*\s])?)\*(?![\w*])/g, "$1<em>$2</em>")
+    .replace(/(^|[^\w])_([^_\s](?:[^_]*?[^_\s])?)_(?!\w)/g, "$1<em>$2</em>");
+}
+
+// Code spans, images and links are rendered first and parked behind
+// placeholders, so emphasis never reaches into code or URLs.
+function render_inline(text) {
+  const parked_html = [];
+  function park(html) {
+    parked_html.push(html);
+    return "\u0000" + (parked_html.length - 1) + "\u0000";
+  }
+  let result = text.replace(/`([^`]+)`/g, (whole, code) => park("<code>" + escape_html(code) + "</code>"));
+  result = escape_html(result);
+  result = result.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (whole, alt_text, source) => park("<img alt=\"" + alt_text + "\" src=\"" + source + "\">"));
+  result = result.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (whole, label, target) => park("<a href=\"" + target + "\">" + render_emphasis(label) + "</a>"));
+  result = render_emphasis(result);
+  while (result.includes("\u0000")) {
+    result = result.replace(/\u0000(\d+)\u0000/g, (whole, index) => parked_html[Number(index)]);
+  }
+  return result;
+}
+
+const bullet_item_pattern = /^\s*[-*]\s+(.*)$/;
+const numbered_item_pattern = /^\s*(\d+)[.)]\s+(.*)$/;
+const table_separator_pattern = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+
+function is_table_start(lines, index) {
+  if (!lines[index].trim().startsWith("|")) return false;
+  if (index + 1 >= lines.length) return false;
+  return table_separator_pattern.test(lines[index + 1]);
+}
+
+function starts_other_block(lines, index) {
+  const line = lines[index];
+  if (line.trim().startsWith("```")) return true;
+  if (bullet_item_pattern.test(line)) return true;
+  if (numbered_item_pattern.test(line)) return true;
+  return is_table_start(lines, index);
+}
+
+function split_table_row(line) {
+  let row = line.trim();
+  if (row.startsWith("|")) row = row.slice(1);
+  if (row.endsWith("|")) row = row.slice(0, -1);
+  return row.split("|").map((cell) => cell.trim());
+}
+
+// Items of one list: lines matching `item_pattern`, their continuation lines,
+// and further items after a single blank line.
+function collect_list_items(lines, start_index, item_pattern, text_group) {
+  const items = [];
+  let index = start_index;
+  while (index < lines.length) {
+    const line = lines[index];
+    const match = item_pattern.exec(line);
+    if (match !== null) {
+      items.push(match[text_group]);
+      index++;
+      continue;
+    }
+    if (line.trim() === "") {
+      const next_is_item = index + 1 < lines.length && item_pattern.test(lines[index + 1]);
+      if (!next_is_item) break;
+      index++;
+      continue;
+    }
+    if (starts_other_block(lines, index)) break;
+    items[items.length - 1] += " " + line.trim();
+    index++;
+  }
+  return { items, next_index: index };
+}
+
+function render_markdown(markdown_text) {
+  const lines = markdown_text.split(/\r?\n/);
+  const html_parts = [];
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (line.trim() === "") {
+      index++;
+      continue;
+    }
+
+    if (line.trim().startsWith("```")) {
+      const code_lines = [];
+      index++;
+      while (index < lines.length && !lines[index].trim().startsWith("```")) {
+        code_lines.push(lines[index]);
+        index++;
+      }
+      index++;
+      html_parts.push("<pre><code>" + escape_html(code_lines.join("\n")) + "</code></pre>");
+      continue;
+    }
+
+    if (is_table_start(lines, index)) {
+      const header_cells = split_table_row(line);
+      index += 2;
+      const body_rows = [];
+      while (index < lines.length && lines[index].trim().startsWith("|")) {
+        body_rows.push(split_table_row(lines[index]));
+        index++;
+      }
+      let table_html = "<table><thead><tr>";
+      for (const cell of header_cells) table_html += "<th>" + render_inline(cell) + "</th>";
+      table_html += "</tr></thead><tbody>";
+      for (const row of body_rows) {
+        table_html += "<tr>";
+        for (const cell of row) table_html += "<td>" + render_inline(cell) + "</td>";
+        table_html += "</tr>";
+      }
+      table_html += "</tbody></table>";
+      html_parts.push(table_html);
+      continue;
+    }
+
+    if (bullet_item_pattern.test(line)) {
+      const list = collect_list_items(lines, index, bullet_item_pattern, 1);
+      index = list.next_index;
+      html_parts.push("<ul>" + list.items.map((item) => "<li>" + render_inline(item) + "</li>").join("") + "</ul>");
+      continue;
+    }
+
+    const numbered_match = numbered_item_pattern.exec(line);
+    if (numbered_match !== null) {
+      const list = collect_list_items(lines, index, numbered_item_pattern, 2);
+      index = list.next_index;
+      let start_attribute = "";
+      if (numbered_match[1] !== "1") start_attribute = " start=\"" + numbered_match[1] + "\"";
+      html_parts.push("<ol" + start_attribute + ">" + list.items.map((item) => "<li>" + render_inline(item) + "</li>").join("") + "</ol>");
+      continue;
+    }
+
+    const paragraph_lines = [line.trim()];
+    index++;
+    while (index < lines.length && lines[index].trim() !== "" && !starts_other_block(lines, index)) {
+      paragraph_lines.push(lines[index].trim());
+      index++;
+    }
+    html_parts.push("<p>" + render_inline(paragraph_lines.join("\n")) + "</p>");
+  }
+  return html_parts.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// build
+
+function read_git_state() {
+  try {
+    const short_hash = execFileSync("git", ["-C", tablet_dir, "rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
+    const status_output = execFileSync("git", ["-C", tablet_dir, "status", "--porcelain", "--", "src"], { encoding: "utf8" });
+    return { short_hash, has_uncommitted_source_changes: status_output.trim() !== "" };
+  } catch (error) {
+    console.error("could not read the git state of " + tablet_dir + ", the page will say so: " + error.message);
+    return { short_hash: null, has_uncommitted_source_changes: false };
+  }
+}
+
+function format_local_date_time(date) {
+  const two_digits = (value) => String(value).padStart(2, "0");
+  return date.getFullYear() + "-" + two_digits(date.getMonth() + 1) + "-" + two_digits(date.getDate())
+    + " " + two_digits(date.getHours()) + ":" + two_digits(date.getMinutes());
+}
+
+function render_code_block(anchor) {
+  const label = anchor.relative_path + ":" + anchor.node_start_line;
+  const lines = anchor.display_lines;
+  let body_html = "";
+  if (lines.length > fold_after_lines + fold_margin_lines) {
+    const shown_lines = lines.slice(0, fold_after_lines);
+    const folded_lines = lines.slice(fold_after_lines);
+    body_html = "<pre><code>" + escape_html(shown_lines.join("\n")) + "</code></pre>"
+      + "<details><summary>show " + folded_lines.length + " more lines</summary>"
+      + "<pre class=\"folded\"><code>" + escape_html(folded_lines.join("\n")) + "</code></pre></details>";
+  } else {
+    body_html = "<pre><code>" + escape_html(lines.join("\n")) + "</code></pre>";
+  }
+  return "<figure class=\"code-block\"><figcaption>" + escape_html(label) + "</figcaption>" + body_html + "</figure>";
+}
+
+function render_stop(result, tour_name) {
+  const stop = result.stop;
+  const parts = [];
+  parts.push("<section class=\"stop\" id=\"" + stop.stop_id + "\">");
+  parts.push("<h2><span class=\"stop-number\">" + stop.number + ".</span> " + render_inline(stop.heading) + "</h2>");
+  if (result.status === "stale") {
+    let stamp_detail = "stamp " + stop.written_stamp + ", code now " + result.current_stamp;
+    if (stop.written_stamp === null) stamp_detail = "never stamped, code now " + result.current_stamp;
+    parts.push("<div class=\"stale-bar\">The code below changed since this text was written. <span class=\"stamp\">(" + stamp_detail + ")</span></div>");
+  }
+  if (result.status === "not found") {
+    parts.push("<div class=\"missing-bar\">Not found: no anchor <code>// TOUR " + escape_html(tour_name + "/" + stop.stop_id) + "</code> in the source.</div>");
+  }
+  const prose_parts = [];
+  for (const anchor of result.stop_anchors) {
+    if (anchor.prose_markdown.trim() !== "") prose_parts.push(anchor.prose_markdown);
+  }
+  if (prose_parts.length > 0) {
+    parts.push("<div class=\"prose from-code\">" + render_markdown(prose_parts.join("\n\n")) + "</div>");
+  }
+  if (stop.markdown !== "") {
+    parts.push("<div class=\"prose from-tour\">" + render_markdown(stop.markdown) + "</div>");
+  }
+  for (const anchor of result.stop_anchors) parts.push(render_code_block(anchor));
+  parts.push("</section>");
+  return parts.join("\n");
+}
+
+const page_css = `
+:root {
+  --background: #fbfbf9; --text: #1c1c1e; --muted: #6b6b70; --border: #dcdcd6;
+  --code-background: #f1f1ec; --link: #0b57d0;
+  --stale-background: #fff2c4; --stale-border: #c99700;
+  --missing-background: #fde3e1; --missing-border: #c0392b;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #18181a; --text: #e6e6e3; --muted: #9a9a9f; --border: #38383c;
+    --code-background: #222226; --link: #8ab4f8;
+    --stale-background: #3d3210; --stale-border: #d9a800;
+    --missing-background: #44201c; --missing-border: #e0645a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--background); color: var(--text); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 64rem; margin: 0 auto; padding: 1.5rem 1rem 5rem; }
+header { border-bottom: 1px solid var(--border); margin-bottom: 1.5rem; padding-bottom: 1rem; }
+h1 { font-size: 1.8rem; line-height: 1.25; margin: 0 0 .4rem; }
+h2 { font-size: 1.3rem; line-height: 1.3; margin: 0 0 .6rem; }
+.meta { color: var(--muted); font-size: .9rem; margin: 0; }
+.prose { max-width: 40rem; }
+.stop { margin: 2.5rem 0 0; padding-top: 1.5rem; border-top: 1px solid var(--border); }
+.stop-number { color: var(--muted); }
+.stale-bar, .missing-bar { border-left: 4px solid; padding: .5rem .8rem; margin: 0 0 1rem; max-width: 40rem; }
+.stale-bar { background: var(--stale-background); border-color: var(--stale-border); }
+.missing-bar { background: var(--missing-background); border-color: var(--missing-border); }
+.stamp { color: var(--muted); font-size: .85rem; }
+a { color: var(--link); }
+code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .88em; }
+:not(pre) > code { background: var(--code-background); padding: .1em .3em; border-radius: 3px; }
+pre { background: var(--code-background); margin: 0; padding: .75rem 1rem; overflow-x: auto; white-space: pre; tab-size: 4; line-height: 1.45; font-size: 14px; }
+pre code { font-size: inherit; }
+.prose pre { margin: 1rem 0; }
+.code-block { margin: 1rem 0; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+.code-block figcaption { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .8rem; color: var(--muted); padding: .3rem 1rem; border-bottom: 1px solid var(--border); }
+.code-block details summary { cursor: pointer; color: var(--link); font-size: .85rem; padding: .3rem 1rem; background: var(--code-background); }
+.code-block details[open] summary { border-bottom: 1px dashed var(--border); }
+table { border-collapse: collapse; margin: 1rem 0; }
+th, td { border: 1px solid var(--border); padding: .3rem .6rem; text-align: left; vertical-align: top; }
+img { max-width: 100%; }
+`;
+
+function render_tour_page(tour, results, git_state, built_at) {
+  let stale_count = 0;
+  let not_found_count = 0;
+  for (const result of results) {
+    if (result.status === "stale") stale_count++;
+    if (result.status === "not found") not_found_count++;
+  }
+  let git_text = "git state unknown";
+  if (git_state.short_hash !== null) {
+    git_text = "git " + git_state.short_hash;
+    if (git_state.has_uncommitted_source_changes) git_text += " with uncommitted changes";
+  }
+  const counts_text = results.length + " stops, " + stale_count + " stale, " + not_found_count + " not found";
+
+  const parts = [];
+  parts.push("<!doctype html>");
+  parts.push("<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+  parts.push("<title>" + escape_html(tour.title) + "</title>");
+  parts.push("<style>" + page_css + "</style></head><body><main>");
+  parts.push("<header><h1>" + render_inline(tour.title) + "</h1>");
+  parts.push("<p class=\"meta\">Built " + escape_html(format_local_date_time(built_at)) + " from " + escape_html(git_text) + ". " + escape_html(counts_text) + ".</p></header>");
+  if (tour.intro_markdown !== "") {
+    parts.push("<div class=\"prose intro\">" + render_markdown(tour.intro_markdown) + "</div>");
+  }
+  for (const result of results) parts.push(render_stop(result, tour.tour_name));
+  parts.push("</main></body></html>");
+  return parts.join("\n") + "\n";
+}
+
+function run_build() {
+  const { anchors } = read_all_anchors();
+  const tours = read_all_tours();
+  const git_state = read_git_state();
+  const built_at = new Date();
+  for (const tour of tours) {
+    const results = tour.stops.map((stop) => evaluate_stop(stop, tour.tour_name, anchors));
+    const output_path = docs_dir + "/tour-" + tour.tour_name + ".html";
+    fs.writeFileSync(output_path, render_tour_page(tour, results, git_state, built_at), "utf8");
+    let stale_count = 0;
+    let not_found_count = 0;
+    for (const result of results) {
+      if (result.status === "stale") stale_count++;
+      if (result.status === "not found") not_found_count++;
+    }
+    console.log("wrote " + output_path + " (" + results.length + " stops, " + stale_count + " stale, " + not_found_count + " not found)");
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+const usage_text = "usage: node code_tour.mjs check | build | stamp <tour-name> <stop-id> [<stop-id>...]";
+const [command, ...command_arguments] = process.argv.slice(2);
+if (command === "check") {
+  run_check();
+} else if (command === "build") {
+  run_build();
+} else if (command === "stamp") {
+  run_stamp(command_arguments);
+} else {
+  console.error(usage_text);
+  process.exitCode = 1;
+}

@@ -383,6 +383,13 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     return history.position >= 0 ? history.entries[history.position].snapshot : null;
   }
 
+  // TOUR pen-stroke-to-ribbon/render-request-to-frame
+  // Pen down, every move of the line tool and pen up all end here. What must
+  // see each change runs now, synchronously: the derived data (midline, pins),
+  // the panels, and the history snapshot that autosave compares. Drawing waits
+  // for the next animation frame, and all requests before it share that one
+  // frame, because `request_frame` schedules only once. `render_now` then
+  // builds the meshes from the document as it is at that moment and draws.
   function request_render(): void {
     // Anything that changes what's on screen (strokes, surfaces, camera) goes
     // through here — piggyback the debounced autosave on it; it saves only when
@@ -457,6 +464,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     next_frame_is_camera_only = false;
     request_frame();
   }
+  // TOUR pen-stroke-to-ribbon/render-request-to-frame
   function request_frame(): void {
     if (frame_requested) return;
     frame_requested = true;
@@ -467,6 +475,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   }
   // One frame, synchronously. Also the debug hook `window.debug_render_now` for
   // automated tests in a hidden tab, where requestAnimationFrame never fires.
+  // TOUR pen-stroke-to-ribbon/render-request-to-frame
   function render_now(): void {
     const frame_started_ms = performance.now();
     frame_timings.frame_count++;
@@ -579,6 +588,13 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   const surface_sink = create_vertex_sink(1 << 15);
   const reference_sink = create_vertex_sink(1 << 15);
 
+  // TOUR pen-stroke-to-ribbon/one-ribbon-per-stroke
+  // The stroke mesh is not kept between frames: it is built again every frame
+  // from the whole document, because a ribbon faces the camera and so changes
+  // whenever the camera moves. So the new line needs no mesh step of its own:
+  // the next frame finds it in `tablet_document.strokes`. Each stroke becomes
+  // one ribbon per side it is drawn on, and all of them, with the contours, go
+  // into one vertex sink that is uploaded at the end.
   function rebuild_stroke_mesh(highlighted_stroke: StrokeId | null): void {
     const vertices = stroke_sink;
     reset_vertex_sink(vertices);
@@ -1053,6 +1069,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     set_overlay_triangles(renderer, new Float32Array(triangle_vertices));
   }
 
+  // TOUR pen-stroke-to-ribbon/rubber-band-preview
   function update_preview_line(): void {
     if (line_state === null) {
       set_preview_line(renderer, new Float32Array(0));
@@ -1116,6 +1133,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // Line-tool pen-up: a drag commits a straight stroke and
   // auto-selects it; a tap exits the tool (Q27). Either way the tool disarms, so
   // the very next drag adjusts the fresh stroke instead of creating another.
+  // TOUR pen-stroke-to-ribbon/pen-up-commits-line
   function line_mode_pen_up(): void {
     const was_tap = pen_max_displacement_pixels < pen_tap_max_movement_pixels;
     if (!was_tap && line_state !== null) {
@@ -2334,6 +2352,13 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   let pen_history_merge = false; // true = a repeat of the previous gesture extends its entry
 
   attach_gestures(canvas, camera, {
+    // TOUR pen-stroke-to-ribbon/pen-down-picks-mode
+    // Pen down opens the history step before anything can change the document,
+    // so its snapshot is the state before the gesture. Then it decides what the
+    // drag is: a line, a width drag, an edit of the selection, a vertex drag or
+    // an orbit. Pen move and pen up read the state set here (`line_state`,
+    // `pen_orbit_last_screen` and the others) to carry that on. With the line
+    // tool armed nothing is added to the document yet.
     on_pen_down: (position) => {
       begin_history_step(history, tablet_document);
       pen_history_label = "edit";
@@ -2376,6 +2401,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       pen_tap_max_movement_pixels = pen_landed_on_point ? 4 : TAP_MAX_MOVEMENT_PIXELS;
       request_render();
     },
+    // TOUR pen-stroke-to-ribbon/rubber-band-preview
     on_pen_move: (position, event) => {
       if (pen_down_screen !== null) {
         pen_max_displacement_pixels = Math.max(
@@ -2423,6 +2449,14 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       }
       request_render();
     },
+    // TOUR pen-stroke-to-ribbon/pen-up-commits-line
+    // Pen up is where the gesture becomes an edit. pointercancel lands here too,
+    // so a cancelled drag commits like a lifted pen. The line tool tells a tap
+    // from a drag by the farthest the pen got from where it landed (tracked in
+    // pen move): a drag adds the stroke and names the history entry, a tap adds
+    // nothing. Either way the tool disarms. The edit must be done before
+    // `end_history_step` takes its snapshot, and `request_render` comes last so
+    // the frame and the autosave see the new entry.
     on_pen_up: (position, event) => {
       const multi = event.ctrlKey || event.metaKey; // ctrl/cmd-tap extends the selection (Q1)
       if (armed_tool === "line") {
