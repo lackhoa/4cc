@@ -24,6 +24,15 @@ order.
 ## Pen up tells a tap from a drag
 `pen-up-commits-line` b745463b
 
+> c1, Khoa, 2026-12-01 09:59, on "pen_history_merge":
+> when do we set this value to true?
+>
+> Claude: In one place only: `edit_mode_pen_up`, `src/sketchpad.ts` line 1280, when the pen up ends a drag of a control point of a stroke (`edit_state.dragging !== null`). The line above it sets the label to `move <point> of stroke <id>`.
+>
+> Every pen down sets it back to `false` (line 2365), so it is `true` only between that pen up branch and the `end_history_step` call at line 2480. There it means: if the previous history entry has the same label, extend that entry instead of adding one. So ten drags of the same control point are one undo.
+>
+> In this tour's flow (line tool) it is always `false`: each drawn line is its own undo entry. Line 1280 is in no stop, so I add no stop for it; I add one sentence to the prose of this stop saying the line tool never sets it.
+
 The pen-up handler is the last block; `line_mode_pen_up` above it is what it
 calls for the line tool.
 
