@@ -15,7 +15,7 @@
 // (append_patch_mesh, append_grid_mesh, ...) compute the same colors.
 
 import { OrbitCamera, camera_basis, camera_eye, camera_screen_projector } from "./camera";
-import { Layer, Patch, PatchId, SmoothKnot, Stroke, StrokeControlPoints, StrokeId, TabletDocument, VertexId, bezier_point, bezier_tangent, enforce_smooth_knot, fallback_perpendicular, move_vertex, patch_layer, pins_on_stroke, set_stroke_single_handle_point, set_stroke_world_handle_offsets, smooth_knots_at_vertex, stroke_by_id, stroke_control_points, surface_pin_by_vertex, unpin_vertices, vertex_by_id, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
+import { Layer, Patch, PatchId, SmoothKnot, Stroke, StrokeControlPoints, StrokeId, TabletDocument, VertexId, bezier_point, bezier_tangent, blink_moves_strokes, enforce_smooth_knot, fallback_perpendicular, forget_blinked_vertex_positions, move_vertex, patch_layer, pins_on_stroke, set_blinked_vertex_world_position, set_stroke_single_handle_point, set_stroke_world_handle_offsets, smooth_knots_at_vertex, stroke_by_id, stroke_control_points, surface_pin_by_vertex, unpin_vertices, vertex_by_id, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
 import { V2, V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { ray_triangle_distance } from "./reference_skull_view";
 import { SURFACE_AMBIENT } from "./render";
@@ -934,15 +934,30 @@ const UNMOVED_PIN_EPSILON = 1e-9;
 // frame for unmoved pins silently undid edits of the other stroke
 // (plan-smooth-knot-wrong-handle.md Q3). Not an exact compare: the vertex is
 // stored in its bone's space, so reading it back after a move is off by rounding.
+// While the blink moves a line (blink_moves_strokes, plan-native-head-blink.md Q4) the same
+// positions are kept beside the document instead (update_blinked_vertex_positions): nothing
+// is written, whatever the weight.
 export function update_pinned_vertex_positions(tablet_document: TabletDocument): void {
+  if (blink_moves_strokes(tablet_document)) {
+    update_blinked_vertex_positions(tablet_document);
+    return;
+  }
+  forget_blinked_vertex_positions(tablet_document, null);
   const move_if_changed = (vertex: VertexId, point: V3): void => {
     if (v3_length(v3_sub(vertex_position(tablet_document, vertex), point)) < UNMOVED_PIN_EPSILON) return;
     move_vertex(tablet_document, vertex, point);
   };
+  place_pinned_vertices(tablet_document, move_if_changed);
+}
+
+// Each pinned vertex's position from its host, handed to `place` in document order: stroke
+// pins first (the host's bezier_point, moved onto the surface for an on-surface host), then
+// surface pins. A vertex placed early is read at its new place by the pins after it.
+function place_pinned_vertices(tablet_document: TabletDocument, place: (vertex: VertexId, point: V3) => void): void {
   for (const pin of tablet_document.vertex_pins) {
     const host = stroke_by_id(tablet_document, pin.host_stroke);
     const point = bezier_point(stroke_control_points(host, tablet_document), pin.t);
-    move_if_changed(
+    place(
       pin.vertex,
       host.on_surface === true ? project_onto_surface(tablet_document, [point], host.layer, host.id)[0] : point,
     );
@@ -950,7 +965,34 @@ export function update_pinned_vertex_positions(tablet_document: TabletDocument):
   for (const pin of tablet_document.vertex_surface_pins) {
     const patch = patch_by_id(tablet_document, pin.patch);
     const point = patch === null ? null : patch_point(patch, tablet_document, pin.u, pin.v);
-    if (point !== null) move_if_changed(pin.vertex, point);
+    if (point !== null) place(pin.vertex, point);
+  }
+}
+
+// At most this many sweeps over the pins while the blink is on, for a chain of pins (a host
+// ending on a vertex pinned further down the list). The written pass settles a chain over
+// frames, as each frame starts where the last one left the document; the blinked positions
+// start from the last frame's too, so a frame that changed nothing ends after one sweep.
+const BLINKED_PIN_SWEEPS_AT_MOST = 8;
+
+// update_pinned_vertex_positions with the blink on: every pinned vertex's position is read
+// from its host as drawn blinked and kept as its blinked position
+// (set_blinked_vertex_world_position), where vertex_position and the strokes ending on it
+// read it. The document is not changed. Sweeps until no pin moves, at most
+// BLINKED_PIN_SWEEPS_AT_MOST times.
+function update_blinked_vertex_positions(tablet_document: TabletDocument): void {
+  const pinned_vertices = new Set<VertexId>();
+  for (const pin of tablet_document.vertex_pins) pinned_vertices.add(pin.vertex);
+  for (const pin of tablet_document.vertex_surface_pins) pinned_vertices.add(pin.vertex);
+  forget_blinked_vertex_positions(tablet_document, pinned_vertices);
+  let some_pin_moved = true;
+  for (let sweep = 0; sweep < BLINKED_PIN_SWEEPS_AT_MOST && some_pin_moved; sweep++) {
+    some_pin_moved = false;
+    place_pinned_vertices(tablet_document, (vertex, point) => {
+      if (v3_length(v3_sub(vertex_position(tablet_document, vertex), point)) < UNMOVED_PIN_EPSILON) return;
+      set_blinked_vertex_world_position(tablet_document, vertex, point);
+      some_pin_moved = true;
+    });
   }
 }
 
