@@ -9,7 +9,7 @@ import assert from "node:assert";
 import { readFileSync, writeFileSync } from "node:fs";
 import { default_camera } from "../src/camera";
 import {
-  Patch, Stroke, StrokeId, StrokeRadii, TabletDocument, VertexId, SKULL_BONE_ID,
+  Patch, Stroke, StrokeId, StrokeWidths, TabletDocument, VertexId, SKULL_BONE_ID,
   add_patch, add_stroke, add_vertex, bezier_point, empty_document, split_stroke, stroke_by_id,
   stroke_control_points, vertex_is_on_midline, vertex_position,
 } from "../src/document";
@@ -308,10 +308,10 @@ function stroke_from_native_curve(converter: Converter, primitive_index: number)
   const width_factor = group.params.radius_mult[0] * TABLET_RADII_PER_NATIVE_RADII;
   let native_radii = curve.radii;
   if (is_straight) native_radii = [curve.radii[1], curve.radii[1], curve.radii[1], curve.radii[1]];
-  stroke.radii = native_radii.map((radius) => radius * width_factor) as StrokeRadii;
+  stroke.radii = native_radii.map((radius) => radius * width_factor) as StrokeWidths;
   stroke.line_color = tablet_color(group.params.line_color);
   if (curve.lightness_additions.some((addition) => addition !== 0)) {
-    stroke.lightness_additions = [...curve.lightness_additions] as StrokeRadii;
+    stroke.lightness_additions = [...curve.lightness_additions] as StrokeWidths;
   }
   if (curve.midline !== 0) stroke.midline = true;
   if (group.one_sided !== 0) stroke.is_one_sided = true;

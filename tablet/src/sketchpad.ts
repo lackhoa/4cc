@@ -14,7 +14,7 @@
 // Z-Anatomy skull). The page's HTML supplies the canvas and the toolbar buttons by id.
 
 import { CameraSnapState, camera_basis, camera_eye, camera_orbit, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
-import { ALL_LAYERS, DEFAULT_STROKE_RADII, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_bone_turns, StrokeId, StrokeRadii, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, enforce_smooth_knot_profiles_of_stroke, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, stroke_radii, stroke_radii_at, stroke_radii_with_width_change_at, strongest_stroke_radii_index_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_single_handle_point, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { ALL_LAYERS, DEFAULT_STROKE_WIDTHS, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, enforce_smooth_knot_profiles_of_stroke, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, stroke_widths, stroke_width_at, stroke_widths_changed_at, strongest_stroke_width_index_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_single_handle_point, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_weld_into, weld_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, pick_stroke, pick_stroke_point, pick_vertex } from "./edit_mode";
 import { begin_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
@@ -101,15 +101,15 @@ const INHIBITED_STROKE_COLOR = { r: 0.33, g: 0.33, b: 0.33 };
 // The edit view, and a hot or selected line in the picture view, draw no line thinner than
 // this (the default width), so a thin or inhibited line can be seen and tapped. The four
 // width numbers are raised one by one, which raises the whole width curve between them.
-const EDIT_VIEW_LOWEST_DRAWN_RADIUS = 0.25;
-function stroke_with_lowest_drawn_radius(stroke: Stroke): Stroke {
-  const radii = stroke_radii(stroke);
-  if (radii.every((radius) => radius >= EDIT_VIEW_LOWEST_DRAWN_RADIUS)) return stroke;
-  const raised: StrokeRadii = [
-    Math.max(radii[0], EDIT_VIEW_LOWEST_DRAWN_RADIUS),
-    Math.max(radii[1], EDIT_VIEW_LOWEST_DRAWN_RADIUS),
-    Math.max(radii[2], EDIT_VIEW_LOWEST_DRAWN_RADIUS),
-    Math.max(radii[3], EDIT_VIEW_LOWEST_DRAWN_RADIUS),
+const EDIT_VIEW_LOWEST_DRAWN_WIDTH = 0.25;
+function stroke_with_lowest_drawn_width(stroke: Stroke): Stroke {
+  const widths = stroke_widths(stroke);
+  if (widths.every((width) => width >= EDIT_VIEW_LOWEST_DRAWN_WIDTH)) return stroke;
+  const raised: StrokeWidths = [
+    Math.max(widths[0], EDIT_VIEW_LOWEST_DRAWN_WIDTH),
+    Math.max(widths[1], EDIT_VIEW_LOWEST_DRAWN_WIDTH),
+    Math.max(widths[2], EDIT_VIEW_LOWEST_DRAWN_WIDTH),
+    Math.max(widths[3], EDIT_VIEW_LOWEST_DRAWN_WIDTH),
   ];
   return { ...stroke, radii: raised };
 }
@@ -285,7 +285,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // The running width drag (stroke_width_drag_begin), and the line and number the tint
   // shows this frame (resolve_stroke_width_tint).
   let stroke_width_drag: StrokeWidthDrag | null = null;
-  type StrokeWidthTint = { stroke_id: StrokeId; radii_index: number };
+  type StrokeWidthTint = { stroke_id: StrokeId; width_index: number };
   let stroke_width_tint: StrokeWidthTint | null = null;
   // The width panel's `raw` number under the pointer, and the one whose field has the
   // focus: its place on the panel's line is tinted (resolve_stroke_width_tint).
@@ -641,7 +641,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       // The picture view draws the real widths, except on a line shown for picking.
       let stored_side_stroke = stroke;
       let mirrored_side_stroke = stroke;
-      if (!is_picture_view || is_shown_for_picking) stored_side_stroke = stroke_with_lowest_drawn_radius(stroke);
+      if (!is_picture_view || is_shown_for_picking) stored_side_stroke = stroke_with_lowest_drawn_width(stroke);
       if (!is_picture_view) mirrored_side_stroke = stored_side_stroke;
       let color = own_color;
       let lightness_additions = own_lightness_additions;
@@ -649,7 +649,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       // color on both sides, with HOT_COLOR mixed in where the picked number acts.
       let tint: RibbonTint | null = null;
       if (stroke_width_tint !== null && stroke_width_tint.stroke_id === stroke.id) {
-        tint = { color: HOT_COLOR, radii_index: stroke_width_tint.radii_index };
+        tint = { color: HOT_COLOR, width_index: stroke_width_tint.width_index };
       } else if (hot) {
         color = HOT_COLOR;
         lightness_additions = null;
@@ -1738,11 +1738,11 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   const width_button = document.getElementById("width_button") as HTMLButtonElement;
   const width_panel = document.getElementById("width_panel") as HTMLDivElement;
   const WIDTH_SLIDER_MIN = 0.1, WIDTH_SLIDER_MAX = 4; // log scale, as the C++ slider
-  const TAPER_PRESETS: { name: string; radii: StrokeRadii }[] = [
-    { name: "flat", radii: [1, 1, 1, 1] },
-    { name: "default (.25 1 1 .25)", radii: [0.25, 1, 1, 0.25] },
-    { name: "tip in (.25 1 1 1)", radii: [0.25, 1, 1, 1] },
-    { name: "tip out (1 1 1 .25)", radii: [1, 1, 1, 0.25] },
+  const TAPER_PRESETS: { name: string; widths: StrokeWidths }[] = [
+    { name: "flat", widths: [1, 1, 1, 1] },
+    { name: "default (.25 1 1 .25)", widths: [0.25, 1, 1, 0.25] },
+    { name: "tip in (.25 1 1 1)", widths: [0.25, 1, 1, 1] },
+    { name: "tip out (1 1 1 .25)", widths: [1, 1, 1, 0.25] },
   ];
   const width_panel_empty = document.createElement("div");
   width_panel_empty.className = "empty";
@@ -1805,10 +1805,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   });
   width_panel.append(width_panel_empty, width_panel_controls);
 
-  function width_of_radii(radii: StrokeRadii): number {
-    return Math.max(radii[0], radii[1], radii[2], radii[3]);
+  function largest_width(widths: StrokeWidths): number {
+    return Math.max(widths[0], widths[1], widths[2], widths[3]);
   }
-  function radii_equal(a: StrokeRadii, b: StrokeRadii): boolean {
+  function widths_equal(a: StrokeWidths, b: StrokeWidths): boolean {
     return a.every((value, index) => Math.abs(value - b[index]) < 1e-6);
   }
   function refresh_width_panel(): void {
@@ -1825,8 +1825,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       ? "select the line with the style first, then the lines that get it"
       : `width and lightness of line ${edit_state!.stroke_id} go to line ${extra_selection.join(", ")}`;
     const stroke = stroke_by_id(tablet_document, edit_state!.stroke_id);
-    const radii = stroke_radii(stroke);
-    const width = width_of_radii(radii);
+    const widths = stroke_widths(stroke);
+    const width = largest_width(widths);
     // Don't fight the control being dragged/typed into.
     const active = document.activeElement;
     const is_straight_stroke = stroke_view_angle_turns(stroke, tablet_document, camera_eye(camera), false) === null;
@@ -1845,11 +1845,11 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       width_slider.value = String(Math.log(clamped / WIDTH_SLIDER_MIN) / Math.log(WIDTH_SLIDER_MAX / WIDTH_SLIDER_MIN));
     }
     width_readout.textContent = width.toFixed(2);
-    const preset_index = TAPER_PRESETS.findIndex((preset) => width > 0 && radii_equal(radii, preset.radii.map((r) => r * width) as StrokeRadii));
+    const preset_index = TAPER_PRESETS.findIndex((preset) => width > 0 && widths_equal(widths, preset.widths.map((r) => r * width) as StrokeWidths));
     taper_select.selectedIndex = preset_index >= 0 ? preset_index : TAPER_PRESETS.length;
     raw_numbers.forEach((number, index) => {
       if (number === active) return;
-      number.value = radii[index].toFixed(2);
+      number.value = widths[index].toFixed(2);
     });
   }
   // Highlights the number a width drag changes, or a hovering pen would grab, when that
@@ -1858,7 +1858,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   function refresh_width_panel_picked_number(): void {
     let picked_index = -1;
     if (stroke_width_tint !== null && edit_state !== null && stroke_width_tint.stroke_id === edit_state.stroke_id) {
-      picked_index = stroke_width_tint.radii_index;
+      picked_index = stroke_width_tint.width_index;
     }
     raw_numbers.forEach((number, index) => {
       number.classList.toggle("picked", index === picked_index);
@@ -1867,24 +1867,24 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // A slider drag is many `input` events and one `change`; the step opens on
   // the first input and closes on the change.
   let width_edit_pending = false;
-  function apply_radii_to_selected_stroke(radii: StrokeRadii): void {
+  function apply_widths_to_selected_stroke(widths: StrokeWidths): void {
     if (edit_state === null) return;
     if (!width_edit_pending) {
       begin_history_step(history, tablet_document);
       width_edit_pending = true;
     }
-    store_stroke_radii(edit_state.stroke_id, radii);
+    store_stroke_widths(edit_state.stroke_id, widths);
     request_render();
   }
   // The default profile is stored as no radii at all. The stroke's smooth knots follow its
   // width at their ends (enforce_smooth_knot_profile), inside the same undo step as the edit.
-  function store_stroke_radii(stroke_id: StrokeId, radii: StrokeRadii): void {
+  function store_stroke_widths(stroke_id: StrokeId, widths: StrokeWidths): void {
     const stroke = stroke_by_id(tablet_document, stroke_id);
-    if (radii_equal(radii, DEFAULT_STROKE_RADII)) delete stroke.radii;
-    else stroke.radii = radii;
+    if (widths_equal(widths, DEFAULT_STROKE_WIDTHS)) delete stroke.radii;
+    else stroke.radii = widths;
     enforce_smooth_knot_profiles_of_stroke(tablet_document, stroke_id, "radii");
   }
-  function commit_radii_edit(): void {
+  function commit_widths_edit(): void {
     if (!width_edit_pending || edit_state === null) return;
     width_edit_pending = false;
     end_history_step(history, tablet_document, `set radii stroke ${edit_state.stroke_id}`, true);
@@ -1896,13 +1896,13 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     // The far left end is width 0 (an inhibited line, stroke_is_inhibited), below the log scale.
     let new_width = 0;
     if (position > 0) new_width = WIDTH_SLIDER_MIN * Math.pow(WIDTH_SLIDER_MAX / WIDTH_SLIDER_MIN, position);
-    const radii = stroke_radii(stroke_by_id(tablet_document, edit_state.stroke_id));
-    const width = width_of_radii(radii);
-    const scaled = width > 0 ? radii.map((r) => r * new_width / width) : [1, 1, 1, 1].map((r) => r * new_width);
-    apply_radii_to_selected_stroke(scaled as StrokeRadii);
+    const widths = stroke_widths(stroke_by_id(tablet_document, edit_state.stroke_id));
+    const width = largest_width(widths);
+    const scaled = width > 0 ? widths.map((r) => r * new_width / width) : [1, 1, 1, 1].map((r) => r * new_width);
+    apply_widths_to_selected_stroke(scaled as StrokeWidths);
   }
   width_slider.addEventListener("input", () => apply_width_slider_position(Number(width_slider.value)));
-  width_slider.addEventListener("change", commit_radii_edit);
+  width_slider.addEventListener("change", commit_widths_edit);
   // The facing within slider, the same way: one history step per drag, and consecutive
   // edits of one stroke merge into one entry.
   let facing_within_edit_pending = false;
@@ -1966,7 +1966,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const position = Math.min(Math.max(Number(width_slider.value) + wheel_step(event, 1 / 20), 0), 1);
     width_slider.value = String(position);
     apply_width_slider_position(position);
-    commit_radii_edit();
+    commit_widths_edit();
   }, { passive: false });
   facing_within_slider.addEventListener("wheel", (event) => {
     event.preventDefault();
@@ -1979,9 +1979,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   }, { passive: false });
   taper_select.addEventListener("change", () => {
     if (edit_state === null || taper_select.selectedIndex >= TAPER_PRESETS.length) return;
-    const width = width_of_radii(stroke_radii(stroke_by_id(tablet_document, edit_state.stroke_id)));
-    apply_radii_to_selected_stroke(TAPER_PRESETS[taper_select.selectedIndex].radii.map((r) => r * width) as StrokeRadii);
-    commit_radii_edit();
+    const width = largest_width(stroke_widths(stroke_by_id(tablet_document, edit_state.stroke_id)));
+    apply_widths_to_selected_stroke(TAPER_PRESETS[taper_select.selectedIndex].widths.map((r) => r * width) as StrokeWidths);
+    commit_widths_edit();
   });
   // A typed width number: the line it was typed for (the panel's line when the field took
   // the focus), so a selection changed meanwhile does not get it.
@@ -1993,20 +1993,20 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const number = raw_numbers[index];
     if (edit_state === null || edit_state.stroke_id !== raw_number_typed_for) return;
     const typed = Number(number.value.trim());
-    const stored = stroke_radii(stroke_by_id(tablet_document, edit_state.stroke_id));
+    const stored = stroke_widths(stroke_by_id(tablet_document, edit_state.stroke_id));
     if (number.value.trim() === "" || !Number.isFinite(typed)) {
       number.value = stored[index].toFixed(2);
       return;
     }
-    // A copy: stroke_radii gives the stroke's own array (or DEFAULT_STROKE_RADII).
-    const radii: StrokeRadii = [stored[0], stored[1], stored[2], stored[3]];
+    // A copy: stroke_widths gives the stroke's own array (or DEFAULT_STROKE_WIDTHS).
+    const widths: StrokeWidths = [stored[0], stored[1], stored[2], stored[3]];
     // The same lower bound as a width drag: not below zero (or below where it is, for a
     // number that is already negative).
     const lowest_number = Math.min(stored[index], 0);
-    radii[index] = Math.max(typed, lowest_number);
-    apply_radii_to_selected_stroke(radii);
-    commit_radii_edit();
-    number.value = radii[index].toFixed(2);
+    widths[index] = Math.max(typed, lowest_number);
+    apply_widths_to_selected_stroke(widths);
+    commit_widths_edit();
+    number.value = widths[index].toFixed(2);
   }
   raw_numbers.forEach((number, index) => {
     number.addEventListener("focus", () => {
@@ -2029,15 +2029,15 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     number.addEventListener("wheel", (event) => {
       event.preventDefault();
       if (edit_state === null) return;
-      const stored = stroke_radii(stroke_by_id(tablet_document, edit_state.stroke_id));
+      const stored = stroke_widths(stroke_by_id(tablet_document, edit_state.stroke_id));
       // A copy, with the same lower bound as a typed number.
-      const radii: StrokeRadii = [stored[0], stored[1], stored[2], stored[3]];
+      const widths: StrokeWidths = [stored[0], stored[1], stored[2], stored[3]];
       const lowest_number = Math.min(stored[index], 0);
-      radii[index] = Math.max(round_wheel_value(stored[index] + wheel_step(event, 0.05)), lowest_number);
-      apply_radii_to_selected_stroke(radii);
-      commit_radii_edit();
+      widths[index] = Math.max(round_wheel_value(stored[index] + wheel_step(event, 0.05)), lowest_number);
+      apply_widths_to_selected_stroke(widths);
+      commit_widths_edit();
       // refresh_width_panel leaves a focused field alone.
-      number.value = radii[index].toFixed(2);
+      number.value = widths[index].toFixed(2);
     }, { passive: false });
     number.addEventListener("change", () => set_typed_raw_number(index));
     number.addEventListener("keydown", (event) => {
@@ -2047,7 +2047,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       if (event.key === "Enter") {
         number.blur(); // the change, if any, comes with it
       } else if (event.key === "Escape") {
-        if (edit_state !== null) number.value = stroke_radii(stroke_by_id(tablet_document, edit_state.stroke_id))[index].toFixed(2);
+        if (edit_state !== null) number.value = stroke_widths(stroke_by_id(tablet_document, edit_state.stroke_id))[index].toFixed(2);
         number.blur();
       }
     });
@@ -2120,12 +2120,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // moves along `outward_direction_screen`.
   type StrokeWidthDrag = {
     stroke_id: StrokeId;
-    radii_index: number; // the strongest number at the grabbed spot, the only one changed
+    width_index: number; // the strongest number at the grabbed spot, the only one changed
     length_fraction: number; // of the grabbed spot
-    radii_at_begin: StrokeRadii;
+    widths_at_begin: StrokeWidths;
     pen_down_screen: V2;
     outward_direction_screen: V2; // unit, from the line's centre at the spot toward the pen
-    pixels_per_radii_unit: number; // screen pixels of edge move per 1 of stroke_radii_at, at the spot
+    pixels_per_width_unit: number; // screen pixels of edge move per 1 of stroke_width_at, at the spot
   };
 
   // Below this distance between the pen and the line's centre, the outward direction is the
@@ -2141,7 +2141,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     // The camera scale at the spot's own depth: one RIBBON_RADIUS step to screen-right.
     const stepped_screen = project(v3_add(spot.center_world, v3_scale(camera_basis(camera).right, RIBBON_RADIUS)));
     if (stepped_screen === null) return false;
-    const pixels_per_radii_unit = Math.hypot(stepped_screen.x - spot.center_screen.x, stepped_screen.y - spot.center_screen.y);
+    const pixels_per_width_unit = Math.hypot(stepped_screen.x - spot.center_screen.x, stepped_screen.y - spot.center_screen.y);
     const to_pen_x = screen.x - spot.center_screen.x;
     const to_pen_y = screen.y - spot.center_screen.y;
     const to_pen_length = Math.hypot(to_pen_x, to_pen_y);
@@ -2151,12 +2151,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     }
     stroke_width_drag = {
       stroke_id,
-      radii_index: strongest_stroke_radii_index_at(spot.length_fraction),
+      width_index: strongest_stroke_width_index_at(spot.length_fraction),
       length_fraction: spot.length_fraction,
-      radii_at_begin: stroke_radii(stroke_by_id(tablet_document, stroke_id)),
+      widths_at_begin: stroke_widths(stroke_by_id(tablet_document, stroke_id)),
       pen_down_screen: screen,
       outward_direction_screen,
-      pixels_per_radii_unit,
+      pixels_per_width_unit,
     };
     return true;
   }
@@ -2169,15 +2169,15 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       + (screen.y - drag.pen_down_screen.y) * drag.outward_direction_screen.y;
     // The edge stops at the line's centre: the width at the spot does not go below zero
     // (or below where it began, for a line that is already negative there).
-    const width_at_begin = stroke_radii_at(drag.radii_at_begin, drag.length_fraction);
+    const width_at_begin = stroke_width_at(drag.widths_at_begin, drag.length_fraction);
     const lowest_width_change = Math.min(width_at_begin, 0) - width_at_begin;
-    const width_change = Math.max(edge_move_pixels / drag.pixels_per_radii_unit, lowest_width_change);
-    const radii = stroke_radii_with_width_change_at(drag.radii_at_begin, drag.radii_index, drag.length_fraction, width_change);
+    const width_change = Math.max(edge_move_pixels / drag.pixels_per_width_unit, lowest_width_change);
+    const widths = stroke_widths_changed_at(drag.widths_at_begin, drag.width_index, drag.length_fraction, width_change);
     // The grabbed number itself does not go below zero either (the other three numbers
     // can leave some width at the spot when it is zero).
-    const lowest_number = Math.min(drag.radii_at_begin[drag.radii_index], 0);
-    radii[drag.radii_index] = Math.max(radii[drag.radii_index], lowest_number);
-    store_stroke_radii(drag.stroke_id, radii);
+    const lowest_number = Math.min(drag.widths_at_begin[drag.width_index], 0);
+    widths[drag.width_index] = Math.max(widths[drag.width_index], lowest_number);
+    store_stroke_widths(drag.stroke_id, widths);
     request_render();
   }
 
@@ -2193,16 +2193,16 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // or the `raw` number hovered or focused in the width panel, or in width mode the number
   // a pen-down at the hovering pen would grab; null otherwise.
   function resolve_stroke_width_tint(): StrokeWidthTint | null {
-    if (stroke_width_drag !== null) return { stroke_id: stroke_width_drag.stroke_id, radii_index: stroke_width_drag.radii_index };
-    const panel_radii_index = hovered_raw_number_index ?? focused_raw_number_index;
-    if (panel_radii_index !== null && edit_state !== null && width_mode_is_on()) {
-      return { stroke_id: edit_state.stroke_id, radii_index: panel_radii_index };
+    if (stroke_width_drag !== null) return { stroke_id: stroke_width_drag.stroke_id, width_index: stroke_width_drag.width_index };
+    const panel_width_index = hovered_raw_number_index ?? focused_raw_number_index;
+    if (panel_width_index !== null && edit_state !== null && width_mode_is_on()) {
+      return { stroke_id: edit_state.stroke_id, width_index: panel_width_index };
     }
     if (!width_mode_is_on() || armed_tool !== null || hover_screen === null) return null;
     if (hot_item === null || hot_item.kind !== "stroke") return null;
     const spot = stroke_width_grabbed_spot(hot_item.stroke_id, hover_screen);
     if (spot === null) return null;
-    return { stroke_id: hot_item.stroke_id, radii_index: strongest_stroke_radii_index_at(spot.length_fraction) };
+    return { stroke_id: hot_item.stroke_id, width_index: strongest_stroke_width_index_at(spot.length_fraction) };
   }
 
   // Keyboard nudge of the selected vertex (plan-sketchpad-vertex-nudge-link.md

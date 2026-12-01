@@ -15,7 +15,7 @@
 // push their surfaces back with the browser's polygon offset instead of the fill shader's
 // push; their ribbons get the wide-line pull and no outline pull.
 export const SURFACE_DEPTH_PUSH_FIXED = 0.0005;
-// The default line's half-width: RIBBON_RADIUS (ribbon.ts) * DEFAULT_STROKE_RADII (0.25).
+// The default line's half-width: RIBBON_RADIUS (ribbon.ts) * DEFAULT_STROKE_WIDTHS (0.25).
 export const DEFAULT_LINE_HALF_WIDTH = 0.0025;
 export const LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES = 70;
 export const OUTLINE_LINE_DEPTH_PULL = 0.06;

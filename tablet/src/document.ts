@@ -86,7 +86,7 @@ export type Stroke = {
   d3: V3; // p2 = (p0 + 2*p3)/3 + d3
   name?: string; // optional label drawn at the curve's midpoint (absent = unnamed)
   midline?: boolean; // the whole curve lies in x = 0: both endpoints and both handles (Q69)
-  radii?: StrokeRadii; // width profile; absent = DEFAULT_STROKE_RADII (flat, width 0.25)
+  radii?: StrokeWidths; // width profile; absent = DEFAULT_STROKE_WIDTHS (flat, width 0.25)
   // Drawn on its layer's patches (plan-hairline-drawn-on-surface Q4): the cubic is
   // stored as usual, the ribbon and picking use its samples projected onto the
   // nearest patch surface (on_surface_stroke_samples). Absent = an ordinary stroke.
@@ -98,7 +98,7 @@ export type Stroke = {
   // bezier control values read at the length fraction along the drawn line (ribbon.ts
   // polyline_length_fractions); the line color is multiplied by (1 + value) in linear
   // light. Absent = no change.
-  lightness_additions?: StrokeRadii;
+  lightness_additions?: StrokeWidths;
   is_one_sided?: boolean; // not drawn on the mirrored side of a document mirrored across the midline
   // Edited through one handle, like a parabola (stroke_single_handle_point): the cubic
   // is stored as usual, with d0 equal to d3. Absent = two handles.
@@ -123,31 +123,31 @@ export function stroke_is_always_drawn(stroke: Stroke): boolean {
 // fraction along the drawn line (ribbon.ts polyline_length_fractions), not at t.
 // Flat = constant width; (.25,1,1,.25)-shaped = the classic taper. A stroke
 // without a stored profile is flat at width 0.25 (Khoa's pick, 2026-09-27).
-export type StrokeRadii = [number, number, number, number];
-export const DEFAULT_STROKE_RADII: StrokeRadii = [0.25, 0.25, 0.25, 0.25];
+export type StrokeWidths = [number, number, number, number];
+export const DEFAULT_STROKE_WIDTHS: StrokeWidths = [0.25, 0.25, 0.25, 0.25];
 
-export function stroke_radii(stroke: Stroke): StrokeRadii {
-  return stroke.radii ?? DEFAULT_STROKE_RADII;
+export function stroke_widths(stroke: Stroke): StrokeWidths {
+  return stroke.radii ?? DEFAULT_STROKE_WIDTHS;
 }
 
 // An inhibited stroke has all four width numbers at 0: the picture view never draws it
 // (only while hot or selected), and the outline thins to 0 where it meets or runs along
 // it, by the usual width blend. The edit view draws it thin and faint, to see and tap it.
 export function stroke_is_inhibited(stroke: Stroke): boolean {
-  return stroke_radii(stroke).every((radius) => radius === 0);
+  return stroke_widths(stroke).every((width) => width === 0);
 }
 
-export function stroke_radii_at(radii: StrokeRadii, t: number): number {
+export function stroke_width_at(widths: StrokeWidths, t: number): number {
   const s = 1 - t;
-  return s * s * s * radii[0] + 3 * s * s * t * radii[1] + 3 * s * t * t * radii[2] + t * t * t * radii[3];
+  return s * s * s * widths[0] + 3 * s * s * t * widths[1] + 3 * s * t * t * widths[2] + t * t * t * widths[3];
 }
 
-// How strongly width number `radii_index` (0..3) acts on the width at `t`: its Bernstein
-// weight, so stroke_radii_at(radii, t) is the sum of influence * radii[index]. `t` is the
+// How strongly width number `width_index` (0..3) acts on the width at `t`: its Bernstein
+// weight, so stroke_width_at(widths, t) is the sum of influence * widths[index]. `t` is the
 // one the ribbon reads the profile at (the length fraction, through the taper window).
-export function stroke_radii_influence_at(radii_index: number, t: number): number {
+export function stroke_width_influence_at(width_index: number, t: number): number {
   const s = 1 - t;
-  switch (radii_index) {
+  switch (width_index) {
     case 0: return s * s * s;
     case 1: return 3 * s * s * t;
     case 2: return 3 * s * t * t;
@@ -157,31 +157,31 @@ export function stroke_radii_influence_at(radii_index: number, t: number): numbe
 
 // The width number that changes the width at `t` the most (largest influence). Splits
 // the line into four zones: below 1/4 number 0, then 1, then 2, above 3/4 number 3.
-export function strongest_stroke_radii_index_at(t: number): number {
+export function strongest_stroke_width_index_at(t: number): number {
   let strongest_index = 0;
   for (let index = 1; index < 4; index++) {
-    if (stroke_radii_influence_at(index, t) > stroke_radii_influence_at(strongest_index, t)) strongest_index = index;
+    if (stroke_width_influence_at(index, t) > stroke_width_influence_at(strongest_index, t)) strongest_index = index;
   }
   return strongest_index;
 }
 
-// A copy of `radii` with only number `radii_index` changed, so the width at `t`
-// (stroke_radii_at) is `width_change` more; the other three keep their values exactly.
+// A copy of `widths` with only number `width_index` changed, so the width at `t`
+// (stroke_width_at) is `width_change` more; the other three keep their values exactly.
 // Nothing is clamped (a negative number is a legal stored value).
-export function stroke_radii_with_width_change_at(radii: StrokeRadii, radii_index: number, t: number, width_change: number): StrokeRadii {
-  const changed: StrokeRadii = [radii[0], radii[1], radii[2], radii[3]];
-  changed[radii_index] = radii[radii_index] + width_change / stroke_radii_influence_at(radii_index, t);
+export function stroke_widths_changed_at(widths: StrokeWidths, width_index: number, t: number, width_change: number): StrokeWidths {
+  const changed: StrokeWidths = [widths[0], widths[1], widths[2], widths[3]];
+  changed[width_index] = widths[width_index] + width_change / stroke_width_influence_at(width_index, t);
   return changed;
 }
 
 // De Casteljau of the scalar profile at t, here the cut's length fraction: the
 // two halves keep the width the whole stroke had, so a split is invisible.
-function split_stroke_radii(radii: StrokeRadii, t: number): { left: StrokeRadii; right: StrokeRadii } {
+function split_stroke_widths(widths: StrokeWidths, t: number): { left: StrokeWidths; right: StrokeWidths } {
   const lerp = (a: number, b: number) => a + (b - a) * t;
-  const r01 = lerp(radii[0], radii[1]), r12 = lerp(radii[1], radii[2]), r23 = lerp(radii[2], radii[3]);
+  const r01 = lerp(widths[0], widths[1]), r12 = lerp(widths[1], widths[2]), r23 = lerp(widths[2], widths[3]);
   const r012 = lerp(r01, r12), r123 = lerp(r12, r23);
   const knot = lerp(r012, r123);
-  return { left: [radii[0], r01, r012, knot], right: [knot, r123, r23, radii[3]] };
+  return { left: [widths[0], r01, r012, knot], right: [knot, r123, r23, widths[3]] };
 }
 
 // A patch is the set of strokes selected when it was made — unordered,
@@ -620,7 +620,7 @@ export function split_stroke(
   if (stroke.midline === true) stroke_by_id(tablet_document, second_stroke).midline = true;
   if (stroke.on_surface === true) stroke_by_id(tablet_document, second_stroke).on_surface = true;
   if (stroke.radii !== undefined) {
-    const halves = split_stroke_radii(stroke.radii, cut_length_fraction);
+    const halves = split_stroke_widths(stroke.radii, cut_length_fraction);
     stroke.radii = halves.left;
     stroke_by_id(tablet_document, second_stroke).radii = halves.right;
   }
@@ -629,7 +629,7 @@ export function split_stroke(
   if (stroke.drawn_whole_facing_within_turns !== undefined) stroke_by_id(tablet_document, second_stroke).drawn_whole_facing_within_turns = stroke.drawn_whole_facing_within_turns;
   if (stroke.line_color !== undefined) stroke_by_id(tablet_document, second_stroke).line_color = { ...stroke.line_color };
   if (stroke.lightness_additions !== undefined) {
-    const halves = split_stroke_radii(stroke.lightness_additions, cut_length_fraction);
+    const halves = split_stroke_widths(stroke.lightness_additions, cut_length_fraction);
     stroke.lightness_additions = halves.left;
     stroke_by_id(tablet_document, second_stroke).lightness_additions = halves.right;
   }
@@ -835,17 +835,17 @@ export function enforce_smooth_knots_of_stroke(tablet_document: TabletDocument, 
 // its strokes has its width or lightness edited.
 export type StrokeProfileKind = "radii" | "lightness_additions";
 
-const NO_LIGHTNESS_ADDITIONS: StrokeRadii = [0, 0, 0, 0];
+const NO_LIGHTNESS_ADDITIONS: StrokeWidths = [0, 0, 0, 0];
 
-function stroke_profile(stroke: Stroke, kind: StrokeProfileKind): StrokeRadii {
-  if (kind === "radii") return stroke_radii(stroke);
+function stroke_profile(stroke: Stroke, kind: StrokeProfileKind): StrokeWidths {
+  if (kind === "radii") return stroke_widths(stroke);
   return stroke.lightness_additions ?? NO_LIGHTNESS_ADDITIONS;
 }
 
 // The default profile is stored as no profile at all, as the width panel does.
-function store_stroke_profile(stroke: Stroke, kind: StrokeProfileKind, profile: StrokeRadii): void {
+function store_stroke_profile(stroke: Stroke, kind: StrokeProfileKind, profile: StrokeWidths): void {
   let default_profile = NO_LIGHTNESS_ADDITIONS;
-  if (kind === "radii") default_profile = DEFAULT_STROKE_RADII;
+  if (kind === "radii") default_profile = DEFAULT_STROKE_WIDTHS;
   const is_default = profile.every((value, index) => value === default_profile[index]);
   if (is_default) {
     delete stroke[kind];
@@ -879,7 +879,7 @@ export function enforce_smooth_knot_profile(
   const follower_index = stroke_profile_index_at_vertex(follower, knot.vertex);
   const follower_profile = stroke_profile(follower, kind);
   if (follower_profile[follower_index] === leader_value) return;
-  const changed_profile: StrokeRadii = [follower_profile[0], follower_profile[1], follower_profile[2], follower_profile[3]];
+  const changed_profile: StrokeWidths = [follower_profile[0], follower_profile[1], follower_profile[2], follower_profile[3]];
   changed_profile[follower_index] = leader_value;
   store_stroke_profile(follower, kind, changed_profile);
   for (const other_knot of tablet_document.smooth_knots) {

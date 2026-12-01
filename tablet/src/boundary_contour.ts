@@ -30,7 +30,7 @@
 
 import { OrbitCamera, camera_eye } from "./camera";
 import { SurfacePartials, corner_index } from "./contour";
-import { Stroke, StrokeId, StrokeRadii, TabletDocument } from "./document";
+import { Stroke, StrokeId, StrokeWidths, TabletDocument } from "./document";
 import { V3 } from "./math";
 import { PatchFill, Side, SurfaceGrid } from "./patch";
 import { OutlinePullBorder, append_stroke_part_ribbon, append_stroke_ribbon, stroke_length_fractions } from "./ribbon";
@@ -70,7 +70,7 @@ export type BorderContours = { bordered_strokes: BorderedStroke[] };
 
 // How a border piece of `stroke` is drawn on one side: its color and lightness, or null
 // when it is not drawn there (the caller already draws the whole stroke on that side).
-export type BorderPieceLook = { color: Rgb; lightness_additions: StrokeRadii | null };
+export type BorderPieceLook = { color: Rgb; lightness_additions: StrokeWidths | null };
 export type BorderPieceLookOf = (stroke: Stroke, is_mirrored_side: boolean) => BorderPieceLook | null;
 
 // Below this a part of a stroke between two cuts is empty, and a drawn part that reaches

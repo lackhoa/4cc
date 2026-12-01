@@ -3,7 +3,7 @@
 // Shading follows the camera, so the meshes are shaded again when it turns. The document
 // holds one side of the head; `mirrored` adds the other side.
 import { OrbitCamera, camera_eye } from "./camera";
-import { TabletDocument, patch_layer, stroke_control_points, stroke_is_drawn_whole_in_picture, stroke_radii } from "./document";
+import { TabletDocument, patch_layer, stroke_control_points, stroke_is_drawn_whole_in_picture, stroke_widths } from "./document";
 import { Mat4, V3, v3, v3_length, v3_normalize, v3_sub } from "./math";
 import { extract_placed_contour_chains, surface_partials } from "./contour";
 import { ContourWidthBlend, append_contour_ribbons_with_blend, contour_width_blend_of } from "./contour_width";
@@ -220,20 +220,20 @@ export function update_head_meshes(meshes: HeadMeshes, tablet_document: TabletDo
       }
       if (!is_drawn_on_stored_side && !is_drawn_on_mirrored_side) continue;
       const color = stroke.layer === "skin" ? options.skin_stroke_color : options.skull_stroke_color;
-      const radii = stroke_radii(stroke);
+      const widths = stroke_widths(stroke);
       if (stroke.on_surface === true) {
         // Drawn through its samples projected onto the surface: the chord between its
         // ends would run inside the head and be hidden by the skin.
         const centers = on_surface_stroke_samples(stroke, tablet_document);
-        if (is_drawn_on_stored_side) append_sampled_ribbon(centers, radii, camera, color, meshes.shaded_vertices);
-        if (is_drawn_on_mirrored_side) append_sampled_ribbon(centers.map(mirror), radii, camera, color, meshes.shaded_vertices);
+        if (is_drawn_on_stored_side) append_sampled_ribbon(centers, widths, camera, color, meshes.shaded_vertices);
+        if (is_drawn_on_mirrored_side) append_sampled_ribbon(centers.map(mirror), widths, camera, color, meshes.shaded_vertices);
         continue;
       }
       const points = stroke_control_points(stroke, tablet_document);
-      if (is_drawn_on_stored_side) append_bezier_ribbon(points, radii, WHOLE_STROKE, camera, color, meshes.shaded_vertices);
+      if (is_drawn_on_stored_side) append_bezier_ribbon(points, widths, WHOLE_STROKE, camera, color, meshes.shaded_vertices);
       if (is_drawn_on_mirrored_side) {
         const mirrored_points = { p0: mirror(points.p0), p1: mirror(points.p1), p2: mirror(points.p2), p3: mirror(points.p3) };
-        append_bezier_ribbon(mirrored_points, radii, WHOLE_STROKE, camera, color, meshes.shaded_vertices);
+        append_bezier_ribbon(mirrored_points, widths, WHOLE_STROKE, camera, color, meshes.shaded_vertices);
       }
     }
     // Blended width, no lightness: the strokes and the border pieces here are drawn in
