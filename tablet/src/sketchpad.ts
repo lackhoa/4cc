@@ -108,13 +108,19 @@ const UNTOUCHED_STROKE_COLOR = { r: 0.2, g: 0.27, b: 0.42 };
 // width numbers of `widths` are raised one by one, which raises the whole width curve
 // between them.
 const EDIT_VIEW_LOWEST_DRAWN_WIDTH = 0.25;
-function widths_with_lowest_drawn_width(widths: StrokeWidths): StrokeWidths {
-  if (widths.every((width) => width >= EDIT_VIEW_LOWEST_DRAWN_WIDTH)) return widths;
+// Style mode in the edit view draws the real widths instead, so bringing a width below 0.25
+// shows on screen (plan-native-head-blink.md Q9); only a line thinner than this many CSS
+// pixels across is drawn this wide, so a width of 0 still shows as a hairline. Measured at
+// the camera's orbit distance (camera_world_units_per_pixel): a line nearer the eye is drawn
+// a little wider, a farther one a little thinner.
+const STYLE_MODE_HAIRLINE_PIXELS = 1;
+function widths_with_lowest_drawn_width(widths: StrokeWidths, lowest_drawn_width: number): StrokeWidths {
+  if (widths.every((width) => width >= lowest_drawn_width)) return widths;
   return [
-    Math.max(widths[0], EDIT_VIEW_LOWEST_DRAWN_WIDTH),
-    Math.max(widths[1], EDIT_VIEW_LOWEST_DRAWN_WIDTH),
-    Math.max(widths[2], EDIT_VIEW_LOWEST_DRAWN_WIDTH),
-    Math.max(widths[3], EDIT_VIEW_LOWEST_DRAWN_WIDTH),
+    Math.max(widths[0], lowest_drawn_width),
+    Math.max(widths[1], lowest_drawn_width),
+    Math.max(widths[2], lowest_drawn_width),
+    Math.max(widths[3], lowest_drawn_width),
   ];
 }
 const ANCHOR_SIZE_PIXELS = 12;
@@ -634,6 +640,14 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     strokes_drawn_on_mirrored_side.clear();
     const eye = camera_eye(camera);
     const pull_borders = timed("frame.outline_pull_borders", () => current_outline_pull_borders());
+    // The lowest width the edit view draws: the default width, or in style mode the width
+    // that is STYLE_MODE_HAIRLINE_PIXELS across (a drawn line is 2 * RIBBON_RADIUS * width
+    // world units across). The picture view keeps the default width for a line shown for picking.
+    let lowest_drawn_width = EDIT_VIEW_LOWEST_DRAWN_WIDTH;
+    if (!is_picture_view && style_mode_is_on()) {
+      const world_units_per_pixel = camera_world_units_per_pixel(camera, canvas.clientHeight);
+      lowest_drawn_width = (STYLE_MODE_HAIRLINE_PIXELS * world_units_per_pixel) / (2 * RIBBON_RADIUS);
+    }
     for (const stroke of tablet_document.strokes) {
       if (hidden_layers.has(stroke.layer)) continue;
       if (stroke.is_hidden === true) continue;
@@ -681,7 +695,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       const own_widths = stroke_width_profile(tablet_document, stroke);
       let stored_side_widths = own_widths;
       let mirrored_side_widths = own_widths;
-      if (!is_picture_view || is_shown_for_picking) stored_side_widths = widths_with_lowest_drawn_width(own_widths);
+      if (!is_picture_view || is_shown_for_picking) stored_side_widths = widths_with_lowest_drawn_width(own_widths, lowest_drawn_width);
       if (!is_picture_view) mirrored_side_widths = stored_side_widths;
       let color = own_color;
       let lightness_additions = own_lightness_additions;
