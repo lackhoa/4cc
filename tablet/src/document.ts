@@ -97,7 +97,9 @@ export type Stroke = {
   midline?: boolean; // the whole curve lies in x = 0: both endpoints and both handles (Q69)
   // Width profile (stroke_width_profile): the two end numbers are the end vertices' widths,
   // these two are added to the straight run between them at 1/3 and 2/3. Absent = the
-  // straight run itself ([0, 0] is not stored).
+  // straight run itself, an "untouched line" (stroke_is_touched). A pair set in width mode
+  // stays stored even at [0, 0], until make_stroke_untouched; store_stroke_middle_values
+  // (split, merge, the slider and taper presets) stores [0, 0] as absent.
   width_middle_offsets?: [number, number];
   // The two middle width numbers are 0 whatever the ends are (stroke_is_inhibited).
   // An inhibited stroke stores no width_middle_offsets. Absent = not inhibited.
@@ -114,7 +116,7 @@ export type Stroke = {
   // fraction along the drawn line (ribbon.ts polyline_length_fractions); the line color is
   // multiplied by (1 + value) in linear light. The ends are the end vertices'
   // lightness_addition, these two are added to the straight run between them at 1/3 and
-  // 2/3. Absent = the straight run itself ([0, 0] is not stored).
+  // 2/3. Absent = the straight run itself; [0, 0] as for width_middle_offsets.
   lightness_middle_offsets?: [number, number];
   is_one_sided?: boolean; // not drawn on the mirrored side of a document mirrored across the midline
   // Edited through one handle, like a parabola (stroke_single_handle_point): the cubic
@@ -267,21 +269,66 @@ export function store_stroke_middle_values(
   else delete stroke.lightness_middle_offsets;
 }
 
-// Sets control number `index` (0..3) of the stroke's profile of `kind`, and only that number
-// of this stroke's profile: 0 and 3 are the end junctions' numbers
-// (set_vertex_junction_value; a pinned end does not change), 1 and 2 its own middles.
-// NOTE: an end is shared. This stroke's middle offsets are stored again so its middle numbers
-// stay where they were; every other stroke ending there keeps its offsets, so its middle
-// numbers move with the straight run to the new end. An inhibited stroke stays inhibited
-// when an end changes.
+// Whether the editor can set control number `index` (0..3) of the stroke's profile of
+// `kind`. An end is its junction's number, which a vertex pinned to a stroke does not store
+// (it reads its host's, vertex_junction_value); a surface-pinned vertex stores its own. The
+// two middle width numbers of an inhibited stroke are 0 by its flag. Everything else can.
+export function stroke_control_value_is_editable(tablet_document: TabletDocument, stroke: Stroke, kind: StrokeProfileKind, index: number): boolean {
+  if (index === 0 || index === 3) return pin_by_vertex(tablet_document, stroke_end_vertex(stroke, index)) === null;
+  const middles_are_held_at_zero = kind === "width" && stroke_is_inhibited(stroke);
+  return !middles_are_held_at_zero;
+}
+
+// Sets middle number `middle_index` (1 at 1/3, 2 at 2/3) of the stroke's profile of `kind`
+// to `value` against its present ends: only that offset changes, the other one stays (0 on
+// a stroke that had none). The pair is stored even at [0, 0]: the line stays touched until
+// make_stroke_untouched. The ends and is_inhibited do not change; on an inhibited stroke the
+// middle width numbers are 0 by its flag, so nothing changes.
+export function set_stroke_middle_value(
+  tablet_document: TabletDocument, stroke: Stroke, kind: StrokeProfileKind, middle_index: number, value: number,
+): void {
+  if (!stroke_control_value_is_editable(tablet_document, stroke, kind, middle_index)) return;
+  const start = vertex_junction_value(tablet_document, stroke.p0_vertex, kind);
+  const end = vertex_junction_value(tablet_document, stroke.p3_vertex, kind);
+  const stored_offsets = kind === "width" ? stroke.width_middle_offsets : stroke.lightness_middle_offsets;
+  const offsets: [number, number] = [0, 0];
+  if (stored_offsets !== undefined) {
+    offsets[0] = stored_offsets[0];
+    offsets[1] = stored_offsets[1];
+  }
+  offsets[middle_index - 1] = value - straight_run_value(start, end, middle_index);
+  if (kind === "width") stroke.width_middle_offsets = offsets;
+  else stroke.lightness_middle_offsets = offsets;
+}
+
+// Sets control number `index` (0..3) of the stroke's profile of `kind` (plan Q5, width mode).
+// 0 and 3 set the end's junction (set_vertex_junction_value), so every stroke ending there
+// gets the new number; each keeps its middle offsets, so its middles move with the straight
+// run and a bump keeps its shape. 1 and 2 set this stroke's own middle
+// (set_stroke_middle_value); the junctions do not change. Nothing changes where
+// stroke_control_value_is_editable is false.
 export function set_stroke_control_value(tablet_document: TabletDocument, stroke: Stroke, kind: StrokeProfileKind, index: number, value: number): void {
-  const profile = stroke_profile(tablet_document, stroke, kind, new Set());
-  const is_end = index === 0 || index === 3;
-  if (index === 0) set_vertex_junction_value(tablet_document, stroke.p0_vertex, kind, value);
-  else if (index === 3) set_vertex_junction_value(tablet_document, stroke.p3_vertex, kind, value);
-  else profile[index] = value;
-  if (is_end && kind === "width" && stroke_is_inhibited(stroke)) return;
-  store_stroke_middle_values(tablet_document, stroke, kind, profile[1], profile[2]);
+  if (index === 0 || index === 3) set_vertex_junction_value(tablet_document, stroke_end_vertex(stroke, index), kind, value);
+  else set_stroke_middle_value(tablet_document, stroke, kind, index, value);
+}
+
+// The vertex whose junction number is control number `index` (0 or 3) of the stroke.
+export function stroke_end_vertex(stroke: Stroke, index: number): VertexId {
+  if (index === 0) return stroke.p0_vertex;
+  return stroke.p3_vertex;
+}
+
+// A touched stroke has middle offsets of its own, width or lightness; an "untouched line"
+// has neither, its middles are the straight run between its junctions (plan Q8).
+export function stroke_is_touched(stroke: Stroke): boolean {
+  return stroke.width_middle_offsets !== undefined || stroke.lightness_middle_offsets !== undefined;
+}
+
+// "Make untouched again": both offset pairs go (absent, never [0, 0]), so the stroke's
+// middles are the straight run between its junctions. The junctions and is_inhibited stay.
+export function make_stroke_untouched(stroke: Stroke): void {
+  delete stroke.width_middle_offsets;
+  delete stroke.lightness_middle_offsets;
 }
 
 // Sets all four numbers: the ends first (a pinned end keeps its host's value), then the
@@ -336,13 +383,17 @@ export function strongest_stroke_width_index_at(t: number): number {
   return strongest_index;
 }
 
-// A copy of `widths` with only number `width_index` changed, so the width at `t`
-// (stroke_width_at) is `width_change` more; the other three keep their values exactly.
-// Nothing is clamped (a negative number is a legal stored value).
-export function stroke_widths_changed_at(widths: StrokeWidths, width_index: number, t: number, width_change: number): StrokeWidths {
-  const changed: StrokeWidths = [widths[0], widths[1], widths[2], widths[3]];
-  changed[width_index] = widths[width_index] + width_change / stroke_width_influence_at(width_index, t);
-  return changed;
+// How much the stroke's width at `t` changes per 1 added to its width control number
+// `width_index` through set_stroke_control_value, so a width drag can move the edge by
+// exactly the pen's move. A middle acts with its Bernstein weight. An end is a junction and
+// the stroke keeps its middle offsets, so the whole straight run moves with it: the weight
+// is 1 - t at the start and t at the end (the Bernstein weights of a straight run sum to
+// that). An inhibited stroke's middles stay 0, so its ends act with their Bernstein weight.
+export function stroke_width_control_value_influence_at(stroke: Stroke, width_index: number, t: number): number {
+  const is_middle = width_index === 1 || width_index === 2;
+  if (is_middle || stroke_is_inhibited(stroke)) return stroke_width_influence_at(width_index, t);
+  if (width_index === 0) return 1 - t;
+  return t;
 }
 
 // De Casteljau of the scalar profile at t, here the cut's length fraction: the

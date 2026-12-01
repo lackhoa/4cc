@@ -14,7 +14,7 @@
 // Z-Anatomy skull). The page's HTML supplies the canvas and the toolbar buttons by id.
 
 import { CameraSnapState, camera_basis, camera_eye, camera_orbit, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
-import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_lightness_profile_or_null, stroke_width_profile, stroke_width_at, stroke_widths_changed_at, strongest_stroke_width_index_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_single_handle_point, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_lightness_profile_or_null, stroke_width_profile, stroke_width_at, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_lightness_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_single_handle_point, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_weld_into, weld_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, pick_stroke, pick_stroke_point, pick_vertex } from "./edit_mode";
 import { begin_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
@@ -98,6 +98,10 @@ const LOCKED_LAYER_SURFACE_COLOR = { r: 0.66, g: 0.6, b: 0.48 };
 // An inhibited stroke (stroke_is_inhibited) in the edit view: a gray most of the way from
 // STROKE_COLOR to the background.
 const INHIBITED_STROKE_COLOR = { r: 0.33, g: 0.33, b: 0.33 };
+// A touched line (stroke_is_touched: it has middle offsets of its own) in the edit view while
+// width mode is on, so it stands apart from the untouched lines, whose middles follow their
+// junctions. A dark green, as dark as STROKE_COLOR is against the background.
+const TOUCHED_STROKE_COLOR = { r: 0.1, g: 0.36, b: 0.16 };
 // The edit view, and a hot or selected line in the picture view, draw no line thinner than
 // this (the default width), so a thin or inhibited line can be seen and tapped. The four
 // width numbers of `widths` are raised one by one, which raises the whole width curve
@@ -354,6 +358,21 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     return timed("pick.stroke", () => pick_stroke(tablet_document, camera, screen, canvas, pickable_layers(),visibility_filter));
   }
 
+  // What a width-mode pen-down at `screen` would drag: the line (pick_width_mode_stroke), the
+  // spot on it and the width number strongest there. Null when no line is under the pen, or
+  // when that number can't be set (stroke_control_value_is_editable: an end on a vertex pinned
+  // to a stroke, a middle of an inhibited line); then nothing lights up and the pen orbits.
+  type WidthModeGrab = { stroke_id: StrokeId; spot: StrokeWidthGrabbedSpot; width_index: number };
+  function width_mode_grab_at(screen: V2): WidthModeGrab | null {
+    const stroke_id = pick_width_mode_stroke(screen);
+    if (stroke_id === null) return null;
+    const spot = stroke_width_grabbed_spot(stroke_id, screen);
+    if (spot === null) return null;
+    const width_index = strongest_stroke_width_index_at(spot.length_fraction);
+    if (!stroke_control_value_is_editable(tablet_document, stroke_by_id(tablet_document, stroke_id), "width", width_index)) return null;
+    return { stroke_id, spot, width_index };
+  }
+
   function resolve_hot_item(): HotItem | null {
     if (hover_screen === null || armed_tool === "line") return null;
     if (armed_tool !== null) {
@@ -362,9 +381,11 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       return picked === null ? null : { kind: "stroke", stroke_id: picked };
     }
     if (width_mode_is_on()) {
-      // Width mode: the pen grabs lines only, so only a line lights up.
-      const picked = pick_width_mode_stroke(hover_screen);
-      return picked === null ? null : { kind: "stroke", stroke_id: picked };
+      // Width mode: the pen grabs lines only, so only a line lights up, and only where its
+      // number can be dragged (width_mode_grab_at).
+      const grab = width_mode_grab_at(hover_screen);
+      if (grab === null) return null;
+      return { kind: "stroke", stroke_id: grab.stroke_id };
     }
     const target = pick_tap_target(hover_screen);
     if (target.kind === "nothing") return null;
@@ -635,6 +656,13 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       let own_lightness_additions = stroke_lightness_profile_or_null(tablet_document, stroke);
       if (is_inhibited) {
         own_color = INHIBITED_STROKE_COLOR;
+        own_lightness_additions = null;
+      }
+      // Width mode in the edit view tells a touched line from an untouched one; the picture
+      // view draws both as they are.
+      const is_shown_as_touched = !is_picture_view && width_mode_is_on() && !is_inhibited && stroke_is_touched(stroke);
+      if (is_shown_as_touched) {
+        own_color = TOUCHED_STROKE_COLOR;
         own_lightness_additions = null;
       }
       // The picture view draws the real widths, except on a line shown for picking.
@@ -1733,7 +1761,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // (keeps its taper), `taper` picks a preset end shape at that width, `raw`
   // shows the four multipliers (read only; a width drag on the line changes one of
   // them, and the one it changes or would change is highlighted; hovering a number tints its
-  // place on the line), `facing within` the stroke's drawn_whole_facing_within_turns. The wheel
+  // place on the line), `lightness` the four lightness numbers the same way (no drag sets them),
+  // "make untouched again" drops the line's own middle offsets (make_stroke_untouched),
+  // `facing within` the stroke's drawn_whole_facing_within_turns. The wheel
   // steps the control under the pointer. One history entry per
   // slider drag or per picked value; consecutive edits of one stroke merge into one entry.
   // While the panel is open the sketchpad is in width mode (see stroke_width_drag_begin).
@@ -1761,14 +1791,28 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   for (const preset of TAPER_PRESETS) taper_select.appendChild(new Option(preset.name));
   taper_select.appendChild(new Option("custom"));
   // The four width numbers, typed into (Enter or leaving the field sets one; Escape or a
-  // value that is not a number puts the shown value back), or changed by a width drag.
-  const raw_numbers: HTMLInputElement[] = [0, 1, 2, 3].map(() => {
-    const number = document.createElement("input");
-    number.type = "text";
-    number.inputMode = "decimal";
-    number.className = "raw_number";
-    return number;
-  });
+  // value that is not a number puts the shown value back), or changed by a width drag. The
+  // two ends are the junctions' widths (Vertex.width: every line ending there changes), the
+  // two middles the profile at 1/3 and 2/3 (this line's middle offsets). A number that can't
+  // be set is read only (stroke_control_value_is_editable): an end on a vertex pinned to a
+  // stroke shows the width it reads from its host, an inhibited line's middles show 0.
+  function profile_number_fields(): HTMLInputElement[] {
+    return [0, 1, 2, 3].map(() => {
+      const number = document.createElement("input");
+      number.type = "text";
+      number.inputMode = "decimal";
+      number.className = "raw_number";
+      return number;
+    });
+  }
+  const raw_numbers = profile_number_fields();
+  // The four lightness numbers, the same way (the junctions' Vertex.lightness_addition, this
+  // line's lightness middle offsets); no canvas drag sets them, and they tint nothing.
+  const lightness_numbers = profile_number_fields();
+  function profile_numbers_of(kind: StrokeProfileKind): HTMLInputElement[] {
+    if (kind === "width") return raw_numbers;
+    return lightness_numbers;
+  }
   function labelled_row(label: string, ...controls: HTMLElement[]): HTMLLabelElement {
     const row = document.createElement("label");
     row.append(label, ...controls);
@@ -1791,8 +1835,25 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     labelled_row("width", width_slider, width_readout),
     labelled_row("taper", taper_select),
     labelled_row("raw", ...raw_numbers),
+    labelled_row("lightness", ...lightness_numbers),
     facing_within_row,
   );
+  // "Make untouched again": the selected line loses both its middle offset pairs
+  // (make_stroke_untouched), so its middles follow its junctions again. Disabled while it
+  // has none.
+  const make_untouched_button = document.createElement("button");
+  make_untouched_button.textContent = "make untouched again";
+  make_untouched_button.title = "drop this line's own middle widths and lightness: its middles follow its ends again";
+  width_panel_controls.append(make_untouched_button);
+  make_untouched_button.addEventListener("click", () => {
+    if (edit_state === null) return;
+    const stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
+    if (!stroke_is_touched(stroke)) return;
+    begin_history_step(history, tablet_document);
+    make_stroke_untouched(stroke);
+    end_history_step(history, tablet_document, `make untouched stroke ${stroke.id}`);
+    request_render();
+  });
   // Transfer style: the first selected line (the one this panel shows) gives its width
   // and lightness to the other selected lines.
   const transfer_style_button = document.createElement("button");
@@ -1821,6 +1882,13 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   }
   function selected_stroke_widths(): StrokeWidths {
     return stroke_width_profile(tablet_document, stroke_by_id(tablet_document, edit_state!.stroke_id));
+  }
+  function selected_stroke_profile(kind: StrokeProfileKind): StrokeWidths {
+    if (kind === "width") return selected_stroke_widths();
+    return stroke_lightness_profile(tablet_document, stroke_by_id(tablet_document, edit_state!.stroke_id));
+  }
+  function selected_stroke_number_is_editable(kind: StrokeProfileKind, index: number): boolean {
+    return stroke_control_value_is_editable(tablet_document, stroke_by_id(tablet_document, edit_state!.stroke_id), kind, index);
   }
   function refresh_width_panel(): void {
     const has_stroke = edit_state !== null;
@@ -1858,10 +1926,16 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     width_readout.textContent = width.toFixed(2);
     const preset_index = TAPER_PRESETS.findIndex((preset) => width > 0 && widths_equal(widths, preset.widths.map((r) => r * width) as StrokeWidths));
     taper_select.selectedIndex = preset_index >= 0 ? preset_index : TAPER_PRESETS.length;
-    raw_numbers.forEach((number, index) => {
-      if (number === active) return;
-      number.value = widths[index].toFixed(2);
-    });
+    const lightness = stroke_lightness_profile(tablet_document, stroke);
+    const shown_profiles: [StrokeProfileKind, StrokeWidths][] = [["width", widths], ["lightness", lightness]];
+    for (const [kind, profile] of shown_profiles) {
+      profile_numbers_of(kind).forEach((number, index) => {
+        number.readOnly = !stroke_control_value_is_editable(tablet_document, stroke, kind, index);
+        if (number === active) return;
+        number.value = profile[index].toFixed(2);
+      });
+    }
+    make_untouched_button.disabled = !stroke_is_touched(stroke);
   }
   // Highlights the number a width drag changes, or a hovering pen would grab, when that
   // line is the one the panel shows (another line's number is not in the row). Every
@@ -1891,18 +1965,31 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     store_stroke_profile(tablet_document, stroke_by_id(tablet_document, edit_state.stroke_id), "width", widths);
     request_render();
   }
-  // One number (set_stroke_control_value): the line's other three numbers stay.
-  function apply_width_number_to_selected_stroke(index: number, value: number): void {
+  // One number (set_stroke_control_value): an end sets its junction, so every line ending
+  // there changes and keeps its middle offsets; a middle sets this line's offset. The line's
+  // other numbers stay.
+  function apply_profile_number_to_selected_stroke(kind: StrokeProfileKind, index: number, value: number): void {
     if (edit_state === null) return;
     begin_width_edit();
-    set_stroke_control_value(tablet_document, stroke_by_id(tablet_document, edit_state.stroke_id), "width", index, value);
+    set_stroke_control_value(tablet_document, stroke_by_id(tablet_document, edit_state.stroke_id), kind, index, value);
     request_render();
   }
-  function commit_widths_edit(): void {
+  // `label`: the history entry's name; consecutive edits under one label merge.
+  function commit_widths_edit(label: string): void {
     if (!width_edit_pending || edit_state === null) return;
     width_edit_pending = false;
-    end_history_step(history, tablet_document, `set radii stroke ${edit_state.stroke_id}`, true);
+    end_history_step(history, tablet_document, label, true);
     request_render();
+  }
+  // The label of a width slider or taper edit of the selected line.
+  function selected_stroke_width_label(): string {
+    return `set width stroke ${edit_state!.stroke_id}`;
+  }
+  // The label of a number edit: an end names the junction it sets, a middle the line.
+  function profile_number_label(kind: StrokeProfileKind, index: number): string {
+    const stroke = stroke_by_id(tablet_document, edit_state!.stroke_id);
+    if (index === 0 || index === 3) return `set junction ${kind} vertex ${stroke_end_vertex(stroke, index)}`;
+    return `set ${kind} stroke ${stroke.id}`;
   }
   // The width at the slider's position (0 to 1, log scale), keeping the stroke's taper.
   function apply_width_slider_position(position: number): void {
@@ -1921,10 +2008,22 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const width = shown_width_of(stroke);
     const widths = stroke_width_profile(tablet_document, stroke);
     const scaled = width > 0 ? widths.map((r) => r * new_width / width) : [1, 1, 1, 1].map((r) => r * new_width);
+    // An untouched line (no width middle offsets; an inhibited one has none) stays
+    // untouched: only its two junctions are set, and its middles, the straight run between
+    // them, scale with them. Storing the scaled middles would leave float dust offsets and
+    // mark it touched. A pinned end keeps its host's width.
+    if (stroke.width_middle_offsets === undefined) {
+      begin_width_edit();
+      set_stroke_inhibited(stroke, false);
+      set_vertex_junction_value(tablet_document, stroke.p0_vertex, "width", scaled[0]);
+      set_vertex_junction_value(tablet_document, stroke.p3_vertex, "width", scaled[3]);
+      request_render();
+      return;
+    }
     apply_widths_to_selected_stroke(scaled as StrokeWidths);
   }
   width_slider.addEventListener("input", () => apply_width_slider_position(Number(width_slider.value)));
-  width_slider.addEventListener("change", commit_widths_edit);
+  width_slider.addEventListener("change", () => commit_widths_edit(selected_stroke_width_label()));
   // The facing within slider, the same way: one history step per drag, and consecutive
   // edits of one stroke merge into one entry.
   let facing_within_edit_pending = false;
@@ -1988,7 +2087,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const position = Math.min(Math.max(Number(width_slider.value) + wheel_step(event, 1 / 20), 0), 1);
     width_slider.value = String(position);
     apply_width_slider_position(position);
-    commit_widths_edit();
+    commit_widths_edit(selected_stroke_width_label());
   }, { passive: false });
   facing_within_slider.addEventListener("wheel", (event) => {
     event.preventDefault();
@@ -2005,79 +2104,89 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const width = shown_width_of(stroke_by_id(tablet_document, edit_state.stroke_id));
     if (width === 0) return;
     apply_widths_to_selected_stroke(TAPER_PRESETS[taper_select.selectedIndex].widths.map((r) => r * width) as StrokeWidths);
-    commit_widths_edit();
+    commit_widths_edit(selected_stroke_width_label());
   });
-  // A typed width number: the line it was typed for (the panel's line when the field took
-  // the focus), so a selection changed meanwhile does not get it.
+  // A typed width or lightness number: the line it was typed for (the panel's line when the
+  // field took the focus), so a selection changed meanwhile does not get it.
   let raw_number_typed_for: StrokeId | null = null;
+  const all_profile_numbers = [...raw_numbers, ...lightness_numbers];
   function raw_number_has_focus(): boolean {
-    return raw_numbers.some((number) => number === document.activeElement);
+    return all_profile_numbers.some((number) => number === document.activeElement);
   }
-  function set_typed_raw_number(index: number): void {
-    const number = raw_numbers[index];
+  // The lowest value a width number can be set to, as a width drag: not below zero (or below
+  // where it is, for a number that is already negative). Lightness has no bound.
+  function lowest_profile_number(kind: StrokeProfileKind, stored_value: number): number {
+    if (kind === "width") return Math.min(stored_value, 0);
+    return -Infinity;
+  }
+  function set_typed_profile_number(kind: StrokeProfileKind, index: number): void {
+    const number = profile_numbers_of(kind)[index];
     if (edit_state === null || edit_state.stroke_id !== raw_number_typed_for) return;
     const typed = Number(number.value.trim());
-    const stored = selected_stroke_widths();
-    if (number.value.trim() === "" || !Number.isFinite(typed)) {
+    const stored = selected_stroke_profile(kind);
+    if (number.value.trim() === "" || !Number.isFinite(typed) || !selected_stroke_number_is_editable(kind, index)) {
       number.value = stored[index].toFixed(2);
       return;
     }
-    // The same lower bound as a width drag: not below zero (or below where it is, for a
-    // number that is already negative).
-    const lowest_number = Math.min(stored[index], 0);
-    const value = Math.max(typed, lowest_number);
-    apply_width_number_to_selected_stroke(index, value);
-    commit_widths_edit();
+    const value = Math.max(typed, lowest_profile_number(kind, stored[index]));
+    apply_profile_number_to_selected_stroke(kind, index, value);
+    commit_widths_edit(profile_number_label(kind, index));
     number.value = value.toFixed(2);
   }
-  raw_numbers.forEach((number, index) => {
-    number.addEventListener("focus", () => {
-      raw_number_typed_for = edit_state === null ? null : edit_state.stroke_id;
-      focused_raw_number_index = index;
-      request_frame(); // the tint only, nothing changed
-    });
-    number.addEventListener("blur", () => {
-      focused_raw_number_index = null;
-      request_frame();
-    });
-    number.addEventListener("pointerenter", () => {
-      hovered_raw_number_index = index;
-      request_frame();
-    });
-    number.addEventListener("pointerleave", () => {
-      hovered_raw_number_index = null;
-      request_frame();
-    });
-    number.addEventListener("wheel", (event) => {
-      event.preventDefault();
-      if (edit_state === null) return;
-      const stored = selected_stroke_widths();
-      // The same lower bound as a typed number.
-      const lowest_number = Math.min(stored[index], 0);
-      const value = Math.max(round_wheel_value(stored[index] + wheel_step(event, 0.05)), lowest_number);
-      apply_width_number_to_selected_stroke(index, value);
-      commit_widths_edit();
-      // refresh_width_panel leaves a focused field alone.
-      number.value = value.toFixed(2);
-    }, { passive: false });
-    number.addEventListener("change", () => set_typed_raw_number(index));
-    number.addEventListener("keydown", (event) => {
-      // The field is left by now when the page's key handler would see the key: Escape
-      // there would drop the selection.
-      if (event.key === "Enter" || event.key === "Escape") event.stopPropagation();
-      if (event.key === "Enter") {
-        number.blur(); // the change, if any, comes with it
-      } else if (event.key === "Escape") {
-        if (edit_state !== null) number.value = selected_stroke_widths()[index].toFixed(2);
-        number.blur();
+  function attach_profile_number_listeners(kind: StrokeProfileKind): void {
+    profile_numbers_of(kind).forEach((number, index) => {
+      number.addEventListener("focus", () => {
+        raw_number_typed_for = edit_state === null ? null : edit_state.stroke_id;
+        if (kind === "width") focused_raw_number_index = index;
+        request_frame(); // the tint only, nothing changed
+      });
+      number.addEventListener("blur", () => {
+        if (kind === "width") focused_raw_number_index = null;
+        request_frame();
+      });
+      // Only a width number tints its place on the line.
+      if (kind === "width") {
+        number.addEventListener("pointerenter", () => {
+          hovered_raw_number_index = index;
+          request_frame();
+        });
+        number.addEventListener("pointerleave", () => {
+          hovered_raw_number_index = null;
+          request_frame();
+        });
       }
+      number.addEventListener("wheel", (event) => {
+        event.preventDefault();
+        if (edit_state === null || !selected_stroke_number_is_editable(kind, index)) return;
+        const stored = selected_stroke_profile(kind);
+        // The same lower bound as a typed number.
+        const value = Math.max(round_wheel_value(stored[index] + wheel_step(event, 0.05)), lowest_profile_number(kind, stored[index]));
+        apply_profile_number_to_selected_stroke(kind, index, value);
+        commit_widths_edit(profile_number_label(kind, index));
+        // refresh_width_panel leaves a focused field alone.
+        number.value = value.toFixed(2);
+      }, { passive: false });
+      number.addEventListener("change", () => set_typed_profile_number(kind, index));
+      number.addEventListener("keydown", (event) => {
+        // The field is left by now when the page's key handler would see the key: Escape
+        // there would drop the selection.
+        if (event.key === "Enter" || event.key === "Escape") event.stopPropagation();
+        if (event.key === "Enter") {
+          number.blur(); // the change, if any, comes with it
+        } else if (event.key === "Escape") {
+          if (edit_state !== null) number.value = selected_stroke_profile(kind)[index].toFixed(2);
+          number.blur();
+        }
+      });
+      number.addEventListener("blur", refresh_width_panel);
     });
-    number.addEventListener("blur", refresh_width_panel);
-  });
+  }
+  attach_profile_number_listeners("width");
+  attach_profile_number_listeners("lightness");
   // gestures.ts cancels the canvas's pointerdown, which may keep the focus in the field (and
   // the page's keys off): a pen or finger on the canvas leaves the field, as a click would.
   canvas.addEventListener("pointerdown", () => {
-    for (const number of raw_numbers) if (number === document.activeElement) number.blur();
+    for (const number of all_profile_numbers) if (number === document.activeElement) number.blur();
   }, true);
   width_button.addEventListener("click", () => {
     width_panel.classList.toggle("open");
@@ -2138,10 +2247,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
 
   // One pen drag that changes one width number of one line. Relative: nothing changes on
   // pen down, then the line's edge at the grabbed spot moves on screen as far as the pen
-  // moves along `outward_direction_screen`.
+  // moves along `outward_direction_screen`. An end number is the junction's width
+  // (Vertex.width), so every line ending there changes; a middle number is this line's own.
   type StrokeWidthDrag = {
     stroke_id: StrokeId;
     width_index: number; // the strongest number at the grabbed spot, the only one changed
+    junction_vertex: VertexId | null; // the vertex whose width an end drag sets; null for a middle
     length_fraction: number; // of the grabbed spot
     widths_at_begin: StrokeWidths;
     pen_down_screen: V2;
@@ -2153,11 +2264,11 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // line's screen normal instead (the pen sits on the centre of a thin line).
   const STROKE_WIDTH_DRAG_CENTER_PIXELS = 2;
 
-  // Starts a width drag of `stroke_id` grabbed at `screen`; false when the spot can't be
-  // found on screen (then the pen-down is not a width drag).
-  function stroke_width_drag_begin(stroke_id: StrokeId, screen: V2): boolean {
-    const spot = stroke_width_grabbed_spot(stroke_id, screen);
-    if (spot === null) return false;
+  // Starts the width drag of `grab` (width_mode_grab_at), the pen down at `screen`; false
+  // when the spot's scale can't be found on screen (then the pen-down is not a width drag).
+  function stroke_width_drag_begin(grab: WidthModeGrab, screen: V2): boolean {
+    const stroke_id = grab.stroke_id;
+    const spot = grab.spot;
     const project = camera_screen_projector(camera, canvas.clientWidth, canvas.clientHeight);
     // The camera scale at the spot's own depth: one RIBBON_RADIUS step to screen-right.
     const stepped_screen = project(v3_add(spot.center_world, v3_scale(camera_basis(camera).right, RIBBON_RADIUS)));
@@ -2170,11 +2281,15 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (to_pen_length < STROKE_WIDTH_DRAG_CENTER_PIXELS) {
       outward_direction_screen = { x: -spot.line_direction_screen.y, y: spot.line_direction_screen.x };
     }
+    const stroke = stroke_by_id(tablet_document, stroke_id);
+    let junction_vertex: VertexId | null = null;
+    if (grab.width_index === 0 || grab.width_index === 3) junction_vertex = stroke_end_vertex(stroke, grab.width_index);
     stroke_width_drag = {
       stroke_id,
-      width_index: strongest_stroke_width_index_at(spot.length_fraction),
+      width_index: grab.width_index,
+      junction_vertex,
       length_fraction: spot.length_fraction,
-      widths_at_begin: stroke_width_profile(tablet_document, stroke_by_id(tablet_document, stroke_id)),
+      widths_at_begin: stroke_width_profile(tablet_document, stroke),
       pen_down_screen: screen,
       outward_direction_screen,
       pixels_per_width_unit,
@@ -2193,21 +2308,29 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const width_at_begin = stroke_width_at(drag.widths_at_begin, drag.length_fraction);
     const lowest_width_change = Math.min(width_at_begin, 0) - width_at_begin;
     const width_change = Math.max(edge_move_pixels / drag.pixels_per_width_unit, lowest_width_change);
-    const widths = stroke_widths_changed_at(drag.widths_at_begin, drag.width_index, drag.length_fraction, width_change);
+    // The number moves by the width change over its influence at the spot
+    // (stroke_width_control_value_influence_at): an end moves the line's whole straight run,
+    // so its influence is 1 - t or t, not its Bernstein weight.
+    const stroke = stroke_by_id(tablet_document, drag.stroke_id);
+    const influence = stroke_width_control_value_influence_at(stroke, drag.width_index, drag.length_fraction);
+    const number_at_begin = drag.widths_at_begin[drag.width_index];
     // The grabbed number itself does not go below zero either (the other three numbers
     // can leave some width at the spot when it is zero).
-    const lowest_number = Math.min(drag.widths_at_begin[drag.width_index], 0);
-    widths[drag.width_index] = Math.max(widths[drag.width_index], lowest_number);
-    // Only the grabbed number changes (set_stroke_control_value); a grabbed end is a junction,
-    // so the lines ending there get it too.
-    set_stroke_control_value(tablet_document, stroke_by_id(tablet_document, drag.stroke_id), "width", drag.width_index, widths[drag.width_index]);
+    const lowest_number = Math.min(number_at_begin, 0);
+    const value = Math.max(number_at_begin + width_change / influence, lowest_number);
+    // Only the grabbed number changes (set_stroke_control_value): an end is the junction's
+    // width, so the lines ending there get it too, each keeping its middle offsets; a middle
+    // is this line's offset.
+    set_stroke_control_value(tablet_document, stroke, "width", drag.width_index, value);
     request_render();
   }
 
   // The undo label of the drag (a tap changed nothing, so the pen gesture's step adds no
   // entry), and the drag is over.
   function stroke_width_drag_end(): string {
-    const label = `set radii stroke ${stroke_width_drag!.stroke_id}`;
+    const drag = stroke_width_drag!;
+    let label = `set width stroke ${drag.stroke_id}`;
+    if (drag.junction_vertex !== null) label = `set junction width vertex ${drag.junction_vertex}`;
     stroke_width_drag = null;
     return label;
   }
@@ -2397,10 +2520,11 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         update_preview_line();
       } else if (width_mode_is_on() && armed_tool === null) {
         // Width mode: a line under the pen becomes the selected line (unless it already
-        // is) and its width drag starts; anywhere else the pen orbits.
-        const picked = pick_width_mode_stroke(position);
-        if (picked !== null && stroke_width_drag_begin(picked, position)) {
-          if (edit_state === null || edit_state.stroke_id !== picked) select_stroke_by_tap(picked, false);
+        // is) and its width drag starts; anywhere else the pen orbits, also on a spot whose
+        // number can't be dragged (width_mode_grab_at), where a tap still selects at pen-up.
+        const grab = width_mode_grab_at(position);
+        if (grab !== null && stroke_width_drag_begin(grab, position)) {
+          if (edit_state === null || edit_state.stroke_id !== grab.stroke_id) select_stroke_by_tap(grab.stroke_id, false);
         } else {
           pen_orbit_last_screen = position;
         }
