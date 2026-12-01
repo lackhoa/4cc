@@ -390,12 +390,14 @@ function has_eyeball_line_pass(renderer: LineRenderer): boolean {
 // NOTE: per pixel, with the stencil buffer (cleared to 0 by render_frame):
 // 1. mark: the drawn (pulled) ribbons, color and depth writes off, write stencil 1 where
 //    they pass the depth test, i.e. where an ordinary line would show;
-// 2. where marked, the depth buffer takes the line's own depth: the unpulled ribbons, the
-//    same pixels, depth test always;
+// 2. where marked, the depth buffer takes the line's own depth where that is nearer than
+//    what it holds: the unpulled ribbons, the same pixels, depth test LESS, so where two
+//    eyeball lines cover a pixel (the far eye behind the near one) the nearer depth stays;
 // 3. the skin at its own depth (push scale 0) clears the mark where it is nearer than that
 //    and keeps its depth there;
-// 4. the drawn ribbons, color on, where the mark is left; they pass the depth test there,
-//    being no farther than their own depth.
+// 4. the drawn ribbons, color on, where the mark is left; they pass the depth test there
+//    (LEQUAL), being nearer than what step 1 tested them against and no farther than their
+//    own depth.
 // Called with `program` in use; leaves it in use, the stencil test off, the color and depth
 // writes on and the depth test LESS.
 function draw_eyeball_lines(renderer: LineRenderer, view_projection: Mat4, clip: ClipPlane | null): void {
@@ -412,14 +414,12 @@ function draw_eyeball_lines(renderer: LineRenderer, view_projection: Mat4, clip:
 
   // 2. The line's own depth where marked.
   gl.depthMask(true);
-  gl.depthFunc(gl.ALWAYS);
   gl.stencilFunc(gl.EQUAL, 1, 0xff);
   gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
   bind_interleaved_buffer(renderer, renderer.eyeball_unpulled_stroke_buffer);
   gl.drawArrays(gl.TRIANGLES, 0, renderer.eyeball_unpulled_stroke_vertex_count);
 
   // 3. Unmark behind the skin.
-  gl.depthFunc(gl.LESS);
   gl.stencilOp(gl.KEEP, gl.KEEP, gl.ZERO);
   use_shaded_surface_program(renderer, view_projection, clip, 0);
   for (const range of renderer.skin_surface_vertex_ranges) {
