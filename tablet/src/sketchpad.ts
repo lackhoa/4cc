@@ -14,7 +14,7 @@
 // Z-Anatomy skull). The page's HTML supplies the canvas and the toolbar buttons by id.
 
 import { CameraSnapState, camera_basis, camera_eye, camera_orbit, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
-import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_lightness_profile_or_null, stroke_width_profile, stroke_width_at, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_lightness_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_single_handle_point, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_lightness_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_lightness_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_single_handle_point, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_weld_into, weld_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, pick_stroke, pick_stroke_point, pick_vertex } from "./edit_mode";
 import { begin_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
@@ -34,10 +34,10 @@ import { V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_s
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
 import { WORLD_PER_MM } from "./reference_skull_view";
 import { RIBBON_RADIUS, RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_fractions, stroke_length_fraction_at } from "./ribbon";
-import { FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
+import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, append_reference_mesh } from "./reference";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
-import { BACKGROUND_COLOR, ClipPlane, FLOATS_PER_TRANSLUCENT_VERTEX, FloatRange, create_line_renderer, create_translucent_mesh, draw_mesh_translucent, render_frame, set_overlay_lines, set_overlay_triangles, set_preview_line, set_reference_mesh, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges, set_translucent_mesh } from "./render";
+import { BACKGROUND_COLOR, ClipPlane, FLOATS_PER_TRANSLUCENT_VERTEX, FloatRange, VertexRange, create_line_renderer, create_translucent_mesh, draw_mesh_translucent, render_frame, set_eyeball_stroke_meshes, set_overlay_lines, set_overlay_triangles, set_preview_line, set_reference_mesh, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges, set_translucent_mesh } from "./render";
 
 // One vertex moved by wrap_skull_onto_skin: how it reached the mesh and how far it went.
 type WrapRow = { vertex: VertexId; method: MeshProjectionMethod; push_mm: number };
@@ -129,7 +129,8 @@ const HOT_SIZE_SCALE = 1.5; // hot markers grow by this much
 
 export function start_sketchpad(setup: SketchpadSetup): void {
   const canvas = document.getElementById("canvas") as HTMLCanvasElement;
-  const gl = canvas.getContext("webgl");
+  // The stencil buffer is for the eyeball lines' depth pass (render.ts draw_eyeball_lines).
+  const gl = canvas.getContext("webgl", { stencil: true });
   if (!gl) {
     document.body.textContent = "WebGL not available";
     throw new Error("WebGL not available");
@@ -622,6 +623,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
 
   // Per-frame meshes reuse one sink each so a frame allocates nothing for them.
   const stroke_sink = create_vertex_sink(1 << 15);
+  // The eyeball bone's strokes: their ribbons as drawn and at the line's own depth
+  // (render.ts set_eyeball_stroke_meshes).
+  const eyeball_stroke_sink = create_vertex_sink(1 << 12);
+  const eyeball_unpulled_stroke_sink = create_vertex_sink(1 << 12);
   const surface_sink = create_vertex_sink(1 << 15);
   const reference_sink = create_vertex_sink(1 << 15);
 
@@ -635,6 +640,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   function rebuild_stroke_mesh(highlighted_stroke: StrokeId | null): void {
     const vertices = stroke_sink;
     reset_vertex_sink(vertices);
+    reset_vertex_sink(eyeball_stroke_sink);
+    reset_vertex_sink(eyeball_unpulled_stroke_sink);
     const selected_vertex_pin = selected_vertex === null ? null : pin_by_vertex(tablet_document, selected_vertex);
     strokes_drawn_on_stored_side.clear();
     strokes_drawn_on_mirrored_side.clear();
@@ -717,20 +724,35 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         color = PIN_HOST_STROKE_COLOR;
         lightness_additions = null;
       }
+      // A line on the eyeball bone (both ends on it) goes into the eyeball sinks, on both
+      // sides, whatever its look: it has no head start against the skin (render.ts
+      // draw_eyeball_lines), so it is also built at its own depth.
+      const is_on_eyeball_bone = stroke_handle_bone_id(stroke, tablet_document) === EYEBALL_BONE_ID;
+      let line_sink = vertices;
+      if (is_on_eyeball_bone) line_sink = eyeball_stroke_sink;
       if (is_in_picture_on_stored_side || is_shown_for_picking) {
         const stored_side_pull_borders = outline_pull_borders_of_stroke(pull_borders, stroke.id, /* is_mirrored_side */ false);
-        append_stroke_ribbon(stroke, tablet_document, camera, color, stored_side_widths, lightness_additions, tint, /* is_mirrored_side */ false, vertices, stored_side_pull_borders);
+        append_stroke_ribbon(stroke, tablet_document, camera, color, stored_side_widths, lightness_additions, tint, /* is_mirrored_side */ false, line_sink, stored_side_pull_borders);
+        if (is_on_eyeball_bone) {
+          append_stroke_ribbon(stroke, tablet_document, camera, color, stored_side_widths, lightness_additions, tint, /* is_mirrored_side */ false, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
+        }
         strokes_drawn_on_stored_side.add(stroke.id);
       }
       const is_drawn_on_mirrored_side = is_in_picture_on_mirrored_side && tablet_document.is_mirrored_across_midline === true && stroke.midline !== true && stroke.is_one_sided !== true;
       if (is_drawn_on_mirrored_side) {
         const mirrored_side_pull_borders = outline_pull_borders_of_stroke(pull_borders, stroke.id, /* is_mirrored_side */ true);
-        append_stroke_ribbon(stroke, tablet_document, camera, own_color, mirrored_side_widths, own_lightness_additions, tint, /* is_mirrored_side */ true, vertices, mirrored_side_pull_borders);
+        append_stroke_ribbon(stroke, tablet_document, camera, own_color, mirrored_side_widths, own_lightness_additions, tint, /* is_mirrored_side */ true, line_sink, mirrored_side_pull_borders);
+        if (is_on_eyeball_bone) {
+          append_stroke_ribbon(stroke, tablet_document, camera, own_color, mirrored_side_widths, own_lightness_additions, tint, /* is_mirrored_side */ true, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
+        }
         strokes_drawn_on_mirrored_side.add(stroke.id);
       }
     }
     timed("frame.contours", () => append_contour_ribbons(pull_borders, vertices));
-    timed("frame.upload", () => set_stroke_mesh(renderer, vertex_sink_view(vertices)));
+    timed("frame.upload", () => {
+      set_stroke_mesh(renderer, vertex_sink_view(vertices));
+      set_eyeball_stroke_meshes(renderer, vertex_sink_view(eyeball_stroke_sink), vertex_sink_view(eyeball_unpulled_stroke_sink));
+    });
   }
 
   // The outline pull's pieces for this frame's patches (outline_pull_borders), built again
@@ -890,9 +912,21 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       if (last !== undefined && last.end === start) last.end = end;
       else changed_ranges.push({ start, end });
     };
+    // The skin: the vertices of every patch and sphere not on the eyeball bone, while the
+    // surfaces are on (render.ts set_skin_surface_ranges). Adjacent runs are joined.
+    const skin_ranges: VertexRange[] = [];
+    const mark_skin = (start: number, end: number): void => {
+      const first = start / FLOATS_PER_SHADED_VERTEX;
+      const count = (end - start) / FLOATS_PER_SHADED_VERTEX;
+      if (count === 0) return;
+      const last = skin_ranges[skin_ranges.length - 1];
+      if (last !== undefined && last.first + last.count === first) last.count += count;
+      else skin_ranges.push({ first, count });
+    };
     // Writes the patch's floats unless the slice at the same place last frame was written
     // from the same inputs: then its floats are still in the sink and in the buffer.
-    const write_slice = (geometry: PatchGeometry, color: Rgb, is_flat: boolean, is_drawn_on_mirrored_side: boolean, write: () => void): void => {
+    // A skin slice (`is_skin`) is also marked as skin.
+    const write_slice = (geometry: PatchGeometry, color: Rgb, is_flat: boolean, is_drawn_on_mirrored_side: boolean, is_skin: boolean, write: () => void): void => {
       const start = vertices.length;
       const previous = previous_slices === null ? undefined : previous_slices[slices.length];
       const is_unchanged = previous !== undefined
@@ -908,6 +942,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         mark_changed(start, vertices.length);
       }
       slices.push({ geometry, color: { r: color.r, g: color.g, b: color.b }, is_flat, is_drawn_on_mirrored_side, start, end: vertices.length });
+      if (is_skin) mark_skin(start, vertices.length);
     };
     const selected_vertex_surface_pin = selected_vertex === null ? null : surface_pin_by_vertex(tablet_document, selected_vertex);
     tablet_document.patches.forEach((patch, index) => {
@@ -925,6 +960,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       const is_drawn_on_mirrored_side = surface_drawn && tablet_document.is_mirrored_across_midline === true && patch.is_one_sided !== true;
       const geometry = cached_patch_geometry(patch_geometry_cache, patch, tablet_document);
       if (geometry === null) return;
+      // With the surfaces off nothing is skin: the eyeball lines keep their head start
+      // against the selected or hot patch, as every line does.
+      const is_skin = surface_drawn && !patch_is_on_bone(patch, tablet_document, EYEBALL_BONE_ID);
       // The patch's own look: flat in its fill color when it has one; else flat in the
       // background color, or shaded while the "shade" button is on.
       let fill_color = patch.fill_color;
@@ -932,7 +970,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       const own_shaded_color = locked_layers.has(layer) ? LOCKED_LAYER_SURFACE_COLOR : SURFACE_COLOR;
       // The stored side: a patch with its own fill color is drawn flat in it, unless it is the selected (or hot) one.
       if (fill_color !== undefined && !is_selected_or_hot) {
-        write_slice(geometry, fill_color, /* is_flat */ true, /* is_drawn_on_mirrored_side */ false, () => {
+        write_slice(geometry, fill_color, /* is_flat */ true, /* is_drawn_on_mirrored_side */ false, is_skin, () => {
           append_flat_grid_mesh_with_normals(geometry.grid, fill_color, vertices);
         });
       } else {
@@ -944,17 +982,17 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         } else if (is_pin_host) {
           color = PIN_HOST_PATCH_COLOR;
         }
-        write_slice(geometry, color, /* is_flat */ false, /* is_drawn_on_mirrored_side */ false, () => {
+        write_slice(geometry, color, /* is_flat */ false, /* is_drawn_on_mirrored_side */ false, is_skin, () => {
           append_patch_geometry_mesh_with_normals(geometry, color, vertices);
         });
       }
       if (!is_drawn_on_mirrored_side) return;
       if (fill_color !== undefined) {
-        write_slice(geometry, fill_color, /* is_flat */ true, /* is_drawn_on_mirrored_side */ true, () => {
+        write_slice(geometry, fill_color, /* is_flat */ true, /* is_drawn_on_mirrored_side */ true, is_skin, () => {
           append_flat_grid_mesh_with_normals(cached_mirrored_grid(geometry), fill_color, vertices);
         });
       } else {
-        write_slice(geometry, own_shaded_color, /* is_flat */ false, /* is_drawn_on_mirrored_side */ true, () => {
+        write_slice(geometry, own_shaded_color, /* is_flat */ false, /* is_drawn_on_mirrored_side */ true, is_skin, () => {
           append_grid_mesh_with_normals(cached_mirrored_grid(geometry), own_shaded_color, vertices);
         });
       }
@@ -962,12 +1000,17 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     // The spheres are rebuilt from the document each frame: always written.
     const spheres_start = vertices.length;
     if (surface_drawn) {
-      for (const grid of drawn_sphere_grids()) {
-        if (patches_shaded) append_grid_mesh_with_normals(grid, SPHERE_COLOR, vertices);
-        else append_flat_grid_mesh_with_normals(grid, BACKGROUND_COLOR, vertices);
+      for (const sphere of drawn_spheres()) {
+        const sphere_start = vertices.length;
+        for (const grid of sphere_drawn_grids(sphere, tablet_document, tablet_document.is_mirrored_across_midline === true)) {
+          if (patches_shaded) append_grid_mesh_with_normals(grid, SPHERE_COLOR, vertices);
+          else append_flat_grid_mesh_with_normals(grid, BACKGROUND_COLOR, vertices);
+        }
+        if (!sphere_is_on_bone(sphere, tablet_document, EYEBALL_BONE_ID)) mark_skin(sphere_start, vertices.length);
       }
     }
     mark_changed(spheres_start, vertices.length);
+    set_skin_surface_ranges(renderer, skin_ranges);
     uploaded_surface_slices = slices;
     if (previous_slices === null) timed("frame.upload", () => set_surface_mesh(renderer, vertex_sink_view(vertices)));
     else timed("frame.upload", () => set_surface_mesh_ranges(renderer, vertex_sink_view(vertices), changed_ranges));
@@ -977,11 +1020,15 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // is mirrored across the midline.
   function drawn_sphere_grids(): SurfaceGrid[] {
     const grids: SurfaceGrid[] = [];
-    for (const sphere of tablet_document.spheres) {
-      if (hidden_layers.has(sphere.layer)) continue;
+    for (const sphere of drawn_spheres()) {
       grids.push(...sphere_drawn_grids(sphere, tablet_document, tablet_document.is_mirrored_across_midline === true));
     }
     return grids;
+  }
+
+  // The spheres on visible layers.
+  function drawn_spheres(): Sphere[] {
+    return tablet_document.spheres.filter((sphere) => !hidden_layers.has(sphere.layer));
   }
 
   // The grids of every fill rebuild_surface_mesh draws while "surf" is on: patches

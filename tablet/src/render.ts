@@ -75,12 +75,15 @@ vec4 clip_position_with_shifted_depth(vec3 world, float distance_toward_camera) 
 // tan(acos(facing)) = sqrt(1 - facing^2) / facing, facing clamped at cos(max tilt). A flat
 // fill's normal (length UNLIT_NORMAL_WITH_DIRECTION_LENGTH) gives the tilt but no lighting.
 // A zero normal (degenerate triangle) has no tilt: it gets the fixed part alone.
+// u_depth_push_scale multiplies the push: 1 for the fills as drawn, 0 for the skin's real
+// depth in the eyeball lines' pass (draw_eyeball_lines).
 const SHADED_SURFACE_VERTEX_SHADER = `
 attribute vec3 a_position;
 attribute vec3 a_color;
 attribute vec3 a_normal;
 uniform mat4 u_view_projection;
 uniform vec3 u_camera_forward;
+uniform float u_depth_push_scale;
 varying vec3 v_color;
 varying vec3 v_world_position;
 ${CLIP_POSITION_WITH_SHIFTED_DEPTH}
@@ -95,7 +98,7 @@ void main() {
     float tan_tilt = sqrt(1.0 - capped_facing * capped_facing) / capped_facing;
     push_away_from_camera += ${DEFAULT_LINE_HALF_WIDTH.toFixed(8)} * tan_tilt;
   }
-  gl_Position = clip_position_with_shifted_depth(a_position, -push_away_from_camera);
+  gl_Position = clip_position_with_shifted_depth(a_position, -push_away_from_camera * u_depth_push_scale);
   float brightness = is_lit ? ${SURFACE_AMBIENT.toFixed(6)} + ${(1 - SURFACE_AMBIENT).toFixed(6)} * facing : 1.0;
   v_color = a_color * brightness;
   v_world_position = a_position;
@@ -128,6 +131,7 @@ export type LineRenderer = {
   surface_u_clip_plane: WebGLUniformLocation;
   surface_u_clip_enabled: WebGLUniformLocation;
   surface_u_camera_forward: WebGLUniformLocation;
+  surface_u_depth_push_scale: WebGLUniformLocation;
   surface_a_position: number;
   surface_a_color: number;
   surface_a_normal: number;
@@ -135,6 +139,21 @@ export type LineRenderer = {
   surface_buffer: WebGLBuffer;
   surface_buffer_capacity_bytes: number; // see upload_into_growing_buffer
   surface_vertex_count: number;
+  // The vertex ranges of surface_buffer that are skin: every patch and sphere not on the
+  // eyeball bone (set_skin_surface_ranges). An eyeball line has no head start against them.
+  skin_surface_vertex_ranges: VertexRange[];
+  // The ribbons of the strokes on the eyeball bone, both sides, triangle lists: as drawn
+  // (pulled toward the camera like every ribbon) and at the line's own depth (unpulled,
+  // the same triangles on screen). Drawn by draw_eyeball_lines.
+  eyeball_stroke_buffer: WebGLBuffer;
+  eyeball_stroke_buffer_capacity_bytes: number;
+  eyeball_stroke_vertex_count: number;
+  eyeball_unpulled_stroke_buffer: WebGLBuffer;
+  eyeball_unpulled_stroke_buffer_capacity_bytes: number;
+  eyeball_unpulled_stroke_vertex_count: number;
+  // Whether the drawing buffer has a stencil buffer; without one the eyeball lines are drawn
+  // as every other line.
+  has_stencil: boolean;
   preview_buffer: WebGLBuffer; // in-progress pen stroke, line strip
   preview_vertex_count: number;
   overlay_line_buffer: WebGLBuffer; // edit-mode handle lines, drawn depth-test-off
@@ -184,6 +203,7 @@ export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
     surface_u_clip_plane: gl.getUniformLocation(surface_program, "u_clip_plane")!,
     surface_u_clip_enabled: gl.getUniformLocation(surface_program, "u_clip_enabled")!,
     surface_u_camera_forward: gl.getUniformLocation(surface_program, "u_camera_forward")!,
+    surface_u_depth_push_scale: gl.getUniformLocation(surface_program, "u_depth_push_scale")!,
     surface_a_position: gl.getAttribLocation(surface_program, "a_position"),
     surface_a_color: gl.getAttribLocation(surface_program, "a_color"),
     surface_a_normal: gl.getAttribLocation(surface_program, "a_normal"),
@@ -191,6 +211,14 @@ export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
     surface_buffer: gl.createBuffer()!,
     surface_buffer_capacity_bytes: 0,
     surface_vertex_count: 0,
+    skin_surface_vertex_ranges: [],
+    eyeball_stroke_buffer: gl.createBuffer()!,
+    eyeball_stroke_buffer_capacity_bytes: 0,
+    eyeball_stroke_vertex_count: 0,
+    eyeball_unpulled_stroke_buffer: gl.createBuffer()!,
+    eyeball_unpulled_stroke_buffer_capacity_bytes: 0,
+    eyeball_unpulled_stroke_vertex_count: 0,
+    has_stencil: gl.getContextAttributes()?.stencil === true,
     preview_buffer: gl.createBuffer()!,
     preview_vertex_count: 0,
     overlay_line_buffer: gl.createBuffer()!,
@@ -258,6 +286,25 @@ export function set_surface_mesh_ranges(renderer: LineRenderer, vertices: Float3
   renderer.surface_vertex_count = vertices.length / FLOATS_PER_SHADED_VERTEX;
 }
 
+// A run of vertices [first, first + count) of a mesh, by vertex index.
+export type VertexRange = { first: number; count: number };
+
+// The vertex ranges of the surface mesh that are skin (LineRenderer
+// skin_surface_vertex_ranges), kept until the next call.
+export function set_skin_surface_ranges(renderer: LineRenderer, ranges: VertexRange[]): void {
+  renderer.skin_surface_vertex_ranges = ranges;
+}
+
+// The eyeball bone's stroke ribbons, both interleaved [x,y,z, r,g,b] triangle lists of the
+// same triangles: `pulled_vertices` as drawn, `unpulled_vertices` at the line's own depth.
+export function set_eyeball_stroke_meshes(renderer: LineRenderer, pulled_vertices: Float32Array, unpulled_vertices: Float32Array): void {
+  const gl = renderer.gl;
+  renderer.eyeball_stroke_buffer_capacity_bytes = upload_into_growing_buffer(gl, renderer.eyeball_stroke_buffer, renderer.eyeball_stroke_buffer_capacity_bytes, pulled_vertices);
+  renderer.eyeball_stroke_vertex_count = pulled_vertices.length / 6;
+  renderer.eyeball_unpulled_stroke_buffer_capacity_bytes = upload_into_growing_buffer(gl, renderer.eyeball_unpulled_stroke_buffer, renderer.eyeball_unpulled_stroke_buffer_capacity_bytes, unpulled_vertices);
+  renderer.eyeball_unpulled_stroke_vertex_count = unpulled_vertices.length / 6;
+}
+
 // The camera forward the fills are lit from in the next render_frame.
 export function set_surface_camera_forward(renderer: LineRenderer, camera_forward: V3): void {
   renderer.surface_camera_forward = camera_forward;
@@ -299,12 +346,16 @@ function bind_interleaved_buffer(renderer: LineRenderer, buffer: WebGLBuffer): v
   gl.vertexAttribPointer(a_color, 3, gl.FLOAT, false, stride, 3 * 4);
 }
 
-function draw_shaded_surfaces(renderer: LineRenderer, view_projection: Mat4, clip: ClipPlane | null): void {
+// Puts surface_program in use on surface_buffer, its depth push scaled by `depth_push_scale`
+// (SHADED_SURFACE_VERTEX_SHADER). Leaves the a_normal array enabled: the caller disables it
+// after its draws.
+function use_shaded_surface_program(renderer: LineRenderer, view_projection: Mat4, clip: ClipPlane | null, depth_push_scale: number): void {
   const gl = renderer.gl;
   const forward = renderer.surface_camera_forward;
   gl.useProgram(renderer.surface_program);
   gl.uniformMatrix4fv(renderer.surface_u_view_projection, false, view_projection);
   gl.uniform3f(renderer.surface_u_camera_forward, forward.x, forward.y, forward.z);
+  gl.uniform1f(renderer.surface_u_depth_push_scale, depth_push_scale);
   set_clip_plane_uniforms(gl, renderer.surface_u_clip_plane, renderer.surface_u_clip_enabled, clip);
   const stride = FLOATS_PER_SHADED_VERTEX * 4;
   gl.bindBuffer(gl.ARRAY_BUFFER, renderer.surface_buffer);
@@ -314,9 +365,78 @@ function draw_shaded_surfaces(renderer: LineRenderer, view_projection: Mat4, cli
   gl.vertexAttribPointer(renderer.surface_a_color, 3, gl.FLOAT, false, stride, 3 * 4);
   gl.enableVertexAttribArray(renderer.surface_a_normal);
   gl.vertexAttribPointer(renderer.surface_a_normal, 3, gl.FLOAT, false, stride, 6 * 4);
+}
+
+function draw_shaded_surfaces(renderer: LineRenderer, view_projection: Mat4, clip: ClipPlane | null): void {
+  const gl = renderer.gl;
+  use_shaded_surface_program(renderer, view_projection, clip, 1);
   gl.drawArrays(gl.TRIANGLES, 0, renderer.surface_vertex_count);
   // The other programs read two attributes: leave no third array enabled behind them.
   gl.disableVertexAttribArray(renderer.surface_a_normal);
+}
+
+// Whether render_frame draws the eyeball lines with draw_eyeball_lines; otherwise they are
+// drawn as every other line (no stencil buffer, or no skin to lose their head start to).
+function has_eyeball_line_pass(renderer: LineRenderer): boolean {
+  if (!renderer.has_stencil) return false;
+  if (renderer.surface_vertex_count === 0) return false;
+  return renderer.skin_surface_vertex_ranges.length > 0;
+}
+
+// The eyeball bone's lines: no head start against the skin (skin_surface_vertex_ranges),
+// tested at their own depth against its own depth; against everything else (the eyeball's
+// own surfaces, the other lines, the reference) drawn as every other line, pulled toward
+// the camera against the fills' push (line_depth.ts).
+// NOTE: per pixel, with the stencil buffer (cleared to 0 by render_frame):
+// 1. mark: the drawn (pulled) ribbons, color and depth writes off, write stencil 1 where
+//    they pass the depth test, i.e. where an ordinary line would show;
+// 2. where marked, the depth buffer takes the line's own depth: the unpulled ribbons, the
+//    same pixels, depth test always;
+// 3. the skin at its own depth (push scale 0) clears the mark where it is nearer than that
+//    and keeps its depth there;
+// 4. the drawn ribbons, color on, where the mark is left; they pass the depth test there,
+//    being no farther than their own depth.
+// Called with `program` in use; leaves it in use, the stencil test off, the color and depth
+// writes on and the depth test LESS.
+function draw_eyeball_lines(renderer: LineRenderer, view_projection: Mat4, clip: ClipPlane | null): void {
+  const gl = renderer.gl;
+  gl.enable(gl.STENCIL_TEST);
+
+  // 1. Mark.
+  gl.colorMask(false, false, false, false);
+  gl.depthMask(false);
+  gl.stencilFunc(gl.ALWAYS, 1, 0xff);
+  gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+  bind_interleaved_buffer(renderer, renderer.eyeball_stroke_buffer);
+  gl.drawArrays(gl.TRIANGLES, 0, renderer.eyeball_stroke_vertex_count);
+
+  // 2. The line's own depth where marked.
+  gl.depthMask(true);
+  gl.depthFunc(gl.ALWAYS);
+  gl.stencilFunc(gl.EQUAL, 1, 0xff);
+  gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+  bind_interleaved_buffer(renderer, renderer.eyeball_unpulled_stroke_buffer);
+  gl.drawArrays(gl.TRIANGLES, 0, renderer.eyeball_unpulled_stroke_vertex_count);
+
+  // 3. Unmark behind the skin.
+  gl.depthFunc(gl.LESS);
+  gl.stencilOp(gl.KEEP, gl.KEEP, gl.ZERO);
+  use_shaded_surface_program(renderer, view_projection, clip, 0);
+  for (const range of renderer.skin_surface_vertex_ranges) {
+    gl.drawArrays(gl.TRIANGLES, range.first, range.count);
+  }
+  gl.disableVertexAttribArray(renderer.surface_a_normal);
+  gl.useProgram(renderer.program);
+
+  // 4. Color where still marked.
+  gl.colorMask(true, true, true, true);
+  gl.depthFunc(gl.LEQUAL);
+  gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+  bind_interleaved_buffer(renderer, renderer.eyeball_stroke_buffer);
+  gl.drawArrays(gl.TRIANGLES, 0, renderer.eyeball_stroke_vertex_count);
+
+  gl.depthFunc(gl.LESS);
+  gl.disable(gl.STENCIL_TEST);
 }
 
 // `clip`: the clipping plane for the geometry (null = none). `draw_translucent`: the
@@ -325,13 +445,14 @@ function draw_shaded_surfaces(renderer: LineRenderer, view_projection: Mat4, cli
 // TOUR pen-stroke-to-ribbon/upload-and-draw
 // The stroke mesh is uploaded by `rebuild_stroke_mesh` earlier in the same
 // frame, so the draw never shows the previous frame's ribbons. All stroke
-// ribbons go out in one draw call. The line tool's preview is drawn right after
+// ribbons go out in one draw call, except the eyeball bone's, drawn right after them
+// (draw_eyeball_lines). The line tool's preview is drawn right after
 // them, with the same depth test, so it can be hidden behind a fill. The edit
 // overlay comes last with the depth test off, so handles are never hidden.
 export function render_frame(renderer: LineRenderer, view_projection: Mat4, clip: ClipPlane | null = null, draw_translucent: (() => void) | null = null): void {
   const gl = renderer.gl;
   gl.clearColor(BACKGROUND_COLOR.r, BACKGROUND_COLOR.g, BACKGROUND_COLOR.b, 1.0);
-  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST);
 
   gl.useProgram(renderer.program);
@@ -351,6 +472,14 @@ export function render_frame(renderer: LineRenderer, view_projection: Mat4, clip
   if (renderer.stroke_vertex_count > 0) {
     bind_interleaved_buffer(renderer, renderer.stroke_buffer);
     gl.drawArrays(gl.TRIANGLES, 0, renderer.stroke_vertex_count);
+  }
+  if (renderer.eyeball_stroke_vertex_count > 0) {
+    if (has_eyeball_line_pass(renderer)) {
+      draw_eyeball_lines(renderer, view_projection, clip);
+    } else {
+      bind_interleaved_buffer(renderer, renderer.eyeball_stroke_buffer);
+      gl.drawArrays(gl.TRIANGLES, 0, renderer.eyeball_stroke_vertex_count);
+    }
   }
   if (renderer.preview_vertex_count > 1) {
     bind_interleaved_buffer(renderer, renderer.preview_buffer);

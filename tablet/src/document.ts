@@ -858,6 +858,16 @@ export function patch_layer(patch: Patch, tablet_document: TabletDocument): Laye
   return stroke_by_id(tablet_document, patch.strokes[0]).layer;
 }
 
+// Whether a patch is on the bone: every stroke of its boundary is (stroke_handle_bone_id).
+export function patch_is_on_bone(patch: Patch, tablet_document: TabletDocument, bone_id: BoneId): boolean {
+  return patch.strokes.every((stroke_id) => stroke_handle_bone_id(stroke_by_id(tablet_document, stroke_id), tablet_document) === bone_id);
+}
+
+// Whether a sphere is on the bone: its center vertex is.
+export function sphere_is_on_bone(sphere: Sphere, tablet_document: TabletDocument, bone_id: BoneId): boolean {
+  return vertex_by_id(tablet_document, sphere.center_vertex).bone_id === bone_id;
+}
+
 // Every vertex riding the given stroke (plan-patch-subcurve-boundary.md: a
 // patch loop may enter or leave a stroke at one of these).
 export function pins_on_stroke(tablet_document: TabletDocument, stroke_id: StrokeId): VertexPin[] {

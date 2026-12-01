@@ -50,11 +50,13 @@ export type RibbonTint = { color: Rgb; width_index: number };
 // `outline_pull_borders`: the pieces of drawn patch sides along the stroke on this side
 // (boundary_contour.ts outline_pull_borders_of_stroke), which pull the ribbon nearer the
 // camera where it lies on their outline; null or empty draws it without that pull.
+// Without `has_depth_pull` the ribbon gets neither the wide-line pull nor the outline pull:
+// every vertex at its own depth on the line (the eyeball lines' real depth, render.ts).
 // TOUR pen-stroke-to-ribbon/one-ribbon-per-stroke
 export function append_stroke_ribbon(
   stroke: Stroke, tablet_document: TabletDocument, camera: OrbitCamera, color: Rgb, widths: StrokeWidths,
   lightness_additions: StrokeWidths | null, tint: RibbonTint | null, is_mirrored_side: boolean, out: VertexSink,
-  outline_pull_borders: OutlinePullBorder[] | null = null,
+  outline_pull_borders: OutlinePullBorder[] | null = null, has_depth_pull: boolean = true,
 ): void {
   if (stroke.on_surface === true) {
     let centers = on_surface_stroke_samples(stroke, tablet_document);
@@ -64,7 +66,7 @@ export function append_stroke_ribbon(
     if (outline_pull_borders !== null && outline_pull_borders.length > 0) {
       outline_pull = { kind: "along_borders", borders: outline_pull_borders, sample_t: evenly_spaced_sample_t(0, 1, centers.length) };
     }
-    append_sampled_ribbon(centers, widths, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, tint, WHOLE_TAPER_WINDOW, outline_pull);
+    append_sampled_ribbon(centers, widths, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, tint, WHOLE_TAPER_WINDOW, outline_pull, has_depth_pull);
     return;
   }
   // The mirrored side's own points (its bones turned the other way), then mirrored.
@@ -79,7 +81,7 @@ export function append_stroke_ribbon(
   if (outline_pull_borders !== null && outline_pull_borders.length > 0) {
     outline_pull = { kind: "along_borders", borders: outline_pull_borders, sample_t: evenly_spaced_sample_t(0, 1, RIBBON_SAMPLES + 1) };
   }
-  append_bezier_ribbon(points, widths, { start: 0, end: 1 }, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, tint, outline_pull);
+  append_bezier_ribbon(points, widths, { start: 0, end: 1 }, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, tint, outline_pull, has_depth_pull);
 }
 
 function mirrored_across_midline(point: V3): V3 {
@@ -492,7 +494,7 @@ const round_cap_rim: RoundCapRim = ((): RoundCapRim => {
 export function append_sampled_ribbon(
   centers: V3[], widths: StrokeWidths, camera: OrbitCamera, color: Rgb, out: VertexSink, lightness_additions: StrokeWidths | null = null,
   end_caps: RibbonEndCaps = BOTH_ENDS_CAPPED, tint: RibbonTint | null = null, taper_window: TaperWindow = WHOLE_TAPER_WINDOW,
-  outline_pull: RibbonOutlinePull = NO_OUTLINE_PULL,
+  outline_pull: RibbonOutlinePull = NO_OUTLINE_PULL, has_depth_pull: boolean = true,
 ): void {
   if (centers.length < 2) return;
   ensure_ribbon_sample_room(centers.length);
@@ -510,7 +512,7 @@ export function append_sampled_ribbon(
     sample_tangents[3 * i + 1] = ahead.y - behind.y;
     sample_tangents[3 * i + 2] = ahead.z - behind.z;
   }
-  append_polyline_ribbon(centers.length, widths, taper_window, ribbon_camera_basis(camera), color, lightness_additions, end_caps, tint, outline_pull, out);
+  append_polyline_ribbon(centers.length, widths, taper_window, ribbon_camera_basis(camera), color, lightness_additions, end_caps, tint, outline_pull, has_depth_pull, out);
 }
 
 function linear_from_srgb(value: number): number {
@@ -554,9 +556,9 @@ const WHOLE_TAPER_WINDOW: TaperWindow = { start: 0, end: 1 };
 export function append_bezier_ribbon(
   points: StrokeControlPoints, widths: StrokeWidths, taper_window: TaperWindow, camera: OrbitCamera, color: Rgb, out: VertexSink,
   lightness_additions: StrokeWidths | null = null, end_caps: RibbonEndCaps = BOTH_ENDS_CAPPED, tint: RibbonTint | null = null,
-  outline_pull: RibbonOutlinePull = NO_OUTLINE_PULL,
+  outline_pull: RibbonOutlinePull = NO_OUTLINE_PULL, has_depth_pull: boolean = true,
 ): void {
-  append_cubic_ribbon(points, widths, taper_window, ribbon_camera_basis(camera), color, lightness_additions, end_caps, tint, RIBBON_SAMPLES, outline_pull, out);
+  append_cubic_ribbon(points, widths, taper_window, ribbon_camera_basis(camera), color, lightness_additions, end_caps, tint, RIBBON_SAMPLES, outline_pull, has_depth_pull, out);
 }
 
 // The cubic sampled at piece_count + 1 evenly spaced t: bezier_point and bezier_tangent
@@ -565,7 +567,7 @@ export function append_bezier_ribbon(
 function append_cubic_ribbon(
   points: StrokeControlPoints, widths: StrokeWidths, taper_window: TaperWindow, basis: CameraBasis, color: Rgb,
   lightness_additions: StrokeWidths | null, end_caps: RibbonEndCaps, tint: RibbonTint | null, piece_count: number,
-  outline_pull: RibbonOutlinePull, out: VertexSink,
+  outline_pull: RibbonOutlinePull, has_depth_pull: boolean, out: VertexSink,
 ): void {
   const { p0, p1, p2, p3 } = points;
   const point_weights = bezier_sample_weights.point;
@@ -584,7 +586,7 @@ function append_cubic_ribbon(
     tangents[3 * i + 1] = ((p1.y - p0.y) * w0 + (p2.y - p1.y) * w1) + (p3.y - p2.y) * w2;
     tangents[3 * i + 2] = ((p1.z - p0.z) * w0 + (p2.z - p1.z) * w1) + (p3.z - p2.z) * w2;
   }
-  append_polyline_ribbon(piece_count + 1, widths, taper_window, basis, color, lightness_additions, end_caps, tint, outline_pull, out);
+  append_polyline_ribbon(piece_count + 1, widths, taper_window, basis, color, lightness_additions, end_caps, tint, outline_pull, has_depth_pull, out);
 }
 
 // The first `sample_count` samples in ribbon_samples.centers / .tangents. The taper and the
@@ -597,10 +599,11 @@ function append_cubic_ribbon(
 // meeting at an angle leave no wedge gap at the corner. An end whose radius is zero
 // (a tapered point) gets no cap.
 // Each sample, its cap included, is pulled nearer the camera by the wide-line pull and by its
-// outline pull (`outline_pull`).
+// outline pull (`outline_pull`); without `has_depth_pull` by neither.
 function append_polyline_ribbon(
   sample_count: number, widths: StrokeWidths, taper_window: TaperWindow, basis: CameraBasis, color: Rgb,
-  lightness_additions: StrokeWidths | null, end_caps: RibbonEndCaps, tint: RibbonTint | null, outline_pull: RibbonOutlinePull, out: VertexSink,
+  lightness_additions: StrokeWidths | null, end_caps: RibbonEndCaps, tint: RibbonTint | null, outline_pull: RibbonOutlinePull,
+  has_depth_pull: boolean, out: VertexSink,
 ): void {
   const { centers, tangents, offsets, radii: sample_radii, colors, length_fractions, outline_pulls } = ribbon_samples;
   const { right, up } = basis;
@@ -644,8 +647,8 @@ function append_polyline_ribbon(
     const b0_x = centers[c0] - offsets[c0], b0_y = centers[c0 + 1] - offsets[c0 + 1], b0_z = centers[c0 + 2] - offsets[c0 + 2];
     const a1_x = centers[c1] + offsets[c1], a1_y = centers[c1 + 1] + offsets[c1 + 1], a1_z = centers[c1 + 2] + offsets[c1 + 2];
     const b1_x = centers[c1] - offsets[c1], b1_y = centers[c1 + 1] - offsets[c1 + 1], b1_z = centers[c1 + 2] - offsets[c1 + 2];
-    const pull0 = wide_line_depth_pull(sample_radii[i]) + outline_pulls[i];
-    const pull1 = wide_line_depth_pull(sample_radii[i + 1]) + outline_pulls[i + 1];
+    const pull0 = has_depth_pull ? wide_line_depth_pull(sample_radii[i]) + outline_pulls[i] : 0;
+    const pull1 = has_depth_pull ? wide_line_depth_pull(sample_radii[i + 1]) + outline_pulls[i + 1] : 0;
     push_vertex_pulled_toward_camera(out, a0_x, a0_y, a0_z, pull0, colors[i], basis);
     push_vertex_pulled_toward_camera(out, b0_x, b0_y, b0_z, pull0, colors[i], basis);
     push_vertex_pulled_toward_camera(out, a1_x, a1_y, a1_z, pull1, colors[i + 1], basis);
@@ -654,20 +657,20 @@ function append_polyline_ribbon(
     push_vertex_pulled_toward_camera(out, b1_x, b1_y, b1_z, pull1, colors[i + 1], basis);
   }
   const last = sample_count - 1;
-  if (end_caps.at_start) append_round_cap(0, sample_radii[0], colors[0], basis, out);
-  if (end_caps.at_end) append_round_cap(last, sample_radii[last], colors[last], basis, out);
+  if (end_caps.at_start) append_round_cap(0, sample_radii[0], colors[0], basis, has_depth_pull, out);
+  if (end_caps.at_end) append_round_cap(last, sample_radii[last], colors[last], basis, has_depth_pull, out);
 }
 
 // A filled disc around center sample `sample` in the camera's screen plane, as a triangle
 // fan pushed as a triangle list, pulled as its sample is. Nothing for a zero radius.
-function append_round_cap(sample: number, radius: number, color: Rgb, basis: CameraBasis, out: VertexSink): void {
+function append_round_cap(sample: number, radius: number, color: Rgb, basis: CameraBasis, has_depth_pull: boolean, out: VertexSink): void {
   if (radius <= 0) return;
   const { right, up } = basis;
   const { cosines, sines } = round_cap_rim;
   const center_x = ribbon_samples.centers[3 * sample];
   const center_y = ribbon_samples.centers[3 * sample + 1];
   const center_z = ribbon_samples.centers[3 * sample + 2];
-  const depth_pull = wide_line_depth_pull(radius) + ribbon_samples.outline_pulls[sample];
+  const depth_pull = has_depth_pull ? wide_line_depth_pull(radius) + ribbon_samples.outline_pulls[sample] : 0;
   const push_rim_vertex = (rim_segment: number): void => {
     const along_right = cosines[rim_segment] * radius;
     const along_up = sines[rim_segment] * radius;
@@ -717,7 +720,7 @@ export function append_chain_ribbon(
     // Caps only at the two ends of the whole chain, not at the seams between cubics.
     const end_caps: RibbonEndCaps = { at_start: index === 0, at_end: index === last_index };
     // A chain cubic spans one patch grid cell, a short and nearly straight piece of line.
-    append_cubic_ribbon(points, widths, { start, end: covered / total }, basis, color, null, end_caps, null, CHAIN_CUBIC_PIECES, NO_OUTLINE_PULL, out);
+    append_cubic_ribbon(points, widths, { start, end: covered / total }, basis, color, null, end_caps, null, CHAIN_CUBIC_PIECES, NO_OUTLINE_PULL, /* has_depth_pull */ true, out);
   }
 }
 
@@ -754,6 +757,6 @@ export function append_chain_ribbon_with_knot_values(
       ? null
       : linear_profile(knot_lightness_additions[index], knot_lightness_additions[index + 1], chain_cubic_lightness_additions);
     const end_caps: RibbonEndCaps = { at_start: index === 0, at_end: index === last_index };
-    append_cubic_ribbon(chain[index], widths, { start: 0, end: 1 }, basis, color, lightness_additions, end_caps, null, CHAIN_CUBIC_PIECES, outline_pull, out);
+    append_cubic_ribbon(chain[index], widths, { start: 0, end: 1 }, basis, color, lightness_additions, end_caps, null, CHAIN_CUBIC_PIECES, outline_pull, /* has_depth_pull */ true, out);
   }
 }
