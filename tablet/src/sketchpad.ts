@@ -646,7 +646,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     let lowest_drawn_width = EDIT_VIEW_LOWEST_DRAWN_WIDTH;
     if (!is_picture_view && style_mode_is_on()) {
       const world_units_per_pixel = camera_world_units_per_pixel(camera, canvas.clientHeight);
-      lowest_drawn_width = (STYLE_MODE_HAIRLINE_PIXELS * world_units_per_pixel) / (2 * RIBBON_RADIUS);
+      const hairline_width = (STYLE_MODE_HAIRLINE_PIXELS * world_units_per_pixel) / (2 * RIBBON_RADIUS);
+      // Never above the default width: seen from far away the hairline is wider than it,
+      // and style mode must not draw a thin line wider than the rest of the edit view does.
+      lowest_drawn_width = Math.min(EDIT_VIEW_LOWEST_DRAWN_WIDTH, hairline_width);
     }
     for (const stroke of tablet_document.strokes) {
       if (hidden_layers.has(stroke.layer)) continue;
@@ -1676,6 +1679,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const unpinned_vertex = selected_pinned_vertex();
     if (unpinned_vertex !== null) {
       if (unpin_is_locked()) return; // a patch's sub-curve ends here (Q3)
+      reset_blink_before_edit(); // the vertex stays where it is stored, so it is shown there first
       begin_history_step(history, tablet_document);
       unpin_vertices(tablet_document, [unpinned_vertex]);
       end_history_step(history, tablet_document, `unpin vertex ${unpinned_vertex}`);
