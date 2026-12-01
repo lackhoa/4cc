@@ -98,10 +98,11 @@ const LOCKED_LAYER_SURFACE_COLOR = { r: 0.66, g: 0.6, b: 0.48 };
 // An inhibited stroke (stroke_is_inhibited) in the edit view: a gray most of the way from
 // STROKE_COLOR to the background.
 const INHIBITED_STROKE_COLOR = { r: 0.33, g: 0.33, b: 0.33 };
-// A touched line (stroke_is_touched: it has middle offsets of its own) in the edit view while
-// width mode is on, so it stands apart from the untouched lines, whose middles follow their
-// junctions. A dark green, as dark as STROKE_COLOR is against the background.
-const TOUCHED_STROKE_COLOR = { r: 0.1, g: 0.36, b: 0.16 };
+// An untouched line (not stroke_is_touched: no middle offsets of its own, its middles follow
+// its junctions) in the edit view while width mode is on, so it stands apart from the touched
+// lines, which keep their own color. A slate blue, between STROKE_COLOR and
+// INHIBITED_STROKE_COLOR in darkness.
+const UNTOUCHED_STROKE_COLOR = { r: 0.2, g: 0.27, b: 0.42 };
 // The edit view, and a hot or selected line in the picture view, draw no line thinner than
 // this (the default width), so a thin or inhibited line can be seen and tapped. The four
 // width numbers of `widths` are raised one by one, which raises the whole width curve
@@ -658,11 +659,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         own_color = INHIBITED_STROKE_COLOR;
         own_lightness_additions = null;
       }
-      // Width mode in the edit view tells a touched line from an untouched one; the picture
-      // view draws both as they are.
-      const is_shown_as_touched = !is_picture_view && width_mode_is_on() && !is_inhibited && stroke_is_touched(stroke);
-      if (is_shown_as_touched) {
-        own_color = TOUCHED_STROKE_COLOR;
+      // Width mode in the edit view tells an untouched line from a touched one: the touched
+      // line keeps its own color and lightness, as it is rendered. The picture view draws
+      // both as they are.
+      const is_shown_as_untouched = !is_picture_view && width_mode_is_on() && !is_inhibited && !stroke_is_touched(stroke);
+      if (is_shown_as_untouched) {
+        own_color = UNTOUCHED_STROKE_COLOR;
         own_lightness_additions = null;
       }
       // The picture view draws the real widths, except on a line shown for picking.
