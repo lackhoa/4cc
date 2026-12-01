@@ -1068,7 +1068,13 @@ function set_handle_point_at_vertex(stroke: Stroke, tablet_document: TabletDocum
 // p1 = p0 + 2/3 (handle - p0) and p2 = p3 + 2/3 (handle - p3), which in offset form
 // is d0 = d3 = 2/3 (handle - chord midpoint).
 export function stroke_single_handle_point(stroke: Stroke, tablet_document: TabletDocument): V3 {
-  const ends_and_offsets = stroke_world_ends_and_offsets(stroke, tablet_document, bone_turns_of_side(tablet_document, false));
+  return stroke_single_handle_point_of_side(stroke, tablet_document, false);
+}
+
+// The single handle one side is drawn from, before any mirroring (as
+// stroke_control_points_of_side): the mirrored side turns its bones the other way.
+export function stroke_single_handle_point_of_side(stroke: Stroke, tablet_document: TabletDocument, is_mirrored_side: boolean): V3 {
+  const ends_and_offsets = stroke_world_ends_and_offsets(stroke, tablet_document, bone_turns_of_side(tablet_document, is_mirrored_side));
   return v3_add(v3_lerp(ends_and_offsets.p0, ends_and_offsets.p3, 0.5), v3_scale(ends_and_offsets.d0, 1.5));
 }
 
@@ -1549,6 +1555,42 @@ export function stroke_control_points_of_side(stroke: Stroke, tablet_document: T
   const p1 = v3_add(v3_scale(v3_add(v3_scale(p0, 2), p3), 1 / 3), d0);
   const p2 = v3_add(v3_scale(v3_add(p0, v3_scale(p3, 2)), 1 / 3), d3);
   return { p0, p1, p2, p3 };
+}
+
+// The point's mirror image across the midline (x negated).
+export function mirrored_across_midline(point: V3): V3 {
+  return { x: -point.x, y: point.y, z: point.z };
+}
+
+// The control points where one side draws them: on the mirrored side its own points
+// (stroke_control_points_of_side), mirrored across x = 0.
+export function stroke_drawn_control_points_of_side(stroke: Stroke, tablet_document: TabletDocument, is_mirrored_side: boolean): StrokeControlPoints {
+  const points = stroke_control_points_of_side(stroke, tablet_document, is_mirrored_side);
+  if (!is_mirrored_side) return points;
+  return {
+    p0: mirrored_across_midline(points.p0), p1: mirrored_across_midline(points.p1),
+    p2: mirrored_across_midline(points.p2), p3: mirrored_across_midline(points.p3),
+  };
+}
+
+// The single handle (has_one_handle) where one side draws it, as stroke_drawn_control_points_of_side.
+export function stroke_drawn_single_handle_point_of_side(stroke: Stroke, tablet_document: TabletDocument, is_mirrored_side: boolean): V3 {
+  const point = stroke_single_handle_point_of_side(stroke, tablet_document, is_mirrored_side);
+  if (!is_mirrored_side) return point;
+  return mirrored_across_midline(point);
+}
+
+// Whether the stroke has a mirrored picture: the document is mirrored across the midline
+// and the stroke is neither in the centre plane nor one-sided. (The picture view may still
+// leave it out on that side, stroke_is_drawn_whole_in_picture.)
+export function stroke_has_mirrored_picture(stroke: Stroke, tablet_document: TabletDocument): boolean {
+  return tablet_document.is_mirrored_across_midline === true && stroke.midline !== true && stroke.is_one_sided !== true;
+}
+
+// Whether the patch's fill has a mirrored picture: the document is mirrored across the
+// midline and the patch is not one-sided.
+export function patch_has_mirrored_picture(patch: Patch, tablet_document: TabletDocument): boolean {
+  return tablet_document.is_mirrored_across_midline === true && patch.is_one_sided !== true;
 }
 
 // Swing `follower` into the plane spanned by the unit chord direction u and

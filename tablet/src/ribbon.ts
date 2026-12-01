@@ -10,7 +10,7 @@
 import { OrbitCamera, camera_basis, camera_eye } from "./camera";
 import {
   DEFAULT_STROKE_WIDTHS, Stroke, StrokeControlPoints, StrokeWidths, TabletDocument,
-  bezier_point, stroke_control_points, stroke_control_points_of_side, stroke_width_at, stroke_width_influence_at,
+  bezier_point, mirrored_across_midline, stroke_control_points, stroke_control_points_of_side, stroke_width_at, stroke_width_influence_at,
 } from "./document";
 import { DEFAULT_LINE_HALF_WIDTH, LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES, OUTLINE_LINE_DEPTH_PULL } from "./line_depth";
 import { V3, v3_lerp } from "./math";
@@ -82,10 +82,6 @@ export function append_stroke_ribbon(
     outline_pull = { kind: "along_borders", borders: outline_pull_borders, sample_t: evenly_spaced_sample_t(0, 1, RIBBON_SAMPLES + 1) };
   }
   append_bezier_ribbon(points, widths, { start: 0, end: 1 }, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, tint, outline_pull, has_depth_pull);
-}
-
-function mirrored_across_midline(point: V3): V3 {
-  return { x: -point.x, y: point.y, z: point.z };
 }
 
 // What a ribbon needs of its camera: the screen plane (right, up) its band lies in, and the

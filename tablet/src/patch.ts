@@ -15,7 +15,7 @@
 // (append_patch_mesh, append_grid_mesh, ...) compute the same colors.
 
 import { OrbitCamera, camera_basis, camera_eye, camera_screen_projector } from "./camera";
-import { Layer, Patch, PatchId, SmoothKnot, Stroke, StrokeControlPoints, StrokeId, TabletDocument, VertexId, bezier_point, bezier_tangent, blink_moves_strokes, enforce_smooth_knot, fallback_perpendicular, forget_blinked_vertex_positions, move_vertex, patch_layer, pins_on_stroke, set_blinked_vertex_world_position, set_stroke_single_handle_point, set_stroke_world_handle_offsets, smooth_knots_at_vertex, stroke_by_id, stroke_control_points, surface_pin_by_vertex, unpin_vertices, vertex_by_id, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
+import { Layer, Patch, PatchId, SmoothKnot, Stroke, StrokeControlPoints, StrokeId, TabletDocument, VertexId, bezier_point, bezier_tangent, blink_moves_strokes, enforce_smooth_knot, fallback_perpendicular, forget_blinked_vertex_positions, mirrored_across_midline, move_vertex, patch_has_mirrored_picture, patch_layer, pins_on_stroke, set_blinked_vertex_world_position, set_stroke_single_handle_point, set_stroke_world_handle_offsets, smooth_knots_at_vertex, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, surface_pin_by_vertex, unpin_vertices, vertex_by_id, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
 import { V2, V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { ray_triangle_distance } from "./reference_skull_view";
 import { SURFACE_AMBIENT } from "./render";
@@ -676,8 +676,19 @@ export function stroke_drawn_point(stroke: Stroke, tablet_document: TabletDocume
 // The drawn line as a polyline: the projected samples of an on-surface
 // stroke, else the cubic at planar_samples + 1 points.
 export function stroke_drawn_polyline(stroke: Stroke, tablet_document: TabletDocument, planar_samples: number): V3[] {
-  if (stroke.on_surface === true) return on_surface_stroke_samples(stroke, tablet_document);
-  const points = stroke_control_points(stroke, tablet_document);
+  return stroke_drawn_polyline_of_side(stroke, tablet_document, planar_samples, false);
+}
+
+// stroke_drawn_polyline on one side: with `is_mirrored_side` the mirrored picture where it
+// is drawn (append_stroke_ribbon), the on-surface samples mirrored, else the cubic of the
+// mirrored side's own points, mirrored.
+export function stroke_drawn_polyline_of_side(stroke: Stroke, tablet_document: TabletDocument, planar_samples: number, is_mirrored_side: boolean): V3[] {
+  if (stroke.on_surface === true) {
+    const samples = on_surface_stroke_samples(stroke, tablet_document);
+    if (!is_mirrored_side) return samples;
+    return samples.map(mirrored_across_midline);
+  }
+  const points = stroke_drawn_control_points_of_side(stroke, tablet_document, is_mirrored_side);
   const polyline: V3[] = [];
   for (let i = 0; i <= planar_samples; i++) polyline.push(bezier_point(points, i / planar_samples));
   return polyline;
@@ -1440,12 +1451,19 @@ export function refit_on_surface_stroke_control_points(tablet_document: TabletDo
 // what you pick. Callers try vertices and strokes first.
 // Only patches on `layers` count (the sketchpad passes the layers neither locked nor hidden).
 // `grid_of_patch` gives each patch's grid (the sketchpad passes its cached ones).
+// With `mirrored_grid_of_patch`, the mirrored picture of each patch that has one
+// (patch_has_mirrored_picture) is tested too, after the stored one: on an equal distance
+// the stored side wins. The hit says which picture it was.
+export type PatchPick = { patch: number; is_mirrored_side: boolean }; // patch: index into tablet_document.patches
 export function pick_patch(
   tablet_document: TabletDocument, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement, layers: ReadonlySet<Layer>,
   grid_of_patch: (patch: Patch) => SurfaceGrid | null = (patch) => patch_surface_grid(patch, tablet_document),
-): number | null {
+  mirrored_grid_of_patch: ((patch: Patch) => SurfaceGrid | null) | null = null,
+): PatchPick | null {
   const project = camera_screen_projector(camera, canvas.clientWidth, canvas.clientHeight);
-  return pick_patch_grid_triangle(tablet_document, project, camera_eye(camera), screen, layers, grid_of_patch)?.index ?? null;
+  const hit = pick_patch_grid_triangle(tablet_document, project, camera_eye(camera), screen, layers, grid_of_patch, mirrored_grid_of_patch);
+  if (hit === null) return null;
+  return { patch: hit.index, is_mirrored_side: hit.is_mirrored_side };
 }
 
 // The point of the surface under the tap (plan-hairline-drawn-on-surface Q5/Q8:
@@ -1468,7 +1486,7 @@ export function pick_surface_point(
 export function pick_surface_point_projected(
   tablet_document: TabletDocument, project: (world: V3) => V2 | null, eye: V3, screen: V2, layers: ReadonlySet<Layer>,
 ): { patch: Patch; u: number; v: number; position: V3 } | null {
-  const hit = pick_patch_grid_triangle(tablet_document, project, eye, screen, layers, (patch) => patch_surface_grid(patch, tablet_document));
+  const hit = pick_patch_grid_triangle(tablet_document, project, eye, screen, layers, (patch) => patch_surface_grid(patch, tablet_document), null);
   if (hit === null) return null;
   const patch = tablet_document.patches[hit.index];
   const position = patch_point(patch, tablet_document, hit.u, hit.v);
@@ -1476,18 +1494,17 @@ export function pick_surface_point_projected(
 }
 
 // Shared by pick_patch / pick_surface_point: the patch index and (u, v) of the
-// nearest-to-eye grid triangle containing the tap.
+// nearest-to-eye grid triangle containing the tap, and whether it is on the mirrored
+// picture (only with `mirrored_grid_of_patch`, see pick_patch).
 function pick_patch_grid_triangle(
   tablet_document: TabletDocument, project: (world: V3) => V2 | null, eye: V3, screen: V2, layers: ReadonlySet<Layer>,
   grid_of_patch: (patch: Patch) => SurfaceGrid | null,
-): { index: number; u: number; v: number } | null {
+  mirrored_grid_of_patch: ((patch: Patch) => SurfaceGrid | null) | null,
+): { index: number; u: number; v: number; is_mirrored_side: boolean } | null {
   const side = (a: V2, b: V2): number => (b.x - a.x) * (screen.y - a.y) - (b.y - a.y) * (screen.x - a.x);
-  let best: { index: number; u: number; v: number } | null = null;
+  let best: { index: number; u: number; v: number; is_mirrored_side: boolean } | null = null;
   let best_distance = Infinity;
-  tablet_document.patches.forEach((patch, index) => {
-    if (!layers.has(patch_layer(patch, tablet_document))) return;
-    const grid = grid_of_patch(patch);
-    if (grid === null) return;
+  const test_grid = (grid: SurfaceGrid, index: number, is_mirrored_side: boolean): void => {
     // Corners as grid indices (i, j); the weights of the tap are the opposite
     // edges' signed areas, normalized.
     const test = (i0: number, j0: number, i1: number, j1: number, i2: number, j2: number): void => {
@@ -1507,6 +1524,7 @@ function pick_patch_grid_triangle(
         index,
         u: (wa * i0 + wb * i1 + wc * i2) / grid.columns,
         v: (wa * j0 + wb * j1 + wc * j2) / grid.rows,
+        is_mirrored_side,
       };
     };
     for (let j = 0; j < grid.rows; j++) {
@@ -1515,6 +1533,17 @@ function pick_patch_grid_triangle(
         test(i, j, i + 1, j + 1, i, j + 1);
       }
     }
+  };
+  tablet_document.patches.forEach((patch, index) => {
+    if (!layers.has(patch_layer(patch, tablet_document))) return;
+    const grid = grid_of_patch(patch);
+    if (grid !== null) test_grid(grid, index, false);
+    // The mirrored picture after the stored one: a triangle only replaces a strictly
+    // nearer one, so on an equal distance the stored side stays.
+    if (mirrored_grid_of_patch === null) return;
+    if (!patch_has_mirrored_picture(patch, tablet_document)) return;
+    const mirrored_grid = mirrored_grid_of_patch(patch);
+    if (mirrored_grid !== null) test_grid(mirrored_grid, index, true);
   });
   return best;
 }
