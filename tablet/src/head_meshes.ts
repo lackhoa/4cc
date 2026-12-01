@@ -3,7 +3,7 @@
 // Shading follows the camera, so the meshes are shaded again when it turns. The document
 // holds one side of the head; `mirrored` adds the other side.
 import { OrbitCamera, camera_eye } from "./camera";
-import { TabletDocument, patch_layer, stroke_control_points, stroke_is_drawn_whole_in_picture, stroke_widths } from "./document";
+import { TabletDocument, patch_layer, stroke_control_points, stroke_is_drawn_whole_in_picture, stroke_width_profile } from "./document";
 import { Mat4, V3, v3, v3_length, v3_normalize, v3_sub } from "./math";
 import { extract_placed_contour_chains, surface_partials } from "./contour";
 import { ContourWidthBlend, append_contour_ribbons_with_blend, contour_width_blend_of } from "./contour_width";
@@ -146,7 +146,7 @@ function head_border_piece_look_of(tablet_document: TabletDocument, eye: V3, opt
     if (stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, is_mirrored_side)) return null;
     if (stroke.layer === "skull" && !options.skull_visible) return null;
     const color = stroke.layer === "skin" ? options.skin_stroke_color : options.skull_stroke_color;
-    return { color, lightness_additions: null };
+    return { color, widths: stroke_width_profile(tablet_document, stroke), lightness_additions: null };
   };
 }
 
@@ -220,7 +220,7 @@ export function update_head_meshes(meshes: HeadMeshes, tablet_document: TabletDo
       }
       if (!is_drawn_on_stored_side && !is_drawn_on_mirrored_side) continue;
       const color = stroke.layer === "skin" ? options.skin_stroke_color : options.skull_stroke_color;
-      const widths = stroke_widths(stroke);
+      const widths = stroke_width_profile(tablet_document, stroke);
       if (stroke.on_surface === true) {
         // Drawn through its samples projected onto the surface: the chord between its
         // ends would run inside the head and be hidden by the skin.
