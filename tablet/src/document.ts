@@ -31,6 +31,7 @@
 
 import { Mat4, V3, mat4_has_identity_linear_part, mat4_identity, mat4_invert, mat4_multiply, mat4_transform_direction, mat4_transform_point, v3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_rotate_between_directions, v3_scale, v3_sub } from "./math";
 import type { Rgb } from "./vertex_sink";
+import type { DocumentAnimation } from "./animation";
 // NOTE: ribbon.ts imports this module too (a cycle). It is safe because neither module
 // uses the other's exports while it is first evaluated, only inside functions.
 import { stroke_length_fraction_at } from "./ribbon";
@@ -477,6 +478,7 @@ export type TabletDocument = {
   strokes: Stroke[]; // array order = draw order
   patches: Patch[];
   spheres: Sphere[];
+  animations: DocumentAnimation[]; // stored loops over the page's pose values (animation.ts)
   // The document stores one side plus the midline; the app draws the other side as the
   // mirror image across x = 0. Absent = both sides are stored.
   is_mirrored_across_midline?: boolean;
@@ -488,7 +490,7 @@ export function skull_bone(): Bone {
 
 export function empty_document(): TabletDocument {
   return {
-    next_vertex_id: 0, next_stroke_id: 0, next_patch_id: 0, bones: [skull_bone()], vertices: [], vertex_pins: [], vertex_surface_pins: [], smooth_knots: [], strokes: [], patches: [], spheres: [],
+    next_vertex_id: 0, next_stroke_id: 0, next_patch_id: 0, bones: [skull_bone()], vertices: [], vertex_pins: [], vertex_surface_pins: [], smooth_knots: [], strokes: [], patches: [], spheres: [], animations: [],
   };
 }
 
