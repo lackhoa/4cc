@@ -296,6 +296,8 @@ export function apply_document_state(json: string, tablet_document: TabletDocume
     tablet_document.bones.length = 0;
     tablet_document.bones.push(...parsed.document.bones);
     tablet_document.vertices.push(...parsed.document.vertices);
+    // Strokes come in whole, `closes_onto_stroke` included (version 6, optional): it is
+    // kept as stored, also when it no longer counts; stroke_closes_onto checks it on read.
     tablet_document.strokes.push(...parsed.document.strokes);
   }
   // Files saved while "always drawn" was its own flag carry `is_always_drawn` on strokes:

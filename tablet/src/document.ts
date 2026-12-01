@@ -129,6 +129,13 @@ export type Stroke = {
   // The full 0.25 = always drawn (plan-head-picture-from-contours-and-chosen-lines Q2),
   // from every angle, also a straight stroke: stroke_is_always_drawn, the "always" button.
   drawn_whole_facing_within_turns?: number;
+  // The stroke whose shape is this one's closed shape (plan-native-head-blink.md Q2): an
+  // upper eyelid names its lower lid, and blink_weight mixes its handles toward that
+  // stroke's. Counts only while both strokes run between the same two vertices in the same
+  // direction (stroke_closes_onto checks it on every read); otherwise it is ignored and
+  // stays in the file. delete_stroke and split_stroke of either stroke remove it; a layer
+  // copy does not carry it.
+  closes_onto_stroke?: StrokeId;
 };
 
 export const ALWAYS_DRAWN_FACING_WITHIN_TURNS = 0.25;
@@ -662,6 +669,26 @@ export function stroke_by_id(tablet_document: TabletDocument, stroke_id: StrokeI
   return stroke;
 }
 
+// The stroke `stroke` closes onto (Stroke.closes_onto_stroke), or null when it names none,
+// or names a stroke that is gone, itself, or does not run from the same p0 vertex to the
+// same p3 vertex. Not an error: the field is checked here on every read rather than kept
+// right by every edit.
+export function stroke_closes_onto(tablet_document: TabletDocument, stroke: Stroke): Stroke | null {
+  if (stroke.closes_onto_stroke === undefined || stroke.closes_onto_stroke === stroke.id) return null;
+  const target = tablet_document.strokes.find((candidate) => candidate.id === stroke.closes_onto_stroke);
+  if (target === undefined) return null;
+  if (target.p0_vertex !== stroke.p0_vertex || target.p3_vertex !== stroke.p3_vertex) return null;
+  return target;
+}
+
+// Drop every closes_onto_stroke that names `stroke_id`, and the stroke's own: for a stroke
+// being deleted or split, whose shape is no longer the one the field was set for.
+function forget_closes_onto_stroke(tablet_document: TabletDocument, stroke_id: StrokeId): void {
+  for (const stroke of tablet_document.strokes) {
+    if (stroke.id === stroke_id || stroke.closes_onto_stroke === stroke_id) delete stroke.closes_onto_stroke;
+  }
+}
+
 export function vertex_by_id(tablet_document: TabletDocument, vertex_id: VertexId): Vertex {
   const vertex = tablet_document.vertices.find((candidate) => candidate.id === vertex_id);
   if (vertex === undefined) throw new Error(`no vertex with id ${vertex_id}`);
@@ -771,6 +798,7 @@ export function delete_stroke(tablet_document: TabletDocument, stroke_id: Stroke
   // references it (the vertex GC below treats surviving pins as references). It keeps
   // the width and lightness it read from the stroke, read while the stroke is still there.
   for (const pin of pins_on_stroke(tablet_document, stroke_id)) freeze_pinned_vertex_junction_values(tablet_document, pin.vertex);
+  forget_closes_onto_stroke(tablet_document, stroke_id);
   tablet_document.strokes = tablet_document.strokes.filter((stroke) => stroke.id !== stroke_id);
   tablet_document.vertex_pins = tablet_document.vertex_pins.filter((pin) => pin.host_stroke !== stroke_id);
   tablet_document.patches = tablet_document.patches.filter((patch) => !patch.strokes.includes(stroke_id));
@@ -800,6 +828,9 @@ export function split_stroke(
 ): VertexId | null {
   if (t < SPLIT_MIN_T_FROM_ENDS || t > 1 - SPLIT_MIN_T_FROM_ENDS) return null;
   const stroke = stroke_by_id(tablet_document, stroke_id);
+  // Neither half is the shape the field was set for; dropped before the curve is read, so
+  // the cut is made on the stroke as stored, never on a blinked shape.
+  forget_closes_onto_stroke(tablet_document, stroke_id);
   // Read before anything changes: a pinned knot reads its value from this very stroke.
   const width_halves = split_stroke_widths(stroke_width_profile(tablet_document, stroke), cut_length_fraction);
   const lightness_halves = split_stroke_widths(stroke_lightness_profile(tablet_document, stroke), cut_length_fraction);
@@ -1482,6 +1513,7 @@ export function copy_layer_strokes(tablet_document: TabletDocument, from_layer: 
     if (source.drawn_whole_facing_within_turns !== undefined) copy.drawn_whole_facing_within_turns = source.drawn_whole_facing_within_turns;
     if (source.line_color !== undefined) copy.line_color = { ...source.line_color };
     if (source.lightness_middle_offsets !== undefined) copy.lightness_middle_offsets = [...source.lightness_middle_offsets];
+    // closes_onto_stroke is not carried: it names a stroke of the source layer.
     copied_stroke.set(source.id, copy_id);
   }
   for (const pin of [...tablet_document.vertex_pins]) {
