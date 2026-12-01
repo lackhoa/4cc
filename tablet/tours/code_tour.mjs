@@ -14,10 +14,20 @@
 //   node tablet/tours/code_tour.mjs check
 //   node tablet/tours/code_tour.mjs build
 //   node tablet/tours/code_tour.mjs stamp <tour-name> <stop-id> [<stop-id>...]
+//   node tablet/tours/code_tour.mjs json <tour-name>
 //
 // `check` lists every stop as ok, STALE or NOT FOUND and every anchor that no
 // tour file lists. `build` writes `docs/tour-<tour-name>.html` for every tour.
 // `stamp` rewrites the stamp of the named stops from the code as it is now.
+// `json` prints one tour as JSON on stdout, with the same prose, code and
+// figures `build` puts in the page, for the review server to draw.
+//
+// Two kinds of lines in a tour file are not note text. A line starting with
+// `>` is part of a comment thread the review server writes under a stop; the
+// tools ignore it. A line that is only a link to a `figure-<topic>.html` in
+// `tours/`, as `[label](figure-<topic>.html)`, is a figure: `build` embeds it
+// as a sandboxed frame under the stop's note (or after the intro). Neither
+// counts for the stamp, which comes from the code only.
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -41,6 +51,7 @@ const kebab_name = "[a-z0-9]+(?:-[a-z0-9]+)*";
 const anchor_pattern = new RegExp("^\\s*// TOUR (" + kebab_name + ")/(" + kebab_name + ")\\s*$");
 const tour_file_pattern = new RegExp("^tour-(" + kebab_name + ")\\.md$");
 const stop_id_line_pattern = /^`([a-z0-9-]+)`(?:\s+([0-9a-f]{8}))?\s*$/;
+const figure_line_pattern = /^\[([^\]]+)\]\((figure-[^/\\()\s]+\.html)\)$/;
 
 function to_forward_slashes(file_path) {
   return file_path.replaceAll("\\", "/");
@@ -230,7 +241,9 @@ function read_anchors_in_file(relative_path) {
   return { anchors, problems };
 }
 
-function read_all_anchors() {
+// `log_line` prints the progress line: console.log, or console.error when
+// stdout carries the JSON of the `json` command.
+function read_all_anchors(log_line) {
   const relative_paths = list_source_files();
   const anchors = [];
   const problems = [];
@@ -246,7 +259,7 @@ function read_all_anchors() {
     if (by_path !== 0) return by_path;
     return left.anchor_line - right.anchor_line;
   });
-  console.log("scanned " + relative_paths.length + " .ts files: " + anchors.length + " anchors in " + files_with_anchors + " files");
+  log_line("scanned " + relative_paths.length + " .ts files: " + anchors.length + " anchors in " + files_with_anchors + " files");
   for (const problem of problems) {
     console.error("anchor problem at " + problem.location + ": " + problem.reason);
   }
@@ -275,8 +288,39 @@ function list_tour_file_names() {
   return file_names;
 }
 
+// Joins the markdown lines of a note or the intro. A null entry stands for a
+// line that is not note text (a thread or figure line): it is dropped, and the
+// blank lines around a run of such lines become one blank line, or none at the
+// start or end, so the text reads as if those lines had never been there.
+function join_note_lines(lines_with_gaps) {
+  const kept_lines = [];
+  let index = 0;
+  while (index < lines_with_gaps.length) {
+    if (lines_with_gaps[index] !== null) {
+      kept_lines.push(lines_with_gaps[index]);
+      index++;
+      continue;
+    }
+    let has_blank_line_around_gap = false;
+    while (kept_lines.length > 0 && kept_lines[kept_lines.length - 1].trim() === "") {
+      kept_lines.pop();
+      has_blank_line_around_gap = true;
+    }
+    while (index < lines_with_gaps.length && (lines_with_gaps[index] === null || lines_with_gaps[index].trim() === "")) {
+      if (lines_with_gaps[index] !== null) has_blank_line_around_gap = true;
+      index++;
+    }
+    const has_text_on_both_sides = kept_lines.length > 0 && index < lines_with_gaps.length;
+    if (has_blank_line_around_gap && has_text_on_both_sides) kept_lines.push("");
+  }
+  return kept_lines.join("\n").trim();
+}
+
 // Splits a tour file into title, intro and stops. A `## ` line inside a fenced
-// code block is not a stop heading.
+// code block is not a stop heading. Thread lines (starting with `>`) are left
+// out of the intro and the notes; figure lines are left out too and listed in
+// `intro_figures` or the stop's `figures`. `lines` keeps the file as it is, so
+// `stamp` writes thread and figure lines back unchanged.
 function read_tour_file(file_name) {
   const tour_name = tour_file_pattern.exec(file_name)[1];
   const file_path = tours_dir + "/" + file_name;
@@ -287,6 +331,7 @@ function read_tour_file(file_name) {
 
   let title = tour_name;
   const intro_lines = [];
+  const intro_figures = [];
   const stops = [];
   let current_stop = null;
   let has_seen_title = false;
@@ -294,6 +339,15 @@ function read_tour_file(file_name) {
 
   for (let line_index = 0; line_index < lines.length; line_index++) {
     const line = lines[line_index];
+    const is_thread_line = line.startsWith(">");
+    if (is_thread_line) {
+      if (current_stop === null) {
+        intro_lines.push(null);
+      } else {
+        current_stop.markdown_lines.push(null);
+      }
+      continue;
+    }
     if (line.trim().startsWith("```")) is_inside_fence = !is_inside_fence;
 
     if (!has_seen_title && !is_inside_fence && line.startsWith("# Tour: ")) {
@@ -309,16 +363,32 @@ function read_tour_file(file_name) {
         written_stamp: null,
         id_line_index: null,
         markdown_lines: [],
+        figures: [],
       };
       stops.push(current_stop);
+      continue;
+    }
+    let figure_match = null;
+    if (!is_inside_fence) figure_match = figure_line_pattern.exec(line.trim());
+    if (figure_match !== null) {
+      const figure = { line: line_index + 1, label: figure_match[1], file: figure_match[2] };
+      if (current_stop === null) {
+        intro_figures.push(figure);
+        intro_lines.push(null);
+      } else {
+        current_stop.figures.push(figure);
+        current_stop.markdown_lines.push(null);
+      }
       continue;
     }
     if (current_stop === null) {
       intro_lines.push(line);
       continue;
     }
-    // The first non-blank line under a heading is the stop id line.
-    if (current_stop.id_line_index === null && current_stop.markdown_lines.every((markdown_line) => markdown_line.trim() === "")) {
+    // The first non-blank line under a heading is the stop id line; thread and
+    // figure lines above it count as blank.
+    const has_only_blank_lines_so_far = current_stop.markdown_lines.every((markdown_line) => markdown_line === null || markdown_line.trim() === "");
+    if (current_stop.id_line_index === null && has_only_blank_lines_so_far) {
       const id_match = stop_id_line_pattern.exec(line.trim());
       if (id_match !== null) {
         current_stop.stop_id = id_match[1];
@@ -340,7 +410,7 @@ function read_tour_file(file_name) {
       continue;
     }
     stop.number = stops_with_id.length + 1;
-    stop.markdown = stop.markdown_lines.join("\n").trim();
+    stop.markdown = join_note_lines(stop.markdown_lines);
     stops_with_id.push(stop);
   }
 
@@ -351,9 +421,14 @@ function read_tour_file(file_name) {
     line_ending,
     lines,
     title,
-    intro_markdown: intro_lines.join("\n").trim(),
+    intro_markdown: join_note_lines(intro_lines),
+    intro_figures,
     stops: stops_with_id,
   };
+}
+
+function figure_file_exists(figure) {
+  return fs.existsSync(tours_dir + "/" + figure.file);
 }
 
 function read_all_tours() {
@@ -387,16 +462,26 @@ function find_unlisted_anchors(anchors, tours) {
 // ---------------------------------------------------------------------------
 // check
 
+function describe_missing_figure(tour, figure) {
+  return "                MISSING FIGURE tours/" + figure.file + " (linked at tours/" + tour.file_name + ":" + figure.line + ")";
+}
+
 function run_check() {
-  const { anchors, problems } = read_all_anchors();
+  const { anchors, problems } = read_all_anchors(console.log);
   const tours = read_all_tours();
   let ok_count = 0;
   let stale_count = 0;
   let not_found_count = 0;
+  let missing_figure_count = 0;
 
   for (const tour of tours) {
     console.log("");
     console.log("tour " + tour.tour_name + " (tours/" + tour.file_name + "): " + tour.title);
+    for (const figure of tour.intro_figures) {
+      if (figure_file_exists(figure)) continue;
+      missing_figure_count++;
+      console.log(describe_missing_figure(tour, figure));
+    }
     for (const stop of tour.stops) {
       const result = evaluate_stop(stop, tour.tour_name, anchors);
       const number_text = String(stop.number).padStart(3);
@@ -419,6 +504,11 @@ function run_check() {
       for (const anchor of result.stop_anchors) {
         console.log("                " + anchor.relative_path + ":" + anchor.node_start_line);
       }
+      for (const figure of stop.figures) {
+        if (figure_file_exists(figure)) continue;
+        missing_figure_count++;
+        console.log(describe_missing_figure(tour, figure));
+      }
     }
   }
 
@@ -436,6 +526,10 @@ function run_check() {
     "summary: " + ok_count + " ok, " + stale_count + " stale, " + not_found_count + " not found, "
       + unlisted_anchors.length + " unlisted anchors, " + problems.length + " anchor problems",
   );
+  if (missing_figure_count > 0) {
+    console.log(missing_figure_count + " figure files missing, see MISSING FIGURE above");
+    process.exitCode = 1;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -456,7 +550,7 @@ function run_stamp(command_arguments) {
     return;
   }
 
-  const { anchors } = read_all_anchors();
+  const { anchors } = read_all_anchors(console.log);
   const tour = read_tour_file(file_name);
   let has_changed_lines = false;
 
@@ -905,38 +999,105 @@ function highlight_typescript_lines(text) {
   return line_parts.map((parts) => parts.join(""));
 }
 
-function render_code_block(anchor) {
-  const label = anchor.relative_path + ":" + anchor.node_start_line;
-  const lines = highlight_typescript_lines(anchor.display_lines.join("\n"));
+// ---------------------------------------------------------------------------
+// What `build` and `json` both show of a tour, collected once: per stop its
+// status, its code blocks with highlighted lines, and its figures.
+
+// One code block: the code an anchor marks, highlighted, and where it folds.
+function collect_code_block(anchor) {
+  const code_text = anchor.display_lines.join("\n");
+  const highlighted_lines = highlight_typescript_lines(code_text);
+  let shown_line_count = highlighted_lines.length;
+  if (highlighted_lines.length > fold_after_lines + fold_margin_lines) shown_line_count = fold_after_lines;
+  return {
+    file: anchor.relative_path,
+    first_line: anchor.node_start_line,
+    label: anchor.relative_path + ":" + anchor.node_start_line,
+    prose_markdown: anchor.prose_markdown,
+    code_text,
+    highlighted_lines,
+    shown_line_count,
+  };
+}
+
+function collect_figure(figure) {
+  return {
+    line: figure.line,
+    label: figure.label,
+    file: figure.file,
+    is_present: figure_file_exists(figure),
+  };
+}
+
+function collect_tour_view(tour, anchors) {
+  const stop_views = [];
+  for (const stop of tour.stops) {
+    const result = evaluate_stop(stop, tour.tour_name, anchors);
+    stop_views.push({
+      stop,
+      status: result.status,
+      current_stamp: result.current_stamp,
+      code_blocks: result.stop_anchors.map(collect_code_block),
+      figures: stop.figures.map(collect_figure),
+    });
+  }
+  return {
+    tour,
+    intro_figures: tour.intro_figures.map(collect_figure),
+    stop_views,
+  };
+}
+
+function format_git_state(git_state) {
+  if (git_state.short_hash === null) return "git state unknown";
+  let git_text = "git " + git_state.short_hash;
+  if (git_state.has_uncommitted_source_changes) git_text += " with uncommitted changes";
+  return git_text;
+}
+
+// ---------------------------------------------------------------------------
+// The page
+
+function render_code_block(code_block) {
+  const lines = code_block.highlighted_lines;
   let body_html = "";
-  if (lines.length > fold_after_lines + fold_margin_lines) {
-    const shown_lines = lines.slice(0, fold_after_lines);
-    const folded_lines = lines.slice(fold_after_lines);
+  if (code_block.shown_line_count < lines.length) {
+    const shown_lines = lines.slice(0, code_block.shown_line_count);
+    const folded_lines = lines.slice(code_block.shown_line_count);
     body_html = "<pre><code>" + shown_lines.join("\n") + "</code></pre>"
       + "<details><summary>show " + folded_lines.length + " more lines</summary>"
       + "<pre class=\"folded\"><code>" + folded_lines.join("\n") + "</code></pre></details>";
   } else {
     body_html = "<pre><code>" + lines.join("\n") + "</code></pre>";
   }
-  return "<figure class=\"code-block\"><figcaption>" + escape_html(label) + "</figcaption>" + body_html + "</figure>";
+  return "<figure class=\"code-block\"><figcaption>" + escape_html(code_block.label) + "</figcaption>" + body_html + "</figure>";
 }
 
-function render_stop(result, tour_name) {
-  const stop = result.stop;
+// The page is in `docs/`, the figure file in `tours/`.
+function render_figure(figure) {
+  if (!figure.is_present) {
+    return "<div class=\"missing-bar\">Figure not found: <code>tours/" + escape_html(figure.file) + "</code> (" + render_inline(figure.label) + ")</div>";
+  }
+  return "<figure class=\"tour-figure\"><figcaption>" + render_inline(figure.label) + "</figcaption>"
+    + "<iframe sandbox=\"allow-scripts\" src=\"../tours/" + escape_html(figure.file) + "\" title=\"" + escape_html(figure.label) + "\" loading=\"lazy\"></iframe></figure>";
+}
+
+function render_stop(stop_view, tour_name) {
+  const stop = stop_view.stop;
   const parts = [];
   parts.push("<section class=\"stop\" id=\"" + stop.stop_id + "\">");
   parts.push("<h2><span class=\"stop-number\">" + stop.number + ".</span> " + render_inline(stop.heading) + "</h2>");
-  if (result.status === "stale") {
-    let stamp_detail = "stamp " + stop.written_stamp + ", code now " + result.current_stamp;
-    if (stop.written_stamp === null) stamp_detail = "never stamped, code now " + result.current_stamp;
+  if (stop_view.status === "stale") {
+    let stamp_detail = "stamp " + stop.written_stamp + ", code now " + stop_view.current_stamp;
+    if (stop.written_stamp === null) stamp_detail = "never stamped, code now " + stop_view.current_stamp;
     parts.push("<div class=\"stale-bar\">The code below changed since this text was written. <span class=\"stamp\">(" + stamp_detail + ")</span></div>");
   }
-  if (result.status === "not found") {
+  if (stop_view.status === "not found") {
     parts.push("<div class=\"missing-bar\">Not found: no anchor <code>// TOUR " + escape_html(tour_name + "/" + stop.stop_id) + "</code> in the source.</div>");
   }
   const prose_parts = [];
-  for (const anchor of result.stop_anchors) {
-    if (anchor.prose_markdown.trim() !== "") prose_parts.push(anchor.prose_markdown);
+  for (const code_block of stop_view.code_blocks) {
+    if (code_block.prose_markdown.trim() !== "") prose_parts.push(code_block.prose_markdown);
   }
   if (prose_parts.length > 0) {
     parts.push("<div class=\"prose from-code\">" + render_markdown(prose_parts.join("\n\n")) + "</div>");
@@ -944,7 +1105,8 @@ function render_stop(result, tour_name) {
   if (stop.markdown !== "") {
     parts.push("<div class=\"prose from-tour\">" + render_markdown(stop.markdown) + "</div>");
   }
-  for (const anchor of result.stop_anchors) parts.push(render_code_block(anchor));
+  for (const figure of stop_view.figures) parts.push(render_figure(figure));
+  for (const code_block of stop_view.code_blocks) parts.push(render_code_block(code_block));
   parts.push("</section>");
   return parts.join("\n");
 }
@@ -994,57 +1156,145 @@ img { max-width: 100%; }
 .tok-type { color: var(--token-type); }
 `;
 
-function render_tour_page(tour, results, git_state, built_at) {
+// Only in the page of a tour that has figures, so the page of a tour without
+// any stays as it was.
+const figure_css = `.tour-figure { margin: 1em 0; }
+.tour-figure figcaption { font-size: 13px; color: var(--muted); margin-bottom: 2px; }
+.tour-figure iframe { display: block; width: 100%; height: 560px; border: 1px solid var(--line); border-radius: 6px; background: var(--background); }
+`;
+
+function count_stop_statuses(stop_views) {
   let stale_count = 0;
   let not_found_count = 0;
-  for (const result of results) {
-    if (result.status === "stale") stale_count++;
-    if (result.status === "not found") not_found_count++;
+  for (const stop_view of stop_views) {
+    if (stop_view.status === "stale") stale_count++;
+    if (stop_view.status === "not found") not_found_count++;
   }
-  let git_text = "git state unknown";
-  if (git_state.short_hash !== null) {
-    git_text = "git " + git_state.short_hash;
-    if (git_state.has_uncommitted_source_changes) git_text += " with uncommitted changes";
+  return { stale_count, not_found_count };
+}
+
+function render_tour_page(tour_view, git_state, built_at) {
+  const tour = tour_view.tour;
+  const { stale_count, not_found_count } = count_stop_statuses(tour_view.stop_views);
+  const git_text = format_git_state(git_state);
+  const counts_text = tour_view.stop_views.length + " stops, " + stale_count + " stale, " + not_found_count + " not found";
+  let has_figures = tour_view.intro_figures.length > 0;
+  for (const stop_view of tour_view.stop_views) {
+    if (stop_view.figures.length > 0) has_figures = true;
   }
-  const counts_text = results.length + " stops, " + stale_count + " stale, " + not_found_count + " not found";
+  let css = page_css;
+  if (has_figures) css += figure_css;
 
   const parts = [];
   parts.push("<!doctype html>");
   parts.push("<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
   parts.push("<title>" + escape_html(tour.title) + "</title>");
-  parts.push("<style>" + page_css + "</style></head><body><main>");
+  parts.push("<style>" + css + "</style></head><body><main>");
   parts.push("<div id=\"top\">Built " + escape_html(format_local_date_time(built_at)) + " from " + escape_html(git_text) + " · " + escape_html(counts_text) + "</div>");
   parts.push("<h1>" + render_inline(tour.title) + "</h1>");
   if (tour.intro_markdown !== "") {
     parts.push("<div class=\"prose intro\">" + render_markdown(tour.intro_markdown) + "</div>");
   }
-  for (const result of results) parts.push(render_stop(result, tour.tour_name));
+  for (const figure of tour_view.intro_figures) parts.push(render_figure(figure));
+  for (const stop_view of tour_view.stop_views) parts.push(render_stop(stop_view, tour.tour_name));
   parts.push("</main></body></html>");
   return parts.join("\n") + "\n";
 }
 
 function run_build() {
-  const { anchors } = read_all_anchors();
+  const { anchors } = read_all_anchors(console.log);
   const tours = read_all_tours();
   const git_state = read_git_state();
   const built_at = new Date();
   for (const tour of tours) {
-    const results = tour.stops.map((stop) => evaluate_stop(stop, tour.tour_name, anchors));
+    const tour_view = collect_tour_view(tour, anchors);
     const output_path = docs_dir + "/tour-" + tour.tour_name + ".html";
-    fs.writeFileSync(output_path, render_tour_page(tour, results, git_state, built_at), "utf8");
-    let stale_count = 0;
-    let not_found_count = 0;
-    for (const result of results) {
-      if (result.status === "stale") stale_count++;
-      if (result.status === "not found") not_found_count++;
-    }
-    console.log("wrote " + output_path + " (" + results.length + " stops, " + stale_count + " stale, " + not_found_count + " not found)");
+    fs.writeFileSync(output_path, render_tour_page(tour_view, git_state, built_at), "utf8");
+    const { stale_count, not_found_count } = count_stop_statuses(tour_view.stop_views);
+    console.log("wrote " + output_path + " (" + tour_view.stop_views.length + " stops, " + stale_count + " stale, " + not_found_count + " not found)");
   }
 }
 
 // ---------------------------------------------------------------------------
+// json: one tour for the review server, which draws it in its own page. The
+// `*_html` fields are what `build` puts in docs/tour-<tour-name>.html, so both
+// pages show the same thing. Line numbers are 1-based in the tour file as it is
+// on disk, thread lines counted.
 
-const usage_text = "usage: node code_tour.mjs check | build | stamp <tour-name> <stop-id> [<stop-id>...]";
+function figure_to_json(figure) {
+  return { line: figure.line, label: figure.label, file: figure.file };
+}
+
+function code_block_to_json(code_block) {
+  return {
+    file: code_block.file,
+    first_line: code_block.first_line,
+    label: code_block.label,
+    prose_markdown: code_block.prose_markdown,
+    prose_html: render_markdown(code_block.prose_markdown),
+    code_text: code_block.code_text,
+    code_html: code_block.highlighted_lines.join("\n"),
+    shown_line_count: code_block.shown_line_count,
+  };
+}
+
+function stop_view_to_json(stop_view) {
+  const stop = stop_view.stop;
+  let state = stop_view.status;
+  if (state === "not found") state = "not_found";
+  return {
+    stop_id: stop.stop_id,
+    heading: stop.heading,
+    heading_line: stop.heading_line,
+    id_line: stop.id_line_index + 1,
+    state,
+    note_markdown: stop.markdown,
+    note_html: render_markdown(stop.markdown),
+    figures: stop_view.figures.map(figure_to_json),
+    blocks: stop_view.code_blocks.map(code_block_to_json),
+  };
+}
+
+function tour_view_to_json(tour_view, git_state, built_at) {
+  const tour = tour_view.tour;
+  return {
+    tour_name: tour.tour_name,
+    title: tour.title,
+    built_at: format_local_date_time(built_at),
+    git: format_git_state(git_state),
+    intro_markdown: tour.intro_markdown,
+    intro_html: render_markdown(tour.intro_markdown),
+    intro_figures: tour_view.intro_figures.map(figure_to_json),
+    stops: tour_view.stop_views.map(stop_view_to_json),
+  };
+}
+
+// Prints the JSON and nothing else on stdout; progress lines go to stderr.
+function run_json(command_arguments) {
+  if (command_arguments.length !== 1) {
+    console.error("json needs one tour name: json <tour-name>");
+    process.exitCode = 1;
+    return;
+  }
+  const tour_name = command_arguments[0];
+  const file_name = "tour-" + tour_name + ".md";
+  if (!tour_file_pattern.test(file_name) || !fs.existsSync(tours_dir + "/" + file_name)) {
+    console.error("no tour file " + tours_dir + "/" + file_name);
+    process.exitCode = 1;
+    return;
+  }
+
+  const { anchors } = read_all_anchors(console.error);
+  const tour = read_tour_file(file_name);
+  const git_state = read_git_state();
+  const built_at = new Date();
+  const tour_view = collect_tour_view(tour, anchors);
+  process.stdout.write(JSON.stringify(tour_view_to_json(tour_view, git_state, built_at)) + "\n");
+}
+
+// ---------------------------------------------------------------------------
+
+const usage_text = "usage: node code_tour.mjs check | build | stamp <tour-name> <stop-id> [<stop-id>...] | json <tour-name>";
 const [command, ...command_arguments] = process.argv.slice(2);
 if (command === "check") {
   run_check();
@@ -1052,6 +1302,8 @@ if (command === "check") {
   run_build();
 } else if (command === "stamp") {
   run_stamp(command_arguments);
+} else if (command === "json") {
+  run_json(command_arguments);
 } else {
   console.error(usage_text);
   process.exitCode = 1;

@@ -2,5 +2,8 @@ node_modules/
 dist/
 # The Loomis plate behind the fit-head-to-loomis-girl page: a book scan, kept out of the repo.
 public/loomis-girl-front-and-profile.webp
+# The review server's log of page actions on a tour and the threads-awaiting script's state, kept beside the tour file.
+tours/*.review-log.jsonl
+tours/*.review-actions-seen.json
 # Scratch: one-off scripts, logs, backups. A script worth keeping does not live in tmp/.
 tmp/
