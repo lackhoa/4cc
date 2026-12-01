@@ -2,7 +2,7 @@
 // game/framework_draw.cpp): each sample is offset perpendicular to the curve
 // tangent IN CAMERA SPACE (billboard), so a stroke never vanishes edge-on.
 // Radius is world-space (thins with distance): RIBBON_RADIUS times the stroke's
-// width profile (document.ts stroke_width_profile, edited in the sketchpad's width panel;
+// width profile (document.ts stroke_width_profile, edited in the sketchpad's style panel;
 // nothing stored = DEFAULT_STROKE_WIDTHS, a plain constant-width line), read by length
 // fraction along the drawn line, not by the curve parameter. Mesh depends on
 // the camera — rebuild it whenever the camera moves.

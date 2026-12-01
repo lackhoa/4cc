@@ -97,7 +97,7 @@ export type Stroke = {
   midline?: boolean; // the whole curve lies in x = 0: both endpoints and both handles (Q69)
   // Width profile (stroke_width_profile): the two end numbers are the end vertices' widths,
   // these two are added to the straight run between them at 1/3 and 2/3. Absent = the
-  // straight run itself, an "untouched line" (stroke_is_touched). A pair set in width mode
+  // straight run itself, an "untouched line" (stroke_is_touched). A pair set in style mode
   // stays stored even at [0, 0], until make_stroke_untouched; store_stroke_middle_values
   // (split, merge, the slider and taper presets) stores [0, 0] as absent.
   width_middle_offsets?: [number, number];
@@ -301,7 +301,7 @@ export function set_stroke_middle_value(
   else stroke.lightness_middle_offsets = offsets;
 }
 
-// Sets control number `index` (0..3) of the stroke's profile of `kind` (plan Q5, width mode).
+// Sets control number `index` (0..3) of the stroke's profile of `kind` (plan Q5, style mode).
 // 0 and 3 set the end's junction (set_vertex_junction_value), so every stroke ending there
 // gets the new number; each keeps its middle offsets, so its middles move with the straight
 // run and a bump keeps its shape. 1 and 2 set this stroke's own middle

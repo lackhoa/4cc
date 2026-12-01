@@ -2,8 +2,8 @@
 // Sketchpad rework (plan step 7): strokes are single cubics put down with the
 // armed line tool and shaped afterwards; endpoints live in a shared vertex
 // table so joined strokes can never tear. Bare pen drags orbit (Q27/Q35), also
-// when they start on the selected stroke; vertex/handle drags reshape. In width mode
-// (the width panel open) a pen drag on any line changes its width instead, and
+// when they start on the selected stroke; vertex/handle drags reshape. In style mode
+// (the style panel open) a pen drag on any line changes its width instead, and
 // nothing is reshaped.
 // Finger = camera throughout (1-finger orbit, 2-finger pan/zoom).
 //
@@ -99,7 +99,7 @@ const LOCKED_LAYER_SURFACE_COLOR = { r: 0.66, g: 0.6, b: 0.48 };
 // STROKE_COLOR to the background.
 const INHIBITED_STROKE_COLOR = { r: 0.33, g: 0.33, b: 0.33 };
 // An untouched line (not stroke_is_touched: no middle offsets of its own, its middles follow
-// its junctions) in the edit view while width mode is on, so it stands apart from the touched
+// its junctions) in the edit view while style mode is on, so it stands apart from the touched
 // lines, which keep their own color. A slate blue, between STROKE_COLOR and
 // INHIBITED_STROKE_COLOR in darkness.
 const UNTOUCHED_STROKE_COLOR = { r: 0.2, g: 0.27, b: 0.42 };
@@ -277,7 +277,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // Hot item: what a tap at the hovering pen's position would select,
   // resolved every frame (the camera can move under a still pen) with the same
   // picks and priority as the tap (pick_tap_target), and drawn in
-  // HOT_COLOR so the user knows before committing. In width mode only lines are hot
+  // HOT_COLOR so the user knows before committing. In style mode only lines are hot
   // (what the pen-down grabs), drawn tinted (resolve_stroke_width_tint).
   type HotItem =
     | { kind: "stroke"; stroke_id: StrokeId }
@@ -291,7 +291,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   let stroke_width_drag: StrokeWidthDrag | null = null;
   type StrokeWidthTint = { stroke_id: StrokeId; width_index: number };
   let stroke_width_tint: StrokeWidthTint | null = null;
-  // The width panel's `raw` number under the pointer, and the one whose field has the
+  // The style panel's `raw` number under the pointer, and the one whose field has the
   // focus: its place on the panel's line is tinted (resolve_stroke_width_tint).
   let hovered_raw_number_index: number | null = null;
   let focused_raw_number_index: number | null = null;
@@ -306,8 +306,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     | { kind: "patch"; patch: number } // index into tablet_document.patches
     | { kind: "nothing" };
   function pick_tap_target(screen: V2): TapTarget {
-    // In width mode the handles are not drawn, so a tap does not pick them.
-    if (edit_state !== null && !width_mode_is_on()) {
+    // In style mode the handles are not drawn, so a tap does not pick them.
+    if (edit_state !== null && !style_mode_is_on()) {
       const stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
       const key = pick_stroke_point(stroke, tablet_document, camera, screen, canvas);
       if (key === "p1" || key === "p2") return { kind: "handle", key };
@@ -351,21 +351,21 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     };
   }
 
-  // The line a width-mode pen-down at `screen` grabs: the nearest pickable line, judged
+  // The line a style-mode pen-down at `screen` grabs: the nearest pickable line, judged
   // like a tap's line pick (hidden behind a drawn fill = not picked), but ahead of
-  // vertices and handles, which width mode never moves.
-  function pick_width_mode_stroke(screen: V2): StrokeId | null {
+  // vertices and handles, which style mode never moves.
+  function pick_style_mode_stroke(screen: V2): StrokeId | null {
     const visibility_filter = surface_drawn ? point_visibility_test_for_one_pick() : undefined;
     return timed("pick.stroke", () => pick_stroke(tablet_document, camera, screen, canvas, pickable_layers(),visibility_filter));
   }
 
-  // What a width-mode pen-down at `screen` would drag: the line (pick_width_mode_stroke), the
+  // What a style-mode pen-down at `screen` would drag: the line (pick_style_mode_stroke), the
   // spot on it and the width number strongest there. Null when no line is under the pen, or
   // when that number can't be set (stroke_control_value_is_editable: an end on a vertex pinned
   // to a stroke, a middle of an inhibited line); then nothing lights up and the pen orbits.
-  type WidthModeGrab = { stroke_id: StrokeId; spot: StrokeWidthGrabbedSpot; width_index: number };
-  function width_mode_grab_at(screen: V2): WidthModeGrab | null {
-    const stroke_id = pick_width_mode_stroke(screen);
+  type StyleModeGrab = { stroke_id: StrokeId; spot: StrokeWidthGrabbedSpot; width_index: number };
+  function style_mode_grab_at(screen: V2): StyleModeGrab | null {
+    const stroke_id = pick_style_mode_stroke(screen);
     if (stroke_id === null) return null;
     const spot = stroke_width_grabbed_spot(stroke_id, screen);
     if (spot === null) return null;
@@ -381,10 +381,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       const picked = pick_stroke(tablet_document, camera, hover_screen, canvas, pickable_layers());
       return picked === null ? null : { kind: "stroke", stroke_id: picked };
     }
-    if (width_mode_is_on()) {
-      // Width mode: the pen grabs lines only, so only a line lights up, and only where its
-      // number can be dragged (width_mode_grab_at).
-      const grab = width_mode_grab_at(hover_screen);
+    if (style_mode_is_on()) {
+      // Style mode: the pen grabs lines only, so only a line lights up, and only where its
+      // number can be dragged (style_mode_grab_at).
+      const grab = style_mode_grab_at(hover_screen);
       if (grab === null) return null;
       return { kind: "stroke", stroke_id: grab.stroke_id };
     }
@@ -448,7 +448,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     refresh_always_drawn_button_armed();
     refresh_smooth_button_armed();
     refresh_history_panel();
-    refresh_width_panel();
+    refresh_style_panel();
     add_frame_timing("request.refresh_panels", refresh_started_ms);
     persistence.history_snapshot = current_history_snapshot();
     timed("request.autosave", () => schedule_autosave(persistence, tablet_document, camera));
@@ -507,7 +507,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (frame_is_camera_only) hot_item = null;
     else hot_item = timed("frame.hot_item", resolve_hot_item);
     stroke_width_tint = resolve_stroke_width_tint();
-    refresh_width_panel_picked_number();
+    refresh_style_panel_picked_number();
     // Ribbons are camera-facing (desktop parity) — retessellate every frame.
     timed("frame.stroke_mesh", () => rebuild_stroke_mesh(edit_state === null ? null : edit_state.stroke_id));
     // See surface_mesh_built_without_hot_patch: a camera-only frame usually keeps the fills.
@@ -659,10 +659,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         own_color = INHIBITED_STROKE_COLOR;
         own_lightness_additions = null;
       }
-      // Width mode in the edit view tells an untouched line from a touched one: the touched
+      // Style mode in the edit view tells an untouched line from a touched one: the touched
       // line keeps its own color and lightness, as it is rendered. The picture view draws
       // both as they are.
-      const is_shown_as_untouched = !is_picture_view && width_mode_is_on() && !is_inhibited && !stroke_is_touched(stroke);
+      const is_shown_as_untouched = !is_picture_view && style_mode_is_on() && !is_inhibited && !stroke_is_touched(stroke);
       if (is_shown_as_untouched) {
         own_color = UNTOUCHED_STROKE_COLOR;
         own_lightness_additions = null;
@@ -675,7 +675,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       if (!is_picture_view) mirrored_side_widths = stored_side_widths;
       let color = own_color;
       let lightness_additions = own_lightness_additions;
-      // The line a width drag changes, or a hovering pen in width mode would grab: its own
+      // The line a width drag changes, or a hovering pen in style mode would grab: its own
       // color on both sides, with HOT_COLOR mixed in where the picked number acts.
       let tint: RibbonTint | null = null;
       if (stroke_width_tint !== null && stroke_width_tint.stroke_id === stroke.id) {
@@ -1049,9 +1049,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         append_billboard_disc(world_position, handle_half * HOT_SIZE_SCALE, basis.right, basis.up, HOT_COLOR, triangle_vertices);
       }
     }
-    // Width mode draws no control points of the selected line: no handles, handle lines
+    // Style mode draws no control points of the selected line: no handles, handle lines
     // or end markers (its own width tint on the line stays).
-    if (edit_state === null || width_mode_is_on()) {
+    if (edit_state === null || style_mode_is_on()) {
       set_overlay_lines(renderer, new Float32Array(0));
       set_overlay_triangles(renderer, new Float32Array(triangle_vertices));
       return;
@@ -1442,7 +1442,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     set_strokes_always_drawn(tablet_document, strokes, turn_on);
     end_history_step(history, tablet_document, `${turn_on ? "always drawn" : "construction"} on strokes ${strokes.join(" ")}`);
     refresh_always_drawn_button_armed();
-    refresh_width_panel(); // its facing within row shows the same limit
+    refresh_style_panel(); // its facing within row shows the same limit
     request_render();
   }
   always_drawn_button.addEventListener("click", document_toggle_always_drawn);
@@ -1758,7 +1758,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     request_render();
   });
 
-  // Width panel: the C++ Selection panel's radii controls (game_main.cpp, search
+  // Style panel: the C++ Selection panel's radii controls (game_main.cpp, search
   // "raw radii") for the selected stroke. `width` scales the stroke's own profile
   // (keeps its taper), `taper` picks a preset end shape at that width, `raw`
   // shows the four multipliers (read only; a width drag on the line changes one of
@@ -1768,9 +1768,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // `facing within` the stroke's drawn_whole_facing_within_turns. The wheel
   // steps the control under the pointer. One history entry per
   // slider drag or per picked value; consecutive edits of one stroke merge into one entry.
-  // While the panel is open the sketchpad is in width mode (see stroke_width_drag_begin).
-  const width_button = document.getElementById("width_button") as HTMLButtonElement;
-  const width_panel = document.getElementById("width_panel") as HTMLDivElement;
+  // While the panel is open the sketchpad is in style mode (see stroke_width_drag_begin).
+  const style_button = document.getElementById("style_button") as HTMLButtonElement;
+  const style_panel = document.getElementById("style_panel") as HTMLDivElement;
   const WIDTH_SLIDER_MIN = 0.1, WIDTH_SLIDER_MAX = 4; // log scale, as the C++ slider
   const TAPER_PRESETS: { name: string; widths: StrokeWidths }[] = [
     { name: "flat", widths: [1, 1, 1, 1] },
@@ -1778,11 +1778,11 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     { name: "tip in (.25 1 1 1)", widths: [0.25, 1, 1, 1] },
     { name: "tip out (1 1 1 .25)", widths: [1, 1, 1, 0.25] },
   ];
-  const width_panel_empty = document.createElement("div");
-  width_panel_empty.className = "empty";
-  width_panel_empty.textContent = "(no line selected)";
-  const width_panel_controls = document.createElement("div");
-  width_panel_controls.className = "controls";
+  const style_panel_empty = document.createElement("div");
+  style_panel_empty.className = "empty";
+  style_panel_empty.textContent = "(no line selected)";
+  const style_panel_controls = document.createElement("div");
+  style_panel_controls.className = "controls";
   const width_slider = document.createElement("input");
   width_slider.type = "range";
   width_slider.min = "0";
@@ -1833,7 +1833,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   facing_within_slider.title = "the line is drawn whole when the eye is within this angle of the line's plane normal (1 turn = 360°)";
   const facing_within_readout = document.createElement("span");
   const facing_within_row = labelled_row("facing within", facing_within_slider, facing_within_readout);
-  width_panel_controls.append(
+  style_panel_controls.append(
     labelled_row("width", width_slider, width_readout),
     labelled_row("taper", taper_select),
     labelled_row("raw", ...raw_numbers),
@@ -1846,7 +1846,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   const make_untouched_button = document.createElement("button");
   make_untouched_button.textContent = "make untouched again";
   make_untouched_button.title = "drop this line's own middle widths and lightness: its middles follow its ends again";
-  width_panel_controls.append(make_untouched_button);
+  style_panel_controls.append(make_untouched_button);
   make_untouched_button.addEventListener("click", () => {
     if (edit_state === null) return;
     const stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
@@ -1860,7 +1860,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // and lightness to the other selected lines.
   const transfer_style_button = document.createElement("button");
   transfer_style_button.textContent = "transfer style";
-  width_panel_controls.append(transfer_style_button);
+  style_panel_controls.append(transfer_style_button);
   transfer_style_button.addEventListener("click", () => {
     if (edit_state === null || extra_selection.length === 0) return;
     begin_history_step(history, tablet_document);
@@ -1868,7 +1868,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     end_history_step(history, tablet_document, `transfer style of stroke ${edit_state.stroke_id} to ${extra_selection.join(" ")}`);
     request_render();
   });
-  width_panel.append(width_panel_empty, width_panel_controls);
+  style_panel.append(style_panel_empty, style_panel_controls);
 
   function largest_width(widths: StrokeWidths): number {
     return Math.max(widths[0], widths[1], widths[2], widths[3]);
@@ -1892,10 +1892,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   function selected_stroke_number_is_editable(kind: StrokeProfileKind, index: number): boolean {
     return stroke_control_value_is_editable(tablet_document, stroke_by_id(tablet_document, edit_state!.stroke_id), kind, index);
   }
-  function refresh_width_panel(): void {
+  function refresh_style_panel(): void {
     const has_stroke = edit_state !== null;
-    width_panel_empty.style.display = has_stroke ? "none" : "";
-    width_panel_controls.style.display = has_stroke ? "" : "none";
+    style_panel_empty.style.display = has_stroke ? "none" : "";
+    style_panel_controls.style.display = has_stroke ? "" : "none";
     if (!has_stroke) {
       // NOTE: a hidden number gets no pointerleave, so its hover would tint the next selected line.
       hovered_raw_number_index = null;
@@ -1942,7 +1942,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // Highlights the number a width drag changes, or a hovering pen would grab, when that
   // line is the one the panel shows (another line's number is not in the row). Every
   // frame, since a hover frame does not refresh the rest of the panel.
-  function refresh_width_panel_picked_number(): void {
+  function refresh_style_panel_picked_number(): void {
     let picked_index = -1;
     if (stroke_width_tint !== null && edit_state !== null && stroke_width_tint.stroke_id === edit_state.stroke_id) {
       picked_index = stroke_width_tint.width_index;
@@ -2165,7 +2165,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         const value = Math.max(round_wheel_value(stored[index] + wheel_step(event, 0.05)), lowest_profile_number(kind, stored[index]));
         apply_profile_number_to_selected_stroke(kind, index, value);
         commit_widths_edit(profile_number_label(kind, index));
-        // refresh_width_panel leaves a focused field alone.
+        // refresh_style_panel leaves a focused field alone.
         number.value = value.toFixed(2);
       }, { passive: false });
       number.addEventListener("change", () => set_typed_profile_number(kind, index));
@@ -2180,7 +2180,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
           number.blur();
         }
       });
-      number.addEventListener("blur", refresh_width_panel);
+      number.addEventListener("blur", refresh_style_panel);
     });
   }
   attach_profile_number_listeners("width");
@@ -2190,18 +2190,18 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   canvas.addEventListener("pointerdown", () => {
     for (const number of all_profile_numbers) if (number === document.activeElement) number.blur();
   }, true);
-  width_button.addEventListener("click", () => {
-    width_panel.classList.toggle("open");
-    width_button.classList.toggle("armed", width_panel.classList.contains("open"));
-    // The hot item and the tint follow width mode, so the whole frame is redrawn.
+  style_button.addEventListener("click", () => {
+    style_panel.classList.toggle("open");
+    style_button.classList.toggle("armed", style_panel.classList.contains("open"));
+    // The hot item and the tint follow style mode, so the whole frame is redrawn.
     request_render();
   });
 
-  // Width mode: on while the width panel is open. Pen down on any line (its stored side)
+  // Style mode: on while the style panel is open. Pen down on any line (its stored side)
   // selects it and starts a width drag; control points, pins and handles don't move;
   // pen down on empty space orbits. Fingers are the camera as always.
-  function width_mode_is_on(): boolean {
-    return width_panel.classList.contains("open");
+  function style_mode_is_on(): boolean {
+    return style_panel.classList.contains("open");
   }
 
   // The spot of a line nearest a screen position, on the line as its ribbon draws it
@@ -2266,9 +2266,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // line's screen normal instead (the pen sits on the centre of a thin line).
   const STROKE_WIDTH_DRAG_CENTER_PIXELS = 2;
 
-  // Starts the width drag of `grab` (width_mode_grab_at), the pen down at `screen`; false
+  // Starts the width drag of `grab` (style_mode_grab_at), the pen down at `screen`; false
   // when the spot's scale can't be found on screen (then the pen-down is not a width drag).
-  function stroke_width_drag_begin(grab: WidthModeGrab, screen: V2): boolean {
+  function stroke_width_drag_begin(grab: StyleModeGrab, screen: V2): boolean {
     const stroke_id = grab.stroke_id;
     const spot = grab.spot;
     const project = camera_screen_projector(camera, canvas.clientWidth, canvas.clientHeight);
@@ -2338,15 +2338,15 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   }
 
   // What the tint along a line shows this frame: the number a running width drag changes,
-  // or the `raw` number hovered or focused in the width panel, or in width mode the number
+  // or the `raw` number hovered or focused in the style panel, or in style mode the number
   // a pen-down at the hovering pen would grab; null otherwise.
   function resolve_stroke_width_tint(): StrokeWidthTint | null {
     if (stroke_width_drag !== null) return { stroke_id: stroke_width_drag.stroke_id, width_index: stroke_width_drag.width_index };
     const panel_width_index = hovered_raw_number_index ?? focused_raw_number_index;
-    if (panel_width_index !== null && edit_state !== null && width_mode_is_on()) {
+    if (panel_width_index !== null && edit_state !== null && style_mode_is_on()) {
       return { stroke_id: edit_state.stroke_id, width_index: panel_width_index };
     }
-    if (!width_mode_is_on() || armed_tool !== null || hover_screen === null) return null;
+    if (!style_mode_is_on() || armed_tool !== null || hover_screen === null) return null;
     if (hot_item === null || hot_item.kind !== "stroke") return null;
     const spot = stroke_width_grabbed_spot(hot_item.stroke_id, hover_screen);
     if (spot === null) return null;
@@ -2388,7 +2388,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // of an on-surface line refits that line (refit_on_surface_stroke_control_points).
   function nudge_selected_handle(right_steps: number, up_steps: number, forward_steps: number, shift: boolean, in_plane: boolean): void {
     if (edit_state === null || edit_state.selected_handle === null || pen_down_screen !== null) return;
-    if (width_mode_is_on()) return; // the handle is not drawn in width mode
+    if (style_mode_is_on()) return; // the handle is not drawn in style mode
     const handle = edit_state.selected_handle;
     const step_pixels = NUDGE_STEP_PIXELS * (shift ? NUDGE_SHIFT_MULTIPLIER : 1);
     begin_history_step(history, tablet_document);
@@ -2520,11 +2520,11 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         const line_surface_layers = surface_drawn ? pickable_layers() : null;
         line_state = line_pen_down(tablet_document, camera, position, canvas, line_start_vertex, line_surface_layers);
         update_preview_line();
-      } else if (width_mode_is_on() && armed_tool === null) {
-        // Width mode: a line under the pen becomes the selected line (unless it already
+      } else if (style_mode_is_on() && armed_tool === null) {
+        // Style mode: a line under the pen becomes the selected line (unless it already
         // is) and its width drag starts; anywhere else the pen orbits, also on a spot whose
-        // number can't be dragged (width_mode_grab_at), where a tap still selects at pen-up.
-        const grab = width_mode_grab_at(position);
+        // number can't be dragged (style_mode_grab_at), where a tap still selects at pen-up.
+        const grab = style_mode_grab_at(position);
         if (grab !== null && stroke_width_drag_begin(grab, position)) {
           if (edit_state === null || edit_state.stroke_id !== grab.stroke_id) select_stroke_by_tap(grab.stroke_id, false);
         } else {
@@ -2922,7 +2922,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (event.key === "s") toggle_surface_drawn();
     if (event.key === "v") toggle_picture_view();
     if (event.key === "k") document_toggle_always_drawn();
-    if (event.key === "w") width_button.click(); // width mode on / off, as the "width" button
+    if (event.key === "w") style_button.click(); // style mode on / off, as the "style" button
   });
   // Eyeballs with the reference (Q9): the mesh is fetched on the first arm only.
   const eyeball_button = document.getElementById("eyeball_button") as HTMLButtonElement | null;

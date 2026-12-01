@@ -12,7 +12,7 @@
 //     Inhibited strokes are left out (their halves are inhibited, middles 0).
 // (d) An inhibited stroke's width profile is [start junction, 0, 0, end junction], also
 //     for one inhibited after loading (set_stroke_inhibited).
-// Width-mode editing (plan step 5), per file and on a small document built here:
+// Style-mode editing (plan step 5), per file and on a small document built here:
 // (e) A junction change (set_stroke_control_value on an end) moves that end of every stroke
 //     ending there to the new number and keeps each stroke's middle offsets.
 // (f) A middle change sets that middle and leaves both junctions and the other middle alone.
@@ -22,7 +22,7 @@
 // (i) A middle width number of an inhibited stroke is not written: nothing changes.
 // (j) stroke_width_control_value_influence_at is exact: adding 1 to a number through
 //     set_stroke_control_value changes the width at t by the influence at t.
-// (k) A [0, 0] middle offsets pair (set in width mode, still touched) survives a save and load.
+// (k) A [0, 0] middle offsets pair (set in style mode, still touched) survives a save and load.
 // Usage (from tablet/): npx tsx tmp/junction_widths_asserts.ts [--head-corrected <path>]
 // head-corrected is checked only when its path is given.
 import { readFileSync, readdirSync } from "node:fs";
@@ -107,7 +107,7 @@ function profile_of(tablet_document: TabletDocument, stroke: Stroke, kind: "widt
   return stroke_lightness_profile(tablet_document, stroke);
 }
 
-// What a width-mode edit of the stroke can change: its ends' own numbers and its offsets.
+// What a style-mode edit of the stroke can change: its ends' own numbers and its offsets.
 // Returns the function that puts them back as they were (absent stays absent).
 function stroke_edit_snapshot(tablet_document: TabletDocument, stroke: Stroke): () => void {
   const ends = [stroke.p0_vertex, stroke.p3_vertex].map((vertex_id) => tablet_document.vertices.find((vertex) => vertex.id === vertex_id)!);
@@ -128,7 +128,7 @@ function stroke_edit_snapshot(tablet_document: TabletDocument, stroke: Stroke): 
   };
 }
 
-type WidthModeCounts = {
+type StyleModeCounts = {
   junction_changes: number; // (e) strokes whose end was checked
   middle_changes: number; // (f)
   untouched: number; // (g)
@@ -140,8 +140,8 @@ type WidthModeCounts = {
 };
 
 // (e) to (k) on one document; every edit is undone before the next.
-function check_width_mode_edits(tablet_document: TabletDocument, name: string): WidthModeCounts {
-  const counts: WidthModeCounts = { junction_changes: 0, middle_changes: 0, untouched: 0, pinned_ends: 0, inhibited_middles: 0, influences: 0, influences_left_out: 0, zero_pair_round_trips: 0 };
+function check_style_mode_edits(tablet_document: TabletDocument, name: string): StyleModeCounts {
+  const counts: StyleModeCounts = { junction_changes: 0, middle_changes: 0, untouched: 0, pinned_ends: 0, inhibited_middles: 0, influences: 0, influences_left_out: 0, zero_pair_round_trips: 0 };
   const pinned_vertices = new Set(tablet_document.vertex_pins.map((pin) => pin.vertex));
 
   // (e)
@@ -277,7 +277,7 @@ function check_width_mode_edits(tablet_document: TabletDocument, name: string): 
   return counts;
 }
 
-function counts_text(counts: WidthModeCounts): string {
+function counts_text(counts: StyleModeCounts): string {
   return `(e) ${counts.junction_changes} stroke ends, (f) ${counts.middle_changes} middles, (g) ${counts.untouched} untouched, `
     + `(h) ${counts.pinned_ends} pinned ends, (i) ${counts.inhibited_middles} inhibited middles, (j) ${counts.influences} influences (${counts.influences_left_out} ends left out), `
     + `(k) ${counts.zero_pair_round_trips} [0, 0] round trips ok`;
@@ -285,7 +285,7 @@ function counts_text(counts: WidthModeCounts): string {
 
 // A small document with every case: junction b shared by three strokes (one touched, one
 // inhibited), and a vertex pinned to a stroke at the end of a fourth.
-function width_mode_test_document(): TabletDocument {
+function style_mode_test_document(): TabletDocument {
   const tablet_document = empty_document();
   const a = add_vertex(tablet_document, v3(0, 0, 0), SKULL_BONE_ID);
   const b = add_vertex(tablet_document, v3(1, 0, 0), SKULL_BONE_ID);
@@ -311,7 +311,7 @@ function width_mode_test_document(): TabletDocument {
 }
 
 {
-  const counts = check_width_mode_edits(width_mode_test_document(), "built document");
+  const counts = check_style_mode_edits(style_mode_test_document(), "built document");
   check(counts.pinned_ends > 0 && counts.inhibited_middles > 0 && counts.zero_pair_round_trips > 0, "built document: a case was not reached");
   console.log(`built document: ${counts_text(counts)}`);
 }
@@ -405,7 +405,7 @@ for (const path of paths) {
   console.log(`${path}: (a) ok; (b) ${compared_numbers} numbers ok, ${strokes_with_pinned_end} strokes with a pinned end left out; (c) ${split_count} splits ok; (d) ${inhibited_count} inhibited ok`);
 
   // (e) to (k)
-  console.log(`${path}: ${counts_text(check_width_mode_edits(loaded_document(json), path))}`);
+  console.log(`${path}: ${counts_text(check_style_mode_edits(loaded_document(json), path))}`);
 }
 console.log(`largest difference: (b) ${largest_agreeing_difference}, (c) ${largest_split_difference}, (j) ${largest_influence_difference}`);
 if (head_corrected_flag_index < 0) console.log("head-corrected not checked (pass --head-corrected <path> to check it)");
