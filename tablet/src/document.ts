@@ -535,6 +535,66 @@ function bone_turns_of_side(tablet_document: TabletDocument, is_mirrored_side: b
   return bone_turns.on_stored_side;
 }
 
+// The blink a page set on its document (plan-native-head-blink.md), kept beside the
+// document like the bone turns, for the same reason: save, autosave, the crash buffer and
+// the history snapshots never see it, and the file always holds the eye open.
+// - blink_weight: 0 = open, 1 = closed. A stroke with closes_onto_stroke draws its handles
+//   mixed this far toward that stroke's (stroke_world_ends_and_offsets).
+// - blinked_vertex_positions: where the pin pass put each vertex pinned on a blinking line
+//   (update_pinned_vertex_positions, Q4), in the vertex's bone space, read in place of the
+//   stored position; the stored one stays where the open lid puts it. Read only while
+//   blink_weight is above 0.
+type DocumentBlinkPose = { blink_weight: number; blinked_vertex_positions: Map<VertexId, V3> };
+const blink_pose_by_document = new WeakMap<TabletDocument, DocumentBlinkPose>();
+
+// Set the blink; at 0 every blinked position is forgotten. Above 0 they are kept, as the pin
+// pass's starting point (it settles a chain of pins in fewer sweeps from there).
+export function set_blink_weight(tablet_document: TabletDocument, blink_weight: number): void {
+  const pose = blink_pose_by_document.get(tablet_document);
+  let blinked_vertex_positions = new Map<VertexId, V3>();
+  if (blink_weight !== 0 && pose !== undefined) blinked_vertex_positions = pose.blinked_vertex_positions;
+  blink_pose_by_document.set(tablet_document, { blink_weight, blinked_vertex_positions });
+}
+
+export function blink_weight_of(tablet_document: TabletDocument): number {
+  return blink_pose_by_document.get(tablet_document)?.blink_weight ?? 0;
+}
+
+// Whether the blink changes any line: a weight above 0 and a stroke whose
+// closes_onto_stroke counts (stroke_closes_onto).
+export function blink_moves_strokes(tablet_document: TabletDocument): boolean {
+  if (blink_weight_of(tablet_document) === 0) return false;
+  return tablet_document.strokes.some((stroke) => stroke_closes_onto(tablet_document, stroke) !== null);
+}
+
+// The pin pass's write while the blink moves lines: the vertex's blinked position, a world
+// point as the stored side draws it (as set_vertex_world_position stores it), kept beside
+// the document. The vertex itself is not changed.
+export function set_blinked_vertex_world_position(tablet_document: TabletDocument, vertex_id: VertexId, world_position: V3): void {
+  const pose = blink_pose_by_document.get(tablet_document);
+  if (pose === undefined) return;
+  const vertex = vertex_by_id(tablet_document, vertex_id);
+  pose.blinked_vertex_positions.set(vertex_id, mat4_transform_point(mat4_invert(world_from_bone(tablet_document, vertex.bone_id)), world_position));
+}
+
+// Forget the blinked position of every vertex not in `kept_vertices` (a pin removed or
+// undone); with no set, of every vertex.
+export function forget_blinked_vertex_positions(tablet_document: TabletDocument, kept_vertices: ReadonlySet<VertexId> | null): void {
+  const pose = blink_pose_by_document.get(tablet_document);
+  if (pose === undefined) return;
+  for (const vertex_id of [...pose.blinked_vertex_positions.keys()]) {
+    if (kept_vertices === null || !kept_vertices.has(vertex_id)) pose.blinked_vertex_positions.delete(vertex_id);
+  }
+}
+
+// The vertex's position in its bone's space as it is drawn: its blinked position while it
+// has one and the blink is on, else the stored one.
+function vertex_drawn_position_in_bone(tablet_document: TabletDocument, vertex: Vertex): V3 {
+  const pose = blink_pose_by_document.get(tablet_document);
+  if (pose === undefined || pose.blink_weight === 0) return vertex.position;
+  return pose.blinked_vertex_positions.get(vertex.id) ?? vertex.position;
+}
+
 // The rotation of a turn (see BoneTurn), column-major.
 function bone_turn_rotation(turn: BoneTurn): Mat4 {
   const yaw = turn.yaw_turns * 2 * Math.PI;
@@ -570,9 +630,10 @@ function world_from_bone_with_turns(tablet_document: TabletDocument, bone_id: Bo
 }
 
 // World position of a vertex record (the loops over tablet_document.vertices
-// use this; by-id lookups go through vertex_position).
+// use this; by-id lookups go through vertex_position). A vertex the blink moved is read
+// where it is drawn (vertex_drawn_position_in_bone).
 export function vertex_world_position(tablet_document: TabletDocument, vertex: Vertex): V3 {
-  return mat4_transform_point(world_from_bone(tablet_document, vertex.bone_id), vertex.position);
+  return mat4_transform_point(world_from_bone(tablet_document, vertex.bone_id), vertex_drawn_position_in_bone(tablet_document, vertex));
 }
 
 // Store a world point as the vertex's bone-space position. Writes the position
@@ -611,7 +672,58 @@ function bone_offset_in_world(world_from_bone_transform: Mat4, offset: V3): V3 {
 // numbers on purpose: x = 0 of the bone's space, and an average, mean the same in it.)
 type StrokeWorldEndsAndOffsets = { p0: V3; p3: V3; d0: V3; d3: V3 };
 
+// With the blink on (blink_weight above 0), the stroke as stored and then blinked
+// (blinked_stroke_world_ends_and_offsets); at 0 exactly the stored one.
 function stroke_world_ends_and_offsets(stroke: Stroke, tablet_document: TabletDocument, bone_turns: readonly BoneTurn[]): StrokeWorldEndsAndOffsets {
+  const as_stored = stored_stroke_world_ends_and_offsets(stroke, tablet_document, bone_turns);
+  const pose = blink_pose_by_document.get(tablet_document);
+  if (pose === undefined || pose.blink_weight === 0) return as_stored;
+  return blinked_stroke_world_ends_and_offsets(stroke, tablet_document, bone_turns, as_stored, pose);
+}
+
+// The blink, on a stroke as stored (plan-native-head-blink.md):
+// - a stroke that closes onto another (stroke_closes_onto) has each handle offset mixed in
+//   world space, (1 - w) * its own + w * the other's as stored; the ends are shared, so only
+//   the handles differ. The other stroke is read as stored, never blinked itself;
+// - an end vertex with a blinked position (Q4) is drawn there, and the offsets are turned
+//   as move_vertex would turn them: by the minimal rotation from the stored chord to the
+//   blinked one, once. move_vertex's re-aim of smooth knots is not done here.
+// Widths do not change (Q6).
+function blinked_stroke_world_ends_and_offsets(
+  stroke: Stroke, tablet_document: TabletDocument, bone_turns: readonly BoneTurn[], as_stored: StrokeWorldEndsAndOffsets, pose: DocumentBlinkPose,
+): StrokeWorldEndsAndOffsets {
+  let d0 = as_stored.d0;
+  let d3 = as_stored.d3;
+  const closed_shape = stroke_closes_onto(tablet_document, stroke);
+  if (closed_shape !== null) {
+    const closed = stored_stroke_world_ends_and_offsets(closed_shape, tablet_document, bone_turns);
+    d0 = v3_lerp(d0, closed.d0, pose.blink_weight);
+    d3 = v3_lerp(d3, closed.d3, pose.blink_weight);
+  }
+  const blinked_p0_in_bone = pose.blinked_vertex_positions.get(stroke.p0_vertex);
+  const blinked_p3_in_bone = pose.blinked_vertex_positions.get(stroke.p3_vertex);
+  if (blinked_p0_in_bone === undefined && blinked_p3_in_bone === undefined) return { p0: as_stored.p0, p3: as_stored.p3, d0, d3 };
+  let p0 = as_stored.p0;
+  let p3 = as_stored.p3;
+  if (blinked_p0_in_bone !== undefined) {
+    const p0_bone_id = vertex_by_id(tablet_document, stroke.p0_vertex).bone_id;
+    p0 = mat4_transform_point(world_from_bone_with_turns(tablet_document, p0_bone_id, bone_turns), blinked_p0_in_bone);
+  }
+  if (blinked_p3_in_bone !== undefined) {
+    const p3_bone_id = vertex_by_id(tablet_document, stroke.p3_vertex).bone_id;
+    p3 = mat4_transform_point(world_from_bone_with_turns(tablet_document, p3_bone_id, bone_turns), blinked_p3_in_bone);
+  }
+  const stored_chord = v3_sub(as_stored.p3, as_stored.p0);
+  const blinked_chord = v3_sub(p3, p0);
+  if (v3_length(stored_chord) < COLLINEAR_EPSILON || v3_length(blinked_chord) < COLLINEAR_EPSILON) return { p0, p3, d0, d3 };
+  const from = v3_normalize(stored_chord);
+  const to = v3_normalize(blinked_chord);
+  const flip_axis = fallback_perpendicular(from);
+  return { p0, p3, d0: v3_rotate_between_directions(d0, from, to, flip_axis), d3: v3_rotate_between_directions(d3, from, to, flip_axis) };
+}
+
+// The stroke's ends and offsets in world space from the stored numbers, the blink left out.
+function stored_stroke_world_ends_and_offsets(stroke: Stroke, tablet_document: TabletDocument, bone_turns: readonly BoneTurn[]): StrokeWorldEndsAndOffsets {
   const p0_vertex = vertex_by_id(tablet_document, stroke.p0_vertex);
   const p3_vertex = vertex_by_id(tablet_document, stroke.p3_vertex);
   const p0_world_from_bone = world_from_bone_with_turns(tablet_document, p0_vertex.bone_id, bone_turns);
