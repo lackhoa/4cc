@@ -4,10 +4,16 @@
 // server is unreachable. Debounced autosave, no save button.
 
 import { OrbitCamera } from "./camera";
-import { ALWAYS_DRAWN_FACING_WITHIN_TURNS, SKULL_BONE_ID, Stroke, TabletDocument, Vertex, add_patch, fallback_perpendicular, skull_bone, stroke_handles_from_control_points } from "./document";
+import { ALWAYS_DRAWN_FACING_WITHIN_TURNS, DEFAULT_JUNCTION_WIDTH, DEFAULT_STROKE_WIDTHS, SKULL_BONE_ID, Stroke, StrokeWidths, TabletDocument, Vertex, add_patch, fallback_perpendicular, skull_bone, stroke_handles_from_control_points } from "./document";
 import { drop_unused_patch_strokes } from "./patch";
 import { V2, V3, v3, v3_add, v3_cross, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 
+// Version 6 (2026-12-01): widths and lightness live at the junctions
+// (plan-contour-width-where-it-lives Q11): a vertex carries `width` and
+// `lightness_addition`, a stroke only `width_middle_offsets`,
+// `lightness_middle_offsets` and `is_inhibited`, where older files carry the four
+// numbers of each profile on the stroke (`radii`, `lightness_additions`). Loading an
+// older file converts them (document_junction_values_from_stroke_widths).
 // Version 5 (2026-10-03): bones and layers — the document carries a `bones`
 // table, every vertex a `bone_id` with its position in that bone's space,
 // every stroke a `layer`. Loading an older file puts everything on the `skull`
@@ -20,8 +26,8 @@ import { V2, V3, v3, v3_add, v3_cross, v3_length, v3_normalize, v3_scale, v3_sub
 // by invariant. Version 2 (2026-09-01) was explicit-normal {normal: V3, d0:
 // V2, d3: V2}; version 1 bez_v3v2 {d0: V3, d3: V2}. Older files convert on
 // load; saves are always the current version.
-const DOCUMENT_FORMAT_VERSION = 5;
-const LOADABLE_VERSIONS = [1, 2, 3, 4, DOCUMENT_FORMAT_VERSION];
+const DOCUMENT_FORMAT_VERSION = 6;
+const LOADABLE_VERSIONS = [1, 2, 3, 4, 5, DOCUMENT_FORMAT_VERSION];
 const AUTOSAVE_DEBOUNCE_MS = 2000;
 
 export type PersistenceState = {
@@ -196,6 +202,70 @@ function document_from_indexed(parsed_version: number, stored: any, tablet_docum
   tablet_document.strokes.push(...strokes);
 }
 
+// A stroke of a file older than version 6: its two profiles are four numbers of its own.
+// Absent = flat at DEFAULT_JUNCTION_WIDTH, and no lightness change.
+type StrokeWithOwnProfiles = Stroke & { radii?: StrokeWidths; lightness_additions?: StrokeWidths };
+
+// Version 5 -> 6 (plan-contour-width-where-it-lives Q4, Q11, Q12), on a document whose strokes
+// still carry `radii` and `lightness_additions`, which are dropped:
+// - a junction's width is the largest of the old end numbers of the strokes ending there
+//   (both ends of a stroke ending twice there count); its lightness addition likewise;
+// - a vertex pinned to a stroke (VertexPin) stores neither: it reads its host's profile
+//   where it rides, which can differ from the old number of a stroke ending there;
+// - a stroke's middle offsets are its old middle numbers minus the straight run between
+//   its own OLD end numbers, so its bulge keeps its shape against the new ends; both
+//   exactly 0 is stored as no offsets;
+// - a stroke whose four old widths were all 0 is inhibited, with no width offsets.
+// A stroke whose end numbers agreed with every other stroke at both its junctions draws
+// as before; one that disagreed gets the junction's larger number.
+export function document_junction_values_from_stroke_widths(tablet_document: TabletDocument): void {
+  const strokes = tablet_document.strokes as StrokeWithOwnProfiles[];
+  const old_widths = (stroke: StrokeWithOwnProfiles): StrokeWidths => stroke.radii ?? DEFAULT_STROKE_WIDTHS;
+  const old_lightness = (stroke: StrokeWithOwnProfiles): StrokeWidths => stroke.lightness_additions ?? [0, 0, 0, 0];
+  const pinned_vertices = new Set(tablet_document.vertex_pins.map((pin) => pin.vertex));
+  for (const vertex of tablet_document.vertices) {
+    if (pinned_vertices.has(vertex.id)) continue;
+    let largest_width = -Infinity;
+    let largest_lightness = -Infinity;
+    for (const stroke of strokes) {
+      if (stroke.p0_vertex === vertex.id) {
+        largest_width = Math.max(largest_width, old_widths(stroke)[0]);
+        largest_lightness = Math.max(largest_lightness, old_lightness(stroke)[0]);
+      }
+      if (stroke.p3_vertex === vertex.id) {
+        largest_width = Math.max(largest_width, old_widths(stroke)[3]);
+        largest_lightness = Math.max(largest_lightness, old_lightness(stroke)[3]);
+      }
+    }
+    // A vertex no stroke ends on (a landmark, a sphere centre) keeps the defaults.
+    if (largest_width === -Infinity) continue;
+    if (largest_width !== DEFAULT_JUNCTION_WIDTH) vertex.width = largest_width;
+    if (largest_lightness !== 0) vertex.lightness_addition = largest_lightness;
+  }
+  for (const stroke of strokes) {
+    const widths = old_widths(stroke);
+    if (widths.every((width) => width === 0)) {
+      stroke.is_inhibited = true;
+    } else {
+      const width_offsets = middle_offsets_against_own_ends(widths);
+      if (width_offsets !== null) stroke.width_middle_offsets = width_offsets;
+    }
+    const lightness_offsets = middle_offsets_against_own_ends(old_lightness(stroke));
+    if (lightness_offsets !== null) stroke.lightness_middle_offsets = lightness_offsets;
+    delete stroke.radii;
+    delete stroke.lightness_additions;
+  }
+}
+
+// The old middle numbers minus the straight run between the old ends (at 1/3 and 2/3); null
+// when both are exactly 0.
+function middle_offsets_against_own_ends(profile: StrokeWidths): [number, number] | null {
+  const first_offset = profile[1] - (profile[0] + (profile[3] - profile[0]) / 3);
+  const second_offset = profile[2] - (profile[0] + (2 * (profile[3] - profile[0])) / 3);
+  if (first_offset === 0 && second_offset === 0) return null;
+  return [first_offset, second_offset];
+}
+
 // Parse + apply a stored snapshot into the live document/camera (in place —
 // sketchpad.ts holds references to both). Returns false on a bad payload.
 export function apply_document_state(json: string, tablet_document: TabletDocument, camera: OrbitCamera): boolean {
@@ -260,6 +330,7 @@ export function apply_document_state(json: string, tablet_document: TabletDocume
   for (const coons of parsed.document.coons ?? []) add_patch(tablet_document, [...coons.strokes]);
   const repaired_patch_count = drop_unused_patch_strokes(tablet_document);
   if (repaired_patch_count > 0) console.log(`document load: ${repaired_patch_count} patch(es) had no fill, repaired by dropping a stroke their loop does not use`);
+  if (parsed.version < 6) document_junction_values_from_stroke_widths(tablet_document);
   camera.pivot = parsed.camera.pivot;
   camera.yaw = parsed.camera.yaw;
   camera.pitch = parsed.camera.pitch;

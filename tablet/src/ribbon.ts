@@ -2,15 +2,15 @@
 // game/framework_draw.cpp): each sample is offset perpendicular to the curve
 // tangent IN CAMERA SPACE (billboard), so a stroke never vanishes edge-on.
 // Radius is world-space (thins with distance): RIBBON_RADIUS times the stroke's
-// own width profile (`Stroke.radii`, edited in the sketchpad's width panel;
-// absent = DEFAULT_STROKE_WIDTHS, a plain constant-width line), read by length
+// width profile (document.ts stroke_width_profile, edited in the sketchpad's width panel;
+// nothing stored = DEFAULT_STROKE_WIDTHS, a plain constant-width line), read by length
 // fraction along the drawn line, not by the curve parameter. Mesh depends on
 // the camera — rebuild it whenever the camera moves.
 
 import { OrbitCamera, camera_basis, camera_eye } from "./camera";
 import {
   DEFAULT_STROKE_WIDTHS, Stroke, StrokeControlPoints, StrokeWidths, TabletDocument,
-  bezier_point, stroke_control_points, stroke_control_points_of_side, stroke_widths, stroke_width_at, stroke_width_influence_at,
+  bezier_point, stroke_control_points, stroke_control_points_of_side, stroke_width_at, stroke_width_influence_at,
 } from "./document";
 import { DEFAULT_LINE_HALF_WIDTH, LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES, OUTLINE_LINE_DEPTH_PULL } from "./line_depth";
 import { V3, v3_lerp } from "./math";
@@ -41,8 +41,9 @@ export type RibbonTint = { color: Rgb; width_index: number };
 // Appends interleaved [x,y,z, r,g,b] triangle vertices to out.
 // An on-surface stroke (plan-hairline-drawn-on-surface Q4) draws its projected
 // samples, tangents by finite differences between them.
-// `lightness_additions` (the stroke's own, or null for a flat color) changes the color along
-// the line, and `tint` (or null) is mixed in on top. With `is_mirrored_side` the ribbon is
+// `widths` is the width profile it is drawn with (the stroke's stroke_width_profile, or one
+// the caller changed). `lightness_additions` (the stroke's stroke_lightness_profile, or null
+// for a flat color) changes the color along the line, and `tint` (or null) is mixed in on top. With `is_mirrored_side` the ribbon is
 // the stroke's mirror image across the midline (x negated), built for the same camera; a
 // stroke on a turned bone is mirrored from the mirrored side's own turn
 // (stroke_control_points_of_side), so both eyes look the same way.
@@ -51,7 +52,7 @@ export type RibbonTint = { color: Rgb; width_index: number };
 // camera where it lies on their outline; null or empty draws it without that pull.
 // TOUR pen-stroke-to-ribbon/one-ribbon-per-stroke
 export function append_stroke_ribbon(
-  stroke: Stroke, tablet_document: TabletDocument, camera: OrbitCamera, color: Rgb,
+  stroke: Stroke, tablet_document: TabletDocument, camera: OrbitCamera, color: Rgb, widths: StrokeWidths,
   lightness_additions: StrokeWidths | null, tint: RibbonTint | null, is_mirrored_side: boolean, out: VertexSink,
   outline_pull_borders: OutlinePullBorder[] | null = null,
 ): void {
@@ -63,7 +64,7 @@ export function append_stroke_ribbon(
     if (outline_pull_borders !== null && outline_pull_borders.length > 0) {
       outline_pull = { kind: "along_borders", borders: outline_pull_borders, sample_t: evenly_spaced_sample_t(0, 1, centers.length) };
     }
-    append_sampled_ribbon(centers, stroke_widths(stroke), camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, tint, WHOLE_TAPER_WINDOW, outline_pull);
+    append_sampled_ribbon(centers, widths, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, tint, WHOLE_TAPER_WINDOW, outline_pull);
     return;
   }
   // The mirrored side's own points (its bones turned the other way), then mirrored.
@@ -78,7 +79,7 @@ export function append_stroke_ribbon(
   if (outline_pull_borders !== null && outline_pull_borders.length > 0) {
     outline_pull = { kind: "along_borders", borders: outline_pull_borders, sample_t: evenly_spaced_sample_t(0, 1, RIBBON_SAMPLES + 1) };
   }
-  append_bezier_ribbon(points, stroke_widths(stroke), { start: 0, end: 1 }, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, tint, outline_pull);
+  append_bezier_ribbon(points, widths, { start: 0, end: 1 }, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, tint, outline_pull);
 }
 
 function mirrored_across_midline(point: V3): V3 {
@@ -384,12 +385,13 @@ export function length_fraction_at(fractions: Float64Array, t: number): number {
 // The part of `stroke` between curve parameters t_start < t_end, drawn as that part of the
 // stroke's whole ribbon (append_stroke_ribbon) is: the width and the lightness are read
 // through a taper window running between the part's two length fractions in
-// `length_fractions` (stroke_length_fractions). Both ends are capped. With
+// `length_fractions` (stroke_length_fractions), `widths` and `lightness_additions` being the
+// whole stroke's profiles. Both ends are capped. With
 // `is_mirrored_side` it is the part's mirror image across the midline. `outline_pull_borders`
 // as in append_stroke_ribbon.
 export function append_stroke_part_ribbon(
   stroke: Stroke, tablet_document: TabletDocument, length_fractions: Float64Array, t_start: number, t_end: number,
-  camera: OrbitCamera, color: Rgb, lightness_additions: StrokeWidths | null, is_mirrored_side: boolean, out: VertexSink,
+  camera: OrbitCamera, color: Rgb, widths: StrokeWidths, lightness_additions: StrokeWidths | null, is_mirrored_side: boolean, out: VertexSink,
   outline_pull_borders: OutlinePullBorder[] | null = null,
 ): void {
   const taper_window: TaperWindow = { start: length_fraction_at(length_fractions, t_start), end: length_fraction_at(length_fractions, t_end) };
@@ -402,7 +404,7 @@ export function append_stroke_part_ribbon(
     if (has_outline_pull) {
       outline_pull = { kind: "along_borders", borders: outline_pull_borders, sample_t: samples_between_sample_t(all_centers.length, t_start, t_end) };
     }
-    append_sampled_ribbon(centers, stroke_widths(stroke), camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, null, taper_window, outline_pull);
+    append_sampled_ribbon(centers, widths, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, null, taper_window, outline_pull);
     return;
   }
   let points = cubic_between(stroke_control_points_of_side(stroke, tablet_document, is_mirrored_side), t_start, t_end);
@@ -416,7 +418,7 @@ export function append_stroke_part_ribbon(
   if (has_outline_pull) {
     outline_pull = { kind: "along_borders", borders: outline_pull_borders, sample_t: evenly_spaced_sample_t(t_start, t_end, RIBBON_SAMPLES + 1) };
   }
-  append_bezier_ribbon(points, stroke_widths(stroke), taper_window, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, null, outline_pull);
+  append_bezier_ribbon(points, widths, taper_window, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, null, outline_pull);
 }
 
 // The cubic's two halves at t, by de Casteljau: together they are the same curve.
@@ -732,7 +734,7 @@ const chain_cubic_widths: StrokeWidths = [0, 0, 0, 0];
 const chain_cubic_lightness_additions: StrokeWidths = [0, 0, 0, 0];
 
 // A contour chain whose width and lightness are given at its knots (plan Q8): cubic k runs
-// from knot k to knot k + 1 of `knot_widths` (stroke width values, as in Stroke.radii) and
+// from knot k to knot k + 1 of `knot_widths` (stroke width values, as in stroke_width_profile) and
 // `knot_lightness_additions` (null: the flat color), each linear in length along the
 // cubic between its two knots. Caps only at the two ends of the whole chain.
 // With `has_outline_pull` the whole chain is drawn nearer the camera by the largest outline

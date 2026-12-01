@@ -3,9 +3,9 @@
 // way the surface blends its position from them (patch.ts): the Coons blend of the four
 // sides (three sides: the left one is the collapsed corner, one value), or the loft's lerp
 // between its two sides. Each stroke's value at a place is what its own ribbon draws there
-// (ribbon.ts: its widths and lightness_additions read at the length fraction along its drawn
-// line); a stroke without lightness_additions counts as 0. Hidden strokes, and strokes not
-// always drawn, count the same as any other.
+// (ribbon.ts: its stroke_width_profile and stroke_lightness_profile read at the length
+// fraction along its drawn line); a stroke with no lightness stored anywhere reads 0. Hidden
+// strokes, and strokes not always drawn, count the same as any other.
 //
 // Where two strokes meet (a patch corner, or two pieces of one side) the value is the
 // average of the two. The Coons corner terms are those averages, so every border grid
@@ -15,22 +15,26 @@
 // next patch have there.
 //
 // The values at the grid corners depend only on the document: they are built once per
-// patch fill and kept until a boundary stroke's widths or lightness_additions change
+// patch fill and kept until a boundary stroke's width or lightness profile changes
 // (cached_contour_width_blend). A frame only interpolates them at the chain knots.
 
 import { OrbitCamera } from "./camera";
 import { GridEdgePlace, PlacedContourChain, corner_index } from "./contour";
-import { Stroke, TabletDocument, stroke_widths, stroke_width_at } from "./document";
+import { Stroke, StrokeWidths, TabletDocument, stroke_lightness_profile, stroke_width_at, stroke_width_profile } from "./document";
 import { PatchFill, Side, SurfaceGrid, side_piece_at } from "./patch";
 import { append_chain_ribbon_with_knot_values, length_fraction_at, stroke_length_fractions } from "./ribbon";
 import { Rgb, VertexSink } from "./vertex_sink";
 
-// A width (in Stroke.radii units) and a lightness addition.
+// A width (in stroke_width_profile units) and a lightness addition.
 export type ProfileValues = { width: number; lightness_addition: number };
+
+// A boundary stroke's width and lightness profiles, as its ribbon draws them.
+type StrokeProfiles = { widths: StrokeWidths; lightness_additions: StrokeWidths };
 
 // The blended values at every grid corner of one patch (corner_index layout), what is
 // needed to read its boundary strokes at a border knot, and the stroke profiles it was
-// built from (profile_key, one stroke after another in key_strokes order).
+// built from (profiles_by_stroke, and the same numbers in profile_key, one stroke after
+// another in key_strokes order).
 export type ContourWidthBlend = {
   fill: PatchFill;
   columns: number;
@@ -38,6 +42,7 @@ export type ContourWidthBlend = {
   corner_widths: Float64Array;
   corner_lightness_additions: Float64Array;
   length_fractions_by_stroke: Map<Stroke, Float64Array>;
+  profiles_by_stroke: Map<Stroke, StrokeProfiles>;
   key_strokes: Stroke[];
   profile_key: Float64Array;
 };
@@ -56,7 +61,7 @@ export function cached_contour_width_blend(
   cache: ContourWidthBlendCache, fill: PatchFill, grid: SurfaceGrid, tablet_document: TabletDocument,
 ): ContourWidthBlend {
   const cached = cache.get(fill);
-  if (cached !== undefined && profile_key_matches(cached)) return cached;
+  if (cached !== undefined && profile_key_matches(cached, tablet_document)) return cached;
   const blend = contour_width_blend_of(fill, grid, tablet_document);
   cache.set(fill, blend);
   return blend;
@@ -64,27 +69,28 @@ export function cached_contour_width_blend(
 
 const PROFILE_KEY_NUMBERS_PER_STROKE = 8;
 
-function write_profile_key(strokes: Stroke[], key: Float64Array): void {
+function write_profile_key(strokes: Stroke[], profiles_by_stroke: Map<Stroke, StrokeProfiles>, key: Float64Array): void {
   strokes.forEach((stroke, index) => {
-    const widths = stroke_widths(stroke);
-    const lightness_additions = stroke.lightness_additions;
+    const profiles = profiles_by_stroke.get(stroke)!;
     for (let k = 0; k < 4; k++) {
-      key[PROFILE_KEY_NUMBERS_PER_STROKE * index + k] = widths[k];
-      key[PROFILE_KEY_NUMBERS_PER_STROKE * index + 4 + k] = lightness_additions === undefined ? 0 : lightness_additions[k];
+      key[PROFILE_KEY_NUMBERS_PER_STROKE * index + k] = profiles.widths[k];
+      key[PROFILE_KEY_NUMBERS_PER_STROKE * index + 4 + k] = profiles.lightness_additions[k];
     }
   });
 }
 
-function profile_key_matches(blend: ContourWidthBlend): boolean {
+// NOTE: a stroke's profiles are read from its end vertices (and from a host stroke when an
+// end is pinned), so they can change without the stroke itself changing; the key compares
+// the computed profiles, not anything stored on the stroke.
+function profile_key_matches(blend: ContourWidthBlend, tablet_document: TabletDocument): boolean {
   const strokes = blend.key_strokes;
   const key = blend.profile_key;
   for (let index = 0; index < strokes.length; index++) {
-    const widths = stroke_widths(strokes[index]);
-    const lightness_additions = strokes[index].lightness_additions;
+    const widths = stroke_width_profile(tablet_document, strokes[index]);
+    const lightness_additions = stroke_lightness_profile(tablet_document, strokes[index]);
     for (let k = 0; k < 4; k++) {
       if (key[PROFILE_KEY_NUMBERS_PER_STROKE * index + k] !== widths[k]) return false;
-      const lightness_addition = lightness_additions === undefined ? 0 : lightness_additions[k];
-      if (key[PROFILE_KEY_NUMBERS_PER_STROKE * index + 4 + k] !== lightness_addition) return false;
+      if (key[PROFILE_KEY_NUMBERS_PER_STROKE * index + 4 + k] !== lightness_additions[k]) return false;
     }
   }
   return true;
@@ -104,8 +110,14 @@ export function contour_width_blend_of(fill: PatchFill, grid: SurfaceGrid, table
     }
   }
   const key_strokes = [...length_fractions_by_stroke.keys()];
+  const profiles_by_stroke = new Map<Stroke, StrokeProfiles>();
+  for (const stroke of key_strokes) {
+    const widths = stroke_width_profile(tablet_document, stroke);
+    const lightness_additions = stroke_lightness_profile(tablet_document, stroke);
+    profiles_by_stroke.set(stroke, { widths, lightness_additions });
+  }
   const profile_key = new Float64Array(PROFILE_KEY_NUMBERS_PER_STROKE * key_strokes.length);
-  write_profile_key(key_strokes, profile_key);
+  write_profile_key(key_strokes, profiles_by_stroke, profile_key);
   const corner_count = (grid.columns + 1) * (grid.rows + 1);
   const blend: ContourWidthBlend = {
     fill,
@@ -114,6 +126,7 @@ export function contour_width_blend_of(fill: PatchFill, grid: SurfaceGrid, table
     corner_widths: new Float64Array(corner_count),
     corner_lightness_additions: new Float64Array(corner_count),
     length_fractions_by_stroke,
+    profiles_by_stroke,
     key_strokes,
     profile_key,
   };
@@ -125,10 +138,10 @@ export function contour_width_blend_of(fill: PatchFill, grid: SurfaceGrid, table
 // The stroke's values at curve parameter t, as its ribbon reads them.
 function stroke_values_at(blend: ContourWidthBlend, stroke: Stroke, t: number): ProfileValues {
   const length_fraction = length_fraction_at(blend.length_fractions_by_stroke.get(stroke)!, t);
-  const lightness_additions = stroke.lightness_additions;
+  const profiles = blend.profiles_by_stroke.get(stroke)!;
   return {
-    width: stroke_width_at(stroke_widths(stroke), length_fraction),
-    lightness_addition: lightness_additions === undefined ? 0 : stroke_width_at(lightness_additions, length_fraction),
+    width: stroke_width_at(profiles.widths, length_fraction),
+    lightness_addition: stroke_width_at(profiles.lightness_additions, length_fraction),
   };
 }
 

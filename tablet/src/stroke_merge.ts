@@ -7,7 +7,7 @@
 // smooth knots of stroke B carry over to the joined stroke
 // (plan-join-lines-through-patches.html).
 
-import { StrokeId, StrokeWidths, TabletDocument, VertexId, bezier_point, delete_stroke, drop_surface_pins_of_missing_patches, enforce_smooth_knot_profiles_of_stroke, enforce_smooth_knots_of_stroke, nearest_point_on_stroke_world, pin_by_vertex, set_stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_handles_from_control_points, stroke_widths, stroke_width_at, vertex_by_id, vertex_position } from "./document";
+import { DEFAULT_STROKE_WIDTHS, StrokeId, StrokeProfileKind, StrokeWidths, TabletDocument, VertexId, bezier_point, clear_vertex_junction_values, delete_stroke, drop_surface_pins_of_missing_patches, enforce_smooth_knots_of_stroke, nearest_point_on_stroke_world, pin_by_vertex, set_stroke_world_handle_offsets, store_stroke_middle_values, stroke_by_id, stroke_control_points, stroke_handles_from_control_points, stroke_lightness_profile, stroke_width_at, stroke_width_profile, vertex_by_id, vertex_position } from "./document";
 import { V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import { resolve_patch_fill, update_pinned_vertex_positions } from "./patch";
 import { drawn_stroke_points, polyline_length_fractions } from "./ribbon";
@@ -30,16 +30,17 @@ function sample_stroke_from_vertex(
   return samples;
 }
 
-// The stroke's width at the same samples as sample_stroke_from_vertex, and how far along
-// the stroke's drawn line (drawn_stroke_points, the projected samples of an on-surface
-// stroke) each sample is from that vertex. The width is read at the sample's length
-// fraction along the drawn line, as the ribbon reads it.
+// The stroke's width (or lightness, by `kind`) at the same samples as
+// sample_stroke_from_vertex, and how far along the stroke's drawn line (drawn_stroke_points,
+// the projected samples of an on-surface stroke) each sample is from that vertex. The value
+// is read at the sample's length fraction along the drawn line, as the ribbon reads it.
 type SampledWidths = { widths: number[]; drawn_lengths: number[] };
 function sample_stroke_widths_from_vertex(
-  tablet_document: TabletDocument, stroke_id: StrokeId, from_vertex: VertexId,
+  tablet_document: TabletDocument, stroke_id: StrokeId, from_vertex: VertexId, kind: StrokeProfileKind,
 ): SampledWidths {
   const stroke = stroke_by_id(tablet_document, stroke_id);
-  const profile = stroke_widths(stroke);
+  let profile = stroke_width_profile(tablet_document, stroke);
+  if (kind === "lightness") profile = stroke_lightness_profile(tablet_document, stroke);
   const from_p0 = stroke.p0_vertex === from_vertex;
   const drawn_points = drawn_stroke_points(stroke, tablet_document);
   const fractions_from_p0 = new Float64Array(MERGE_SAMPLES_PER_STROKE + 1);
@@ -122,7 +123,7 @@ export function fit_stroke_handles_through_point(
   return { ...stroke_handles_from_control_points(p0, p1, p2, p3), through_t };
 }
 
-// Least-squares fit of one width profile to widths sampled along the joined
+// Least-squares fit of one width (or lightness) profile to values sampled along the joined
 // path: the two end values are kept, the two middle control values are fitted.
 function fit_stroke_widths(widths: number[], parameters: number[]): StrokeWidths {
   const first = widths[0], last = widths[widths.length - 1];
@@ -215,17 +216,30 @@ export function merge_adjacent_strokes(
     .filter((pin) => pin.host_stroke === stroke_a_id || pin.host_stroke === stroke_b_id)
     .map((pin) => ({ pin, world_position: vertex_position(tablet_document, pin.vertex) }));
 
-  // One width profile across both strokes; two default-width strokes stay without a stored profile.
-  // Fitted by length fraction along the two drawn lines, so the join sits at the first
-  // stroke's drawn length over both drawn lengths.
-  if (stroke_a.radii !== undefined || stroke_b.radii !== undefined) {
-    const a_samples = sample_stroke_widths_from_vertex(tablet_document, stroke_a_id, a_far_vertex);
-    const b_samples = sample_stroke_widths_from_vertex(tablet_document, stroke_b_id, shared_vertex);
+  // One width profile and one lightness profile across both strokes, fitted by length
+  // fraction along the two drawn lines, so the join sits at the first stroke's drawn length
+  // over both drawn lengths. The ends are the far vertices' own numbers already, so only the
+  // fitted middles are kept (stored below, once A's ends are the far vertices). Two strokes
+  // flat at the default width (or with no lightness) keep no middles of that kind.
+  const fitted_middles = new Map<StrokeProfileKind, StrokeWidths>();
+  for (const kind of ["width", "lightness"] as StrokeProfileKind[]) {
+    let untouched_profile = DEFAULT_STROKE_WIDTHS;
+    if (kind === "lightness") untouched_profile = [0, 0, 0, 0];
+    let a_profile = stroke_width_profile(tablet_document, stroke_a);
+    let b_profile = stroke_width_profile(tablet_document, stroke_b);
+    if (kind === "lightness") {
+      a_profile = stroke_lightness_profile(tablet_document, stroke_a);
+      b_profile = stroke_lightness_profile(tablet_document, stroke_b);
+    }
+    const is_untouched = (profile: StrokeWidths): boolean => profile.every((value, index) => value === untouched_profile[index]);
+    if (is_untouched(a_profile) && is_untouched(b_profile)) continue;
+    const a_samples = sample_stroke_widths_from_vertex(tablet_document, stroke_a_id, a_far_vertex, kind);
+    const b_samples = sample_stroke_widths_from_vertex(tablet_document, stroke_b_id, shared_vertex, kind);
     const a_drawn_length = a_samples.drawn_lengths[MERGE_SAMPLES_PER_STROKE];
     const widths = [...a_samples.widths, ...b_samples.widths.slice(1)];
     const drawn_lengths = [...a_samples.drawn_lengths, ...b_samples.drawn_lengths.slice(1).map((length) => a_drawn_length + length)];
     const total_drawn_length = drawn_lengths[drawn_lengths.length - 1];
-    stroke_a.radii = fit_stroke_widths(widths, drawn_lengths.map((length) => length / total_drawn_length));
+    fitted_middles.set(kind, fit_stroke_widths(widths, drawn_lengths.map((length) => length / total_drawn_length)));
   }
 
   // Reshape A into the merged stroke.
@@ -233,6 +247,11 @@ export function merge_adjacent_strokes(
   stroke_a.p3_vertex = b_far_vertex;
   // The fit is world-space; stored in the merged stroke's handle space, now that its ends are set.
   set_stroke_world_handle_offsets(stroke_a, tablet_document, { d0: fit.d0, d3: fit.d3 });
+  // A's own middles described A alone: the joined stroke has the fitted ones, or none.
+  delete stroke_a.width_middle_offsets;
+  delete stroke_a.lightness_middle_offsets;
+  delete stroke_a.is_inhibited;
+  for (const [kind, fitted] of fitted_middles) store_stroke_middle_values(tablet_document, stroke_a, kind, fitted[1], fitted[2]);
   // The merged stroke is on the midline only if both parts were (plan-sketchpad-midline.md Q75).
   if (stroke_a.midline === true && stroke_b.midline !== true) delete stroke_a.midline;
   // Likewise on the surface (plan-hairline-drawn-on-surface Q4).
@@ -250,8 +269,11 @@ export function merge_adjacent_strokes(
     pin.t = nearest_point_on_stroke_world(stroke_a, tablet_document, world_position).t;
   }
   // The shared vertex rides the joined stroke where the fit passes through it
-  // (its own midline flag goes: the pin wins the position, as in pin_vertex_to_stroke).
+  // (its own midline flag goes: the pin wins the position, as in pin_vertex_to_stroke). Its
+  // own width and lightness go too: the other strokes ending there now read the joined
+  // stroke's profile at the pin (vertex_junction_value), as at any pin.
   delete vertex_by_id(tablet_document, shared_vertex).midline;
+  clear_vertex_junction_values(vertex_by_id(tablet_document, shared_vertex));
   // A vertex is pinned at most once: its surface pin goes, so it follows the joined
   // stroke and no longer the surface (Khoa, 2026-11-15: joining a hairline drawn as
   // strokes between surface-pinned points was refused at every point).
@@ -275,10 +297,7 @@ export function merge_adjacent_strokes(
   delete_stroke(tablet_document, stroke_b_id);
   // The fit changed the tangents at both far ends: the strokes knotted there follow.
   enforce_smooth_knots_of_stroke(tablet_document, stroke_a_id);
-  // The joined stroke's width was fitted anew and its lightness now spans B's end too:
-  // the strokes knotted at its far ends follow both.
-  enforce_smooth_knot_profiles_of_stroke(tablet_document, stroke_a_id, "radii");
-  enforce_smooth_knot_profiles_of_stroke(tablet_document, stroke_a_id, "lightness_additions");
+  // The strokes knotted at the far ends share those ends' width and lightness: nothing to follow.
   update_pinned_vertex_positions(tablet_document);
   return stroke_a_id;
 }
