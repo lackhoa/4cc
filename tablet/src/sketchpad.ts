@@ -14,7 +14,7 @@
 // Z-Anatomy skull). The page's HTML supplies the canvas and the toolbar buttons by id.
 
 import { CameraSnapState, camera_basis, camera_eye, camera_orbit, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
-import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_lightness_profile_or_null, stroke_width_profile, stroke_width_at, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_lightness_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_single_handle_point, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_lightness_profile_or_null, stroke_width_profile, stroke_width_at, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_lightness_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_single_handle_point, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_weld_into, weld_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, pick_stroke, pick_stroke_point, pick_vertex } from "./edit_mode";
 import { begin_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
@@ -165,6 +165,16 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   let eye_pitch_turns = 0;
   const eye_yaw_slider = document.getElementById("eye_yaw_slider") as HTMLInputElement | null;
   const eye_pitch_slider = document.getElementById("eye_pitch_slider") as HTMLInputElement | null;
+  // Blink (plan-native-head-blink.md Q1): a third pose number, 0 = open, 1 = shut, held the
+  // same way as the eye turns (set_blink_weight keeps it beside the document, never saved),
+  // set by the page's optional `#blink_slider`. Starting an edit sets it back to 0 (Q5,
+  // reset_blink_before_edit).
+  let blink_weight = 0;
+  const blink_slider = document.getElementById("blink_slider") as HTMLInputElement | null;
+  // The page's optional `#eye_button` shows and hides the three sliders; shown only while
+  // the document has the bone. The sliders start hidden, and hiding them keeps the pose.
+  const eye_button = document.getElementById("eye_button") as HTMLButtonElement | null;
+  let eye_sliders_shown = false;
   // Layers (plan-skin-over-skull-study.md): new strokes and their vertices go to
   // active_layer; locked layers are ignored by every pick and snap; hidden
   // layers are not drawn (and not picked either). A vertex is on the layers of
@@ -1396,6 +1406,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (edit_state === null) return;
     const strokes = selected_strokes();
     const turn_on = stroke_by_id(tablet_document, edit_state.stroke_id).on_surface !== true;
+    reset_blink_before_edit(); // the refit reads the lines' ends
     begin_history_step(history, tablet_document);
     const switched_on: StrokeId[] = [];
     for (const id of strokes) {
@@ -1419,6 +1430,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (edit_state === null) return;
     const strokes = selected_strokes();
     const turn_on = stroke_by_id(tablet_document, edit_state.stroke_id).has_one_handle !== true;
+    reset_blink_before_edit(); // the smooth knots it re-aims read the lines' ends
     begin_history_step(history, tablet_document);
     set_strokes_have_one_handle(tablet_document, strokes, turn_on);
     end_history_step(history, tablet_document, `${turn_on ? "one handle" : "two handles"} on strokes ${strokes.join(" ")}`);
@@ -1475,6 +1487,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (pin_button.textContent !== label) pin_button.textContent = label;
   }
   function set_armed_tool(tool: ArmedTool | null): void {
+    // Each tool's tap reads a position on screen (Q5): the eye opens when it is armed, so
+    // the tap lands on the lines as they are stored.
+    if (tool !== null) reset_blink_before_edit();
     armed_tool = tool;
     if (tool !== "line") {
       line_state = null;
@@ -1496,6 +1511,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       return;
     }
     if (selected_vertex !== null && extra_vertex !== null) {
+      reset_blink_before_edit();
       begin_history_step(history, tablet_document);
       const stroke_id = add_straight_stroke(tablet_document, selected_vertex, extra_vertex, active_layer);
       end_history_step(history, tablet_document, `add line ${stroke_id}`);
@@ -1520,6 +1536,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   weld_button.addEventListener("click", () => {
     const pair = selected_weld_pair();
     if (pair === null) return;
+    reset_blink_before_edit();
     begin_history_step(history, tablet_document);
     weld_vertex_into(tablet_document, pair.vertex, pair.target_vertex);
     end_history_step(history, tablet_document, `weld vertex ${pair.vertex} into ${pair.target_vertex}`);
@@ -1557,6 +1574,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   join_button.addEventListener("click", () => {
     const other = single_extra_stroke();
     if (edit_state === null || other === null || join_refusal_reason(tablet_document, edit_state.stroke_id, other) !== null) return;
+    reset_blink_before_edit(); // the merged curve is fitted to the two drawn curves
     begin_history_step(history, tablet_document);
     const merged_id = merge_adjacent_strokes(tablet_document, edit_state.stroke_id, other);
     end_history_step(history, tablet_document, `join strokes ${edit_state.stroke_id} ${other}`);
@@ -1586,6 +1604,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   smooth_button.addEventListener("click", () => {
     const other = single_extra_stroke();
     if (edit_state === null || other === null) return;
+    reset_blink_before_edit();
     begin_history_step(history, tablet_document);
     let label = `unsmooth strokes ${edit_state.stroke_id} ${other}`;
     if (!unsmooth_strokes(tablet_document, edit_state.stroke_id, other)) {
@@ -1601,6 +1620,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   const straighten_button = document.getElementById("straighten_button") as HTMLButtonElement;
   straighten_button.addEventListener("click", () => {
     if (edit_state === null) return;
+    reset_blink_before_edit();
     begin_history_step(history, tablet_document);
     straighten_strokes(tablet_document, selected_strokes());
     end_history_step(history, tablet_document, `straighten strokes ${selected_strokes().join(" ")}`);
@@ -1620,6 +1640,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (pin === null) return;
     const stroke_id = pin.host_stroke;
     const vertex = pin.vertex;
+    reset_blink_before_edit();
     begin_history_step(history, tablet_document);
     const cut_length_fraction = stroke_length_fraction_at(stroke_by_id(tablet_document, stroke_id), tablet_document, pin.t);
     const new_stroke = split_stroke(tablet_document, stroke_id, pin.t, vertex, cut_length_fraction);
@@ -1665,6 +1686,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   detach_end_button.addEventListener("click", () => {
     const pair = selected_detach_end_pair();
     if (pair === null || stroke_bounds_a_patch(tablet_document, pair.stroke_id)) return;
+    reset_blink_before_edit(); // the new vertex is placed where the old one is drawn
     begin_history_step(history, tablet_document);
     selected_vertex = detach_stroke_end_from_weld(tablet_document, pair.stroke_id, pair.vertex);
     end_history_step(history, tablet_document, `detach line ${pair.stroke_id} from vertex ${pair.vertex}`);
@@ -1686,6 +1708,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   function pin_selected_vertex_to_line(): void {
     const pair = selected_pin_to_line_pair();
     if (pair === null) return;
+    reset_blink_before_edit(); // the pin goes to the nearest point of the drawn line
     begin_history_step(history, tablet_document);
     pin_vertex_to_stroke(tablet_document, pair.vertex, pair.stroke_id);
     end_history_step(history, tablet_document, `pin vertex ${pair.vertex} to line ${pair.stroke_id}`);
@@ -1709,6 +1732,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const pair = selected_pin_to_surface_pair();
     if (pair === null) return;
     const patch = tablet_document.patches[pair.patch_index];
+    reset_blink_before_edit(); // before the nearest surface point is read
     const nearest = nearest_point_on_patch(tablet_document, patch, vertex_position(tablet_document, pair.vertex));
     if (nearest === null) return;
     begin_history_step(history, tablet_document);
@@ -1744,6 +1768,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     } else {
       return;
     }
+    reset_blink_before_edit();
     begin_history_step(history, tablet_document);
     const midline_target = vertex !== null ? `vertex ${vertex}` : `stroke ${edit_state!.stroke_id}`;
     let label = `set midline ${midline_target}`;
@@ -2373,6 +2398,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       v3_add(v3_scale(basis.right, right_steps * step), v3_scale(basis.up, up_steps * step)),
       v3_scale(basis.forward, forward_steps * step),
     );
+    reset_blink_before_edit(); // the step is added to the vertex's drawn position
     begin_history_step(history, tablet_document);
     move_vertex(tablet_document, selected_vertex, v3_add(vertex_position(tablet_document, selected_vertex), delta));
     end_history_step(history, tablet_document, `nudge vertex ${selected_vertex}`, true); // a run of nudges = one entry
@@ -2391,6 +2417,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (style_mode_is_on()) return; // the handle is not drawn in style mode
     const handle = edit_state.selected_handle;
     const step_pixels = NUDGE_STEP_PIXELS * (shift ? NUDGE_SHIFT_MULTIPLIER : 1);
+    reset_blink_before_edit(); // the handle is moved from where it is drawn
     begin_history_step(history, tablet_document);
     const nudged_stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
     const offsets_before = JSON.stringify([nudged_stroke.d0, nudged_stroke.d3]);
@@ -2508,6 +2535,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     // `pen_orbit_last_screen` and the others) to carry that on. With the line
     // tool armed nothing is added to the document yet.
     on_pen_down: (position) => {
+      // An armed tool's tap reads the lines on screen (Q5); arming opened the eye, but the
+      // blink slider can have moved since.
+      if (armed_tool !== null) reset_blink_before_edit();
       begin_history_step(history, tablet_document);
       pen_history_label = "edit";
       pen_history_merge = false;
@@ -2575,6 +2605,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       } else if (stroke_width_drag !== null) {
         stroke_width_drag_move(position);
       } else if (selected_vertex_drag_last_screen !== null && selected_vertex !== null) {
+        // The vertex was picked where it is drawn; the drag moves it from where it is
+        // stored (Q5). A tap that only selects does not get here, so it keeps the blink.
+        reset_blink_before_edit();
         const pin = pin_by_vertex(tablet_document, selected_vertex);
         if (surface_pin_by_vertex(tablet_document, selected_vertex) !== null) {
           // A surface-pinned vertex slides over its layer's surface (step 5).
@@ -2594,6 +2627,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         // Ctrl/cmd held during a handle drag = swing for that drag, without
         // reaching for the swing button; the button stays the sticky mode.
         const drag_handle_mode: HandleMode = event.ctrlKey || event.metaKey ? "swing" : handle_mode;
+        // A point or pin of the selection is being dragged: the same as the vertex drag above.
+        if (edit_state.last_screen !== null) reset_blink_before_edit();
         edit_pen_move(edit_state, tablet_document, camera, position, canvas, drag_handle_mode);
       }
       request_render();
@@ -2969,21 +3004,61 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // The sliders show only while the document has the eyeball bone (after a load, a switch,
   // an undo or a pull too: every one of them ends in request_render, which calls this).
   // Without the bone the eye goes back to rest, so a document that gets it later starts at rest.
+  // The eye button shows while the document has the bone; the sliders while it has the bone
+  // and the button has them shown (eye_sliders_shown). A page without the button shows them
+  // with the bone, as before the button.
   function refresh_eye_sliders(): void {
     const document_has_eyeball_bone = tablet_document.bones.some((bone) => bone.id === EYEBALL_BONE_ID);
+    if (eye_button !== null) {
+      eye_button.hidden = !document_has_eyeball_bone;
+      eye_button.classList.toggle("armed", eye_sliders_shown);
+    }
+    const sliders_are_shown = document_has_eyeball_bone && (eye_button === null || eye_sliders_shown);
     // A slider inside a <label> (its name on the page) is shown and hidden with that label.
-    for (const slider of [eye_yaw_slider, eye_pitch_slider]) {
+    for (const slider of [eye_yaw_slider, eye_pitch_slider, blink_slider]) {
       if (slider === null) continue;
       const shown_element: HTMLElement = slider.closest("label") ?? slider;
-      shown_element.hidden = !document_has_eyeball_bone;
+      shown_element.hidden = !sliders_are_shown;
     }
     if (document_has_eyeball_bone) return;
+    set_blink_back_to_open();
     if (eye_yaw_turns === 0 && eye_pitch_turns === 0) return;
     eye_yaw_turns = 0;
     eye_pitch_turns = 0;
     if (eye_yaw_slider !== null) eye_yaw_slider.value = "0";
     if (eye_pitch_slider !== null) eye_pitch_slider.value = "0";
     apply_eye_turns();
+  }
+  if (eye_button !== null) {
+    eye_button.addEventListener("click", () => {
+      eye_sliders_shown = !eye_sliders_shown;
+      request_render();
+    });
+  }
+  // The blink back to 0 = open, slider included; does nothing when it is open already.
+  function set_blink_back_to_open(): void {
+    if (blink_weight === 0) return;
+    blink_weight = 0;
+    if (blink_slider !== null) blink_slider.value = "0";
+    set_blink_weight(tablet_document, blink_weight);
+  }
+  // Q5: an edit that reads a position on screen and writes it into the document starts by
+  // opening the eye, so the lid it reads is the lid in the document. Called at the start of
+  // each such edit, before the position is read.
+  function reset_blink_before_edit(): void {
+    if (blink_weight === 0) return;
+    set_blink_back_to_open();
+    // Its passes run now, not in the next frame: the pinned vertices and the patch grids are
+    // back at their stored places before the edit reads them.
+    request_render();
+  }
+  if (blink_slider !== null) {
+    blink_slider.value = "0";
+    blink_slider.addEventListener("input", () => {
+      blink_weight = Number(blink_slider.value);
+      set_blink_weight(tablet_document, blink_weight);
+      request_render();
+    });
   }
   if (eye_yaw_slider !== null) {
     eye_yaw_slider.value = "0";
