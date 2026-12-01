@@ -2457,6 +2457,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     // nothing. Either way the tool disarms. The edit must be done before
     // `end_history_step` takes its snapshot, and `request_render` comes last so
     // the frame and the autosave see the new entry.
+    // The line tool never sets `pen_history_merge`, so each line is one entry;
+    // a control-point drag (`edit_mode_pen_up`) does, so drags of a point merge.
     on_pen_up: (position, event) => {
       const multi = event.ctrlKey || event.metaKey; // ctrl/cmd-tap extends the selection (Q1)
       if (armed_tool === "line") {
