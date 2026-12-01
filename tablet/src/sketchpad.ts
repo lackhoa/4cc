@@ -2920,6 +2920,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (event.key === "s") toggle_surface_drawn();
     if (event.key === "v") toggle_picture_view();
     if (event.key === "k") document_toggle_always_drawn();
+    if (event.key === "w") width_button.click(); // width mode on / off, as the "width" button
   });
   // Eyeballs with the reference (Q9): the mesh is fetched on the first arm only.
   const eyeball_button = document.getElementById("eyeball_button") as HTMLButtonElement | null;
