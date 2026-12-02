@@ -3738,6 +3738,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       extra_selection = [];
       selected_vertex = null;
       extra_vertex = null;
+      // Selected on its stored side, so debug_nudge_selected_handle moves it.
+      selection_is_on_mirrored_side = false;
       request_render();
     },
     debug_nudge_selected_handle: nudge_selected_handle,
