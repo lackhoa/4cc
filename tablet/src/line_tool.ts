@@ -102,7 +102,8 @@ export function line_pen_move(
 // two vertices by id plus two handle offsets, so each new end must become a
 // vertex first. A start on an existing vertex reuses it. Zero offsets make the
 // cubic a straight segment until someone bends it. In a document mirrored
-// across the midline, the caller may still move the new ends afterwards.
+// across the midline, the caller may still move the new ends afterwards. The
+// caller also gives the new ends their width (sketchpad.ts line_mode_pen_up).
 export function line_pen_up(state: LineToolState, tablet_document: TabletDocument, layer: Layer, bone_id: BoneId): StrokeId {
   const p0_vertex = state.start_vertex !== null ? state.start_vertex : add_vertex(tablet_document, state.start_world, bone_id);
   const p3_vertex = add_vertex(tablet_document, state.end_world, bone_id);

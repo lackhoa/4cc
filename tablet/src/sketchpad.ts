@@ -62,7 +62,7 @@ export type SketchpadSetup = {
   // armed; undefined = the page has none.
   load_arms_mesh?: () => Promise<ReferenceMesh | null>;
   default_document_name: string; // opened when localStorage remembers no current document
-  storage_key_prefix: string; // localStorage keys `<prefix>_current_document`, `<prefix>_crash_buffer`, `<prefix>_camera`
+  storage_key_prefix: string; // localStorage keys `<prefix>_current_document`, `<prefix>_crash_buffer`, `<prefix>_camera`, `<prefix>_new_line_width`
   // True: the docs panel lists every server document plus "new…"/"rename…". False: the
   // page is tied to its one document, the panel only names it.
   can_switch_documents: boolean;
@@ -136,6 +136,19 @@ const EDIT_VIEW_LOWEST_DRAWN_WIDTH = DEFAULT_JUNCTION_WIDTH;
 // the camera's orbit distance (camera_world_units_per_pixel): a line nearer the eye is drawn
 // a little wider, a farther one a little thinner.
 const STYLE_MODE_HAIRLINE_PIXELS = 1;
+
+// True while the focus is in a field the keyboard writes into (a name, a width number):
+// the page's shortcut keys then belong to that field. A slider or a checkbox that still
+// has the focus from the last click does not count.
+function keyboard_is_typing_into_a_field(): boolean {
+  const active = document.activeElement;
+  if (active instanceof HTMLTextAreaElement) return true;
+  if (!(active instanceof HTMLInputElement)) return false;
+  if (active.type === "range") return false;
+  if (active.type === "checkbox") return false;
+  return true;
+}
+
 function widths_with_lowest_drawn_width(widths: StrokeWidths, lowest_drawn_width: number): StrokeWidths {
   if (widths.every((width) => width >= lowest_drawn_width)) return widths;
   return [
@@ -1564,6 +1577,31 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     reflect_new_stroke_onto_stored_side(tablet_document, stroke_id);
   }
 
+  // The width a new line's new vertices get: the last width the user chose for a line in
+  // the style panel (remember_new_line_width), kept in localStorage across reloads. A
+  // missing or unreadable stored value reads as NEW_LINE_FALLBACK_WIDTH. Only new lines
+  // read it: a vertex without a stored width is still DEFAULT_JUNCTION_WIDTH wide.
+  const NEW_LINE_FALLBACK_WIDTH = 0.001; // 1 mm, in meters
+  const new_line_width_storage_key = `${setup.storage_key_prefix}_new_line_width`;
+  function read_remembered_new_line_width(): number {
+    try {
+      const stored_width = Number(localStorage.getItem(new_line_width_storage_key));
+      if (Number.isFinite(stored_width) && stored_width > 0) return stored_width;
+    } catch { /* storage unavailable (private mode) — the fallback width */ }
+    return NEW_LINE_FALLBACK_WIDTH;
+  }
+  let new_line_width = read_remembered_new_line_width();
+  // `width`: the width the style panel's width readout shows for the edited line after the
+  // edit (shown_width_of). A width of 0 (an inhibited line, or one dragged down to nothing)
+  // is not remembered: new lines would be invisible.
+  function remember_new_line_width(width: number): void {
+    if (width <= 0) return;
+    new_line_width = width;
+    try {
+      localStorage.setItem(new_line_width_storage_key, String(width));
+    } catch { /* storage unavailable */ }
+  }
+
   // Line-tool pen-up: a drag commits a straight stroke and
   // auto-selects it; a tap exits the tool (Q27). Either way the tool disarms, so
   // the very next drag adjusts the fresh stroke instead of creating another.
@@ -1574,6 +1612,11 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       const start_is_new_vertex = line_state.start_vertex === null;
       // Every layer's vertices live on the skull bone until a mandible exists (Q15).
       const stroke_id = line_pen_up(line_state, tablet_document, active_layer, SKULL_BONE_ID);
+      // The vertices this line created get the remembered width; an existing start vertex
+      // keeps its own, which the other lines ending there share.
+      const new_stroke = stroke_by_id(tablet_document, stroke_id);
+      if (start_is_new_vertex) set_vertex_junction_value(tablet_document, new_stroke.p0_vertex, "width", new_line_width);
+      set_vertex_junction_value(tablet_document, new_stroke.p3_vertex, "width", new_line_width);
       if (tablet_document.is_mirrored_across_midline === true) {
         settle_new_line_in_mirrored_document(stroke_id, start_is_new_vertex);
       }
@@ -2490,6 +2533,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     end_history_step(history, tablet_document, label, true);
     request_render();
   }
+  // After a width edit of the selected line: new lines get the width the panel's width
+  // readout now shows (remember_new_line_width).
+  function remember_selected_stroke_width_for_new_lines(): void {
+    if (edit_state === null) return;
+    remember_new_line_width(shown_width_of(stroke_by_id(tablet_document, edit_state.stroke_id)));
+  }
   // The label of a width slider or taper edit of the selected line.
   function selected_stroke_width_label(): string {
     return `set width stroke ${edit_state!.stroke_id}`;
@@ -2532,7 +2581,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     apply_widths_to_selected_stroke(scaled as StrokeWidths);
   }
   width_slider.addEventListener("input", () => apply_width_slider_position(Number(width_slider.value)));
-  width_slider.addEventListener("change", () => commit_widths_edit(selected_stroke_width_label()));
+  width_slider.addEventListener("change", () => {
+    commit_widths_edit(selected_stroke_width_label());
+    remember_selected_stroke_width_for_new_lines();
+  });
   // The facing within slider, the same way: one history step per drag, and consecutive
   // edits of one stroke merge into one entry.
   let facing_within_edit_pending = false;
@@ -2597,6 +2649,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     width_slider.value = String(position);
     apply_width_slider_position(position);
     commit_widths_edit(selected_stroke_width_label());
+    remember_selected_stroke_width_for_new_lines();
   }, { passive: false });
   facing_within_slider.addEventListener("wheel", (event) => {
     event.preventDefault();
@@ -2650,6 +2703,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const value = bounded_profile_number(kind, stored_profile_number(kind, typed), stored[index]);
     apply_profile_number_to_selected_stroke(kind, index, value);
     commit_widths_edit(profile_number_label(kind, index));
+    if (kind === "width") remember_selected_stroke_width_for_new_lines();
     number.value = shown_profile_number_text(kind, value);
   }
   function attach_profile_number_listeners(kind: StrokeProfileKind): void {
@@ -2684,6 +2738,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         const value = bounded_profile_number(kind, stored_profile_number(kind, shown_value), stored[index]);
         apply_profile_number_to_selected_stroke(kind, index, value);
         commit_widths_edit(profile_number_label(kind, index));
+        if (kind === "width") remember_selected_stroke_width_for_new_lines();
         // refresh_style_panel leaves a focused field alone.
         number.value = shown_profile_number_text(kind, value);
       }, { passive: false });
@@ -2849,9 +2904,14 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   }
 
   // The undo label of the drag (a tap changed nothing, so the pen gesture's step adds no
-  // entry), and the drag is over.
+  // entry), and the drag is over. A drag that changed the line's width sets the width new
+  // lines get (remember_new_line_width); a tap only selects, and sets nothing.
   function stroke_width_drag_end(): string {
     const drag = stroke_width_drag!;
+    const stroke = stroke_by_id(tablet_document, drag.stroke_id);
+    if (!widths_equal(drag.widths_at_begin, stroke_width_profile(tablet_document, stroke))) {
+      remember_new_line_width(shown_width_of(stroke));
+    }
     let label = `set width stroke ${drag.stroke_id}`;
     if (drag.junction_vertex !== null) label = `set junction width vertex ${drag.junction_vertex}`;
     stroke_width_drag = null;
@@ -2969,7 +3029,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         nudge_selected_vertex(right_steps, up_steps, forward_steps, event.shiftKey);
       }
     };
-    const typing = document.activeElement instanceof HTMLInputElement;
+    const typing = keyboard_is_typing_into_a_field();
     switch (event.key.toLowerCase()) {
       case "arrowleft": if (!typing) nudge(-1, 0, 0); break;
       case "arrowright": if (!typing) nudge(1, 0, 0); break;
@@ -3000,14 +3060,14 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       case "d":
       case "delete":
       case "backspace":
-        if (modifier_held || document.activeElement instanceof HTMLInputElement) return;
+        if (modifier_held || typing) return;
         event.preventDefault();
         delete_button.click();
         break;
       // Escape = unselect all (lines, handle, vertices, patch) and disarm any
       // armed tool. Not while typing a name or a width.
       case "escape":
-        if (modifier_held || document.activeElement instanceof HTMLInputElement) return;
+        if (modifier_held || typing) return;
         clear_selection_after_history_jump();
         break;
     }
@@ -3497,10 +3557,16 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   }
   reference_button.addEventListener("click", toggle_reference_visible);
   reference_button.classList.toggle("armed", reference_visible);
+  // A slider gives up the focus when it is released: left there, the arrow keys would move
+  // the slider as well as nudge the selection.
+  window.addEventListener("change", (event) => {
+    const changed = event.target;
+    if (changed instanceof HTMLInputElement && changed.type === "range") changed.blur();
+  });
   window.addEventListener("keydown", (event) => {
     if (!owns_keyboard()) return;
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (document.activeElement instanceof HTMLInputElement) return;
+    if (keyboard_is_typing_into_a_field()) return;
     if (event.key === "r" || event.key === "q") toggle_reference_visible();
     if (event.key === "s") toggle_surface_drawn();
     if (event.key === "v") toggle_picture_view();
