@@ -2,7 +2,7 @@
 // on the mirrored side is dragged and nudged there, the stored item moving the mirrored way
 // so the mirrored picture stays under the pen; the stored side drags exactly as before.
 // Usage (from tablet/): npx tsx tmp/verify_drag_mirrored_side.ts
-import { add_patch, add_stroke, add_vertex, bezier_point, empty_document, stroke_by_id, stroke_control_points, stroke_single_handle_point, vertex_position } from "../src/document";
+import { add_patch, add_stroke, add_vertex, bezier_point, empty_document, smooth_strokes, stroke_by_id, stroke_control_points, stroke_single_handle_point, vertex_position } from "../src/document";
 import { begin_edit_state, camera_of_side, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, nearest_t_on_stroke_screen, screen_of_side } from "../src/edit_mode";
 import { drag_surface_pin, pin_vertex_to_surface } from "../src/patch";
 import { OrbitCamera, camera_basis, camera_world_to_screen, camera_world_units_per_pixel } from "../src/camera";
@@ -271,3 +271,70 @@ console.log("ok: surface-pinned vertex slides over its surface on the mirrored s
   assert_near(picture_after.y, picture_before.y, 0.5, "left vertex nudge y");
 }
 console.log("ok: left nudge moves the mirrored picture left; forward nudge moves it along the real forward");
+
+// 7. Mirror equivalence of whole lines: an edit on the mirrored side of a document gives
+// the mirror image of the same edit (same real pen path) on the stored side of the mirror
+// image of that document. Covers what moves besides the dragged point: the swung other
+// handle, a smooth neighbour, and a straight line's plane (camera-forward fallback).
+function make_knot_doc(place: (point: V3) => V3) {
+  const doc = empty_document();
+  doc.is_mirrored_across_midline = true;
+  const a = add_vertex(doc, place(v3(0.5, 1.2, 0.1)), "skull");
+  const b = add_vertex(doc, place(v3(1.5, 1.0, -0.2)), "skull");
+  const e = add_vertex(doc, place(v3(2.3, 1.3, -0.1)), "skull");
+  const line = add_stroke(doc, a, b, place(v3(0.1, 0.3, 0.05)), place(v3(-0.1, 0.2, 0.1)), "skin");
+  const neighbour = add_stroke(doc, b, e, place(v3(0.2, -0.1, 0.05)), place(v3(-0.1, -0.2, 0)), "skin");
+  smooth_strokes(doc, line, neighbour);
+  const f = add_vertex(doc, place(v3(0.7, -0.6, 0.3)), "skull");
+  const g = add_vertex(doc, place(v3(1.6, -0.3, -0.1)), "skull");
+  const straight = add_stroke(doc, f, g, v3(0, 0, 0), v3(0, 0, 0), "skin");
+  return { doc, line, straight };
+}
+const same_place = (point: V3): V3 => point;
+const all_points = (doc: ReturnType<typeof make_knot_doc>["doc"]) => doc.strokes.map((stroke) => stroke_control_points(stroke, doc));
+const assert_mirror_images = (mirrored_side_doc: ReturnType<typeof make_knot_doc>["doc"], mirror_doc: ReturnType<typeof make_knot_doc>["doc"], what: string): void => {
+  const expected = all_points(mirror_doc);
+  all_points(mirrored_side_doc).forEach((points, index) => {
+    for (const key of ["p0", "p1", "p2", "p3"] as const) {
+      assert_v3_near(mirrored(points[key]), expected[index][key], 1e-6, `${what}: stroke ${index} ${key}`);
+    }
+  });
+};
+type EditOnSide = (made: ReturnType<typeof make_knot_doc>, is_mirrored_side: boolean) => void;
+const drag_handle_of = (stroke_of: (made: ReturnType<typeof make_knot_doc>) => number, key: "p1" | "p2", handle_mode: "plane" | "swing", dx: number, dy: number): EditOnSide => {
+  return (made, is_mirrored_side) => {
+    const stroke_id = stroke_of(made);
+    const state = begin_edit_state(stroke_id);
+    const handle = stroke_control_points(stroke_by_id(made.doc, stroke_id), made.doc)[key];
+    const handle_screen = screen_of(is_mirrored_side ? mirrored(handle) : handle);
+    assert.equal(edit_pen_down(state, made.doc, camera, handle_screen, canvas, is_mirrored_side), true);
+    assert.equal(state.dragging, key);
+    edit_pen_move(state, made.doc, camera, step(handle_screen, dx / 2, dy / 2), canvas, handle_mode, is_mirrored_side);
+    edit_pen_move(state, made.doc, camera, step(handle_screen, dx, dy), canvas, handle_mode, is_mirrored_side);
+  };
+};
+const edits: [string, EditOnSide][] = [
+  ["swing drag of p1, smooth neighbour", drag_handle_of((made) => made.line, "p1", "swing", -25, 15)],
+  ["plane drag of p2 at the smooth knot", drag_handle_of((made) => made.line, "p2", "plane", 20, -30)],
+  ["plane drag of a straight line's p1", drag_handle_of((made) => made.straight, "p1", "plane", 15, 20)],
+  ["swing drag of a straight line's p2", drag_handle_of((made) => made.straight, "p2", "swing", -20, -10)],
+  ["swing nudge of p2", (made, is_mirrored_side) => {
+    edit_nudge_handle(begin_edit_state(made.line), made.doc, camera, canvas, "p2", { x: -4, y: 4 }, 0.05, "swing", is_mirrored_side);
+  }],
+  ["plane nudge of p2, forward too", (made, is_mirrored_side) => {
+    edit_nudge_handle(begin_edit_state(made.line), made.doc, camera, canvas, "p2", { x: 4, y: 0 }, 0.05, "plane", is_mirrored_side);
+  }],
+  ["plane nudge of a straight line's p1", (made, is_mirrored_side) => {
+    edit_nudge_handle(begin_edit_state(made.straight), made.doc, camera, canvas, "p1", { x: -4, y: 0 }, 0.05, "plane", is_mirrored_side);
+  }],
+];
+for (const [what, edit] of edits) {
+  const original = make_knot_doc(same_place);
+  const mirror_image = make_knot_doc(mirrored);
+  edit(original, true);
+  edit(mirror_image, false);
+  assert_mirror_images(original.doc, mirror_image.doc, what);
+  const untouched = make_knot_doc(same_place);
+  assert.notDeepEqual(all_points(original.doc), all_points(untouched.doc), `${what} moved something`);
+}
+console.log("ok: mirrored-side edits are the mirror images of stored-side edits (swing, smooth knot, straight line, nudges)");

@@ -2639,8 +2639,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       v3_scale(basis.forward, forward_steps * step),
     );
     // A vertex shown on its mirrored side moves the mirrored way, so its picture takes the step.
-    const is_mirrored_side = selected_vertex_is_shown_mirrored(selected_vertex, mirrored_vertex_positions(tablet_document));
-    const delta = is_mirrored_side ? mirrored_across_midline(seen_delta) : seen_delta;
+    let delta = seen_delta;
+    if (selected_vertex_is_shown_mirrored(selected_vertex, mirrored_vertex_positions(tablet_document))) delta = mirrored_across_midline(seen_delta);
     reset_blink_before_edit(); // the step is added to the vertex's drawn position
     begin_history_step(history, tablet_document);
     move_vertex(tablet_document, selected_vertex, v3_add(vertex_position(tablet_document, selected_vertex), delta));
