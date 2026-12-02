@@ -4,9 +4,9 @@
 //                                           `autodraw_tablet_*` localStorage keys.
 //   /draw/?page=<page name>                 a drawing page of src/drawing_pages.ts: its document,
 //                                           layers and reference mesh.
-//   /draw/?document=<name>[&layer=<layer>]  any document without a record: nothing hidden or
-//                                           locked, no mesh; without `layer`, new strokes go to
-//                                           the first layer that has strokes.
+//   /draw/?document=<name>[&layer=<layer>]  any document without a record: no mesh, the other
+//                                           layers shown locked; without `layer`, new strokes go
+//                                           to the first layer that has strokes.
 // Any of the three can also carry a view (camera, eye sliders, picture or edit view, the
 // selected stroke): the parameters of src/view_link.ts, written by window.debug_view_link().
 // A drawing page also saves its view on the server per user (src/view_state.ts):
@@ -76,7 +76,6 @@ function start_plain_sketchpad(view_pose: ViewPose): void {
     can_switch_documents: true,
     patches_shaded_at_start: false,
     active_layer: "skull",
-    locked_layers: [],
     hidden_layers: [],
   });
 }
@@ -110,7 +109,6 @@ function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_state_u
     can_switch_documents: false,
     patches_shaded_at_start: page.patches_shaded_at_start,
     active_layer: page.active_layer,
-    locked_layers: page.locked_layers,
     hidden_layers: page.hidden_layers,
   });
 }
@@ -129,7 +127,6 @@ function start_document_link(document_name: string, active_layer: Layer | "first
     can_switch_documents: false,
     patches_shaded_at_start: false,
     active_layer,
-    locked_layers: [],
     hidden_layers: [],
   });
 }

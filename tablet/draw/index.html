@@ -25,6 +25,9 @@
     #toolbar input[type=range] { width: 110px; align-self: center; }
     #toolbar .slider_label { display: flex; align-items: center; gap: 6px; font-size: 15px; color: #ccc; }
     #toolbar .slider_label[hidden] { display: none; }
+    /* The layer buttons stay together on one row, closer than the toolbar's own gap. */
+    #layer_bar { display: flex; align-items: center; gap: 4px; }
+    #layer_bar .layer_bar_label { font-size: 15px; color: #ccc; margin-right: 2px; }
     #docs_panel { position: fixed; top: max(64px, calc(env(safe-area-inset-top) + 52px));
                   right: max(12px, env(safe-area-inset-right)); display: none;
                   flex-direction: column; gap: 6px; padding: 10px;
@@ -96,6 +99,8 @@
     <button id="redo_button">redo</button>
     <button id="history_button" title="edit history: tap a row to jump to it">hist</button>
     <button id="delete_button">del</button>
+    <!-- Filled by sketchpad.ts: a button per layer (the active one armed) and "others". -->
+    <div id="layer_bar"></div>
     <button id="view_button">view</button>
     <button id="reference_button" title="reference mesh on/off">ref (R)</button>
     <!-- Shown by main.ts only for a drawing page that has them (src/drawing_pages.ts: skin-draw). -->

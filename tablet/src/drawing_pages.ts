@@ -13,9 +13,10 @@ export type ReferenceMeshLoader = (page_name: string) => Promise<ReferenceMesh |
 export type DrawingPage = {
   page_name: string; // `/draw/?page=<page_name>`; also gives the page its localStorage keys
   document_name: string; // the one document the page opens (no switching)
-  active_layer: Layer; // new strokes go here
-  locked_layers: Layer[]; // shown in the edit view only (not in the picture view), never picked or drawn on
-  hidden_layers: Layer[]; // neither drawn nor picked
+  active_layer: Layer; // the layer the page opens on: new strokes go here; the layer bar switches to the others
+  // The layers other than the active one open locked (shown in the edit view only, never
+  // picked or drawn on) unless `hidden_layers` is non-empty.
+  hidden_layers: Layer[]; // non-empty: the page opens with the other layers hidden (neither drawn nor picked)
   load_reference_mesh: ReferenceMeshLoader | null; // null = no mesh behind the drawing, no "ref" button
   // The rest of the body, shown and hidden with the reference by the "ref" button
   // (plan-body-reference-model.md Q2). Kept apart from `load_reference_mesh`, which the
@@ -37,7 +38,6 @@ export const DRAWING_PAGES: DrawingPage[] = [
     page_name: "skull-draw",
     document_name: "skull-zanatomy",
     active_layer: "skull",
-    locked_layers: [],
     // The skin drawing lives in the same document; it belongs to the skin-draw page.
     hidden_layers: ["skin"],
     load_reference_mesh: load_skull_mandible_teeth_mesh,
@@ -50,7 +50,8 @@ export const DRAWING_PAGES: DrawingPage[] = [
   },
   // Page `skin-draw` (plan-skin-over-skull-study.md): the sketchpad drawing the skin over
   // the finished skull. It opens the SAME document as skull-draw, `skull-zanatomy`: the skull
-  // strokes + landmarks live on its `skull` layer (locked for good here), the skin goes on
+  // strokes + landmarks live on its `skull` layer (shown locked while the skin is the active
+  // layer; the layer bar switches to it), the skin goes on
   // the `skin` layer. The reference is the Z-Anatomy skin mesh in the skull's Frankfurt frame,
   // its mouth and eyebrow regions colored, the eyeballs behind a toggle.
   // Both pages save the whole file. They may be open together: a save based on an older
@@ -59,9 +60,9 @@ export const DRAWING_PAGES: DrawingPage[] = [
   {
     page_name: "skin-draw",
     document_name: "skull-zanatomy",
-    // The skull is done: draw skin over it, skull strokes untouchable (Q4/Q10).
+    // The skull is done: the page opens drawing skin over it, the skull strokes locked
+    // until the layer bar switches to the skull (Q4/Q10).
     active_layer: "skin",
-    locked_layers: ["skull"],
     hidden_layers: [],
     load_reference_mesh: load_skin_reference_mesh,
     load_body_mesh: load_body_skin_mesh, // the skin below the head
@@ -80,7 +81,6 @@ export const DRAWING_PAGES: DrawingPage[] = [
     document_name: "native-head",
     // Every stroke of the ported head is on the `skin` layer; nothing is hidden or locked.
     active_layer: "skin",
-    locked_layers: [],
     hidden_layers: [],
     load_reference_mesh: null,
     load_body_mesh: null,
@@ -94,13 +94,13 @@ export const DRAWING_PAGES: DrawingPage[] = [
   // `skull-zanatomy` copied, mirrored, its centre plane closed and warped to the native
   // head's proportions (tmp/make_corrected_head_document.ts), with the native features
   // copied in as loose skin strokes (tmp/copy_native_features_into_corrected_head.ts).
-  // The skin is drawn here; the skull came along unchanged and is not edited (Q2, Q3).
+  // The skin is drawn here; the skull came along unchanged and opens locked (Q2, Q3); the
+  // layer bar switches to it to adjust it.
   // No scan mesh: the scan's skin no longer matches the warped head.
   {
     page_name: "head-corrected-draw",
     document_name: "head-corrected",
     active_layer: "skin",
-    locked_layers: ["skull"],
     hidden_layers: [],
     load_reference_mesh: null,
     load_body_mesh: null,
@@ -118,7 +118,6 @@ export const DRAWING_PAGES: DrawingPage[] = [
     page_name: "contour-stub-minimal-draw",
     document_name: "contour-stub-minimal",
     active_layer: "skin",
-    locked_layers: [],
     hidden_layers: [],
     load_reference_mesh: null,
     load_body_mesh: null,

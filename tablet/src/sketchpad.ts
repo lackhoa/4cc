@@ -68,14 +68,14 @@ export type SketchpadSetup = {
   can_switch_documents: boolean;
   patches_shaded_at_start: boolean; // the "shade" button is on when the page opens
   // Layers (plan-skin-over-skull-study.md Q4/Q10): new strokes go to
-  // `active_layer`; `locked_layers` are locked for good (the page's optional
-  // `#layer_bar` shows them locked but cannot unlock them or draw on them) and are drawn
-  // in the edit view only, never in the picture view.
+  // `active_layer`, the layer the page opens on; the page's optional `#layer_bar` switches
+  // to any other layer. The layers other than the active one are shown locked (drawn in
+  // the edit view only, never picked or drawn on) or hidden (the bar's "others" button).
   // "first_layer_with_strokes": decided once the document has loaded
   // (`first_layer_with_strokes`, src/document.ts); a link that names only a document.
   active_layer: Layer | "first_layer_with_strokes";
-  locked_layers: Layer[];
-  // Layers this page never draws or picks; the layer bar has no row for them.
+  // Non-empty: the page opens with the layers other than the active one hidden instead of
+  // locked.
   hidden_layers: Layer[];
   // A page that embeds the sketchpad beside other views (fit-hairline-to-loomis-girl,
   // plan-hairline-reference-plate Q26/Q27): called with the document after it loaded and
@@ -113,8 +113,9 @@ const HANDLE_COLOR = { r: 0.45, g: 0.8, b: 1.0 };
 const HANDLE_LINE_COLOR = { r: 0.5, g: 0.5, b: 0.55 };
 const KNOT_COLOR = { r: 0.55, g: 1.0, b: 0.55 }; // smooth knots (smooth_knots)
 const SURFACE_COLOR = { r: 0.45, g: 0.55, b: 0.7 };
-// A locked layer (the skull under the skin on the skin page) draws in its own
-// colours, so it reads as the thing drawn over, not the thing being drawn.
+// A locked layer (a layer other than the active one, e.g. the skull under the skin on the
+// skin page) draws in its own colours, so it reads as the thing drawn over, not the thing
+// being drawn.
 const LOCKED_LAYER_STROKE_COLOR = { r: 0.4, g: 0.27, b: 0.13 };
 const LOCKED_LAYER_SURFACE_COLOR = { r: 0.66, g: 0.6, b: 0.48 };
 // An inhibited stroke (stroke_is_inhibited) in the edit view: a gray most of the way from
@@ -246,13 +247,28 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // active_layer; locked layers are ignored by every pick and snap; hidden
   // layers are not drawn (and not picked either). A vertex is on the layers of
   // its strokes (vertex_is_on_layers), a patch on its first stroke's.
-  // The picture view also leaves out the layers the page locks for good (layer_is_drawn):
-  // there they are only something to draw over, like a reference.
+  // Only the active layer is ever pickable: every other layer is locked while the other
+  // layers are shown, hidden while they are not (set_layers_from_active_layer). The page's
+  // optional `#layer_bar` switches both (the layer bar below).
+  // The picture view also leaves out the locked layers (layer_is_drawn): there they are
+  // only something to draw over, like a reference.
   // Until the document has loaded, a page that lets the document decide draws on the first layer.
   let active_layer: Layer = ALL_LAYERS[0];
   if (setup.active_layer !== "first_layer_with_strokes") active_layer = setup.active_layer;
-  const locked_layers = new Set<Layer>(setup.locked_layers);
-  const hidden_layers = new Set<Layer>(setup.hidden_layers);
+  // A page that hides a layer starts with the other layers not shown.
+  let other_layers_are_shown = setup.hidden_layers.length === 0;
+  const locked_layers = new Set<Layer>();
+  const hidden_layers = new Set<Layer>();
+  function set_layers_from_active_layer(): void {
+    locked_layers.clear();
+    hidden_layers.clear();
+    for (const layer of ALL_LAYERS) {
+      if (layer === active_layer) continue;
+      if (other_layers_are_shown) locked_layers.add(layer);
+      else hidden_layers.add(layer);
+    }
+  }
+  set_layers_from_active_layer();
   function visible_layers(): Set<Layer> {
     return new Set(ALL_LAYERS.filter((layer) => !hidden_layers.has(layer)));
   }
@@ -262,7 +278,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // Whether this frame draws the layer's strokes, contours, fills and spheres.
   function layer_is_drawn(layer: Layer): boolean {
     if (hidden_layers.has(layer)) return false;
-    return !(is_picture_view && setup.locked_layers.includes(layer));
+    return !(is_picture_view && locked_layers.has(layer));
   }
   let edit_state: EditState | null = null; // non-null = a stroke is selected (the primary)
   // Ctrl-tapped additions to the selection (plan-tablet-multi-select-patch.md
@@ -4006,83 +4022,72 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (pose_wants_edit_view && is_picture_view) toggle_picture_view();
 
     // A stroke id that is no longer in the document (deleted since the link was copied or
-    // the view saved) is left unselected.
+    // the view saved), or that is on a layer other than the active one, is left unselected.
     const selected_stroke_id = view_pose.selected_stroke_id;
     if (selected_stroke_id !== null) {
-      const stroke_is_in_document = tablet_document.strokes.some((stroke) => stroke.id === selected_stroke_id);
-      if (stroke_is_in_document) {
+      const selected_stroke = tablet_document.strokes.find((stroke) => stroke.id === selected_stroke_id);
+      if (selected_stroke === undefined) {
+        console.warn(`${pose_source}: no stroke ${selected_stroke_id} in the document`);
+      } else if (selected_stroke.layer !== active_layer) {
+        console.warn(`${pose_source}: stroke ${selected_stroke_id} is on the ${selected_stroke.layer} layer, not the active ${active_layer} layer`);
+      } else {
         select_stroke_by_tap(selected_stroke_id, /* multi */ false);
         selection_is_on_mirrored_side = view_pose.selected_stroke_is_on_mirrored_side;
-      } else {
-        console.warn(`${pose_source}: no stroke ${selected_stroke_id} in the document`);
       }
     }
     request_render();
   }
 
-  // Layer bar (plan-skin-over-skull-study.md): per layer a name button (tap =
-  // active layer), a lock toggle and a hide toggle. Pages without a `#layer_bar`
-  // keep the setup's layers for good. Any toggle drops the selection, since the
-  // selected item may just have become unpickable or invisible.
+  // Layer bar (plan-skin-over-skull-study.md): the page's optional `#layer_bar`, a
+  // "layer:" label, one button per layer (armed = the active layer; a tap makes it the
+  // active one) and the "others" toggle (armed = the other layers are shown, locked;
+  // off = hidden). Either drops the selection and the armed tool, since the selected item
+  // may just have become unpickable or invisible, and goes through request_render, which
+  // rebuilds the meshes in the colours of the new locked layers.
   const layer_bar = document.getElementById("layer_bar");
+  const layer_buttons = new Map<Layer, HTMLButtonElement>();
+  const other_layers_button = document.createElement("button");
+  function refresh_layer_bar(): void {
+    for (const [layer, button] of layer_buttons) button.classList.toggle("armed", layer === active_layer);
+    other_layers_button.classList.toggle("armed", other_layers_are_shown);
+  }
+  function drop_selection_after_layer_change(): void {
+    edit_state = null;
+    extra_selection = [];
+    selected_vertex = null;
+    extra_vertex = null;
+    selected_patch = null;
+    set_armed_tool(null);
+    refresh_layer_bar();
+    request_render();
+  }
+  function switch_layers(new_active_layer: Layer, new_other_layers_are_shown: boolean): void {
+    active_layer = new_active_layer;
+    other_layers_are_shown = new_other_layers_are_shown;
+    set_layers_from_active_layer();
+    drop_selection_after_layer_change();
+  }
   if (layer_bar !== null) {
-    const name_buttons = new Map<Layer, HTMLButtonElement>();
-    const lock_buttons = new Map<Layer, HTMLButtonElement>();
-    const hide_buttons = new Map<Layer, HTMLButtonElement>();
-    // A layer the page hides for good gets no row.
-    const layers_with_a_row = ALL_LAYERS.filter((layer) => !setup.hidden_layers.includes(layer));
-    function refresh_layer_bar(): void {
-      for (const layer of layers_with_a_row) {
-        name_buttons.get(layer)!.classList.toggle("armed", layer === active_layer);
-        lock_buttons.get(layer)!.classList.toggle("armed", locked_layers.has(layer));
-        hide_buttons.get(layer)!.classList.toggle("armed", hidden_layers.has(layer));
-      }
-    }
-    function drop_selection_after_layer_change(): void {
-      edit_state = null;
-      extra_selection = [];
-      selected_vertex = null;
-      extra_vertex = null;
-      selected_patch = null;
-      set_armed_tool(null);
-      refresh_layer_bar();
-      request_render();
-    }
-    function make_layer_button(label: string, title: string, on_click: () => void): HTMLButtonElement {
+    const layer_bar_label = document.createElement("span");
+    layer_bar_label.className = "layer_bar_label";
+    layer_bar_label.textContent = "layer:";
+    layer_bar.appendChild(layer_bar_label);
+    for (const layer of ALL_LAYERS) {
       const button = document.createElement("button");
-      button.textContent = label;
-      button.title = title;
-      button.addEventListener("click", on_click);
-      layer_bar!.appendChild(button);
-      return button;
+      button.textContent = layer;
+      button.title = `edit the ${layer} layer`;
+      // A tap on the active layer's own button changes nothing and keeps the selection.
+      button.addEventListener("click", () => {
+        if (layer === active_layer) return;
+        switch_layers(layer, other_layers_are_shown);
+      });
+      layer_bar.appendChild(button);
+      layer_buttons.set(layer, button);
     }
-    for (const layer of layers_with_a_row) {
-      const row = document.createElement("div");
-      row.className = "layer_row";
-      layer_bar.appendChild(row);
-      name_buttons.set(layer, make_layer_button(layer, `draw on the ${layer} layer`, () => {
-        active_layer = layer;
-        refresh_layer_bar();
-      }));
-      lock_buttons.set(layer, make_layer_button("lock", `${layer}: pen and taps ignore it`, () => {
-        if (locked_layers.has(layer)) locked_layers.delete(layer);
-        else locked_layers.add(layer);
-        drop_selection_after_layer_change();
-      }));
-      // A layer the page locks for good stays locked: no unlocking, no drawing on it.
-      if (setup.locked_layers.includes(layer)) {
-        name_buttons.get(layer)!.disabled = true;
-        lock_buttons.get(layer)!.disabled = true;
-        lock_buttons.get(layer)!.title = `${layer}: locked for good on this page`;
-      }
-      hide_buttons.set(layer, make_layer_button("hide", `${layer}: not drawn`, () => {
-        if (hidden_layers.has(layer)) hidden_layers.delete(layer);
-        else hidden_layers.add(layer);
-        drop_selection_after_layer_change();
-      }));
-      // The three buttons of a layer sit on one row.
-      for (const button of [name_buttons.get(layer)!, lock_buttons.get(layer)!, hide_buttons.get(layer)!]) row.appendChild(button);
-    }
+    other_layers_button.textContent = "others";
+    other_layers_button.title = "show the other layers (they cannot be edited)";
+    other_layers_button.addEventListener("click", () => switch_layers(active_layer, !other_layers_are_shown));
+    layer_bar.appendChild(other_layers_button);
     refresh_layer_bar();
   }
 
@@ -4307,7 +4312,11 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   let saved_view_state_entry_request: Promise<ViewStateEntry | null> = Promise.resolve(null);
   if (setup.view_state !== undefined) saved_view_state_entry_request = fetch_view_state_entry(setup.view_state.page_name, setup.view_state.user_name);
   void load_current_document_on_startup(persistence, tablet_document, camera).then(async () => {
-    if (setup.active_layer === "first_layer_with_strokes") active_layer = first_layer_with_strokes(tablet_document);
+    if (setup.active_layer === "first_layer_with_strokes") {
+      active_layer = first_layer_with_strokes(tablet_document);
+      set_layers_from_active_layer();
+      refresh_layer_bar();
+    }
     request_render();
     // The loaded document has no history step yet, so request_render reported nothing.
     setup.on_document_edited?.(tablet_document);

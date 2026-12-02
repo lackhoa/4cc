@@ -129,7 +129,6 @@ start_sketchpad({
   can_switch_documents: false,
   patches_shaded_at_start: false,
   active_layer: "skin",
-  locked_layers: [],
   hidden_layers: ["skull"],
   on_document_edited: (tablet_document) => {
     template_document = tablet_document;
