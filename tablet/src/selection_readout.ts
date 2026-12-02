@@ -2,12 +2,15 @@
 // ("line 22", "vertex 107", "patch 4"), so a bug report can name the items.
 
 import { resolve_patch_fill } from "./patch";
-import { StrokeId, TabletDocument, VertexId, pin_by_vertex, pins_on_stroke, smooth_knots_at_vertex, stroke_by_id, stroke_is_always_drawn, surface_pin_by_vertex, vertex_by_id } from "./document";
+import { Stroke, StrokeId, TabletDocument, VertexId, pin_by_vertex, pins_on_stroke, smooth_knots_at_vertex, stroke_by_id, stroke_has_mirrored_picture, stroke_is_always_drawn, surface_pin_by_vertex, vertex_by_id, vertex_world_position } from "./document";
 
 export type SelectionSnapshot = {
   stroke: StrokeId | null; // the primary selected line
   selected_handle: "p1" | "p2" | null; // of the primary line
   extra_strokes: StrokeId[]; // ctrl-tapped additions
+  // The selection is on the mirrored side (sketchpad.ts selection_is_on_mirrored_side): its
+  // lines with a mirrored picture are shown, and lit, there.
+  is_on_mirrored_side: boolean;
   vertex: VertexId | null;
   extra_vertex: VertexId | null;
   patch: number | null; // index into tablet_document.patches
@@ -24,13 +27,32 @@ function short_vertex_text(tablet_document: TabletDocument, vertex_id: VertexId)
   return name === undefined ? `v${vertex_id}` : `v${vertex_id} "${name}"`;
 }
 
-function stroke_text(tablet_document: TabletDocument, stroke_id: StrokeId): string {
+// In a mirrored document, the figure's side of the line's picture the selection is shown
+// on ("left side": the figure's own left, +x, as in what_is_drawn.ts DrawnSide), told from
+// the world x of its two ends; null in a document that is not mirrored.
+function stroke_side_text(tablet_document: TabletDocument, stroke: Stroke, is_on_mirrored_side: boolean): string | null {
+  if (tablet_document.is_mirrored_across_midline !== true) return null;
+  if (!stroke_has_mirrored_picture(stroke, tablet_document)) {
+    if (stroke.midline === true) return "middle";
+  }
+  const ends_x = vertex_world_position(tablet_document, vertex_by_id(tablet_document, stroke.p0_vertex)).x
+    + vertex_world_position(tablet_document, vertex_by_id(tablet_document, stroke.p3_vertex)).x;
+  let side_sign = Math.sign(ends_x);
+  if (is_on_mirrored_side && stroke_has_mirrored_picture(stroke, tablet_document)) side_sign = -side_sign;
+  if (side_sign > 0) return "left side";
+  if (side_sign < 0) return "right side";
+  return "middle";
+}
+
+function stroke_text(tablet_document: TabletDocument, stroke_id: StrokeId, is_on_mirrored_side: boolean): string {
   const stroke = stroke_by_id(tablet_document, stroke_id);
   const parts = [
     stroke.name === undefined ? `line ${stroke_id}` : `line ${stroke_id} "${stroke.name}"`,
     `${short_vertex_text(tablet_document, stroke.p0_vertex)} -> ${short_vertex_text(tablet_document, stroke.p3_vertex)}`,
     `layer ${stroke.layer}`,
   ];
+  const side_text = stroke_side_text(tablet_document, stroke, is_on_mirrored_side);
+  if (side_text !== null) parts.push(side_text);
   const patches = tablet_document.patches.flatMap((patch, index) => (patch.strokes.includes(stroke_id) ? [index] : []));
   const patch_texts = patches.map((index) => (resolve_patch_fill(tablet_document.patches[index], tablet_document) === null ? `${index}(no fill)` : `${index}`));
   if (patches.length > 0) parts.push(`in patch ${patch_texts.join(" ")}`);
@@ -68,9 +90,9 @@ function vertex_text(tablet_document: TabletDocument, vertex_id: VertexId): stri
 export function describe_selection(tablet_document: TabletDocument, selection: SelectionSnapshot): string {
   const lines: string[] = [];
   if (selection.stroke !== null) {
-    lines.push(stroke_text(tablet_document, selection.stroke));
+    lines.push(stroke_text(tablet_document, selection.stroke, selection.is_on_mirrored_side));
     if (selection.selected_handle !== null) lines.push(`  handle ${selection.selected_handle}`);
-    for (const extra of selection.extra_strokes) lines.push(`+ ${stroke_text(tablet_document, extra)}`);
+    for (const extra of selection.extra_strokes) lines.push(`+ ${stroke_text(tablet_document, extra, selection.is_on_mirrored_side)}`);
   }
   if (selection.vertex !== null) {
     lines.push(vertex_text(tablet_document, selection.vertex));

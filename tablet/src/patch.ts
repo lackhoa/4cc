@@ -1561,8 +1561,10 @@ export const HIDDEN_BEHIND_SURFACE_DEPTH_MARGIN = 0.002;
 // True when no grid triangle of `surface_grids` lies on the segment from the eye
 // to `point` nearer to the eye than the point by more than the margin. The
 // caller passes the fills that are drawn (both mirror halves), built once per
-// pick, so the grids are not rebuilt for every point tested.
-export function point_is_visible_past_surfaces(surface_grids: readonly SurfaceGrid[], eye: V3, point: V3): boolean {
+// pick, so the grids are not rebuilt for every point tested. A triangle of
+// `inside_only_grids` hides only when it faces the eye ((b - a) x (c - a) toward it), as
+// render.ts draws them (set_inside_only_surface_ranges).
+export function point_is_visible_past_surfaces(surface_grids: readonly SurfaceGrid[], eye: V3, point: V3, inside_only_grids: readonly SurfaceGrid[] = []): boolean {
   const eye_to_point = v3_sub(point, eye);
   const point_distance = v3_length(eye_to_point);
   // ray_triangle_distance measures t in lengths of `eye_to_point`: t = 1 is the point.
@@ -1571,6 +1573,22 @@ export function point_is_visible_past_surfaces(surface_grids: readonly SurfaceGr
     const t = ray_triangle_distance(eye, eye_to_point, a, b, c);
     return t !== null && t < hiding_t_limit;
   };
+  const hides_facing_eye = (a: V3, b: V3, c: V3): boolean => {
+    if (v3_dot(v3_cross(v3_sub(b, a), v3_sub(c, a)), eye_to_point) >= 0) return false;
+    return hides(a, b, c);
+  };
+  for (const grid of inside_only_grids) {
+    for (let j = 0; j < grid.rows; j++) {
+      for (let i = 0; i < grid.columns; i++) {
+        const point_00 = grid.positions[i][j];
+        const point_10 = grid.positions[i + 1][j];
+        const point_11 = grid.positions[i + 1][j + 1];
+        const point_01 = grid.positions[i][j + 1];
+        if (hides_facing_eye(point_00, point_10, point_11)) return false;
+        if (hides_facing_eye(point_00, point_11, point_01)) return false;
+      }
+    }
+  }
   for (const grid of surface_grids) {
     for (let j = 0; j < grid.rows; j++) {
       for (let i = 0; i < grid.columns; i++) {

@@ -140,9 +140,11 @@ function contour_surfaces_of(tablet_document: TabletDocument, options: HeadMeshO
 
 // A border piece in the picture view: the stroke in its layer's color without fade,
 // as the strokes are drawn here, unless it is drawn whole already on that side at this
-// eye (stroke_is_drawn_whole_in_picture, as update_head_meshes asks it).
+// eye (stroke_is_drawn_whole_in_picture, as update_head_meshes asks it). A hidden stroke
+// (is_hidden) gets no border piece.
 function head_border_piece_look_of(tablet_document: TabletDocument, eye: V3, options: HeadMeshOptions): BorderPieceLookOf {
   return (stroke, is_mirrored_side) => {
+    if (stroke.is_hidden === true) return null;
     if (stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, is_mirrored_side)) return null;
     if (stroke.layer === "skull" && !options.skull_visible) return null;
     const color = stroke.layer === "skin" ? options.skin_stroke_color : options.skull_stroke_color;

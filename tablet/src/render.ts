@@ -145,6 +145,10 @@ export type LineRenderer = {
   // The vertex ranges of surface_buffer that are skin: every patch and sphere not on the
   // eyeball bone (set_skin_surface_ranges). An eyeball line has no head start against them.
   skin_surface_vertex_ranges: VertexRange[];
+  // The vertex ranges of surface_buffer drawn only where their triangles face the camera,
+  // in ranges of their own: the eyeball's socket bowls, seen only from inside
+  // (set_inside_only_surface_ranges). They are skin too, but not in skin_surface_vertex_ranges.
+  inside_only_surface_vertex_ranges: VertexRange[];
   // The ribbons of the strokes on the eyeball bone, both sides, triangle lists: as drawn
   // (pulled toward the camera like every ribbon) and at the line's own depth (unpulled,
   // the same triangles on screen). Drawn by draw_eyeball_lines.
@@ -214,6 +218,7 @@ export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
     surface_buffer_capacity_bytes: 0,
     surface_vertex_count: 0,
     skin_surface_vertex_ranges: [],
+    inside_only_surface_vertex_ranges: [],
     eyeball_stroke_buffer: gl.createBuffer()!,
     eyeball_stroke_buffer_capacity_bytes: 0,
     eyeball_stroke_vertex_count: 0,
@@ -497,6 +502,34 @@ export function set_skin_surface_ranges(renderer: LineRenderer, ranges: VertexRa
   renderer.skin_surface_vertex_ranges = ranges;
 }
 
+// The vertex ranges of the surface mesh drawn only where their triangles face the camera
+// (LineRenderer inside_only_surface_vertex_ranges), in mesh order, not overlapping, kept
+// until the next call. They are skin as well.
+export function set_inside_only_surface_ranges(renderer: LineRenderer, ranges: VertexRange[]): void {
+  renderer.inside_only_surface_vertex_ranges = ranges;
+}
+
+// The surface mesh's triangles: every one, but those of the inside-only ranges only where
+// they face the camera (counterclockwise on screen, WebGL's default front face).
+function draw_surface_triangles(renderer: LineRenderer, first: number, count: number): void {
+  const gl = renderer.gl;
+  let next = first;
+  const end = first + count;
+  for (const range of renderer.inside_only_surface_vertex_ranges) {
+    const range_end = range.first + range.count;
+    if (range_end <= next || range.first >= end) continue;
+    if (range.first > next) gl.drawArrays(gl.TRIANGLES, next, range.first - next);
+    const culled_first = Math.max(range.first, next);
+    const culled_end = Math.min(range_end, end);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.drawArrays(gl.TRIANGLES, culled_first, culled_end - culled_first);
+    gl.disable(gl.CULL_FACE);
+    next = culled_end;
+  }
+  if (next < end) gl.drawArrays(gl.TRIANGLES, next, end - next);
+}
+
 // The eyeball bone's stroke ribbons, both interleaved [x,y,z, r,g,b] triangle lists of the
 // same triangles: `pulled_vertices` as drawn, `unpulled_vertices` at the line's own depth.
 export function set_eyeball_stroke_meshes(renderer: LineRenderer, pulled_vertices: Float32Array, unpulled_vertices: Float32Array): void {
@@ -572,7 +605,7 @@ function use_shaded_surface_program(renderer: LineRenderer, view_projection: Mat
 function draw_shaded_surfaces(renderer: LineRenderer, view_projection: Mat4, clip: ClipPlane | null): void {
   const gl = renderer.gl;
   use_shaded_surface_program(renderer, view_projection, clip, 1);
-  gl.drawArrays(gl.TRIANGLES, 0, renderer.surface_vertex_count);
+  draw_surface_triangles(renderer, 0, renderer.surface_vertex_count);
   // The other programs read two attributes: leave no third array enabled behind them.
   gl.disableVertexAttribArray(renderer.surface_a_normal);
 }
@@ -582,7 +615,7 @@ function draw_shaded_surfaces(renderer: LineRenderer, view_projection: Mat4, cli
 function has_eyeball_line_pass(renderer: LineRenderer): boolean {
   if (!renderer.has_stencil) return false;
   if (renderer.surface_vertex_count === 0) return false;
-  return renderer.skin_surface_vertex_ranges.length > 0;
+  return renderer.skin_surface_vertex_ranges.length > 0 || renderer.inside_only_surface_vertex_ranges.length > 0;
 }
 
 // The eyeball bone's lines: no head start against the skin (skin_surface_vertex_ranges),
@@ -626,6 +659,10 @@ function draw_eyeball_lines(renderer: LineRenderer, view_projection: Mat4, clip:
   use_shaded_surface_program(renderer, view_projection, clip, 0);
   for (const range of renderer.skin_surface_vertex_ranges) {
     gl.drawArrays(gl.TRIANGLES, range.first, range.count);
+  }
+  // The inside-only ranges are skin too, drawn as draw_surface_triangles draws them.
+  for (const range of renderer.inside_only_surface_vertex_ranges) {
+    draw_surface_triangles(renderer, range.first, range.count);
   }
   gl.disableVertexAttribArray(renderer.surface_a_normal);
   gl.useProgram(renderer.program);

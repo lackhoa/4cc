@@ -14,7 +14,7 @@ export type DrawingPage = {
   page_name: string; // `/draw/?page=<page_name>`; also gives the page its localStorage keys
   document_name: string; // the one document the page opens (no switching)
   active_layer: Layer; // new strokes go here
-  locked_layers: Layer[]; // shown, but never picked or drawn on
+  locked_layers: Layer[]; // shown in the edit view only (not in the picture view), never picked or drawn on
   hidden_layers: Layer[]; // neither drawn nor picked
   load_reference_mesh: ReferenceMeshLoader | null; // null = no mesh behind the drawing, no "ref" button
   // The rest of the body, shown and hidden with the reference by the "ref" button
