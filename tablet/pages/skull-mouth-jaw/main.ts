@@ -33,7 +33,7 @@ type Construction = {
 };
 
 // Side view by default: the jaw angle is a profile proportion.
-const camera: OrbitCamera = { pivot: v3(0, 0.2, 0), yaw: Math.PI / 2, pitch: 0.05, distance: 3.8 };
+const camera: OrbitCamera = { pivot: v3(0, 0.02, 0), yaw: Math.PI / 2, pitch: 0.05, distance: 0.38 };
 let skull: Skull | null = null;
 let mandible: Skull | null = null;
 let teeth_upper: Skull | null = null;

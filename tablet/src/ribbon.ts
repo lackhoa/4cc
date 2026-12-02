@@ -1,8 +1,8 @@
 // Stroke tessellation, matching the desktop renderer (draw_bezier_inner in
 // game/framework_draw.cpp): each sample is offset perpendicular to the curve
 // tangent IN CAMERA SPACE (billboard), so a stroke never vanishes edge-on.
-// Radius is world-space (thins with distance): RIBBON_RADIUS times the stroke's
-// width profile (document.ts stroke_width_profile, edited in the sketchpad's style panel;
+// Radius is world-space (thins with distance): half of the stroke's width profile, a full
+// width in meters (document.ts stroke_width_profile, edited in the sketchpad's style panel;
 // nothing stored = DEFAULT_STROKE_WIDTHS, a plain constant-width line), read by length
 // fraction along the drawn line, not by the curve parameter. Mesh depends on
 // the camera — rebuild it whenever the camera moves.
@@ -17,7 +17,6 @@ import { V3, v3_lerp } from "./math";
 import { on_surface_stroke_samples } from "./patch";
 import { Rgb, VertexSink, push_vertex_components } from "./vertex_sink";
 
-export const RIBBON_RADIUS = 0.01; // world units; grid cell = 1
 // Straight pieces a planar stroke's ribbon is drawn with. A line that bounds a curved patch
 // cuts under it between its points; at 48 the cut is no deeper than the patch's own grid allows.
 const RIBBON_SAMPLES = 48;
@@ -612,7 +611,7 @@ function append_polyline_ribbon(
     const screen_y = tangent_x * up.x + tangent_y * up.y + tangent_z * up.z;
     const len = Math.hypot(screen_x, screen_y);
     const taper_t = taper_window.start + (taper_window.end - taper_window.start) * length_fraction;
-    const radius = Math.max(0, RIBBON_RADIUS * stroke_width_at(widths, taper_t));
+    const radius = Math.max(0, stroke_width_at(widths, taper_t) / 2);
     sample_radii[i] = radius;
     outline_pulls[i] = sample_outline_pull(outline_pull, i, radius, basis);
     const own_color = lightness_additions === null ? color : lightened_color(color, stroke_width_at(lightness_additions, taper_t));
@@ -621,7 +620,7 @@ function append_polyline_ribbon(
     } else {
       colors[i] = mixed_color(own_color, tint.color, stroke_width_influence_at(tint.width_index, taper_t));
     }
-    if (len < 1e-9) {
+    if (len < 1e-10) {
       // Tangent points straight at the camera; fall back to screen-right.
       offsets[3 * i] = right.x * radius;
       offsets[3 * i + 1] = right.y * radius;
@@ -705,7 +704,7 @@ export function append_chain_ribbon(
 ): void {
   let total = 0;
   for (const points of chain) total += chord_length(points);
-  if (total < 1e-9) return;
+  if (total < 1e-10) return;
   const basis = ribbon_camera_basis(camera);
   let covered = 0;
   const last_index = chain.length - 1;

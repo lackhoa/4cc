@@ -31,7 +31,7 @@ type Pane = {
   candidate_id: CandidateId | null; // null = the glossary pane
 };
 
-const camera: OrbitCamera = { pivot: v3(0, 0.45, 0), yaw: 0.6, pitch: 0.15, distance: 3.2 };
+const camera: OrbitCamera = { pivot: v3(0, 0.045, 0), yaw: 0.6, pitch: 0.15, distance: 0.32 };
 let skull: Skull | null = null;
 let profile: Profile | null = null;
 let glabella: V3 = v3(0, 30, 90); // frame mm; replaced by the file's landmark or the initial marker

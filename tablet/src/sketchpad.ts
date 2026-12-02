@@ -29,11 +29,11 @@ import {
 } from "./boundary_contour";
 import { append_contour_ribbons_with_blend, cached_contour_width_blend, create_contour_width_blend_cache } from "./contour_width";
 import { describe_selection } from "./selection_readout";
-import { ALWAYS_DRAWN_FACING_WITHIN_TURNS, stroke_is_always_drawn, stroke_is_drawn_whole_in_picture } from "./document";
+import { ALWAYS_DRAWN_FACING_WITHIN_TURNS, DEFAULT_JUNCTION_WIDTH, stroke_is_always_drawn, stroke_is_drawn_whole_in_picture } from "./document";
 import { V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
 import { WORLD_PER_MM } from "./reference_skull_view";
-import { RIBBON_RADIUS, RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_fractions, stroke_length_fraction_at } from "./ribbon";
+import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_fractions, stroke_length_fraction_at } from "./ribbon";
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, append_reference_mesh } from "./reference";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
@@ -108,9 +108,9 @@ const UNTOUCHED_STROKE_COLOR = { r: 0.2, g: 0.27, b: 0.42 };
 // this (the default width), so a thin or inhibited line can be seen and tapped. The four
 // width numbers of `widths` are raised one by one, which raises the whole width curve
 // between them.
-const EDIT_VIEW_LOWEST_DRAWN_WIDTH = 0.25;
-// Style mode in the edit view draws the real widths instead, so bringing a width below 0.25
-// shows on screen (plan-native-head-blink.md Q9); only a line thinner than this many CSS
+const EDIT_VIEW_LOWEST_DRAWN_WIDTH = DEFAULT_JUNCTION_WIDTH;
+// Style mode in the edit view draws the real widths instead, so bringing a width below the
+// default shows on screen (plan-native-head-blink.md Q9); only a line thinner than this many CSS
 // pixels across is drawn this wide, so a width of 0 still shows as a hairline. Measured at
 // the camera's orbit distance (camera_world_units_per_pixel): a line nearer the eye is drawn
 // a little wider, a farther one a little thinner.
@@ -737,12 +737,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const eye = camera_eye(camera);
     const pull_borders = timed("frame.outline_pull_borders", () => current_outline_pull_borders());
     // The lowest width the edit view draws: the default width, or in style mode the width
-    // that is STYLE_MODE_HAIRLINE_PIXELS across (a drawn line is 2 * RIBBON_RADIUS * width
-    // world units across). The picture view keeps the default width for a line shown for picking.
+    // that is STYLE_MODE_HAIRLINE_PIXELS across (a drawn line is its width across, in
+    // meters). The picture view keeps the default width for a line shown for picking.
     let lowest_drawn_width = EDIT_VIEW_LOWEST_DRAWN_WIDTH;
     if (!is_picture_view && style_mode_is_on()) {
       const world_units_per_pixel = camera_world_units_per_pixel(camera, canvas.clientHeight);
-      const hairline_width = (STYLE_MODE_HAIRLINE_PIXELS * world_units_per_pixel) / (2 * RIBBON_RADIUS);
+      const hairline_width = STYLE_MODE_HAIRLINE_PIXELS * world_units_per_pixel;
       // Never above the default width: seen from far away the hairline is wider than it,
       // and style mode must not draw a thin line wider than the rest of the edit view does.
       lowest_drawn_width = Math.min(EDIT_VIEW_LOWEST_DRAWN_WIDTH, hairline_width);
@@ -2049,7 +2049,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // While the panel is open the sketchpad is in style mode (see stroke_width_drag_begin).
   const style_button = document.getElementById("style_button") as HTMLButtonElement;
   const style_panel = document.getElementById("style_panel") as HTMLDivElement;
-  const WIDTH_SLIDER_MIN = 0.1, WIDTH_SLIDER_MAX = 4; // log scale, as the C++ slider
+  // Full widths in meters, 0.2 mm to 8 mm; log scale, as the C++ slider.
+  const WIDTH_SLIDER_MIN = 0.0002, WIDTH_SLIDER_MAX = 0.008;
   const TAPER_PRESETS: { name: string; widths: StrokeWidths }[] = [
     { name: "flat", widths: [1, 1, 1, 1] },
     { name: "default (.25 1 1 .25)", widths: [0.25, 1, 1, 0.25] },
@@ -2152,7 +2153,28 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     return Math.max(widths[0], widths[1], widths[2], widths[3]);
   }
   function widths_equal(a: StrokeWidths, b: StrokeWidths): boolean {
-    return a.every((value, index) => Math.abs(value - b[index]) < 1e-6);
+    return a.every((value, index) => Math.abs(value - b[index]) < 1e-9);
+  }
+  // The panel shows a width in millimeters and stores it in meters; other numbers show as
+  // stored.
+  const MILLIMETERS_PER_METER = 1000;
+  function shown_profile_number(kind: StrokeProfileKind, stored_value: number): number {
+    if (kind === "width") return stored_value * MILLIMETERS_PER_METER;
+    return stored_value;
+  }
+  // Back from a shown number to the stored one. A width is rounded to a nanometer, so a
+  // typed 0.6 (mm) is stored as 0.0006 and not with float dust.
+  function stored_profile_number(kind: StrokeProfileKind, shown_value: number): number {
+    if (kind === "width") return Math.round(shown_value * 1e6) / 1e9;
+    return shown_value;
+  }
+  function shown_profile_number_text(kind: StrokeProfileKind, stored_value: number): string {
+    return shown_profile_number(kind, stored_value).toFixed(2);
+  }
+  // One wheel notch on a number, in the shown number.
+  function profile_number_wheel_step(kind: StrokeProfileKind): number {
+    if (kind === "width") return 0.1;
+    return 0.05;
   }
   // The width the slider shows: the largest of the four numbers, 0 for an inhibited line
   // (its far left end), whatever its ends are.
@@ -2203,7 +2225,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       const clamped = Math.min(Math.max(width, WIDTH_SLIDER_MIN), WIDTH_SLIDER_MAX);
       width_slider.value = String(Math.log(clamped / WIDTH_SLIDER_MIN) / Math.log(WIDTH_SLIDER_MAX / WIDTH_SLIDER_MIN));
     }
-    width_readout.textContent = width.toFixed(2);
+    width_readout.textContent = `${shown_profile_number_text("width", width)} mm`;
     const preset_index = TAPER_PRESETS.findIndex((preset) => width > 0 && widths_equal(widths, preset.widths.map((r) => r * width) as StrokeWidths));
     taper_select.selectedIndex = preset_index >= 0 ? preset_index : TAPER_PRESETS.length;
     const lightness = stroke_lightness_profile(tablet_document, stroke);
@@ -2212,7 +2234,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       profile_numbers_of(kind).forEach((number, index) => {
         number.readOnly = !stroke_control_value_is_editable(tablet_document, stroke, kind, index);
         if (number === active) return;
-        number.value = profile[index].toFixed(2);
+        number.value = shown_profile_number_text(kind, profile[index]);
       });
     }
     make_untouched_button.disabled = !stroke_is_touched(stroke);
@@ -2405,13 +2427,13 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const typed = Number(number.value.trim());
     const stored = selected_stroke_profile(kind);
     if (number.value.trim() === "" || !Number.isFinite(typed) || !selected_stroke_number_is_editable(kind, index)) {
-      number.value = stored[index].toFixed(2);
+      number.value = shown_profile_number_text(kind, stored[index]);
       return;
     }
-    const value = Math.max(typed, lowest_profile_number(kind, stored[index]));
+    const value = Math.max(stored_profile_number(kind, typed), lowest_profile_number(kind, stored[index]));
     apply_profile_number_to_selected_stroke(kind, index, value);
     commit_widths_edit(profile_number_label(kind, index));
-    number.value = value.toFixed(2);
+    number.value = shown_profile_number_text(kind, value);
   }
   function attach_profile_number_listeners(kind: StrokeProfileKind): void {
     profile_numbers_of(kind).forEach((number, index) => {
@@ -2439,12 +2461,14 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         event.preventDefault();
         if (edit_state === null || !selected_stroke_number_is_editable(kind, index)) return;
         const stored = selected_stroke_profile(kind);
-        // The same lower bound as a typed number.
-        const value = Math.max(round_wheel_value(stored[index] + wheel_step(event, 0.05)), lowest_profile_number(kind, stored[index]));
+        // Stepped in the shown number (0.1 mm for a width), with the same lower bound as a
+        // typed number.
+        const shown_value = round_wheel_value(shown_profile_number(kind, stored[index]) + wheel_step(event, profile_number_wheel_step(kind)));
+        const value = Math.max(stored_profile_number(kind, shown_value), lowest_profile_number(kind, stored[index]));
         apply_profile_number_to_selected_stroke(kind, index, value);
         commit_widths_edit(profile_number_label(kind, index));
         // refresh_style_panel leaves a focused field alone.
-        number.value = value.toFixed(2);
+        number.value = shown_profile_number_text(kind, value);
       }, { passive: false });
       number.addEventListener("change", () => set_typed_profile_number(kind, index));
       number.addEventListener("keydown", (event) => {
@@ -2454,7 +2478,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         if (event.key === "Enter") {
           number.blur(); // the change, if any, comes with it
         } else if (event.key === "Escape") {
-          if (edit_state !== null) number.value = selected_stroke_profile(kind)[index].toFixed(2);
+          if (edit_state !== null) number.value = shown_profile_number_text(kind, selected_stroke_profile(kind)[index]);
           number.blur();
         }
       });
@@ -2537,7 +2561,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     widths_at_begin: StrokeWidths;
     pen_down_screen: V2;
     outward_direction_screen: V2; // unit, from the line's centre at the spot toward the pen
-    pixels_per_width_unit: number; // screen pixels of edge move per 1 of stroke_width_at, at the spot
+    pixels_per_width_unit: number; // screen pixels of edge move per 1 (meter) of stroke_width_at, at the spot
   };
 
   // Below this distance between the pen and the line's centre, the outward direction is the
@@ -2550,10 +2574,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const stroke_id = grab.stroke_id;
     const spot = grab.spot;
     const project = camera_screen_projector(camera, canvas.clientWidth, canvas.clientHeight);
-    // The camera scale at the spot's own depth: one RIBBON_RADIUS step to screen-right.
-    const stepped_screen = project(v3_add(spot.center_world, v3_scale(camera_basis(camera).right, RIBBON_RADIUS)));
+    // The camera scale at the spot's own depth: a step of half the default width to
+    // screen-right, which is how far the edge moves when the width grows by the default width.
+    const stepped_screen = project(v3_add(spot.center_world, v3_scale(camera_basis(camera).right, DEFAULT_JUNCTION_WIDTH / 2)));
     if (stepped_screen === null) return false;
-    const pixels_per_width_unit = Math.hypot(stepped_screen.x - spot.center_screen.x, stepped_screen.y - spot.center_screen.y);
+    const pixels_per_default_width = Math.hypot(stepped_screen.x - spot.center_screen.x, stepped_screen.y - spot.center_screen.y);
+    const pixels_per_width_unit = pixels_per_default_width / DEFAULT_JUNCTION_WIDTH;
     const to_pen_x = screen.x - spot.center_screen.x;
     const to_pen_y = screen.y - spot.center_screen.y;
     const to_pen_length = Math.hypot(to_pen_x, to_pen_y);
@@ -3273,7 +3299,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     });
   }
   // Clip plane (Q5), optional per page: the slider value is the plane offset in
-  // world units (WORLD_PER_MM * mm, so +-1 spans the whole head); at its max the
+  // meters (so +-0.1 spans the whole head); at its max the
   // plane is off. A slider rather than a pen drag, so it never competes with the
   // orbit.
   const clip_offset_slider = document.getElementById("clip_offset") as HTMLInputElement | null;

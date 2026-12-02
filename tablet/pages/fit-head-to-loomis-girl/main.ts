@@ -185,7 +185,7 @@ const draw_head_model_pane = start_head_model_pane(
 // Surfaces and strokes on one WebGL canvas with depth: the surfaces hide the strokes
 // behind them (head_meshes.ts).
 
-const camera: OrbitCamera = { pivot: v3(0, 0.2, 0), yaw: 0.6, pitch: 0.05, distance: 3.8 };
+const camera: OrbitCamera = { pivot: v3(0, 0.02, 0), yaw: 0.6, pitch: 0.05, distance: 0.38 };
 const turned_canvas = document.getElementById("turned_canvas") as HTMLCanvasElement;
 const turned_surfaces_checkbox = document.getElementById("turned_surfaces_visible") as HTMLInputElement;
 const turned_lines_checkbox = document.getElementById("turned_lines_visible") as HTMLInputElement;

@@ -39,7 +39,7 @@ type Construction = {
 };
 
 // Front view by default: the eyes are a width proportion.
-const camera: OrbitCamera = { pivot: v3(0, 0.2, 0), yaw: 0, pitch: 0.05, distance: 3.8 };
+const camera: OrbitCamera = { pivot: v3(0, 0.02, 0), yaw: 0, pitch: 0.05, distance: 0.38 };
 let skull: Skull | null = null;
 let construction: Construction | null = null;
 // Landmarks in frame mm. The nasal spine and the zygion come from the file (picked on

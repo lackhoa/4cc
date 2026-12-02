@@ -64,7 +64,7 @@ function chord_length_parameters(path: V3[]): number[] | null {
     total_length += v3_length(v3_sub(path[i], path[i - 1]));
     parameters.push(total_length);
   }
-  if (total_length < 1e-9) return null;
+  if (total_length < 1e-10) return null;
   return parameters.map((length) => length / total_length);
 }
 
@@ -91,7 +91,7 @@ export function fit_stroke_handles_through_point(
   // With the through point on the chord there is no such plane; the constraint
   // then makes the two handles' off-chord parts parallel, which is planar already.
   const plane_cross = v3_cross(v3_sub(p3, p0), v3_sub(through_point, p0));
-  const plane_normal = v3_length(plane_cross) > 1e-9 ? v3_normalize(plane_cross) : null;
+  const plane_normal = v3_length(plane_cross) > 1e-11 ? v3_normalize(plane_cross) : null;
   const in_plane = (point: V3): V3 => (
     plane_normal === null ? point : v3_sub(point, v3_scale(plane_normal, v3_dot(v3_sub(point, p0), plane_normal)))
   );

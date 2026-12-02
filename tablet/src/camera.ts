@@ -15,11 +15,12 @@ export type OrbitCamera = {
 
 export const PITCH_LIMIT = Math.PI / 2 - 0.01;
 const FOV_Y = Math.PI / 4;
-const NEAR = 0.05;
-const FAR = 100;
+// Lengths in meters.
+const NEAR = 0.005;
+const FAR = 10;
 
 export function default_camera(): OrbitCamera {
-  return { pivot: v3(0, 0, 0), yaw: 0, pitch: 0.5, distance: 8 };
+  return { pivot: v3(0, 0, 0), yaw: 0, pitch: 0.5, distance: 0.8 };
 }
 
 export function camera_eye(camera: OrbitCamera): V3 {
@@ -46,7 +47,7 @@ export function camera_pan(camera: OrbitCamera, delta_x: number, delta_y: number
 }
 
 export function camera_zoom(camera: OrbitCamera, factor: number): void {
-  camera.distance = Math.max(0.2, Math.min(60, camera.distance * factor));
+  camera.distance = Math.max(0.02, Math.min(6, camera.distance * factor));
 }
 
 // World units per screen pixel at the pivot's depth — converts pixel drags to pans.

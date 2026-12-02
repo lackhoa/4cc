@@ -516,7 +516,7 @@ function swing_dragged_handle(state: EditState, stroke: Stroke, tablet_document:
   world_offsets[dragged_key] = v3_add(world_offsets[dragged_key], world_delta);
   const chord = v3_sub(vertex_position(tablet_document, stroke.p3_vertex), vertex_position(tablet_document, stroke.p0_vertex));
   // No chord, no plane to keep: only the dragged handle moves.
-  if (v3_length(chord) >= 1e-9) {
+  if (v3_length(chord) >= 1e-10) {
     world_offsets[other_key] = swing_offset_into_plane(v3_normalize(chord), world_offsets[dragged_key], world_offsets[other_key]);
   }
   set_stroke_world_handle_offsets(stroke, tablet_document, world_offsets);

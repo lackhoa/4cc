@@ -145,18 +145,19 @@ export function stroke_is_always_drawn(stroke: Stroke): boolean {
   return stroke.drawn_whole_facing_within_turns !== undefined && stroke.drawn_whole_facing_within_turns >= ALWAYS_DRAWN_FACING_WITHIN_TURNS;
 }
 
-// Width profile of a stroke, same as the C++ `Curve.radii`: four scalar bezier
-// control values, multipliers of the base ribbon radius, read at the length
-// fraction along the drawn line (ribbon.ts polyline_length_fractions), not at t.
+// Width profile of a stroke, like the C++ `Curve.radii`: four scalar bezier
+// control values, the drawn line's full width in meters (the ribbon's half-width is half
+// of it), read at the length fraction along the drawn line (ribbon.ts
+// polyline_length_fractions), not at t.
 // Flat = constant width; (.25,1,1,.25)-shaped = the classic taper. The lightness
 // profile has the same shape. Neither is stored as such (plan-contour-width-where-it-lives
 // Q11): the two end numbers belong to the end vertices (Vertex.width,
 // Vertex.lightness_addition), the stroke stores only how far its two middle numbers are
-// from the straight run between its ends. A junction without a stored width is width
-// 0.25 (Khoa's pick, 2026-09-27), so a stroke with nothing stored is flat at 0.25.
+// from the straight run between its ends. A junction without a stored width is 0.5 mm wide
+// (Khoa's pick, 2026-09-27), so a stroke with nothing stored is flat at 0.5 mm.
 export type StrokeWidths = [number, number, number, number];
-export const DEFAULT_JUNCTION_WIDTH = 0.25;
-export const DEFAULT_STROKE_WIDTHS: StrokeWidths = [0.25, 0.25, 0.25, 0.25];
+export const DEFAULT_JUNCTION_WIDTH = 0.0005;
+export const DEFAULT_STROKE_WIDTHS: StrokeWidths = [DEFAULT_JUNCTION_WIDTH, DEFAULT_JUNCTION_WIDTH, DEFAULT_JUNCTION_WIDTH, DEFAULT_JUNCTION_WIDTH];
 
 export type StrokeProfileKind = "width" | "lightness";
 
@@ -1463,7 +1464,7 @@ export function move_vertex(tablet_document: TabletDocument, vertex_id: VertexId
 // The four world-space bezier control points of a stroke.
 export type StrokeControlPoints = { p0: V3; p1: V3; p2: V3; p3: V3 };
 
-const COLLINEAR_EPSILON = 1e-9;
+const COLLINEAR_EPSILON = 1e-10;
 
 // Deterministic unit vector perpendicular to u (for degenerate strokes that
 // have no plane of their own).

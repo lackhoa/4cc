@@ -22,12 +22,12 @@ const SKULL_STROKE_COLOR: Rgb = { r: 0.5, g: 0.7, b: 1 };
 const LANDMARK_COLOR: Rgb = { r: 0.25, g: 0.85, b: 0.48 };
 const SELECTED_LANDMARK_COLOR: Rgb = { r: 1, g: 0.18, b: 0.7 };
 const CANDIDATE_COLOR: Rgb = { r: 1, g: 1, b: 1 };
-const LANDMARK_RADIUS = 0.02; // world units
-const SELECTED_LANDMARK_RADIUS = 0.03;
-const CANDIDATE_RADIUS = 0.008;
+const LANDMARK_RADIUS = 0.002; // meters
+const SELECTED_LANDMARK_RADIUS = 0.003;
+const CANDIDATE_RADIUS = 0.0008;
 // A point this far behind the surface in front of it still counts as on that surface
 // (the landmarks sit on the strokes, which lie on the patches' surfaces, give or take).
-const ON_SURFACE_TOLERANCE = 0.02;
+const ON_SURFACE_TOLERANCE = 0.002;
 
 // What the pane draws, asked from the page on every draw.
 export type HeadModelScene = {
@@ -85,7 +85,7 @@ export function start_head_model_pane(
   const mesh_canvas = document.getElementById(element_ids.mesh_canvas) as HTMLCanvasElement;
   const overlay_canvas = document.getElementById(element_ids.overlay_canvas) as HTMLCanvasElement;
   const mesh_opacity_slider = document.getElementById(element_ids.mesh_opacity_slider) as HTMLInputElement;
-  const camera: OrbitCamera = { pivot: v3(0, 0.2, 0), yaw: 0.6, pitch: 0.05, distance: 3.8 };
+  const camera: OrbitCamera = { pivot: v3(0, 0.02, 0), yaw: 0.6, pitch: 0.05, distance: 0.38 };
 
   const gl = mesh_canvas.getContext("webgl");
   if (gl === null) console.error(`${page_name}: no WebGL, the head model pane shows names only`);

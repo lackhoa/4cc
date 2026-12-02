@@ -9,7 +9,7 @@ import { Rgb, VertexSink, push_vertex } from "./vertex_sink";
 
 const REFERENCE_AMBIENT = 0.2; // dimmer than surfaces (LOFT_AMBIENT 0.35)
 export const REFERENCE_COLOR: Rgb = { r: 0.5, g: 0.48, b: 0.46 };
-const REFERENCE_HEIGHT_WORLD_UNITS = 2;
+const REFERENCE_HEIGHT_WORLD_UNITS = 0.2; // meters
 
 // Flat per-triangle storage: positions has 3 entries per triangle, normals and colors 1.
 export type ReferenceMesh = { triangle_positions: V3[]; triangle_normals: V3[]; triangle_colors: Rgb[] };

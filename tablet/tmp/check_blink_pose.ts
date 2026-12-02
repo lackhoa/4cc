@@ -33,13 +33,14 @@ const document_text = readFileSync(document_path, "utf8");
 const UPPER_LID = 117;
 const LOWER_LID = 118;
 const PINNED_ON_LID = 117;
-const MEASURED_CLOSED = v3(0.3025, -0.3586, 0.7520);
-const MEASURED_OPEN = v3(0.2475, -0.2610, 0.7728);
-// The facts file gives the measured positions to 4 decimals.
-const MEASURED_TOLERANCE = 1e-4;
+// Positions in meters.
+const MEASURED_CLOSED = v3(0.03025, -0.03586, 0.07520);
+const MEASURED_OPEN = v3(0.02475, -0.02610, 0.07728);
+// The facts file gives the measured positions to 4 decimals of its 10 cm unit, so 5 decimals of a meter.
+const MEASURED_TOLERANCE = 1e-5;
 // Measured half-closed positions (facts-native-head-blink.md, second subagent).
-const MEASURED_PARTIAL: [number, V3][] = [[0.25, v3(0.2613, -0.2854, 0.7676)], [0.5, v3(0.2750, -0.3098, 0.7624)], [0.75, v3(0.2887, -0.3342, 0.7572)]];
-const CHAIN_TOLERANCE = 1e-9;
+const MEASURED_PARTIAL: [number, V3][] = [[0.25, v3(0.02613, -0.02854, 0.07676)], [0.5, v3(0.02750, -0.03098, 0.07624)], [0.75, v3(0.02887, -0.03342, 0.07572)]];
+const CHAIN_TOLERANCE = 1e-10;
 
 let failure_count = 0;
 function check(condition: boolean, message: string): void {
@@ -60,7 +61,7 @@ function with_lid_link(): TabletDocument {
 }
 
 function point_text(point: V3): string {
-  return `(${point.x.toFixed(4)}, ${point.y.toFixed(4)}, ${point.z.toFixed(4)})`;
+  return `(${point.x.toFixed(5)}, ${point.y.toFixed(5)}, ${point.z.toFixed(5)})`;
 }
 
 function mirrored(point: V3): V3 {
@@ -144,8 +145,8 @@ console.log(`document: ${document_path}`);
 
   const round_trip = empty_document();
   apply_document_state(serialize_document_state(tablet_document, default_camera()), round_trip, default_camera());
-  check(stroke_by_id(round_trip, UPPER_LID).closes_onto_stroke === LOWER_LID, "1. save and load keep the field (version 6)");
-  check(JSON.parse(serialize_document_state(tablet_document, default_camera())).version === 6, "1. the file version stays 6");
+  check(stroke_by_id(round_trip, UPPER_LID).closes_onto_stroke === LOWER_LID, "1. save and load keep the field (version 7)");
+  check(JSON.parse(serialize_document_state(tablet_document, default_camera())).version === 7, "1. the file version stays 7");
 
   const target_deleted = with_lid_link();
   delete_stroke(target_deleted, LOWER_LID);
@@ -215,8 +216,8 @@ check(upper_mirror_difference < 1e-12, "d. the mirrored upper lid is the stored 
 const end_124_difference = v3_length(v3_sub(closed_124_mirrored[0], mirrored(closed_vertex)));
 console.log(`     mirrored stroke 124's p0 against the blinked vertex 117 mirrored: ${end_124_difference.toExponential(2)} apart`);
 check(end_124_difference < 1e-12, "d. the mirrored stroke 124 starts on the mirror image of the blinked vertex 117");
-check(largest_point_difference(rest_grid_27, closed_grid_27) > 0.01, "d. patch 27 moved on the stored side");
-check(largest_point_difference(closed_grid_27_mirrored, closed_grid_27.map(mirrored)) < 1e-12 && largest_point_difference(rest_grid_27_mirrored, closed_grid_27_mirrored) > 0.01, "d. patch 27 moved on the mirrored side, as the stored one mirrored");
+check(largest_point_difference(rest_grid_27, closed_grid_27) > 0.001, "d. patch 27 moved on the stored side");
+check(largest_point_difference(closed_grid_27_mirrored, closed_grid_27.map(mirrored)) < 1e-12 && largest_point_difference(rest_grid_27_mirrored, closed_grid_27_mirrored) > 0.001, "d. patch 27 moved on the mirrored side, as the stored one mirrored");
 
 // e. Chains: the old written pass on a copy whose lid is closed as stored.
 const written = loaded();

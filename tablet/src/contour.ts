@@ -274,13 +274,13 @@ function knot_at_crossing(grid: SurfaceGrid, field: CornerField, crossing: Cross
 }
 
 function oriented_unit_tangent(knot: Knot, along: V3): V3 {
-  if (v3_length(knot.tangent) < 1e-9) return v3_normalize(along);
+  if (v3_length(knot.tangent) < 1e-10) return v3_normalize(along);
   const unit = v3_normalize(knot.tangent);
   return v3_dot(unit, along) < 0 ? v3_scale(unit, -1) : unit;
 }
 
 // Cubic Hermite per cell segment: endpoints at the crossings, handles along
-// the contour tangents, chord / 3 long. A segment shorter than 1e-9 is left out, so the
+// the contour tangents, chord / 3 long. A segment shorter than 1e-10 m is left out, so the
 // next cubic starts at the place the last one ended, give or take that.
 function fit_bezier_chain(knots: Knot[], crossings: Crossing[]): PlacedContourChain {
   const chain: ContourChain = [];
@@ -290,7 +290,7 @@ function fit_bezier_chain(knots: Knot[], crossings: Crossing[]): PlacedContourCh
     const p3 = knots[k + 1].position;
     const chord_vector = v3_sub(p3, p0);
     const chord = v3_length(chord_vector);
-    if (chord < 1e-9) continue;
+    if (chord < 1e-10) continue;
     const t0 = oriented_unit_tangent(knots[k], chord_vector);
     const t3 = oriented_unit_tangent(knots[k + 1], chord_vector);
     chain.push({ p0, p1: v3_add(p0, v3_scale(t0, chord / 3)), p2: v3_sub(p3, v3_scale(t3, chord / 3)), p3 });

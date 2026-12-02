@@ -2,11 +2,11 @@
 // Q4/Q5, shared by pages/skull-ball and pages/skull-side-cuts): loaded into Frankfurt-frame
 // mm, plus the translucent-mesh builders (heat-mapped skull, fitted shapes, planes, landmark
 // markers) and the small drawing helpers the pages share.
-// World units = Frankfurt-frame mm * WORLD_PER_MM, x = side, y = up, z = front.
+// World units (meters) = Frankfurt-frame mm * WORLD_PER_MM, x = side, y = up, z = front.
 import { V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import { FrankfurtFrame, Landmark, fetch_reference_text, frankfurt_coordinates, frankfurt_frame_from_landmarks, frankfurt_to_mesh, parse_landmarks_file, parse_obj_mesh_raw } from "./reference";
 
-export const WORLD_PER_MM = 0.01;
+export const WORLD_PER_MM = 0.001;
 export const SKULL_NAME = "z-anatomy-head-skull";
 export const LANDMARKS_URL = `/reference/${SKULL_NAME}.landmarks.txt`;
 export const MANDIBLE_NAME = "z-anatomy-head-mandible";

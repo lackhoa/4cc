@@ -92,8 +92,8 @@ export const DRAWING_PAGES: DrawingPage[] = [
     shows_opacity_and_clip_sliders: false,
     description_html: "the corrected head, document <code>head-corrected</code>: the scan head warped to the native head's proportions, one side stored and the other mirrored, the skull layer locked, no reference mesh.",
   },
-  // Document `contour-stub-minimal`: two patches that share one thick stroke (width 0.40,
-  // the others 0.25) and meet at a small angle along it. In the picture view (key `v`) the
+  // Document `contour-stub-minimal`: two patches that share one thick stroke (width 0.8 mm,
+  // the others 0.5 mm) and meet at a small angle along it. In the picture view (key `v`) the
   // outline crosses from one patch to the other along the shared stroke, and that piece is
   // drawn with the stroke's own width.
   {

@@ -39,7 +39,7 @@ export function scan_head_prepared_for_native_fit(scan_head: TabletDocument): Ta
     if (stroke.midline === true) continue;
     const points = stroke_control_points(stroke, copy);
     const farthest = Math.max(Math.abs(points.p0.x), Math.abs(points.p1.x), Math.abs(points.p2.x), Math.abs(points.p3.x));
-    if (farthest < 0.005) {
+    if (farthest < 0.0005) {
       stroke.midline = true;
       console.log(`stroke ${stroke.id} lies on the centre plane without the flag: now a midline stroke`);
     }
