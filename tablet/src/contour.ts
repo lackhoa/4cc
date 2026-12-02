@@ -273,8 +273,12 @@ function knot_at_crossing(grid: SurfaceGrid, field: CornerField, crossing: Cross
   return { position, tangent };
 }
 
+// The knot tangent is a surface partial times a difference of f, f being the unnormalized
+// normal (a length squared) dotted with a length: it is in meters to the fourth.
+const SHORTEST_KNOT_TANGENT = 1e-13;
+
 function oriented_unit_tangent(knot: Knot, along: V3): V3 {
-  if (v3_length(knot.tangent) < 1e-10) return v3_normalize(along);
+  if (v3_length(knot.tangent) < SHORTEST_KNOT_TANGENT) return v3_normalize(along);
   const unit = v3_normalize(knot.tangent);
   return v3_dot(unit, along) < 0 ? v3_scale(unit, -1) : unit;
 }

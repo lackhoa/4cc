@@ -1078,6 +1078,9 @@ export function drag_surface_pin(
 
 // A handle shorter than this has no direction (matches document.ts COLLINEAR_EPSILON).
 const REFIT_DIRECTION_EPSILON = 1e-10;
+// The sine of the angle between a unit direction and the chord below which they count
+// as parallel.
+const PARALLEL_TO_CHORD_EPSILON = 1e-9;
 
 // The cubic in offset form is C(t) = (1 - t) p0 + t p3 + weight_d0(t) d0 + weight_d3(t) d3:
 // with d0 = d3 = 0 it runs along the chord at uniform speed, so the handles enter linearly.
@@ -1242,7 +1245,7 @@ function handle_fit_with_fixed_direction(
   const chord_direction = target.chord_direction;
   const along_chord = v3_dot(direction, chord_direction);
   const direction_perpendicular = v3_sub(direction, v3_scale(chord_direction, along_chord));
-  const plane_perpendicular = v3_length(direction_perpendicular) > REFIT_DIRECTION_EPSILON
+  const plane_perpendicular = v3_length(direction_perpendicular) > PARALLEL_TO_CHORD_EPSILON
     ? v3_normalize(direction_perpendicular)
     : independent_fit.plane_perpendicular;
   if (target.stroke.has_one_handle === true) {

@@ -1464,13 +1464,16 @@ export function move_vertex(tablet_document: TabletDocument, vertex_id: VertexId
 // The four world-space bezier control points of a stroke.
 export type StrokeControlPoints = { p0: V3; p1: V3; p2: V3; p3: V3 };
 
+// A length in meters (a chord, a handle, a handle across a unit direction).
 const COLLINEAR_EPSILON = 1e-10;
+// The sine of the angle between two unit vectors below which they count as parallel.
+const PARALLEL_UNIT_VECTORS_EPSILON = 1e-9;
 
 // Deterministic unit vector perpendicular to u (for degenerate strokes that
 // have no plane of their own).
 export function fallback_perpendicular(u: V3): V3 {
   const with_y = v3_cross(u, v3(0, 1, 0));
-  if (v3_length(with_y) > COLLINEAR_EPSILON) return v3_normalize(with_y);
+  if (v3_length(with_y) > PARALLEL_UNIT_VECTORS_EPSILON) return v3_normalize(with_y);
   return v3_normalize(v3_cross(u, v3(1, 0, 0)));
 }
 
@@ -1497,9 +1500,11 @@ export function stroke_plane_normal(stroke: Stroke, tablet_document: TabletDocum
 // stroke_plane_normal of world ends and offsets.
 function plane_normal_of_ends_and_offsets(ends_and_offsets: StrokeWorldEndsAndOffsets, camera_forward: V3): V3 {
   const u = chord_direction(ends_and_offsets.p0, ends_and_offsets.p3);
-  for (const candidate of [v3_cross(u, ends_and_offsets.d0), v3_cross(u, ends_and_offsets.d3), perpendicular_to_chord(u, camera_forward)]) {
+  for (const candidate of [v3_cross(u, ends_and_offsets.d0), v3_cross(u, ends_and_offsets.d3)]) {
     if (v3_length(candidate) > COLLINEAR_EPSILON) return v3_normalize(candidate);
   }
+  const facing_camera = perpendicular_to_chord(u, camera_forward);
+  if (v3_length(facing_camera) > PARALLEL_UNIT_VECTORS_EPSILON) return v3_normalize(facing_camera);
   return fallback_perpendicular(u);
 }
 
