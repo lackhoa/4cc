@@ -14,12 +14,12 @@ import { V2, V3, v3 } from "./math";
 export const IMAGE_WIDTH_PIXELS = 1230;
 export const IMAGE_HEIGHT_PIXELS = 740;
 
-// Scale: the template's skin is 2.078 world units from chin bottom to top of head, the
-// girl about 610 px, so the fitted head keeps the template's height.
-export const PIXELS_PER_WORLD_UNIT = 293.5;
+// Scale: the template's skin is 0.2078 m from chin bottom to top of head, the
+// girl about 610 px, so the fitted head keeps the template's height. A world unit is a meter.
+export const PIXELS_PER_WORLD_UNIT = 2935;
 export const PROFILE_PORION_X_PIXELS = 988;
-// Image row of world y = 0: chin bottom (row 672) sits at world y = -0.81, as in the template.
-export const WORLD_Y_ZERO_ROW_PIXELS = 672 - 0.81 * PIXELS_PER_WORLD_UNIT;
+// Image row of world y = 0: chin bottom (row 672) sits at world y = -0.081, as in the template.
+export const WORLD_Y_ZERO_ROW_PIXELS = 672 - 0.081 * PIXELS_PER_WORLD_UNIT;
 
 export function front_pixel_from_world(p: V3, front_midline_column_pixels: number): V2 {
   return { x: front_midline_column_pixels + p.x * PIXELS_PER_WORLD_UNIT, y: WORLD_Y_ZERO_ROW_PIXELS - p.y * PIXELS_PER_WORLD_UNIT };
@@ -166,8 +166,8 @@ export function template_point_world_position(tablet_document: TabletDocument, t
   return stroke === undefined ? null : bezier_point(stroke_control_points(stroke, tablet_document), template_point.position_along_stroke);
 }
 
-// A template point this near x = 0 (world units) makes its landmark a midline landmark.
-const MIDLINE_HALF_THICKNESS = 1e-3;
+// A template point this near x = 0 (meters) makes its landmark a midline landmark.
+const MIDLINE_HALF_THICKNESS = 1e-4;
 
 export function template_position_is_on_midline(template_position: V3): boolean {
   return Math.abs(template_position.x) < MIDLINE_HALF_THICKNESS;

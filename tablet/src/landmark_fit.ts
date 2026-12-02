@@ -58,7 +58,7 @@ function thin_plate_kernel(distance: number): number {
 
 // stiffness 0: every landmark lands exactly on its target. Larger: the warp bends less
 // and lets landmarks miss; very large leaves only the affine part (the best overall
-// scale, shear and shift).
+// scale, shear and shift). It is a length (meters), as the kernel U(r) = r is.
 // NOTE: the stiffness is SUBTRACTED from the diagonal. With U(r) = r the kernel block is
 // negative on the weights the 4 side equations allow, so subtracting moves it away from
 // singular; adding would move it toward singular.

@@ -516,7 +516,7 @@ function swing_dragged_handle(state: EditState, stroke: Stroke, tablet_document:
   world_offsets[dragged_key] = v3_add(world_offsets[dragged_key], world_delta);
   const chord = v3_sub(vertex_position(tablet_document, stroke.p3_vertex), vertex_position(tablet_document, stroke.p0_vertex));
   // No chord, no plane to keep: only the dragged handle moves.
-  if (v3_length(chord) >= 1e-9) {
+  if (v3_length(chord) >= 1e-10) {
     world_offsets[other_key] = swing_offset_into_plane(v3_normalize(chord), world_offsets[dragged_key], world_offsets[other_key]);
   }
   set_stroke_world_handle_offsets(stroke, tablet_document, world_offsets);
@@ -545,18 +545,18 @@ export function vertex_can_weld_into(tablet_document: TabletDocument, vertex: Ve
 // is rewired to the target, which does not move, and the vertex is removed.
 // Call only when vertex_can_weld_into.
 export function weld_vertex_into(tablet_document: TabletDocument, vertex: VertexId, target_vertex: VertexId): void {
-  // The survivor's width and lightness addition are the larger of the two junctions'
+  // The survivor's width and fade are the larger of the two junctions'
   // (as a v5 file's disagreeing ends load, persistence.ts); a target pinned to a stroke keeps
   // reading its host's (set_vertex_junction_value). The rewired strokes keep their middle
   // offsets, so their middle numbers move with the straight run to the new end.
   const welded_width = Math.max(
     vertex_junction_value(tablet_document, vertex, "width"), vertex_junction_value(tablet_document, target_vertex, "width"),
   );
-  const welded_lightness_addition = Math.max(
-    vertex_junction_value(tablet_document, vertex, "lightness"), vertex_junction_value(tablet_document, target_vertex, "lightness"),
+  const welded_fade = Math.max(
+    vertex_junction_value(tablet_document, vertex, "fade"), vertex_junction_value(tablet_document, target_vertex, "fade"),
   );
   set_vertex_junction_value(tablet_document, target_vertex, "width", welded_width);
-  set_vertex_junction_value(tablet_document, target_vertex, "lightness", welded_lightness_addition);
+  set_vertex_junction_value(tablet_document, target_vertex, "fade", welded_fade);
   // Move first so the strokes ending on the vertex rotate their offsets with
   // the chord change (Q4), then rewire them to the target.
   move_vertex(tablet_document, vertex, vertex_position(tablet_document, target_vertex));

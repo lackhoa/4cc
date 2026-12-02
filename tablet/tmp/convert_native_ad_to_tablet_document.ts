@@ -214,12 +214,12 @@ type NativePrimitive = {
 };
 type NativeDocument = { vertices: NativeVertex[]; groups: NativeGroup[]; primitives: NativePrimitive[] };
 
-// The head ball has radius 1 in the native head bone and is 9.2 cm; a tablet unit is 10 cm.
-const TABLET_UNITS_PER_HEAD_UNIT = 0.92;
-// Native line width unit is 1.728125 mm of world space, whatever the bone's scale; the
-// tablet's is 1 mm (RIBBON_RADIUS in ribbon.ts).
-const TABLET_RADII_PER_NATIVE_RADII = 1.728125;
-const MILLIMETERS_PER_TABLET_UNIT = 100;
+// The head ball has radius 1 in the native head bone and is 9.2 cm; a tablet unit is a meter.
+const TABLET_UNITS_PER_HEAD_UNIT = 0.092;
+// A native line radius of 1 is 1.728125 mm of world space, whatever the bone's scale; a
+// tablet width is the full width in meters, so 2 * 1.728125 mm = 0.00345625 m.
+const TABLET_RADII_PER_NATIVE_RADII = 0.00345625;
+const MILLIMETERS_PER_TABLET_UNIT = 1000;
 const LINE_FLAG_INVISIBLE = 8;
 // Rest transform of the eyeball bone inside the head bone: translate(eye anchor + offset) * scale.
 const EYE_ANCHOR_VERTEX_INDEX = 44;

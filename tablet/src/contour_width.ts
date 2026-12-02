@@ -1,10 +1,10 @@
-// The width and lightness of a computed contour (plan-head-picture-from-contours-and-chosen-lines
+// The width and fade of a computed contour (plan-head-picture-from-contours-and-chosen-lines
 // Q8): at a place (u, v) of a patch they are blended from the patch's boundary strokes the
 // way the surface blends its position from them (patch.ts): the Coons blend of the four
 // sides (three sides: the left one is the collapsed corner, one value), or the loft's lerp
 // between its two sides. Each stroke's value at a place is what its own ribbon draws there
-// (ribbon.ts: its stroke_width_profile and stroke_lightness_profile read at the length
-// fraction along its drawn line); a stroke with no lightness stored anywhere reads 0. Hidden
+// (ribbon.ts: its stroke_width_profile and stroke_fade_profile read at the length
+// fraction along its drawn line); a stroke with no fade stored anywhere reads 0. Hidden
 // strokes, and strokes not always drawn, count the same as any other.
 //
 // Where two strokes meet (a patch corner, or two pieces of one side) the value is the
@@ -15,21 +15,21 @@
 // next patch have there.
 //
 // The values at the grid corners depend only on the document: they are built once per
-// patch fill and kept until a boundary stroke's width or lightness profile changes
+// patch fill and kept until a boundary stroke's width or fade profile changes
 // (cached_contour_width_blend). A frame only interpolates them at the chain knots.
 
 import { OrbitCamera } from "./camera";
 import { GridEdgePlace, PlacedContourChain, corner_index } from "./contour";
-import { Stroke, StrokeWidths, TabletDocument, stroke_lightness_profile, stroke_width_at, stroke_width_profile } from "./document";
+import { Stroke, StrokeWidths, TabletDocument, stroke_fade_profile, stroke_width_at, stroke_width_profile } from "./document";
 import { PatchFill, Side, SurfaceGrid, side_piece_at } from "./patch";
 import { append_chain_ribbon_with_knot_values, length_fraction_at, stroke_length_fractions } from "./ribbon";
 import { Rgb, VertexSink } from "./vertex_sink";
 
-// A width (in stroke_width_profile units) and a lightness addition.
-export type ProfileValues = { width: number; lightness_addition: number };
+// A width (in stroke_width_profile units) and a fade.
+export type ProfileValues = { width: number; fade: number };
 
-// A boundary stroke's width and lightness profiles, as its ribbon draws them.
-type StrokeProfiles = { widths: StrokeWidths; lightness_additions: StrokeWidths };
+// A boundary stroke's width and fade profiles, as its ribbon draws them.
+type StrokeProfiles = { widths: StrokeWidths; fades: StrokeWidths };
 
 // The blended values at every grid corner of one patch (corner_index layout), what is
 // needed to read its boundary strokes at a border knot, and the stroke profiles it was
@@ -40,7 +40,7 @@ export type ContourWidthBlend = {
   columns: number;
   rows: number;
   corner_widths: Float64Array;
-  corner_lightness_additions: Float64Array;
+  corner_fades: Float64Array;
   length_fractions_by_stroke: Map<Stroke, Float64Array>;
   profiles_by_stroke: Map<Stroke, StrokeProfiles>;
   key_strokes: Stroke[];
@@ -74,7 +74,7 @@ function write_profile_key(strokes: Stroke[], profiles_by_stroke: Map<Stroke, St
     const profiles = profiles_by_stroke.get(stroke)!;
     for (let k = 0; k < 4; k++) {
       key[PROFILE_KEY_NUMBERS_PER_STROKE * index + k] = profiles.widths[k];
-      key[PROFILE_KEY_NUMBERS_PER_STROKE * index + 4 + k] = profiles.lightness_additions[k];
+      key[PROFILE_KEY_NUMBERS_PER_STROKE * index + 4 + k] = profiles.fades[k];
     }
   });
 }
@@ -87,10 +87,10 @@ function profile_key_matches(blend: ContourWidthBlend, tablet_document: TabletDo
   const key = blend.profile_key;
   for (let index = 0; index < strokes.length; index++) {
     const widths = stroke_width_profile(tablet_document, strokes[index]);
-    const lightness_additions = stroke_lightness_profile(tablet_document, strokes[index]);
+    const fades = stroke_fade_profile(tablet_document, strokes[index]);
     for (let k = 0; k < 4; k++) {
       if (key[PROFILE_KEY_NUMBERS_PER_STROKE * index + k] !== widths[k]) return false;
-      if (key[PROFILE_KEY_NUMBERS_PER_STROKE * index + 4 + k] !== lightness_additions[k]) return false;
+      if (key[PROFILE_KEY_NUMBERS_PER_STROKE * index + 4 + k] !== fades[k]) return false;
     }
   }
   return true;
@@ -113,8 +113,8 @@ export function contour_width_blend_of(fill: PatchFill, grid: SurfaceGrid, table
   const profiles_by_stroke = new Map<Stroke, StrokeProfiles>();
   for (const stroke of key_strokes) {
     const widths = stroke_width_profile(tablet_document, stroke);
-    const lightness_additions = stroke_lightness_profile(tablet_document, stroke);
-    profiles_by_stroke.set(stroke, { widths, lightness_additions });
+    const fades = stroke_fade_profile(tablet_document, stroke);
+    profiles_by_stroke.set(stroke, { widths, fades });
   }
   const profile_key = new Float64Array(PROFILE_KEY_NUMBERS_PER_STROKE * key_strokes.length);
   write_profile_key(key_strokes, profiles_by_stroke, profile_key);
@@ -124,7 +124,7 @@ export function contour_width_blend_of(fill: PatchFill, grid: SurfaceGrid, table
     columns: grid.columns,
     rows: grid.rows,
     corner_widths: new Float64Array(corner_count),
-    corner_lightness_additions: new Float64Array(corner_count),
+    corner_fades: new Float64Array(corner_count),
     length_fractions_by_stroke,
     profiles_by_stroke,
     key_strokes,
@@ -141,12 +141,12 @@ function stroke_values_at(blend: ContourWidthBlend, stroke: Stroke, t: number): 
   const profiles = blend.profiles_by_stroke.get(stroke)!;
   return {
     width: stroke_width_at(profiles.widths, length_fraction),
-    lightness_addition: stroke_width_at(profiles.lightness_additions, length_fraction),
+    fade: stroke_width_at(profiles.fades, length_fraction),
   };
 }
 
 function average_values(a: ProfileValues, b: ProfileValues): ProfileValues {
-  return { width: (a.width + b.width) / 2, lightness_addition: (a.lightness_addition + b.lightness_addition) / 2 };
+  return { width: (a.width + b.width) / 2, fade: (a.fade + b.fade) / 2 };
 }
 
 function side_start_values(blend: ContourWidthBlend, side: Side): ProfileValues {
@@ -221,7 +221,7 @@ function write_coons_corner_values(blend: ContourWidthBlend, sides: Side[], grid
     for (let j = 0; j <= n; j++) {
       const corner = corner_index(grid, i, j);
       blend.corner_widths[corner] = coons_value(i, j, (values) => values.width);
-      blend.corner_lightness_additions[corner] = coons_value(i, j, (values) => values.lightness_addition);
+      blend.corner_fades[corner] = coons_value(i, j, (values) => values.fade);
     }
   }
 }
@@ -238,7 +238,7 @@ function write_loft_corner_values(blend: ContourWidthBlend, side_a: Side, side_b
       const a = values_a[i];
       const b = values_b[i];
       blend.corner_widths[corner] = a.width + (b.width - a.width) * t;
-      blend.corner_lightness_additions[corner] = a.lightness_addition + (b.lightness_addition - a.lightness_addition) * t;
+      blend.corner_fades[corner] = a.fade + (b.fade - a.fade) * t;
     }
   }
 }
@@ -275,35 +275,35 @@ export function contour_knot_values_at(blend: ContourWidthBlend, place: GridEdge
   const corner_from = place.from.i * (rows + 1) + place.from.j;
   const corner_to = place.to.i * (rows + 1) + place.to.j;
   const widths = blend.corner_widths;
-  const lightness_additions = blend.corner_lightness_additions;
+  const fades = blend.corner_fades;
   return {
     width: widths[corner_from] + (widths[corner_to] - widths[corner_from]) * place.s,
-    lightness_addition: lightness_additions[corner_from] + (lightness_additions[corner_to] - lightness_additions[corner_from]) * place.s,
+    fade: fades[corner_from] + (fades[corner_to] - fades[corner_from]) * place.s,
   };
 }
 
 // Knot values of the chain being drawn, reused by every chain.
 let knot_widths = new Float64Array(64);
-let knot_lightness_additions = new Float64Array(64);
+let knot_fades = new Float64Array(64);
 
 // The chains of one side of one patch, each drawn with its knots' blended width, and with
-// their lightness unless `has_lightness` is false (the flat color). `has_outline_pull`: drawn
+// their fade unless `has_fade` is false (the flat color). `has_outline_pull`: drawn
 // nearer the camera as an outline (append_chain_ribbon_with_knot_values).
 export function append_contour_ribbons_with_blend(
-  placed_chains: PlacedContourChain[], blend: ContourWidthBlend, has_lightness: boolean,
+  placed_chains: PlacedContourChain[], blend: ContourWidthBlend, has_fade: boolean,
   camera: OrbitCamera, color: Rgb, out: VertexSink, has_outline_pull: boolean = false,
 ): void {
   for (const placed of placed_chains) {
     const knot_count = placed.knot_places.length;
     if (knot_widths.length < knot_count) {
       knot_widths = new Float64Array(2 * knot_count);
-      knot_lightness_additions = new Float64Array(2 * knot_count);
+      knot_fades = new Float64Array(2 * knot_count);
     }
     for (let knot = 0; knot < knot_count; knot++) {
       const values = contour_knot_values_at(blend, placed.knot_places[knot]);
       knot_widths[knot] = values.width;
-      knot_lightness_additions[knot] = values.lightness_addition;
+      knot_fades[knot] = values.fade;
     }
-    append_chain_ribbon_with_knot_values(placed.chain, knot_widths, has_lightness ? knot_lightness_additions : null, camera, color, out, has_outline_pull);
+    append_chain_ribbon_with_knot_values(placed.chain, knot_widths, has_fade ? knot_fades : null, camera, color, out, has_outline_pull);
   }
 }

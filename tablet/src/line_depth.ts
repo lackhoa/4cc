@@ -13,11 +13,12 @@
 // change only the depth each vertex is tested with, never where it lands on screen.
 // Except for a line on the eyeball bone against the skin (every surface not on that bone):
 // there neither side applies, each is tested at its own depth (render.ts draw_eyeball_lines).
-// Tablet units (about 0.1 m each, WORLD_PER_MM = 0.01). The preview pages (head_meshes.ts)
+// Lengths in meters. The preview pages (head_meshes.ts)
 // push their surfaces back with the browser's polygon offset instead of the fill shader's
 // push; their ribbons get the wide-line pull and no outline pull.
-export const SURFACE_DEPTH_PUSH_FIXED = 0.0005;
-// The default line's half-width: RIBBON_RADIUS (ribbon.ts) * DEFAULT_STROKE_WIDTHS (0.25).
-export const DEFAULT_LINE_HALF_WIDTH = 0.0025;
+export const SURFACE_DEPTH_PUSH_FIXED = 0.00005;
+// The default line's half-width: half of DEFAULT_JUNCTION_WIDTH (document.ts, 0.5 mm),
+// written out because document.ts imports this module through ribbon.ts.
+export const DEFAULT_LINE_HALF_WIDTH = 0.00025;
 export const LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES = 70;
-export const OUTLINE_LINE_DEPTH_PULL = 0.06;
+export const OUTLINE_LINE_DEPTH_PULL = 0.006;

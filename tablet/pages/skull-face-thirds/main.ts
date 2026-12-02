@@ -30,7 +30,7 @@ type Construction = {
   glabella: V3;
 };
 
-const camera: OrbitCamera = { pivot: v3(0, 0.2, 0), yaw: 0.6, pitch: 0.1, distance: 3.8 };
+const camera: OrbitCamera = { pivot: v3(0, 0.02, 0), yaw: 0.6, pitch: 0.1, distance: 0.38 };
 let skull: Skull | null = null;
 let mandible: Skull | null = null;
 let construction: Construction | null = null;

@@ -64,9 +64,9 @@ const ADD_PICK_RADIUS_PIXELS = 10;
 const ADD_PICK_SAMPLES_PER_STROKE = 40;
 // Where lines cross on the picture, the points this many pixels further from the pointer
 // than the nearest one still count as under it; of those, the one nearest the viewer is
-// taken (world units of depth: closer than this to the front-most counts as just as near).
+// taken (meters of depth: closer than this to the front-most counts as just as near).
 const ADD_PICK_NEAR_TIE_PIXELS = 3;
-const ADD_PICK_SAME_DEPTH_WORLD_UNITS = 0.03;
+const ADD_PICK_SAME_DEPTH_WORLD_UNITS = 0.003;
 // The midline is dragged by its handle at the top edge of the front view.
 const MIDLINE_HANDLE_CENTER_Y_PIXELS = 12;
 
@@ -490,7 +490,7 @@ function background_vertex_to_pin_near_mark(state: PlateViewsState, view: PlateV
     const position = vertex_position(background_document, vertex_id);
     // A target sits on the drawn side (x >= 0), whether or not the background document
     // holds both sides: a vertex at -x would make a pair that crosses the midline.
-    if (position.x < -1e-3) continue;
+    if (position.x < -1e-4) continue;
     if (landmark_is_on_midline && !template_position_is_on_midline(position)) continue;
     // The mirrored mark (side_sign -1) of the front view shows the target at -x.
     const shown_position = view.is_front_view ? v3(drag.side_sign * position.x, position.y, position.z) : position;

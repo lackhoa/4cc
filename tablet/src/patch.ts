@@ -184,7 +184,7 @@ function rails_are_crossed(rail_a: Stroke, rail_b: Stroke, tablet_document: Tabl
 }
 
 function brightness_of_normal(cross: V3, camera_forward: V3): number {
-  if (v3_length(cross) < 1e-9) return 1;
+  if (v3_length(cross) < 1e-11) return 1;
   return SURFACE_AMBIENT + (1 - SURFACE_AMBIENT) * Math.abs(v3_dot(v3_normalize(cross), camera_forward));
 }
 
@@ -322,7 +322,7 @@ export function append_grid_mesh(grid: SurfaceGrid, camera: OrbitCamera, color: 
 const UNLIT_NORMAL: V3 = { x: 0, y: 0, z: 0 };
 
 function shading_normal(cross: V3): V3 {
-  if (v3_length(cross) < 1e-9) return UNLIT_NORMAL;
+  if (v3_length(cross) < 1e-11) return UNLIT_NORMAL;
   return v3_normalize(cross);
 }
 
@@ -480,7 +480,7 @@ function nearest_on_surface(surface: (u: number, v: number) => V3, grid: Surface
     const residual = v3_sub(target, position);
     const a = v3_dot(du, du), b = v3_dot(du, dv), c = v3_dot(dv, dv);
     const det = a * c - b * b;
-    if (Math.abs(det) < 1e-18) break;
+    if (Math.abs(det) < 1e-22) break;
     const gu = v3_dot(du, residual), gv = v3_dot(dv, residual);
     const next_u = clamp(u + (c * gu - b * gv) / det);
     const next_v = clamp(v + (a * gv - b * gu) / det);
@@ -931,8 +931,8 @@ export function patch_by_id(tablet_document: TabletDocument, patch_id: PatchId):
   return tablet_document.patches.find((patch) => patch.id === patch_id) ?? null;
 }
 
-// World units under which a recomputed pin position counts as unmoved.
-const UNMOVED_PIN_EPSILON = 1e-9;
+// Meters under which a recomputed pin position counts as unmoved.
+const UNMOVED_PIN_EPSILON = 1e-10;
 
 // Re-derive every pinned vertex's position. Called once per frame before
 // tessellation, so any host reshape (handle/vertex drags, undo/redo, merges)
@@ -1077,7 +1077,10 @@ export function drag_surface_pin(
 // chord coplanar.
 
 // A handle shorter than this has no direction (matches document.ts COLLINEAR_EPSILON).
-const REFIT_DIRECTION_EPSILON = 1e-9;
+const REFIT_DIRECTION_EPSILON = 1e-10;
+// The sine of the angle between a unit direction and the chord below which they count
+// as parallel.
+const PARALLEL_TO_CHORD_EPSILON = 1e-9;
 
 // The cubic in offset form is C(t) = (1 - t) p0 + t p3 + weight_d0(t) d0 + weight_d3(t) d3:
 // with d0 = d3 = 0 it runs along the chord at uniform speed, so the handles enter linearly.
@@ -1242,7 +1245,7 @@ function handle_fit_with_fixed_direction(
   const chord_direction = target.chord_direction;
   const along_chord = v3_dot(direction, chord_direction);
   const direction_perpendicular = v3_sub(direction, v3_scale(chord_direction, along_chord));
-  const plane_perpendicular = v3_length(direction_perpendicular) > REFIT_DIRECTION_EPSILON
+  const plane_perpendicular = v3_length(direction_perpendicular) > PARALLEL_TO_CHORD_EPSILON
     ? v3_normalize(direction_perpendicular)
     : independent_fit.plane_perpendicular;
   if (target.stroke.has_one_handle === true) {
@@ -1548,12 +1551,12 @@ function pick_patch_grid_triangle(
   return best;
 }
 
-// World units (2 mm at WORLD_PER_MM = 0.01): how much nearer to the eye than a
+// Meters (2 mm): how much nearer to the eye than a
 // point a fill must be to hide it (plan-tablet-pick-ignores-hidden-vertices Q3).
 // A vertex on a fill's rim, or on the fill itself, lies on the fill, and the flat
 // grid triangles sit off the true surface by a little. 2 mm on a head about
 // 200 mm tall, so a visible rim vertex seen at a grazing angle stays visible.
-export const HIDDEN_BEHIND_SURFACE_DEPTH_MARGIN = 0.02;
+export const HIDDEN_BEHIND_SURFACE_DEPTH_MARGIN = 0.002;
 
 // True when no grid triangle of `surface_grids` lies on the segment from the eye
 // to `point` nearer to the eye than the point by more than the margin. The

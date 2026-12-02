@@ -44,7 +44,7 @@ type Pane = {
   candidate_id: CandidateId;
 };
 
-const camera: OrbitCamera = { pivot: v3(0, 0.45, 0), yaw: 0.6, pitch: 0.15, distance: 3.4 };
+const camera: OrbitCamera = { pivot: v3(0, 0.045, 0), yaw: 0.6, pitch: 0.15, distance: 0.34 };
 let skull: Skull | null = null;
 let glabella: V3 | null = null; // frame mm, from the landmarks file
 let fits: Fits | null = null;

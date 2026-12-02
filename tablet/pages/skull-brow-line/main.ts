@@ -27,7 +27,7 @@ type Construction = {
   landmarks: BrowLandmark[];
 };
 
-const camera: OrbitCamera = { pivot: v3(0, 0.45, 0), yaw: 0.6, pitch: 0.15, distance: 3.4 };
+const camera: OrbitCamera = { pivot: v3(0, 0.045, 0), yaw: 0.6, pitch: 0.15, distance: 0.34 };
 let skull: Skull | null = null;
 let construction: Construction | null = null;
 

@@ -29,7 +29,7 @@ const query = new URLSearchParams(window.location.search);
 const first_document_name = query.get("first") ?? "head-corrected";
 const second_document_name = query.get("second") ?? "native-head";
 
-const camera: OrbitCamera = { pivot: v3(0, -0.25, 0), yaw: 0, pitch: 0, distance: 4.6 };
+const camera: OrbitCamera = { pivot: v3(0, -0.025, 0), yaw: 0, pitch: 0, distance: 0.46 };
 const canvas = document.getElementById("compare_canvas") as HTMLCanvasElement;
 const shown_name_label = document.getElementById("shown_name") as HTMLSpanElement;
 const show_first_button = document.getElementById("show_first") as HTMLButtonElement;

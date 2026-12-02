@@ -40,12 +40,12 @@ const DOCUMENT_POLL_INTERVAL_MS = 2000;
 const TURNED_SKIN_STROKE_COLOR: Rgb = { r: 1, g: 0.42, b: 0.43 };
 const TURNED_SKULL_STROKE_COLOR: Rgb = { r: 0.5, g: 0.7, b: 1 };
 const NATIVE_HEAD_STROKE_COLOR: Rgb = { r: 0.5, g: 0.7, b: 1 };
-const MILLIMETRES_PER_WORLD_UNIT = 100; // 1 unit = 10 cm
+const MILLIMETRES_PER_WORLD_UNIT = 1000; // 1 unit = 1 m
 
 // The views' pixels: the world at a fixed scale, the native head's origin (the centre of
 // its Loomis ball) at this pixel in front and in profile. +z is to the viewer's left in
-// profile. The regions hold the whole head (y -1.3..0.92, |x| < 0.94, z -0.92..1.23).
-const PIXELS_PER_WORLD_UNIT = 250;
+// profile. The regions hold the whole head (y -0.13..0.092, |x| < 0.094, z -0.092..0.123).
+const PIXELS_PER_WORLD_UNIT = 2500;
 const FRONT_ORIGIN_COLUMN_PIXELS = 300;
 const PROFILE_ORIGIN_COLUMN_PIXELS = 320;
 const ORIGIN_ROW_PIXELS = 300;
@@ -392,7 +392,7 @@ const draw_head_model_pane = start_head_model_pane(
 // Surfaces and strokes on one WebGL canvas with depth: the surfaces hide the strokes
 // behind them (head_meshes.ts).
 
-const camera: OrbitCamera = { pivot: v3(0, -0.2, 0), yaw: 0.6, pitch: 0.05, distance: 4.6 };
+const camera: OrbitCamera = { pivot: v3(0, -0.02, 0), yaw: 0.6, pitch: 0.05, distance: 0.46 };
 const turned_canvas = document.getElementById("turned_canvas") as HTMLCanvasElement;
 const turned_surfaces_checkbox = document.getElementById("turned_surfaces_visible") as HTMLInputElement;
 const turned_lines_checkbox = document.getElementById("turned_lines_visible") as HTMLInputElement;

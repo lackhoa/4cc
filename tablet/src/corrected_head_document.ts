@@ -30,7 +30,7 @@ export function corrected_head_document_from_landmarks(scan_head: TabletDocument
   if (corrected_head === null) throw new Error("the fit has no warp");
 
   // A vertex pinned onto a midline stroke comes out a rounding error off the plane.
-  const vertices_across_the_plane = corrected_head.vertices.filter((vertex) => vertex.position.x < -1e-6);
+  const vertices_across_the_plane = corrected_head.vertices.filter((vertex) => vertex.position.x < -1e-7);
   if (vertices_across_the_plane.length > 0) throw new Error(`vertices at x < 0 after the warp: ${vertices_across_the_plane.map((vertex) => vertex.id).join(", ")}; nothing written`);
 
   return { corrected_head: corrected_head, placed_landmarks: fit.placed_landmarks };
