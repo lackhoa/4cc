@@ -31,6 +31,8 @@ import {
 } from "./boundary_contour";
 import { append_contour_ribbons_with_blend, cached_contour_width_blend, create_contour_width_blend_cache } from "./contour_width";
 import { describe_selection } from "./selection_readout";
+import { ViewPose, empty_view_pose, encode_view_link, view_pose_has_any_field } from "./view_link";
+import { VIEW_STATE_WRITE_INTERVAL_MS, ViewStateEntry, fetch_view_state_entry, post_view_state_entry, view_state_device_name } from "./view_state";
 import { ALWAYS_DRAWN_FACING_WITHIN_TURNS, DEFAULT_JUNCTION_WIDTH, stroke_is_always_drawn, stroke_is_drawn_whole_in_picture } from "./document";
 import { V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
@@ -83,6 +85,14 @@ export type SketchpadSetup = {
   // False while another view of the page owns the keyboard (the one last touched): the
   // sketchpad's window key listeners (undo, nudge, axis view, reference) do nothing.
   owns_keyboard?: () => boolean;
+  // The view a link opened the page with (src/view_link.ts, parsed by draw/main.ts), applied
+  // once the document has loaded; its null fields leave the page's own default.
+  // Undefined = no link (a page that embeds the sketchpad).
+  view_pose_from_link?: ViewPose;
+  // The page's saved view on the server (src/view_state.ts): `page_name` names the file,
+  // `user_name` the entry this tab reads at start and writes while the view changes.
+  // Undefined = no saved view: the camera is remembered in localStorage only.
+  view_state?: { page_name: string; user_name: string };
 };
 
 // Ported from the desktop app (driver.kc default_line_color = gray 0.03
@@ -207,6 +217,16 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   const animation_playback = create_animation_playback();
   let document_had_animation = false; // what refresh_animation_playback saw last
   let pose_slider_is_held = false; // one of the three pose sliders is grabbed by the pointer
+  // The saved view (setup.view_state, src/view_state.ts). Writes start once the view the page
+  // opens on is applied (view_state_writes_are_on), so the default camera of a tab still
+  // loading never replaces the saved one. A write waits until VIEW_STATE_WRITE_INTERVAL_MS
+  // after the previous one, and reads the view when it goes: the last change always lands.
+  let view_state_writes_are_on = false;
+  let view_state_write_timer: number | null = null;
+  let view_state_last_write_ms = -Infinity;
+  // The fields of the entry last written (or opened on), without saved_at and device: a
+  // view that has not changed is not written again.
+  let view_state_last_written_fields_text: string | null = null;
   // The page's optional `#animation_play_button`: play / stop, shown while the document has a loop.
   const animation_play_button = document.getElementById("animation_play_button") as HTMLButtonElement | null;
   // Layers (plan-skin-over-skull-study.md): new strokes and their vertices go to
@@ -562,6 +582,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       setup.on_document_edited(tablet_document);
     }
     add_frame_timing("request.total", request_started_ms);
+    // The selection, the view mode, the sliders or the camera may have changed.
+    schedule_view_state_write();
     next_frame_is_camera_only = false;
     request_frame();
   }
@@ -576,6 +598,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     frame_timings.camera_request_count++;
     // The camera is never saved on its own; this only keeps a pending save armed.
     schedule_autosave(persistence, tablet_document, camera);
+    schedule_view_state_write();
     if (!frame_requested) next_frame_is_camera_only = true;
     request_frame();
   }
@@ -3755,6 +3778,174 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   }
   picture_button.addEventListener("click", toggle_picture_view);
 
+  // The view the page shows (src/view_link.ts): camera, eye sliders, picture or edit view,
+  // the one selected stroke. window.debug_view_link() writes it as a link to this page, and
+  // the saved view (setup.view_state) writes it into this user's entry; apply_view_pose
+  // below applies either one.
+  function current_view_pose(): ViewPose {
+    const view_pose = empty_view_pose();
+    view_pose.camera_pivot = { x: camera.pivot.x, y: camera.pivot.y, z: camera.pivot.z };
+    view_pose.camera_yaw = camera.yaw;
+    view_pose.camera_pitch = camera.pitch;
+    view_pose.camera_distance = camera.distance;
+    // The sliders count only while the document has the eyeball bone: without it they are
+    // hidden and held at 0 (refresh_eye_sliders).
+    const document_has_eyeball_bone = tablet_document.bones.some((bone) => bone.id === EYEBALL_BONE_ID);
+    if (document_has_eyeball_bone && eye_yaw_slider !== null) view_pose.eye_yaw_turns = eye_yaw_turns;
+    if (document_has_eyeball_bone && eye_pitch_slider !== null) view_pose.eye_pitch_turns = eye_pitch_turns;
+    if (document_has_eyeball_bone && blink_slider !== null) view_pose.blink_weight = blink_weight;
+    view_pose.view_mode = is_picture_view ? "picture" : "edit";
+    const primary_edit_state = edit_state;
+    const exactly_one_stroke_is_selected = primary_edit_state !== null && extra_selection.length === 0;
+    if (exactly_one_stroke_is_selected) {
+      view_pose.selected_stroke_id = primary_edit_state.stroke_id;
+      const selected_stroke = stroke_by_id(tablet_document, primary_edit_state.stroke_id);
+      view_pose.selected_stroke_is_on_mirrored_side = selected_stroke_is_shown_mirrored(selected_stroke);
+    }
+    return view_pose;
+  }
+  function current_view_link(): string {
+    return encode_view_link(window.location.href, current_view_pose());
+  }
+
+  // The saved view's entry fields as the page shows them now, without saved_at and device.
+  // While the blink loop plays, the three eye values are the loop's, not the user's: they
+  // are left out (null), and opening on the entry leaves the loop playing.
+  function current_view_state_entry_fields(): Omit<ViewStateEntry, "saved_at" | "device"> {
+    const view_pose = current_view_pose();
+    const blink_loop_playing = tablet_document.animations.length > 0 && animation_playback.animation_play_is_on;
+    if (blink_loop_playing) {
+      view_pose.eye_yaw_turns = null;
+      view_pose.eye_pitch_turns = null;
+      view_pose.blink_weight = null;
+    }
+    return { ...view_pose, document: persistence.current_document_name, blink_loop_playing };
+  }
+  // Writes this user's entry when the view differs from the one last written.
+  function write_view_state_if_changed(keepalive: boolean): void {
+    view_state_write_timer = null;
+    if (setup.view_state === undefined) return;
+    const entry_fields = current_view_state_entry_fields();
+    const entry_fields_text = JSON.stringify(entry_fields);
+    if (entry_fields_text === view_state_last_written_fields_text) return;
+    view_state_last_written_fields_text = entry_fields_text;
+    view_state_last_write_ms = performance.now();
+    const entry: ViewStateEntry = { ...entry_fields, saved_at: new Date().toISOString(), device: view_state_device_name() };
+    void post_view_state_entry(setup.view_state.page_name, setup.view_state.user_name, entry, keepalive);
+  }
+  // Called by request_render and request_camera_render: at most one write per
+  // VIEW_STATE_WRITE_INTERVAL_MS, the pending one reading the view when it goes. The loop's
+  // frames go through request_pose_render and write nothing.
+  function schedule_view_state_write(): void {
+    if (!view_state_writes_are_on) return;
+    if (view_state_write_timer !== null) return;
+    const delay_ms = Math.max(0, view_state_last_write_ms + VIEW_STATE_WRITE_INTERVAL_MS - performance.now());
+    view_state_write_timer = window.setTimeout(() => write_view_state_if_changed(false), delay_ms);
+  }
+  // The tab is hidden or left: a pending write goes now, as a keepalive request (timers stop
+  // in a hidden tab).
+  function flush_view_state_write(): void {
+    if (view_state_write_timer === null) return;
+    window.clearTimeout(view_state_write_timer);
+    write_view_state_if_changed(true);
+  }
+
+  // The view the page opens on, once, after the document has loaded and its camera was
+  // restored from localStorage: the link's view when the URL carries one, else this user's
+  // saved entry (setup.view_state), else nothing more (the localStorage camera stays).
+  // Writes of the saved view start after it, from the view it opened on.
+  function apply_opening_view(saved_view_state_entry: ViewStateEntry | null): void {
+    const link_view_pose = setup.view_pose_from_link;
+    const link_has_view = link_view_pose !== undefined && view_pose_has_any_field(link_view_pose);
+    if (link_has_view) {
+      apply_view_pose(link_view_pose, "view link");
+    } else if (saved_view_state_entry !== null) {
+      apply_view_pose(view_pose_of_saved_view_state_entry(saved_view_state_entry), "saved view");
+    }
+    if (setup.view_state === undefined) return;
+    // A tab whose document did not load keeps the saved view as it is.
+    if (!persistence.ready) return;
+    view_state_last_written_fields_text = JSON.stringify(current_view_state_entry_fields());
+    view_state_writes_are_on = true;
+  }
+  // The entry as a pose to apply. Its stroke id is of its own document: kept only when that
+  // is the document open now. With the loop playing its eye values are null already.
+  function view_pose_of_saved_view_state_entry(entry: ViewStateEntry): ViewPose {
+    const view_pose: ViewPose = {
+      camera_pivot: entry.camera_pivot,
+      camera_yaw: entry.camera_yaw,
+      camera_pitch: entry.camera_pitch,
+      camera_distance: entry.camera_distance,
+      eye_yaw_turns: entry.eye_yaw_turns,
+      eye_pitch_turns: entry.eye_pitch_turns,
+      blink_weight: entry.blink_weight,
+      view_mode: entry.view_mode,
+      selected_stroke_id: entry.selected_stroke_id,
+      selected_stroke_is_on_mirrored_side: entry.selected_stroke_is_on_mirrored_side,
+    };
+    if (entry.blink_loop_playing) {
+      view_pose.eye_yaw_turns = null;
+      view_pose.eye_pitch_turns = null;
+      view_pose.blink_weight = null;
+    }
+    const entry_is_of_open_document = entry.document === persistence.current_document_name;
+    if (!entry_is_of_open_document) {
+      view_pose.selected_stroke_id = null;
+      view_pose.selected_stroke_is_on_mirrored_side = false;
+    }
+    return view_pose;
+  }
+
+  // A view link's or a saved view's pose (apply_opening_view), after the request_render that
+  // starts the document's loop. Order matters: the camera goes over the file's and the
+  // remembered one; the picture view toggle drops the selection, so the selection comes
+  // last. `pose_source` names the pose in the console.
+  function apply_view_pose(view_pose: ViewPose, pose_source: "view link" | "saved view"): void {
+    if (view_pose.camera_pivot !== null) camera.pivot = v3(view_pose.camera_pivot.x, view_pose.camera_pivot.y, view_pose.camera_pivot.z);
+    if (view_pose.camera_yaw !== null) camera.yaw = view_pose.camera_yaw;
+    if (view_pose.camera_pitch !== null) camera.pitch = view_pose.camera_pitch;
+    if (view_pose.camera_distance !== null) camera.distance = view_pose.camera_distance;
+
+    const view_pose_has_eye_values = view_pose.eye_yaw_turns !== null || view_pose.eye_pitch_turns !== null || view_pose.blink_weight !== null;
+    const document_has_eyeball_bone = tablet_document.bones.some((bone) => bone.id === EYEBALL_BONE_ID);
+    if (view_pose_has_eye_values && document_has_eyeball_bone) {
+      // A playing loop would set the three values again on the next display frame, so the
+      // pose's eye values stop it, as the stop button does (the play button starts it again).
+      // A saved view written while the loop played has no eye values, and leaves it playing.
+      animation_playback_stop(animation_playback);
+      set_pose_values({
+        blink_weight: view_pose.blink_weight ?? blink_weight,
+        eye_yaw_turns: view_pose.eye_yaw_turns ?? eye_yaw_turns,
+        eye_pitch_turns: view_pose.eye_pitch_turns ?? eye_pitch_turns,
+      });
+      // Shown, so the pose the link set is in sight and can be moved on from. A saved view
+      // shows them only when its pose is off rest: a page without a loop saves the eye values
+      // on every write, mostly 0, and would otherwise open with the sliders out every time.
+      const pose_is_at_rest = blink_weight === 0 && eye_yaw_turns === 0 && eye_pitch_turns === 0;
+      const pose_opens_eye_sliders = pose_source === "view link" || !pose_is_at_rest;
+      if (pose_opens_eye_sliders) eye_sliders_shown = true;
+    }
+
+    const pose_wants_picture_view = view_pose.view_mode === "picture";
+    const pose_wants_edit_view = view_pose.view_mode === "edit";
+    if (pose_wants_picture_view && !is_picture_view) toggle_picture_view();
+    if (pose_wants_edit_view && is_picture_view) toggle_picture_view();
+
+    // A stroke id that is no longer in the document (deleted since the link was copied or
+    // the view saved) is left unselected.
+    const selected_stroke_id = view_pose.selected_stroke_id;
+    if (selected_stroke_id !== null) {
+      const stroke_is_in_document = tablet_document.strokes.some((stroke) => stroke.id === selected_stroke_id);
+      if (stroke_is_in_document) {
+        select_stroke_by_tap(selected_stroke_id, /* multi */ false);
+        selection_is_on_mirrored_side = view_pose.selected_stroke_is_on_mirrored_side;
+      } else {
+        console.warn(`${pose_source}: no stroke ${selected_stroke_id} in the document`);
+      }
+    }
+    request_render();
+  }
+
   // Layer bar (plan-skin-over-skull-study.md): per layer a name button (tap =
   // active layer), a lock toggle and a hide toggle. Pages without a `#layer_bar`
   // keep the setup's layers for good. Any toggle drops the selection, since the
@@ -3915,6 +4106,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // request outlives the page.
   window.addEventListener("pagehide", () => {
     remember_camera(persistence, camera);
+    flush_view_state_write();
     void flush_autosave(persistence, tablet_document, camera, true);
   });
   // The exit flush is not guaranteed to arrive (a keepalive body is limited to 64 KB),
@@ -4000,8 +4192,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (document.visibilityState === "visible") void pull_document_changes_if_any();
   }, 2000);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void pull_document_changes_if_any();
-    else remember_camera(persistence, camera);
+    if (document.visibilityState === "visible") {
+      void pull_document_changes_if_any();
+    } else {
+      remember_camera(persistence, camera);
+      flush_view_state_write();
+    }
   });
 
   async function load_newer_document(): Promise<boolean> {
@@ -4033,11 +4229,16 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   });
 
   resize_canvas_to_display();
-  void load_current_document_on_startup(persistence, tablet_document, camera).then(() => {
+  // Asked for beside the document; null when the page has no saved view.
+  let saved_view_state_entry_request: Promise<ViewStateEntry | null> = Promise.resolve(null);
+  if (setup.view_state !== undefined) saved_view_state_entry_request = fetch_view_state_entry(setup.view_state.page_name, setup.view_state.user_name);
+  void load_current_document_on_startup(persistence, tablet_document, camera).then(async () => {
     if (setup.active_layer === "first_layer_with_strokes") active_layer = first_layer_with_strokes(tablet_document);
     request_render();
     // The loaded document has no history step yet, so request_render reported nothing.
     setup.on_document_edited?.(tablet_document);
+    const saved_view_state_entry = await saved_view_state_entry_request;
+    apply_opening_view(saved_view_state_entry);
   });
   void setup.load_reference_mesh().then((mesh) => {
     reference_mesh = mesh;
@@ -4188,6 +4389,13 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     debug_what_is_drawn_at,
   });
   (window as unknown as { debug_selection_text: unknown }).debug_selection_text = selection_readout_text;
+  // A link to this page that opens on the view it shows now (src/view_link.ts).
+  (window as unknown as { debug_view_link: unknown }).debug_view_link = current_view_link;
+  // The user whose saved view this tab reads and writes (setup.view_state); null when the
+  // page has no saved view.
+  let view_state_user_name_in_use: string | null = null;
+  if (setup.view_state !== undefined) view_state_user_name_in_use = setup.view_state.user_name;
+  (window as unknown as { debug_view_state_user: unknown }).debug_view_state_user = view_state_user_name_in_use;
   (window as unknown as { debug_pull_document_changes_if_any: unknown }).debug_pull_document_changes_if_any = pull_document_changes_if_any;
   // Drive the editor from the browser console or a scripted tab without clicking
   // (2026-11-07): select a stroke and a handle, read the selection, nudge it the

@@ -7,11 +7,19 @@
 //   /draw/?document=<name>[&layer=<layer>]  any document without a record: nothing hidden or
 //                                           locked, no mesh; without `layer`, new strokes go to
 //                                           the first layer that has strokes.
+// Any of the three can also carry a view (camera, eye sliders, picture or edit view, the
+// selected stroke): the parameters of src/view_link.ts, written by window.debug_view_link().
+// A drawing page also saves its view on the server per user (src/view_state.ts):
+// `?user=<name>` names the user, `default` without it. A view in the URL wins over the
+// saved one. The plain sketchpad and the document links keep only the camera remembered in
+// localStorage.
 // The URL is parsed here and only here; a bad one says so on the page instead of drawing.
 import { ALL_LAYERS, Layer } from "../src/document";
 import { DrawingPage, drawing_page_storage_key_prefix, find_drawing_page } from "../src/drawing_pages";
 import { fetch_reference_mesh } from "../src/reference";
 import { start_sketchpad } from "../src/sketchpad";
+import { ViewPose, parse_view_pose } from "../src/view_link";
+import { DEFAULT_VIEW_STATE_USER_NAME, VIEW_STATE_NAME_PATTERN } from "../src/view_state";
 
 const DOCUMENT_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/; // mirrors is_safe_document_name in vite.config.ts
 
@@ -59,8 +67,9 @@ function hide_element(id: string): void {
   document.getElementById(id)!.hidden = true;
 }
 
-function start_plain_sketchpad(): void {
+function start_plain_sketchpad(view_pose: ViewPose): void {
   start_sketchpad({
+    view_pose_from_link: view_pose,
     load_reference_mesh: () => fetch_reference_mesh("/reference/skull.obj"),
     default_document_name: "untitled",
     storage_key_prefix: "autodraw_tablet",
@@ -72,7 +81,7 @@ function start_plain_sketchpad(): void {
   });
 }
 
-function start_drawing_page(page: DrawingPage): void {
+function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_state_user_name: string): void {
   document.title = page.page_name;
   // Without a mesh the "ref" button has nothing to toggle; sketchpad.ts still wires it, so it stays, hidden.
   if (page.load_reference_mesh === null) hide_element("reference_button");
@@ -87,6 +96,8 @@ function start_drawing_page(page: DrawingPage): void {
   const load_eyeball_mesh = page.load_eyeball_mesh;
   const load_arms_mesh = page.load_arms_mesh;
   start_sketchpad({
+    view_pose_from_link: view_pose,
+    view_state: { page_name: page.page_name, user_name: view_state_user_name },
     load_reference_mesh: async () => {
       if (load_reference_mesh === null) return null;
       return load_reference_mesh(page.page_name);
@@ -107,10 +118,11 @@ function start_drawing_page(page: DrawingPage): void {
 // Its own localStorage keys per document: the remembered current document of a prefix wins
 // over the default name (src/persistence.ts), so a shared prefix would open the last
 // document linked instead of this one.
-function start_document_link(document_name: string, active_layer: Layer | "first_layer_with_strokes"): void {
+function start_document_link(document_name: string, active_layer: Layer | "first_layer_with_strokes", view_pose: ViewPose): void {
   document.title = document_name;
   hide_element("reference_button");
   start_sketchpad({
+    view_pose_from_link: view_pose,
     load_reference_mesh: async () => null,
     default_document_name: document_name,
     storage_key_prefix: `autodraw_document_${document_name}`,
@@ -138,7 +150,17 @@ function show_bad_url(message: string): void {
 }
 
 const request = parse_draw_url(window.location.search);
-if (request.kind === "plain_sketchpad") start_plain_sketchpad();
-if (request.kind === "drawing_page") start_drawing_page(request.page);
-if (request.kind === "document_link") start_document_link(request.document_name, request.active_layer);
-if (request.kind === "bad_url") show_bad_url(request.message);
+const view_pose_request = parse_view_pose(window.location.search);
+const view_state_user_name = new URLSearchParams(window.location.search).get("user") ?? DEFAULT_VIEW_STATE_USER_NAME;
+if (request.kind === "bad_url") {
+  show_bad_url(request.message);
+} else if (view_pose_request.kind === "bad_view_parameter") {
+  show_bad_url(view_pose_request.message);
+} else if (!VIEW_STATE_NAME_PATTERN.test(view_state_user_name)) {
+  show_bad_url(`Bad user name '${view_state_user_name}': letters, digits, - and _ only.`);
+} else {
+  const view_pose = view_pose_request.view_pose;
+  if (request.kind === "plain_sketchpad") start_plain_sketchpad(view_pose);
+  if (request.kind === "drawing_page") start_drawing_page(request.page, view_pose, view_state_user_name);
+  if (request.kind === "document_link") start_document_link(request.document_name, request.active_layer, view_pose);
+}

@@ -11,6 +11,9 @@
 //                                    the file on disk is not the revision the save is based on
 //   GET  /api/fit-landmarks/<name> -> fit-landmarks/<name>.json (src/loomis_girl_plate.ts), 404 when there is none
 //   POST /api/fit-landmarks/<name> -> write body to fit-landmarks/<name>.json (after document_backup)
+//   GET  /api/view-state/<page>    -> view_state/<page>.json, {} when there is none (src/view_state.ts)
+//   POST /api/view-state/<page>?user=<name> -> body = that user's entry, written into
+//                                    view_state/<page>.json beside the other users' entries
 // A document's `revision` is the SHA-256 of its file's bytes: computed here only, never
 // written to disk, and compared for equality only.
 
@@ -27,6 +30,8 @@ import { default_document_backup_root, document_backup } from "./document_backup
 const documents_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "documents");
 const fit_landmarks_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "fit-landmarks");
 const reference_models_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "../data/reference-models");
+// Not git-tracked (.gitignore): each page's saved view per user, written about once a second.
+const view_state_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "view_state");
 
 // Document names come from URLs — restrict to a safe charset so they can never
 // escape the documents directory.
@@ -203,8 +208,92 @@ function handle_fit_landmarks_save(name: string, request: IncomingMessage, respo
   });
 }
 
+function handle_view_state_load(page_name: string, response: ServerResponse): void {
+  const file_path = path.join(view_state_directory, `${page_name}.json`);
+  if (!fs.existsSync(file_path)) {
+    send_json(response, 200, {});
+    return;
+  }
+  response.setHeader("Content-Type", "application/json");
+  response.end(fs.readFileSync(file_path));
+}
+
+// Read-modify-write: the body replaces this user's entry, the other users' entries stay.
+// No document_backup: a page writes its view about once a second, and the file is not a
+// drawing. The other server process (dev / preview) can still write between the read and
+// the rename; the last write wins.
+function handle_view_state_save(page_name: string, user_name: string, request: IncomingMessage, response: ServerResponse): void {
+  const chunks: Buffer[] = [];
+  request.on("data", (chunk: Buffer) => chunks.push(chunk));
+  request.on("end", () => {
+    let entry: unknown;
+    try {
+      entry = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch (error) {
+      console.error(`refused view state of page ${page_name}, user ${user_name}: body is not valid JSON`, error);
+      send_json(response, 400, { error: "body is not valid JSON" });
+      return;
+    }
+    const entry_is_object = typeof entry === "object" && entry !== null && !Array.isArray(entry);
+    if (!entry_is_object) {
+      console.error(`refused view state of page ${page_name}, user ${user_name}: body is not a JSON object`);
+      send_json(response, 400, { error: "body is not a JSON object" });
+      return;
+    }
+    const file_path = path.join(view_state_directory, `${page_name}.json`);
+    let entry_by_user_name: Record<string, unknown> = {};
+    if (fs.existsSync(file_path)) {
+      // An unreadable file is left as it is: writing would drop the other users' entries.
+      try {
+        entry_by_user_name = JSON.parse(fs.readFileSync(file_path, "utf8"));
+      } catch (error) {
+        console.error(`view state file ${file_path} is not valid JSON, not written`, error);
+        send_json(response, 500, { error: `view state file of page ${page_name} is not valid JSON: ${error}` });
+        return;
+      }
+    }
+    entry_by_user_name[user_name] = entry;
+    // Temp file + rename: a reader never sees a half-written file.
+    const temporary_path = `${file_path}.tmp-${process.pid}`;
+    try {
+      if (!fs.existsSync(view_state_directory)) fs.mkdirSync(view_state_directory);
+      fs.writeFileSync(temporary_path, JSON.stringify(entry_by_user_name, null, 2));
+      fs.renameSync(temporary_path, file_path);
+    } catch (error) {
+      console.error(`writing view state of page ${page_name}, user ${user_name} failed`, error);
+      send_json(response, 500, { error: `writing view state of page ${page_name} failed: ${error}` });
+      return;
+    }
+    send_json(response, 200, { ok: true });
+  });
+}
+
 function tablet_api_middleware(request: IncomingMessage, response: ServerResponse, next: () => void): void {
   const url = request.url ?? "";
+  // Parsed as a URL, not sliced like the routes below: a POST carries `?user=`.
+  if (url.startsWith("/api/view-state/")) {
+    const parsed_url = new URL(url, "http://localhost");
+    const page_name = decodeURIComponent(parsed_url.pathname.slice("/api/view-state/".length));
+    if (!is_safe_document_name(page_name)) {
+      console.error(`refused view state request ${request.method} ${url}: bad page name`);
+      send_json(response, 400, { error: "bad page name" });
+      return;
+    }
+    if (request.method === "GET") {
+      handle_view_state_load(page_name, response);
+      return;
+    }
+    if (request.method === "POST") {
+      const user_name = parsed_url.searchParams.get("user");
+      if (user_name === null || !is_safe_document_name(user_name)) {
+        console.error(`refused view state request ${request.method} ${url}: missing or bad user name`);
+        send_json(response, 400, { error: "missing or bad user name (?user=, letters, digits, - and _)" });
+        return;
+      }
+      handle_view_state_save(page_name, user_name, request, response);
+      return;
+    }
+  }
   if (url.startsWith("/reference/") && request.method === "GET") {
     handle_reference_request(request, response);
     return;

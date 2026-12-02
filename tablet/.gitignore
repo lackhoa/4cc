@@ -5,5 +5,7 @@ public/loomis-girl-front-and-profile.webp
 # The review server's log of page actions on a tour and the threads-awaiting script's state, kept beside the tour file.
 tours/*.review-log.jsonl
 tours/*.review-actions-seen.json
+# Each drawing page's saved view per user (GET/POST /api/view-state, vite.config.ts): changes every second, per machine.
+view_state/
 # Scratch: one-off scripts, logs, backups. A script worth keeping does not live in tmp/.
 tmp/

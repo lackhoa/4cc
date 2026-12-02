@@ -1,0 +1,178 @@
+// A view link: the page's URL plus the view the page shows, so a link opens on the same
+// picture. `window.debug_view_link()` of the sketchpad writes one (encode_view_link), and
+// draw/main.ts reads one when the page opens (parse_view_pose); the sketchpad applies it
+// after the document has loaded. Nothing here is saved in the document. The saved view of
+// a page per user (src/view_state.ts) carries the same ViewPose fields.
+//
+// The query parameters, each optional (absent = the page's own default):
+//   pivot=x,y,z     camera pivot, meters
+//   yaw, pitch      camera angles, radians
+//   dist            camera distance from the pivot, meters
+//   eye_yaw         eye left-right slider, turns
+//   eye_pitch       eye up-down slider, turns
+//   blink           blink slider, 0 = open, 1 = shut
+//   view            "picture" or "edit"
+//   stroke          id of the one selected stroke
+//   side            "mirrored" when that stroke is selected on its mirrored picture
+// Numbers are written to 4 significant digits.
+
+export type ViewMode = "picture" | "edit";
+
+export type CameraPivot = { x: number; y: number; z: number };
+
+export type ViewPose = {
+  camera_pivot: CameraPivot | null;
+  camera_yaw: number | null;
+  camera_pitch: number | null;
+  camera_distance: number | null;
+  eye_yaw_turns: number | null;
+  eye_pitch_turns: number | null;
+  blink_weight: number | null;
+  view_mode: ViewMode | null;
+  selected_stroke_id: number | null;
+  selected_stroke_is_on_mirrored_side: boolean;
+};
+
+export type ViewPoseParseResult =
+  | { kind: "view_pose"; view_pose: ViewPose }
+  | { kind: "bad_view_parameter"; message: string };
+
+// Every parameter name above: removed from the URL before the current view's are written,
+// so a link copied after a deselect carries no stale `stroke`.
+const VIEW_PARAMETER_NAMES = ["pivot", "yaw", "pitch", "dist", "eye_yaw", "eye_pitch", "blink", "view", "stroke", "side"];
+
+const SIGNIFICANT_DIGITS = 4;
+
+export function empty_view_pose(): ViewPose {
+  return {
+    camera_pivot: null,
+    camera_yaw: null,
+    camera_pitch: null,
+    camera_distance: null,
+    eye_yaw_turns: null,
+    eye_pitch_turns: null,
+    blink_weight: null,
+    view_mode: null,
+    selected_stroke_id: null,
+    selected_stroke_is_on_mirrored_side: false,
+  };
+}
+
+// True when the pose carries at least one view field: a URL with no view parameters parses
+// to a pose with none, and leaves the page to its saved or remembered view.
+export function view_pose_has_any_field(view_pose: ViewPose): boolean {
+  if (view_pose.camera_pivot !== null) return true;
+  if (view_pose.camera_yaw !== null) return true;
+  if (view_pose.camera_pitch !== null) return true;
+  if (view_pose.camera_distance !== null) return true;
+  if (view_pose.eye_yaw_turns !== null) return true;
+  if (view_pose.eye_pitch_turns !== null) return true;
+  if (view_pose.blink_weight !== null) return true;
+  if (view_pose.view_mode !== null) return true;
+  if (view_pose.selected_stroke_id !== null) return true;
+  return false;
+}
+
+function rounded_number_text(value: number): string {
+  // Number() drops the trailing zeros toPrecision leaves ("0.5000" -> "0.5").
+  return String(Number(value.toPrecision(SIGNIFICANT_DIGITS)));
+}
+
+// `page_url` is the page's own URL (window.location.href); its other parameters (`page`,
+// `document`, `layer`) stay as they are.
+export function encode_view_link(page_url: string, view_pose: ViewPose): string {
+  const url = new URL(page_url);
+  for (const name of VIEW_PARAMETER_NAMES) url.searchParams.delete(name);
+  const view_parameters: string[] = [];
+  if (view_pose.camera_pivot !== null) {
+    const pivot = view_pose.camera_pivot;
+    const pivot_text = [pivot.x, pivot.y, pivot.z].map(rounded_number_text).join(",");
+    view_parameters.push(`pivot=${pivot_text}`);
+  }
+  if (view_pose.camera_yaw !== null) view_parameters.push(`yaw=${rounded_number_text(view_pose.camera_yaw)}`);
+  if (view_pose.camera_pitch !== null) view_parameters.push(`pitch=${rounded_number_text(view_pose.camera_pitch)}`);
+  if (view_pose.camera_distance !== null) view_parameters.push(`dist=${rounded_number_text(view_pose.camera_distance)}`);
+  if (view_pose.eye_yaw_turns !== null) view_parameters.push(`eye_yaw=${rounded_number_text(view_pose.eye_yaw_turns)}`);
+  if (view_pose.eye_pitch_turns !== null) view_parameters.push(`eye_pitch=${rounded_number_text(view_pose.eye_pitch_turns)}`);
+  if (view_pose.blink_weight !== null) view_parameters.push(`blink=${rounded_number_text(view_pose.blink_weight)}`);
+  if (view_pose.view_mode !== null) view_parameters.push(`view=${view_pose.view_mode}`);
+  if (view_pose.selected_stroke_id !== null) view_parameters.push(`stroke=${view_pose.selected_stroke_id}`);
+  if (view_pose.selected_stroke_id !== null && view_pose.selected_stroke_is_on_mirrored_side) view_parameters.push("side=mirrored");
+  // Written by hand, not through searchParams, so the commas of `pivot` stay readable
+  // (searchParams would write %2C). The values are numbers and fixed words: nothing to escape.
+  const other_parameters_text = url.searchParams.toString();
+  const all_parameters = other_parameters_text === "" ? view_parameters : [other_parameters_text, ...view_parameters];
+  url.search = "";
+  url.hash = "";
+  const query_text = all_parameters.join("&");
+  if (query_text === "") return url.toString();
+  return `${url.toString()}?${query_text}`;
+}
+
+// A number parameter: null when absent, a message when it is not a finite number.
+function parse_number_parameter(parameters: URLSearchParams, name: string): number | null | string {
+  const text = parameters.get(name);
+  if (text === null) return null;
+  const value = Number(text);
+  if (text.trim() === "" || !Number.isFinite(value)) return `View parameter ${name}=${text} is not a number.`;
+  return value;
+}
+
+export function parse_view_pose(search: string): ViewPoseParseResult {
+  const parameters = new URLSearchParams(search);
+  const view_pose = empty_view_pose();
+
+  const pivot_text = parameters.get("pivot");
+  if (pivot_text !== null) {
+    const coordinates = pivot_text.split(",").map(Number);
+    const pivot_is_three_numbers = coordinates.length === 3 && coordinates.every(Number.isFinite);
+    if (!pivot_is_three_numbers) {
+      return { kind: "bad_view_parameter", message: `View parameter pivot=${pivot_text} is not three numbers x,y,z.` };
+    }
+    view_pose.camera_pivot = { x: coordinates[0], y: coordinates[1], z: coordinates[2] };
+  }
+
+  const camera_yaw = parse_number_parameter(parameters, "yaw");
+  if (typeof camera_yaw === "string") return { kind: "bad_view_parameter", message: camera_yaw };
+  view_pose.camera_yaw = camera_yaw;
+  const camera_pitch = parse_number_parameter(parameters, "pitch");
+  if (typeof camera_pitch === "string") return { kind: "bad_view_parameter", message: camera_pitch };
+  view_pose.camera_pitch = camera_pitch;
+  const camera_distance = parse_number_parameter(parameters, "dist");
+  if (typeof camera_distance === "string") return { kind: "bad_view_parameter", message: camera_distance };
+  view_pose.camera_distance = camera_distance;
+  const eye_yaw_turns = parse_number_parameter(parameters, "eye_yaw");
+  if (typeof eye_yaw_turns === "string") return { kind: "bad_view_parameter", message: eye_yaw_turns };
+  view_pose.eye_yaw_turns = eye_yaw_turns;
+  const eye_pitch_turns = parse_number_parameter(parameters, "eye_pitch");
+  if (typeof eye_pitch_turns === "string") return { kind: "bad_view_parameter", message: eye_pitch_turns };
+  view_pose.eye_pitch_turns = eye_pitch_turns;
+  const blink_weight = parse_number_parameter(parameters, "blink");
+  if (typeof blink_weight === "string") return { kind: "bad_view_parameter", message: blink_weight };
+  view_pose.blink_weight = blink_weight;
+
+  const view_mode_text = parameters.get("view");
+  if (view_mode_text !== null) {
+    if (view_mode_text !== "picture" && view_mode_text !== "edit") {
+      return { kind: "bad_view_parameter", message: `View parameter view=${view_mode_text}: give picture or edit.` };
+    }
+    view_pose.view_mode = view_mode_text;
+  }
+
+  const stroke_text = parameters.get("stroke");
+  if (stroke_text !== null) {
+    const stroke_id = Number(stroke_text);
+    if (stroke_text.trim() === "" || !Number.isInteger(stroke_id)) {
+      return { kind: "bad_view_parameter", message: `View parameter stroke=${stroke_text} is not a stroke id.` };
+    }
+    view_pose.selected_stroke_id = stroke_id;
+  }
+
+  const side_text = parameters.get("side");
+  if (side_text !== null) {
+    if (side_text !== "mirrored") return { kind: "bad_view_parameter", message: `View parameter side=${side_text}: the only side is mirrored.` };
+    view_pose.selected_stroke_is_on_mirrored_side = true;
+  }
+
+  return { kind: "view_pose", view_pose };
+}
