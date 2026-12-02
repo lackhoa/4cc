@@ -14,7 +14,7 @@
 // Z-Anatomy skull). The page's HTML supplies the canvas and the toolbar buttons by id.
 
 import { CameraSnapState, camera_basis, camera_eye, camera_orbit, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
-import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_lightness_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_lightness_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_weld_into, weld_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
@@ -264,7 +264,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   const patch_geometry_cache = document_patch_geometry_cache(tablet_document);
   // The contour extractor's eye-independent part per cached grid (cached_surface_partials).
   const surface_partials_by_grid = new WeakMap<SurfaceGrid, SurfacePartials>();
-  // The computed contours' width and lightness at every grid corner, per cached patch fill
+  // The computed contours' width and fade at every grid corner, per cached patch fill
   // (contour_width.ts).
   const contour_width_blends = create_contour_width_blend_cache();
   // The border contours' eye-independent part (border_contours_of), and what it was built
@@ -792,21 +792,21 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       const is_drawn_on_stored_side = is_in_picture_on_stored_side || is_shown_for_picking_on_stored_side;
       const is_drawn_on_mirrored_side = has_mirrored_picture && (is_in_picture_on_mirrored_side || is_shown_for_picking_on_mirrored_side);
       if (!is_drawn_on_stored_side && !is_drawn_on_mirrored_side) continue;
-      // The stroke's own color and lightness: what a side shows while it is neither hot,
+      // The stroke's own color and fade: what a side shows while it is neither hot,
       // selected, nor the host of the selected pin there.
       let own_color = stroke_own_color(stroke);
-      let own_lightness_additions = stroke_lightness_profile_or_null(tablet_document, stroke);
+      let own_fades = stroke_fade_profile_or_null(tablet_document, stroke);
       if (is_inhibited) {
         own_color = INHIBITED_STROKE_COLOR;
-        own_lightness_additions = null;
+        own_fades = null;
       }
       // Style mode in the edit view tells an untouched line from a touched one: the touched
-      // line keeps its own color and lightness, as it is rendered. The picture view draws
+      // line keeps its own color and fade, as it is rendered. The picture view draws
       // both as they are.
       const is_shown_as_untouched = !is_picture_view && style_mode_is_on() && !is_inhibited && !stroke_is_touched(stroke);
       if (is_shown_as_untouched) {
         own_color = UNTOUCHED_STROKE_COLOR;
-        own_lightness_additions = null;
+        own_fades = null;
       }
       // The picture view draws the real widths, except on a line shown for picking.
       const own_widths = stroke_width_profile(tablet_document, stroke);
@@ -815,9 +815,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       if (!is_picture_view || is_shown_for_picking_on_stored_side) stored_side_widths = widths_with_lowest_drawn_width(own_widths, lowest_drawn_width);
       if (!is_picture_view || is_shown_for_picking_on_mirrored_side) mirrored_side_widths = widths_with_lowest_drawn_width(own_widths, lowest_drawn_width);
       let stored_side_color = own_color;
-      let stored_side_lightness_additions = own_lightness_additions;
+      let stored_side_fades = own_fades;
       let mirrored_side_color = own_color;
-      let mirrored_side_lightness_additions = own_lightness_additions;
+      let mirrored_side_fades = own_fades;
       // The line a width drag changes, or a hovering pen in style mode would grab: its own
       // color on both sides, with HOT_COLOR mixed in where the picked number acts.
       let tint: RibbonTint | null = null;
@@ -826,23 +826,23 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       } else {
         if (is_hot_on_stored_side) {
           stored_side_color = HOT_COLOR;
-          stored_side_lightness_additions = null;
+          stored_side_fades = null;
         } else if (is_highlighted_on_stored_side) {
           stored_side_color = HIGHLIGHT_COLOR;
-          stored_side_lightness_additions = null;
+          stored_side_fades = null;
         } else if (is_pin_host_on_stored_side) {
           stored_side_color = PIN_HOST_STROKE_COLOR;
-          stored_side_lightness_additions = null;
+          stored_side_fades = null;
         }
         if (is_hot_on_mirrored_side) {
           mirrored_side_color = HOT_COLOR;
-          mirrored_side_lightness_additions = null;
+          mirrored_side_fades = null;
         } else if (is_highlighted_on_mirrored_side) {
           mirrored_side_color = HIGHLIGHT_COLOR;
-          mirrored_side_lightness_additions = null;
+          mirrored_side_fades = null;
         } else if (is_pin_host_on_mirrored_side) {
           mirrored_side_color = PIN_HOST_STROKE_COLOR;
-          mirrored_side_lightness_additions = null;
+          mirrored_side_fades = null;
         }
       }
       // A line on the eyeball bone (both ends on it) goes into the eyeball sinks, on both
@@ -853,17 +853,17 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       if (is_on_eyeball_bone) line_sink = eyeball_stroke_sink;
       if (is_drawn_on_stored_side) {
         const stored_side_pull_borders = outline_pull_borders_of_stroke(pull_borders, stroke.id, /* is_mirrored_side */ false);
-        append_stroke_ribbon(stroke, tablet_document, camera, stored_side_color, stored_side_widths, stored_side_lightness_additions, tint, /* is_mirrored_side */ false, line_sink, stored_side_pull_borders);
+        append_stroke_ribbon(stroke, tablet_document, camera, stored_side_color, stored_side_widths, stored_side_fades, tint, /* is_mirrored_side */ false, line_sink, stored_side_pull_borders);
         if (is_on_eyeball_bone) {
-          append_stroke_ribbon(stroke, tablet_document, camera, stored_side_color, stored_side_widths, stored_side_lightness_additions, tint, /* is_mirrored_side */ false, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
+          append_stroke_ribbon(stroke, tablet_document, camera, stored_side_color, stored_side_widths, stored_side_fades, tint, /* is_mirrored_side */ false, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
         }
         strokes_drawn_on_stored_side.add(stroke.id);
       }
       if (is_drawn_on_mirrored_side) {
         const mirrored_side_pull_borders = outline_pull_borders_of_stroke(pull_borders, stroke.id, /* is_mirrored_side */ true);
-        append_stroke_ribbon(stroke, tablet_document, camera, mirrored_side_color, mirrored_side_widths, mirrored_side_lightness_additions, tint, /* is_mirrored_side */ true, line_sink, mirrored_side_pull_borders);
+        append_stroke_ribbon(stroke, tablet_document, camera, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, /* is_mirrored_side */ true, line_sink, mirrored_side_pull_borders);
         if (is_on_eyeball_bone) {
-          append_stroke_ribbon(stroke, tablet_document, camera, mirrored_side_color, mirrored_side_widths, mirrored_side_lightness_additions, tint, /* is_mirrored_side */ true, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
+          append_stroke_ribbon(stroke, tablet_document, camera, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, /* is_mirrored_side */ true, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
         }
         strokes_drawn_on_mirrored_side.add(stroke.id);
       }
@@ -929,14 +929,14 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       frame_contour_mirroring[frame_contour_mirroring.length - 1] = is_mirrored;
       const grid = geometry.grid;
       const color = locked_layers.has(layer) ? LOCKED_LAYER_STROKE_COLOR : STROKE_COLOR;
-      // Width and lightness from the patch's boundary strokes (plan Q8), the same on both sides.
+      // Width and fade from the patch's boundary strokes (plan Q8), the same on both sides.
       const blend = timed("contours.widths", () => cached_contour_width_blend(contour_width_blends, geometry.fill, grid, tablet_document));
       const chains = timed("contours.extract", () => extract_placed_contour_chains(grid, eye, cached_surface_partials(grid)));
-      timed("contours.ribbons", () => append_contour_ribbons_with_blend(chains, blend, /* has_lightness */ true, camera, color, vertices, /* has_outline_pull */ true));
+      timed("contours.ribbons", () => append_contour_ribbons_with_blend(chains, blend, /* has_fade */ true, camera, color, vertices, /* has_outline_pull */ true));
       if (is_mirrored) {
         const mirrored_grid = timed("contours.grids", () => cached_mirrored_grid(geometry));
         const mirrored_chains = timed("contours.extract", () => extract_placed_contour_chains(mirrored_grid, eye, cached_surface_partials(mirrored_grid)));
-        timed("contours.ribbons", () => append_contour_ribbons_with_blend(mirrored_chains, blend, /* has_lightness */ true, camera, color, vertices, /* has_outline_pull */ true));
+        timed("contours.ribbons", () => append_contour_ribbons_with_blend(mirrored_chains, blend, /* has_fade */ true, camera, color, vertices, /* has_outline_pull */ true));
       }
     }
     // The contours lying on the strokes between patches (boundary_contour.ts).
@@ -977,15 +977,15 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     }
     return border_contours_of(surfaces, tablet_document);
   }
-  // A border piece is the stroke drawn in its own color and lightness, on a side where
+  // A border piece is the stroke drawn in its own color and fade, on a side where
   // rebuild_stroke_mesh did not already draw it whole.
   function border_piece_look_of(stroke: Stroke, is_mirrored_side: boolean): BorderPieceLook | null {
     if (hidden_layers.has(stroke.layer)) return null;
     const drawn_strokes = is_mirrored_side ? strokes_drawn_on_mirrored_side : strokes_drawn_on_stored_side;
     if (drawn_strokes.has(stroke.id)) return null;
     const widths = stroke_width_profile(tablet_document, stroke);
-    const lightness_additions = stroke_lightness_profile_or_null(tablet_document, stroke);
-    return { color: stroke_own_color(stroke), widths, lightness_additions };
+    const fades = stroke_fade_profile_or_null(tablet_document, stroke);
+    return { color: stroke_own_color(stroke), widths, fades };
   }
   function stroke_own_color(stroke: Stroke): Rgb {
     if (stroke.line_color !== undefined) return stroke.line_color;
@@ -2041,7 +2041,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // (keeps its taper), `taper` picks a preset end shape at that width, `raw`
   // shows the four multipliers (read only; a width drag on the line changes one of
   // them, and the one it changes or would change is highlighted; hovering a number tints its
-  // place on the line), `lightness` the four lightness numbers the same way (no drag sets them),
+  // place on the line), `fade` the four fade numbers the same way (no drag sets them),
   // "make untouched again" drops the line's own middle offsets (make_stroke_untouched),
   // `facing within` the stroke's drawn_whole_facing_within_turns. The wheel
   // steps the control under the pointer. One history entry per
@@ -2087,18 +2087,21 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     });
   }
   const raw_numbers = profile_number_fields();
-  // The four lightness numbers, the same way (the junctions' Vertex.lightness_addition, this
-  // line's lightness middle offsets); no canvas drag sets them, and they tint nothing.
-  const lightness_numbers = profile_number_fields();
+  // The four fade numbers, the same way (the junctions' Vertex.fade, this line's fade middle
+  // offsets), each 0 (the line's color) to 1 (the paper); no canvas drag sets them, and they
+  // tint nothing.
+  const fade_numbers = profile_number_fields();
   function profile_numbers_of(kind: StrokeProfileKind): HTMLInputElement[] {
     if (kind === "width") return raw_numbers;
-    return lightness_numbers;
+    return fade_numbers;
   }
   function labelled_row(label: string, ...controls: HTMLElement[]): HTMLLabelElement {
     const row = document.createElement("label");
     row.append(label, ...controls);
     return row;
   }
+  const fade_row = labelled_row("fade", ...fade_numbers);
+  fade_row.title = "mixes the line toward the paper: 0 = the line's color, 1 = the paper";
   // The angle within which the picture view draws the line whole, not only its contour
   // pieces (drawn_whole_facing_within_turns): 0 to a quarter turn, 0 = never whole, the full
   // quarter = always drawn, the same as the "always" button. Hidden for a
@@ -2116,7 +2119,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     labelled_row("width", width_slider, width_readout),
     labelled_row("taper", taper_select),
     labelled_row("raw", ...raw_numbers),
-    labelled_row("lightness", ...lightness_numbers),
+    fade_row,
     facing_within_row,
   );
   // "Make untouched again": the selected line loses both its middle offset pairs
@@ -2124,7 +2127,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // has none.
   const make_untouched_button = document.createElement("button");
   make_untouched_button.textContent = "make untouched again";
-  make_untouched_button.title = "drop this line's own middle widths and lightness: its middles follow its ends again";
+  make_untouched_button.title = "drop this line's own middle widths and fades: its middles follow its ends again";
   style_panel_controls.append(make_untouched_button);
   make_untouched_button.addEventListener("click", () => {
     if (edit_state === null) return;
@@ -2136,7 +2139,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     request_render();
   });
   // Transfer style: the first selected line (the one this panel shows) gives its width
-  // and lightness to the other selected lines.
+  // and fade to the other selected lines.
   const transfer_style_button = document.createElement("button");
   transfer_style_button.textContent = "transfer style";
   style_panel_controls.append(transfer_style_button);
@@ -2174,7 +2177,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // One wheel notch on a number, in the shown number.
   function profile_number_wheel_step(kind: StrokeProfileKind): number {
     if (kind === "width") return 0.1;
-    return 0.05;
+    return 0.02;
   }
   // The width the slider shows: the largest of the four numbers, 0 for an inhibited line
   // (its far left end), whatever its ends are.
@@ -2187,7 +2190,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   }
   function selected_stroke_profile(kind: StrokeProfileKind): StrokeWidths {
     if (kind === "width") return selected_stroke_widths();
-    return stroke_lightness_profile(tablet_document, stroke_by_id(tablet_document, edit_state!.stroke_id));
+    return stroke_fade_profile(tablet_document, stroke_by_id(tablet_document, edit_state!.stroke_id));
   }
   function selected_stroke_number_is_editable(kind: StrokeProfileKind, index: number): boolean {
     return stroke_control_value_is_editable(tablet_document, stroke_by_id(tablet_document, edit_state!.stroke_id), kind, index);
@@ -2204,7 +2207,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     transfer_style_button.disabled = extra_selection.length === 0;
     transfer_style_button.title = extra_selection.length === 0
       ? "select the line with the style first, then the lines that get it"
-      : `width and lightness of line ${edit_state!.stroke_id} go to line ${extra_selection.join(", ")}`;
+      : `width and fade of line ${edit_state!.stroke_id} go to line ${extra_selection.join(", ")}`;
     const stroke = stroke_by_id(tablet_document, edit_state!.stroke_id);
     const widths = stroke_width_profile(tablet_document, stroke);
     const width = shown_width_of(stroke);
@@ -2228,8 +2231,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     width_readout.textContent = `${shown_profile_number_text("width", width)} mm`;
     const preset_index = TAPER_PRESETS.findIndex((preset) => width > 0 && widths_equal(widths, preset.widths.map((r) => r * width) as StrokeWidths));
     taper_select.selectedIndex = preset_index >= 0 ? preset_index : TAPER_PRESETS.length;
-    const lightness = stroke_lightness_profile(tablet_document, stroke);
-    const shown_profiles: [StrokeProfileKind, StrokeWidths][] = [["width", widths], ["lightness", lightness]];
+    const fades = stroke_fade_profile(tablet_document, stroke);
+    const shown_profiles: [StrokeProfileKind, StrokeWidths][] = [["width", widths], ["fade", fades]];
     for (const [kind, profile] of shown_profiles) {
       profile_numbers_of(kind).forEach((number, index) => {
         number.readOnly = !stroke_control_value_is_editable(tablet_document, stroke, kind, index);
@@ -2408,18 +2411,28 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     apply_widths_to_selected_stroke(TAPER_PRESETS[taper_select.selectedIndex].widths.map((r) => r * width) as StrokeWidths);
     commit_widths_edit(selected_stroke_width_label());
   });
-  // A typed width or lightness number: the line it was typed for (the panel's line when the
+  // A typed width or fade number: the line it was typed for (the panel's line when the
   // field took the focus), so a selection changed meanwhile does not get it.
   let raw_number_typed_for: StrokeId | null = null;
-  const all_profile_numbers = [...raw_numbers, ...lightness_numbers];
+  const all_profile_numbers = [...raw_numbers, ...fade_numbers];
   function raw_number_has_focus(): boolean {
     return all_profile_numbers.some((number) => number === document.activeElement);
   }
-  // The lowest value a width number can be set to, as a width drag: not below zero (or below
-  // where it is, for a number that is already negative). Lightness has no bound.
-  function lowest_profile_number(kind: StrokeProfileKind, stored_value: number): number {
-    if (kind === "width") return Math.min(stored_value, 0);
-    return -Infinity;
+  // The lowest value a width or fade number can be set to, as a width drag: not below zero
+  // (or below where it is, for a number that is already negative).
+  function lowest_profile_number(stored_value: number): number {
+    return Math.min(stored_value, 0);
+  }
+  // The highest: a width has no bound; a fade not above 1, the paper (or above where it is,
+  // for a number that is already above 1, which draws as 1).
+  function highest_profile_number(kind: StrokeProfileKind, stored_value: number): number {
+    if (kind === "width") return Infinity;
+    return Math.max(stored_value, 1);
+  }
+  // `value` kept between the bounds of a number whose stored value is `stored_value`.
+  function bounded_profile_number(kind: StrokeProfileKind, value: number, stored_value: number): number {
+    const not_too_low = Math.max(value, lowest_profile_number(stored_value));
+    return Math.min(not_too_low, highest_profile_number(kind, stored_value));
   }
   function set_typed_profile_number(kind: StrokeProfileKind, index: number): void {
     const number = profile_numbers_of(kind)[index];
@@ -2430,7 +2443,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       number.value = shown_profile_number_text(kind, stored[index]);
       return;
     }
-    const value = Math.max(stored_profile_number(kind, typed), lowest_profile_number(kind, stored[index]));
+    const value = bounded_profile_number(kind, stored_profile_number(kind, typed), stored[index]);
     apply_profile_number_to_selected_stroke(kind, index, value);
     commit_widths_edit(profile_number_label(kind, index));
     number.value = shown_profile_number_text(kind, value);
@@ -2461,10 +2474,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         event.preventDefault();
         if (edit_state === null || !selected_stroke_number_is_editable(kind, index)) return;
         const stored = selected_stroke_profile(kind);
-        // Stepped in the shown number (0.1 mm for a width), with the same lower bound as a
+        // Stepped in the shown number (0.1 mm for a width), with the same bounds as a
         // typed number.
         const shown_value = round_wheel_value(shown_profile_number(kind, stored[index]) + wheel_step(event, profile_number_wheel_step(kind)));
-        const value = Math.max(stored_profile_number(kind, shown_value), lowest_profile_number(kind, stored[index]));
+        const value = bounded_profile_number(kind, stored_profile_number(kind, shown_value), stored[index]);
         apply_profile_number_to_selected_stroke(kind, index, value);
         commit_widths_edit(profile_number_label(kind, index));
         // refresh_style_panel leaves a focused field alone.
@@ -2486,7 +2499,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     });
   }
   attach_profile_number_listeners("width");
-  attach_profile_number_listeners("lightness");
+  attach_profile_number_listeners("fade");
   // gestures.ts cancels the canvas's pointerdown, which may keep the focus in the field (and
   // the page's keys off): a pen or finger on the canvas leaves the field, as a click would.
   canvas.addEventListener("pointerdown", () => {

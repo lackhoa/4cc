@@ -74,12 +74,12 @@ export type Vertex = {
   position: V3; // in the bone's space — read through vertex_world_position / vertex_position
   name?: string; // a named vertex is a landmark: it survives garbage collection with no stroke using it
   midline?: boolean; // held on the sagittal plane x = 0 (bone space) by enforce_midline (plan-sketchpad-midline.md Q69)
-  // The width and the lightness addition every stroke ending here has at this end
+  // The width and the fade every stroke ending here has at this end
   // (plan-contour-width-where-it-lives Q11): one number per junction, so lines meeting here
   // meet at one width. Read through vertex_junction_value; a vertex pinned to a stroke
   // (VertexPin) stores neither and reads its host's profile instead.
   width?: number; // absent = DEFAULT_JUNCTION_WIDTH
-  lightness_addition?: number; // absent = 0
+  fade?: number; // absent = 0
 };
 
 export type Stroke = {
@@ -92,7 +92,7 @@ export type Stroke = {
   // set_stroke_world_handle_offsets. TODO(kv): a stroke between two bones has no single
   // bone to store them in, so its offsets are world-space and do not follow either bone.
   // Revisit with the mandible bone.
-  d0: V3; // p1 = (2*p0 + p3)/3 + d0 (world units, turned by the bone)
+  d0: V3; // p1 = (2*p0 + p3)/3 + d0 (meters, turned by the bone)
   d3: V3; // p2 = (p0 + 2*p3)/3 + d3
   name?: string; // optional label drawn at the curve's midpoint (absent = unnamed)
   midline?: boolean; // the whole curve lies in x = 0: both endpoints and both handles (Q69)
@@ -112,13 +112,13 @@ export type Stroke = {
   // Not drawn and not pickable; it still bounds its patches. Absent = drawn.
   is_hidden?: boolean;
   line_color?: Rgb; // sRGB; absent = the app's stroke color
-  // Lightness along the line (stroke_lightness_profile), same as the C++
-  // `Curve.lightness_additions`: four scalar bezier control values read at the length
-  // fraction along the drawn line (ribbon.ts polyline_length_fractions); the line color is
-  // multiplied by (1 + value) in linear light. The ends are the end vertices'
-  // lightness_addition, these two are added to the straight run between them at 1/3 and
+  // Fade along the line (stroke_fade_profile): four scalar bezier control values read at
+  // the length fraction along the drawn line (ribbon.ts polyline_length_fractions); the line
+  // color is mixed toward the paper (render.ts BACKGROUND_COLOR) by the value in linear
+  // light, 0 = the line color, 1 = the paper, clamped to 0..1 when drawn. The ends are the
+  // end vertices' fade, these two are added to the straight run between them at 1/3 and
   // 2/3. Absent = the straight run itself; [0, 0] as for width_middle_offsets.
-  lightness_middle_offsets?: [number, number];
+  fade_middle_offsets?: [number, number];
   is_one_sided?: boolean; // not drawn on the mirrored side of a document mirrored across the midline
   // Edited through one handle, like a parabola (stroke_single_handle_point): the cubic
   // is stored as usual, with d0 equal to d3. Absent = two handles.
@@ -149,30 +149,30 @@ export function stroke_is_always_drawn(stroke: Stroke): boolean {
 // control values, the drawn line's full width in meters (the ribbon's half-width is half
 // of it), read at the length fraction along the drawn line (ribbon.ts
 // polyline_length_fractions), not at t.
-// Flat = constant width; (.25,1,1,.25)-shaped = the classic taper. The lightness
+// Flat = constant width; (.25,1,1,.25)-shaped = the classic taper. The fade
 // profile has the same shape. Neither is stored as such (plan-contour-width-where-it-lives
 // Q11): the two end numbers belong to the end vertices (Vertex.width,
-// Vertex.lightness_addition), the stroke stores only how far its two middle numbers are
+// Vertex.fade), the stroke stores only how far its two middle numbers are
 // from the straight run between its ends. A junction without a stored width is 0.5 mm wide
 // (Khoa's pick, 2026-09-27), so a stroke with nothing stored is flat at 0.5 mm.
 export type StrokeWidths = [number, number, number, number];
 export const DEFAULT_JUNCTION_WIDTH = 0.0005;
 export const DEFAULT_STROKE_WIDTHS: StrokeWidths = [DEFAULT_JUNCTION_WIDTH, DEFAULT_JUNCTION_WIDTH, DEFAULT_JUNCTION_WIDTH, DEFAULT_JUNCTION_WIDTH];
 
-export type StrokeProfileKind = "width" | "lightness";
+export type StrokeProfileKind = "width" | "fade";
 
 export function stroke_width_profile(tablet_document: TabletDocument, stroke: Stroke): StrokeWidths {
   return stroke_profile(tablet_document, stroke, "width", new Set());
 }
 
-export function stroke_lightness_profile(tablet_document: TabletDocument, stroke: Stroke): StrokeWidths {
-  return stroke_profile(tablet_document, stroke, "lightness", new Set());
+export function stroke_fade_profile(tablet_document: TabletDocument, stroke: Stroke): StrokeWidths {
+  return stroke_profile(tablet_document, stroke, "fade", new Set());
 }
 
-// The lightness profile, or null when all four numbers are 0 (the ribbon then draws the
+// The fade profile, or null when all four numbers are 0 (the ribbon then draws the
 // flat color).
-export function stroke_lightness_profile_or_null(tablet_document: TabletDocument, stroke: Stroke): StrokeWidths | null {
-  const profile = stroke_lightness_profile(tablet_document, stroke);
+export function stroke_fade_profile_or_null(tablet_document: TabletDocument, stroke: Stroke): StrokeWidths | null {
+  const profile = stroke_fade_profile(tablet_document, stroke);
   if (profile.every((value) => value === 0)) return null;
   return profile;
 }
@@ -191,18 +191,18 @@ function stroke_profile(tablet_document: TabletDocument, stroke: Stroke, kind: S
   if (kind === "width" && stroke.is_inhibited === true) return [start, 0, 0, end];
   const first_middle = straight_run_value(start, end, 1);
   const second_middle = straight_run_value(start, end, 2);
-  const offsets = kind === "width" ? stroke.width_middle_offsets : stroke.lightness_middle_offsets;
+  const offsets = kind === "width" ? stroke.width_middle_offsets : stroke.fade_middle_offsets;
   if (offsets === undefined) return [start, first_middle, second_middle, end];
   return [start, first_middle + offsets[0], second_middle + offsets[1], end];
 }
 
-// The vertex's own stored width or lightness addition (absent = the default).
+// The vertex's own stored width or fade (absent = the default).
 function stored_vertex_junction_value(vertex: Vertex, kind: StrokeProfileKind): number {
   if (kind === "width") return vertex.width ?? DEFAULT_JUNCTION_WIDTH;
-  return vertex.lightness_addition ?? 0;
+  return vertex.fade ?? 0;
 }
 
-// The width or lightness addition every stroke ending at the vertex has there. A vertex
+// The width or fade every stroke ending at the vertex has there. A vertex
 // pinned to a stroke (VertexPin) has the host's own value where it rides: the host's
 // profile read at the pin's length fraction along the host (ribbon.ts
 // stroke_length_fraction_at), so a line ending on another line meets it at its width.
@@ -230,32 +230,32 @@ function store_vertex_junction_value(vertex: Vertex, kind: StrokeProfileKind, va
     else vertex.width = value;
     return;
   }
-  if (value === 0) delete vertex.lightness_addition;
-  else vertex.lightness_addition = value;
+  if (value === 0) delete vertex.fade;
+  else vertex.fade = value;
 }
 
 // A vertex that becomes pinned to a stroke drops its own numbers: it reads its host's.
 export function clear_vertex_junction_values(vertex: Vertex): void {
   delete vertex.width;
-  delete vertex.lightness_addition;
+  delete vertex.fade;
 }
 
-// Sets the junction's width or lightness addition, for every stroke ending there. A vertex
+// Sets the junction's width or fade, for every stroke ending there. A vertex
 // pinned to a stroke has its host's value: nothing changes.
 export function set_vertex_junction_value(tablet_document: TabletDocument, vertex_id: VertexId, kind: StrokeProfileKind, value: number): void {
   if (pin_by_vertex(tablet_document, vertex_id) !== null) return;
   store_vertex_junction_value(vertex_by_id(tablet_document, vertex_id), kind, value);
 }
 
-// Before a vertex's stroke pin is dropped: it keeps the width and lightness it read from
+// Before a vertex's stroke pin is dropped: it keeps the width and fade it read from
 // its host, as its own numbers. A vertex not pinned to a stroke is left as it is.
 export function freeze_pinned_vertex_junction_values(tablet_document: TabletDocument, vertex_id: VertexId): void {
   if (pin_by_vertex(tablet_document, vertex_id) === null) return;
   const width = vertex_junction_value(tablet_document, vertex_id, "width");
-  const lightness_addition = vertex_junction_value(tablet_document, vertex_id, "lightness");
+  const fade = vertex_junction_value(tablet_document, vertex_id, "fade");
   const vertex = vertex_by_id(tablet_document, vertex_id);
   store_vertex_junction_value(vertex, "width", width);
-  store_vertex_junction_value(vertex, "lightness", lightness_addition);
+  store_vertex_junction_value(vertex, "fade", fade);
 }
 
 // Stores the middle offsets that give the stroke's profile of `kind` these two middle
@@ -274,8 +274,8 @@ export function store_stroke_middle_values(
     else delete stroke.width_middle_offsets;
     return;
   }
-  if (has_offsets) stroke.lightness_middle_offsets = offsets;
-  else delete stroke.lightness_middle_offsets;
+  if (has_offsets) stroke.fade_middle_offsets = offsets;
+  else delete stroke.fade_middle_offsets;
 }
 
 // Whether the editor can set control number `index` (0..3) of the stroke's profile of
@@ -299,7 +299,7 @@ export function set_stroke_middle_value(
   if (!stroke_control_value_is_editable(tablet_document, stroke, kind, middle_index)) return;
   const start = vertex_junction_value(tablet_document, stroke.p0_vertex, kind);
   const end = vertex_junction_value(tablet_document, stroke.p3_vertex, kind);
-  const stored_offsets = kind === "width" ? stroke.width_middle_offsets : stroke.lightness_middle_offsets;
+  const stored_offsets = kind === "width" ? stroke.width_middle_offsets : stroke.fade_middle_offsets;
   const offsets: [number, number] = [0, 0];
   if (stored_offsets !== undefined) {
     offsets[0] = stored_offsets[0];
@@ -307,7 +307,7 @@ export function set_stroke_middle_value(
   }
   offsets[middle_index - 1] = value - straight_run_value(start, end, middle_index);
   if (kind === "width") stroke.width_middle_offsets = offsets;
-  else stroke.lightness_middle_offsets = offsets;
+  else stroke.fade_middle_offsets = offsets;
 }
 
 // Sets control number `index` (0..3) of the stroke's profile of `kind` (plan Q5, style mode).
@@ -327,17 +327,17 @@ export function stroke_end_vertex(stroke: Stroke, index: number): VertexId {
   return stroke.p3_vertex;
 }
 
-// A touched stroke has middle offsets of its own, width or lightness; an "untouched line"
+// A touched stroke has middle offsets of its own, width or fade; an "untouched line"
 // has neither, its middles are the straight run between its junctions (plan Q8).
 export function stroke_is_touched(stroke: Stroke): boolean {
-  return stroke.width_middle_offsets !== undefined || stroke.lightness_middle_offsets !== undefined;
+  return stroke.width_middle_offsets !== undefined || stroke.fade_middle_offsets !== undefined;
 }
 
 // "Make untouched again": both offset pairs go (absent, never [0, 0]), so the stroke's
 // middles are the straight run between its junctions. The junctions and is_inhibited stay.
 export function make_stroke_untouched(stroke: Stroke): void {
   delete stroke.width_middle_offsets;
-  delete stroke.lightness_middle_offsets;
+  delete stroke.fade_middle_offsets;
 }
 
 // Sets all four numbers: the ends first (a pinned end keeps its host's value), then the
@@ -829,7 +829,7 @@ export function vertex_is_pinned(tablet_document: TabletDocument, vertex_id: Ver
 }
 
 // Drop the pins (either kind) of these vertices; they stay where they are, and a vertex
-// that was pinned to a stroke keeps the width and lightness it had there.
+// that was pinned to a stroke keeps the width and fade it had there.
 export function unpin_vertices(tablet_document: TabletDocument, vertex_ids: readonly VertexId[]): void {
   for (const vertex_id of vertex_ids) freeze_pinned_vertex_junction_values(tablet_document, vertex_id);
   tablet_document.vertex_pins = tablet_document.vertex_pins.filter((pin) => !vertex_ids.includes(pin.vertex));
@@ -921,7 +921,7 @@ export function delete_stroke(tablet_document: TabletDocument, stroke_id: Stroke
   // Pins hosted on the deleted stroke go with it — the rider vertex freezes at
   // its last position as a free vertex (Q9), kept only while something still
   // references it (the vertex GC below treats surviving pins as references). It keeps
-  // the width and lightness it read from the stroke, read while the stroke is still there.
+  // the width and fade it read from the stroke, read while the stroke is still there.
   for (const pin of pins_on_stroke(tablet_document, stroke_id)) freeze_pinned_vertex_junction_values(tablet_document, pin.vertex);
   forget_closes_onto_stroke(tablet_document, stroke_id);
   tablet_document.strokes = tablet_document.strokes.filter((stroke) => stroke.id !== stroke_id);
@@ -946,7 +946,7 @@ const SPLIT_MIN_T_FROM_ENDS = 0.02;
 // at a vertex pinned to this stroke: then that vertex becomes the knot (its
 // pin dropped — it's now a real junction), so a chain welded there stays
 // welded. Returns the knot vertex, or null for a cut too close to an end.
-// The width and lightness values are cut at `cut_length_fraction`, how far along
+// The width and fade values are cut at `cut_length_fraction`, how far along
 // the drawn line the cut is (they are read by length fraction, not by t).
 export function split_stroke(
   tablet_document: TabletDocument, stroke_id: StrokeId, t: number, pinned_vertex: VertexId | null, cut_length_fraction: number,
@@ -958,7 +958,7 @@ export function split_stroke(
   forget_closes_onto_stroke(tablet_document, stroke_id);
   // Read before anything changes: a pinned knot reads its value from this very stroke.
   const width_halves = split_stroke_widths(stroke_width_profile(tablet_document, stroke), cut_length_fraction);
-  const lightness_halves = split_stroke_widths(stroke_lightness_profile(tablet_document, stroke), cut_length_fraction);
+  const fade_halves = split_stroke_widths(stroke_fade_profile(tablet_document, stroke), cut_length_fraction);
   const { p0, p1, p2, p3 } = stroke_control_points(stroke, tablet_document);
   const p01 = v3_lerp(p0, p1, t), p12 = v3_lerp(p1, p2, t), p23 = v3_lerp(p2, p3, t);
   const p012 = v3_lerp(p01, p12, t), p123 = v3_lerp(p12, p23, t);
@@ -1004,15 +1004,15 @@ export function split_stroke(
   // through them, so the vertex needs no flag of its own.
   if (stroke.midline === true) stroke_by_id(tablet_document, second_stroke).midline = true;
   if (stroke.on_surface === true) stroke_by_id(tablet_document, second_stroke).on_surface = true;
-  // The knot is a junction of the two halves only: it gets the width and lightness the
+  // The knot is a junction of the two halves only: it gets the width and fade the
   // stroke had at the cut, and each half the middle offsets that make its profile the
   // matching half of the stroke's. A pinned knot's pin is gone by now: it stores them too.
   const second = stroke_by_id(tablet_document, second_stroke);
   const knot = vertex_by_id(tablet_document, knot_vertex);
   store_vertex_junction_value(knot, "width", width_halves.left[3]);
-  store_vertex_junction_value(knot, "lightness", lightness_halves.left[3]);
-  store_stroke_middle_values(tablet_document, stroke, "lightness", lightness_halves.left[1], lightness_halves.left[2]);
-  store_stroke_middle_values(tablet_document, second, "lightness", lightness_halves.right[1], lightness_halves.right[2]);
+  store_vertex_junction_value(knot, "fade", fade_halves.left[3]);
+  store_stroke_middle_values(tablet_document, stroke, "fade", fade_halves.left[1], fade_halves.left[2]);
+  store_stroke_middle_values(tablet_document, second, "fade", fade_halves.right[1], fade_halves.right[2]);
   if (stroke.is_inhibited === true) {
     // NOTE: an inhibited stroke's halves are inhibited too, so their middle numbers are 0
     // and not the halves of its profile (whose middles are not 0): the outline blend near
@@ -1141,7 +1141,7 @@ export function set_stroke_drawn_whole_facing_within_turns(tablet_document: Tabl
 
 // Make two strokes that share an endpoint vertex smooth there: a knot record
 // with `stroke_a` leading, and stroke_b's tangent re-aimed once to match. Their width and
-// lightness at the knot are the same already: both read the knot vertex's own.
+// fade at the knot are the same already: both read the knot vertex's own.
 // Returns the knot vertex, or null if they share no endpoint (a stroke's own
 // two ends never count) or are already smooth at it.
 export function smooth_strokes(tablet_document: TabletDocument, stroke_a: StrokeId, stroke_b: StrokeId): VertexId | null {
@@ -1236,7 +1236,7 @@ export function straighten_strokes(tablet_document: TabletDocument, stroke_ids: 
   for (const stroke_id of stroke_ids) enforce_smooth_knots_of_stroke(tablet_document, stroke_id);
 }
 
-// Give each target stroke the source stroke's own part of its width and lightness (not
+// Give each target stroke the source stroke's own part of its width and fade (not
 // its color): its middle offsets and whether it is inhibited. The end numbers belong to
 // the junctions, shared with other strokes, so they stay. A target that runs the other
 // way than the source (its chord points against the source's chord) gets the offsets
@@ -1251,9 +1251,9 @@ export function transfer_stroke_style(tablet_document: TabletDocument, source_st
     const width_offsets = offsets_copy(source.width_middle_offsets, runs_the_same_way);
     if (width_offsets === undefined) delete target.width_middle_offsets;
     else target.width_middle_offsets = width_offsets;
-    const lightness_offsets = offsets_copy(source.lightness_middle_offsets, runs_the_same_way);
-    if (lightness_offsets === undefined) delete target.lightness_middle_offsets;
-    else target.lightness_middle_offsets = lightness_offsets;
+    const fade_offsets = offsets_copy(source.fade_middle_offsets, runs_the_same_way);
+    if (fade_offsets === undefined) delete target.fade_middle_offsets;
+    else target.fade_middle_offsets = fade_offsets;
     if (source.is_inhibited === true) target.is_inhibited = true;
     else delete target.is_inhibited;
   }
@@ -1382,10 +1382,10 @@ export function detach_stroke_end_from_weld(tablet_document: TabletDocument, str
   const detached_vertex = add_vertex(
     tablet_document, vertex_position(tablet_document, vertex_id), vertex_by_id(tablet_document, vertex_id).bone_id,
   );
-  // The new end has the width and lightness the junction had, so the stroke looks the same.
+  // The new end has the width and fade the junction had, so the stroke looks the same.
   const detached = vertex_by_id(tablet_document, detached_vertex);
   store_vertex_junction_value(detached, "width", vertex_junction_value(tablet_document, vertex_id, "width"));
-  store_vertex_junction_value(detached, "lightness", vertex_junction_value(tablet_document, vertex_id, "lightness"));
+  store_vertex_junction_value(detached, "fade", vertex_junction_value(tablet_document, vertex_id, "fade"));
   if (stroke.p0_vertex === vertex_id) stroke.p0_vertex = detached_vertex;
   else stroke.p3_vertex = detached_vertex;
   tablet_document.smooth_knots = tablet_document.smooth_knots.filter(
@@ -1419,7 +1419,7 @@ export function pin_vertex_to_stroke(tablet_document: TabletDocument, vertex_id:
   const host = stroke_by_id(tablet_document, stroke_id);
   const nearest = nearest_point_on_stroke_world(host, tablet_document, vertex_position(tablet_document, vertex_id));
   move_vertex(tablet_document, vertex_id, bezier_point(stroke_control_points(host, tablet_document), nearest.t));
-  // From now on its width and lightness are its host's (vertex_junction_value).
+  // From now on its width and fade are its host's (vertex_junction_value).
   clear_vertex_junction_values(vertex_by_id(tablet_document, vertex_id));
   tablet_document.vertex_pins.push({ vertex: vertex_id, host_stroke: stroke_id, t: nearest.t });
 }
@@ -1645,7 +1645,7 @@ export function bezier_tangent(points: StrokeControlPoints, t: number): V3 {
 // knots built on those strokes (plan-skin-from-skull-wrap.md Q4). The copies get fresh
 // vertex and stroke ids and share nothing with the originals; vertex and stroke names are
 // not copied (they name things on the source layer), the midline flags, the junction widths
-// and lightness and the strokes' middle offsets are.
+// and fade and the strokes' middle offsets are.
 // Returns old vertex id -> copied vertex id.
 export function copy_layer_strokes(tablet_document: TabletDocument, from_layer: Layer, to_layer: Layer): Map<VertexId, VertexId> {
   const copied_vertex = new Map<VertexId, VertexId>();
@@ -1660,7 +1660,7 @@ export function copy_layer_strokes(tablet_document: TabletDocument, from_layer: 
     // The numbers the source has, also when it reads them from its host: a copy whose host
     // is copied too is pinned below and drops them again.
     store_vertex_junction_value(copy, "width", vertex_junction_value(tablet_document, vertex_id, "width"));
-    store_vertex_junction_value(copy, "lightness", vertex_junction_value(tablet_document, vertex_id, "lightness"));
+    store_vertex_junction_value(copy, "fade", vertex_junction_value(tablet_document, vertex_id, "fade"));
     copied_vertex.set(vertex_id, copy_id);
     return copy_id;
   }
@@ -1679,7 +1679,7 @@ export function copy_layer_strokes(tablet_document: TabletDocument, from_layer: 
     if (source.has_one_handle === true) copy.has_one_handle = true;
     if (source.drawn_whole_facing_within_turns !== undefined) copy.drawn_whole_facing_within_turns = source.drawn_whole_facing_within_turns;
     if (source.line_color !== undefined) copy.line_color = { ...source.line_color };
-    if (source.lightness_middle_offsets !== undefined) copy.lightness_middle_offsets = [...source.lightness_middle_offsets];
+    if (source.fade_middle_offsets !== undefined) copy.fade_middle_offsets = [...source.fade_middle_offsets];
     // closes_onto_stroke is not carried: it names a stroke of the source layer.
     copied_stroke.set(source.id, copy_id);
   }

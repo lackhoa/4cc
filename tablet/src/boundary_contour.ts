@@ -1,7 +1,7 @@
 // Border contours (plan-head-picture-from-contours-and-chosen-lines Q7): the computed
 // contour (contour.ts) is found only inside a patch's grid, so a contour lying exactly on a
 // stroke between patches is never found there. This draws those pieces of the boundary
-// strokes themselves: the stroke with its own width and lightness, cut where the patches
+// strokes themselves: the stroke with its own width and fade, cut where the patches
 // next to it change the way they face the eye.
 //
 // Which side of the stroke a patch lies on, as the eye sees it, is the sign of
@@ -69,9 +69,9 @@ type BorderedStroke = { stroke: Stroke; length_fractions: Float64Array; uses: Bo
 export type BorderContours = { bordered_strokes: BorderedStroke[] };
 
 // How a border piece of `stroke` is drawn on one side: its color, width profile and
-// lightness, or null when it is not drawn there (the caller already draws the whole stroke
+// fade, or null when it is not drawn there (the caller already draws the whole stroke
 // on that side).
-export type BorderPieceLook = { color: Rgb; widths: StrokeWidths; lightness_additions: StrokeWidths | null };
+export type BorderPieceLook = { color: Rgb; widths: StrokeWidths; fades: StrokeWidths | null };
 export type BorderPieceLookOf = (stroke: Stroke, is_mirrored_side: boolean) => BorderPieceLook | null;
 
 // Below this a part of a stroke between two cuts is empty, and a drawn part that reaches
@@ -343,10 +343,10 @@ function append_drawn_parts(
     if (run_start < 0) return;
     const stroke = bordered.stroke;
     if (run_start <= STROKE_T_EPSILON && run_end >= 1 - STROKE_T_EPSILON) {
-      append_stroke_ribbon(stroke, tablet_document, camera, look.color, look.widths, look.lightness_additions, null, is_mirrored_side, out, outline_pull_borders);
+      append_stroke_ribbon(stroke, tablet_document, camera, look.color, look.widths, look.fades, null, is_mirrored_side, out, outline_pull_borders);
     } else {
       append_stroke_part_ribbon(
-        stroke, tablet_document, bordered.length_fractions, run_start, run_end, camera, look.color, look.widths, look.lightness_additions, is_mirrored_side, out,
+        stroke, tablet_document, bordered.length_fractions, run_start, run_end, camera, look.color, look.widths, look.fades, is_mirrored_side, out,
         outline_pull_borders,
       );
     }

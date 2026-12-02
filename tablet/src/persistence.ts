@@ -10,7 +10,10 @@ import { V2, V3, v3, v3_add, v3_cross, v3_length, v3_normalize, v3_scale, v3_sub
 
 // Version 7 (2026-12-02): lengths are meters (plan-document-style-units). Older files
 // are in tablet units of 0.1 m and widths are multipliers of a 0.01-unit ribbon
-// radius; loading one converts every stored length (document_lengths_to_meters).
+// radius; loading one converts every stored length (document_lengths_to_meters). The
+// lightness numbers of older files (a multiplier of the line's linear light) become fades
+// toward the paper (`Vertex.fade`, `Stroke.fade_middle_offsets`), converted by
+// document_lightness_to_fade.
 // Version 6 (2026-12-01): widths and lightness live at the junctions
 // (plan-contour-width-where-it-lives Q11): a vertex carries `width` and
 // `lightness_addition`, a stroke only `width_middle_offsets`,
@@ -209,7 +212,13 @@ function document_from_indexed(parsed_version: number, stored: any, tablet_docum
 
 // A stroke of a file older than version 6: its two profiles are four numbers of its own.
 // Absent = flat at DEFAULT_JUNCTION_WIDTH_BEFORE_VERSION_7, and no lightness change.
-type StrokeWithOwnProfiles = Stroke & { radii?: StrokeWidths; lightness_additions?: StrokeWidths };
+type StrokeWithOwnProfiles = StrokeBeforeVersion7 & { radii?: StrokeWidths; lightness_additions?: StrokeWidths };
+
+// A vertex and a stroke of a version 6 file (or of an older one once
+// document_junction_values_from_stroke_widths ran): the fade fields under their version 6
+// names, holding lightness numbers.
+type VertexBeforeVersion7 = Vertex & { lightness_addition?: number };
+type StrokeBeforeVersion7 = Stroke & { lightness_middle_offsets?: [number, number] };
 
 // Files older than version 7: one tablet unit is this many meters, and a stored width is
 // a multiplier of a ribbon radius of 0.01 tablet units, so the drawn full width in meters
@@ -224,7 +233,9 @@ const DEFAULT_JUNCTION_WIDTH_BEFORE_VERSION_7 = 0.25;
 const DEFAULT_STROKE_WIDTHS_BEFORE_VERSION_7: StrokeWidths = [0.25, 0.25, 0.25, 0.25];
 
 // Version 5 -> 6 (plan-contour-width-where-it-lives Q4, Q11, Q12), on a document whose strokes
-// still carry `radii` and `lightness_additions`, which are dropped:
+// still carry `radii` and `lightness_additions`, which are dropped; it writes the version 6
+// fields (`lightness_addition`, `lightness_middle_offsets`), which document_lightness_to_fade
+// then converts:
 // - a junction's width is the largest of the old end numbers of the strokes ending there
 //   (both ends of a stroke ending twice there count); its lightness addition likewise;
 // - a vertex pinned to a stroke (VertexPin) stores neither: it reads its host's profile
@@ -237,10 +248,11 @@ const DEFAULT_STROKE_WIDTHS_BEFORE_VERSION_7: StrokeWidths = [0.25, 0.25, 0.25, 
 // as before; one that disagreed gets the junction's larger number.
 export function document_junction_values_from_stroke_widths(tablet_document: TabletDocument): void {
   const strokes = tablet_document.strokes as StrokeWithOwnProfiles[];
+  const vertices = tablet_document.vertices as VertexBeforeVersion7[];
   const old_widths = (stroke: StrokeWithOwnProfiles): StrokeWidths => stroke.radii ?? DEFAULT_STROKE_WIDTHS_BEFORE_VERSION_7;
   const old_lightness = (stroke: StrokeWithOwnProfiles): StrokeWidths => stroke.lightness_additions ?? [0, 0, 0, 0];
   const pinned_vertices = new Set(tablet_document.vertex_pins.map((pin) => pin.vertex));
-  for (const vertex of tablet_document.vertices) {
+  for (const vertex of vertices) {
     if (pinned_vertices.has(vertex.id)) continue;
     let largest_width = -Infinity;
     let largest_lightness = -Infinity;
@@ -292,9 +304,9 @@ function middle_offsets_against_own_ends(profile: StrokeWidths): [number, number
 //   rotation part has no length in it), and the camera's pivot and distance;
 // - widths: Vertex.width and Stroke.width_middle_offsets; an absent width stays absent
 //   (DEFAULT_JUNCTION_WIDTH is the old default converted);
-// - not lengths, unchanged: pin t and surface pin u, v, yaw and pitch, the lightness
-//   numbers, the turns of drawn_whole_facing_within_turns, colors, and animation keys
-//   (blink weight and eye turns).
+// - not lengths, unchanged: pin t and surface pin u, v, yaw and pitch, the turns of
+//   drawn_whole_facing_within_turns, colors, and animation keys (blink weight and eye
+//   turns). The lightness numbers are converted to fades (document_lightness_to_fade).
 function document_lengths_to_meters(tablet_document: TabletDocument, camera: OrbitCamera): void {
   const length_factor = METERS_PER_WORLD_UNIT_BEFORE_VERSION_7;
   const width_factor = METERS_OF_FULL_WIDTH_PER_WIDTH_BEFORE_VERSION_7;
@@ -315,6 +327,34 @@ function document_lengths_to_meters(tablet_document: TabletDocument, camera: Orb
   }
   camera.pivot = v3_scale(camera.pivot, length_factor);
   camera.distance *= length_factor;
+}
+
+// Files older than version 7 store a lightness number L: the line's color drawn with its
+// linear light times 1 + L. Version 7 stores a fade f: the line's color mixed toward the
+// paper in linear light, f = 0 the line, f = 1 the paper. With the line's linear light c
+// and the paper's b they agree where c * L = (b - c) * f, so f = L * c / (b - c). For the
+// default grey line (0.196) on the paper (render.ts BACKGROUND_COLOR, 0.384), with the
+// sRGB curve of ribbon.ts: c = 0.0318721256, b = 0.1219295428, this factor. (The plan's
+// 0.364 was an estimate; this is the value those two colors give.) A line of another color
+// differs a little per channel, and a negative L (darker than the line) has no fade.
+const FADE_PER_LIGHTNESS_BEFORE_VERSION_7 = 0.3539089461121599;
+
+// Version 6 -> 7 fade (plan-document-style-units Part D): every vertex's
+// `lightness_addition` becomes `fade`, and every stroke's `lightness_middle_offsets`
+// becomes `fade_middle_offsets`, each times FADE_PER_LIGHTNESS_BEFORE_VERSION_7. The
+// offsets are a straight-line difference of the same numbers, so they scale the same way.
+function document_lightness_to_fade(tablet_document: TabletDocument): void {
+  for (const vertex of tablet_document.vertices as VertexBeforeVersion7[]) {
+    if (vertex.lightness_addition !== undefined) vertex.fade = vertex.lightness_addition * FADE_PER_LIGHTNESS_BEFORE_VERSION_7;
+    delete vertex.lightness_addition;
+  }
+  for (const stroke of tablet_document.strokes as StrokeBeforeVersion7[]) {
+    const offsets = stroke.lightness_middle_offsets;
+    if (offsets !== undefined) {
+      stroke.fade_middle_offsets = [offsets[0] * FADE_PER_LIGHTNESS_BEFORE_VERSION_7, offsets[1] * FADE_PER_LIGHTNESS_BEFORE_VERSION_7];
+    }
+    delete stroke.lightness_middle_offsets;
+  }
 }
 
 // Parse + apply a stored snapshot into the live document/camera (in place —
@@ -390,7 +430,10 @@ export function apply_document_state(json: string, tablet_document: TabletDocume
   camera.yaw = parsed.camera.yaw;
   camera.pitch = parsed.camera.pitch;
   camera.distance = parsed.camera.distance;
-  if (parsed.version < 7) document_lengths_to_meters(tablet_document, camera);
+  if (parsed.version < 7) {
+    document_lengths_to_meters(tablet_document, camera);
+    document_lightness_to_fade(tablet_document);
+  }
   return true;
 }
 

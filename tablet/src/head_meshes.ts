@@ -138,7 +138,7 @@ function contour_surfaces_of(tablet_document: TabletDocument, options: HeadMeshO
   return contour_surfaces;
 }
 
-// A border piece in the picture view: the stroke in its layer's color without lightness,
+// A border piece in the picture view: the stroke in its layer's color without fade,
 // as the strokes are drawn here, unless it is drawn whole already on that side at this
 // eye (stroke_is_drawn_whole_in_picture, as update_head_meshes asks it).
 function head_border_piece_look_of(tablet_document: TabletDocument, eye: V3, options: HeadMeshOptions): BorderPieceLookOf {
@@ -146,7 +146,7 @@ function head_border_piece_look_of(tablet_document: TabletDocument, eye: V3, opt
     if (stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, is_mirrored_side)) return null;
     if (stroke.layer === "skull" && !options.skull_visible) return null;
     const color = stroke.layer === "skin" ? options.skin_stroke_color : options.skull_stroke_color;
-    return { color, widths: stroke_width_profile(tablet_document, stroke), lightness_additions: null };
+    return { color, widths: stroke_width_profile(tablet_document, stroke), fades: null };
   };
 }
 
@@ -236,11 +236,11 @@ export function update_head_meshes(meshes: HeadMeshes, tablet_document: TabletDo
         append_bezier_ribbon(mirrored_points, widths, WHOLE_STROKE, camera, color, meshes.shaded_vertices);
       }
     }
-    // Blended width, no lightness: the strokes and the border pieces here are drawn in
+    // Blended width, no fade: the strokes and the border pieces here are drawn in
     // their layer's flat color.
     for (const contour_surface of meshes.contour_surfaces) {
       const chains = extract_placed_contour_chains(contour_surface.grid, eye, contour_surface.partials);
-      append_contour_ribbons_with_blend(chains, contour_surface.width_blend, /* has_lightness */ false, camera, contour_surface.color, meshes.shaded_vertices);
+      append_contour_ribbons_with_blend(chains, contour_surface.width_blend, /* has_fade */ false, camera, contour_surface.color, meshes.shaded_vertices);
     }
     append_border_contour_ribbons(meshes.border_contours, tablet_document, camera, head_border_piece_look_of(tablet_document, eye, options), meshes.shaded_vertices);
   }

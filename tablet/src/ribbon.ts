@@ -15,6 +15,7 @@ import {
 import { DEFAULT_LINE_HALF_WIDTH, LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES, OUTLINE_LINE_DEPTH_PULL } from "./line_depth";
 import { V3, v3_lerp } from "./math";
 import { on_surface_stroke_samples } from "./patch";
+import { BACKGROUND_COLOR } from "./render";
 import { Rgb, VertexSink, push_vertex_components } from "./vertex_sink";
 
 // Straight pieces a planar stroke's ribbon is drawn with. A line that bounds a curved patch
@@ -41,8 +42,8 @@ export type RibbonTint = { color: Rgb; width_index: number };
 // An on-surface stroke (plan-hairline-drawn-on-surface Q4) draws its projected
 // samples, tangents by finite differences between them.
 // `widths` is the width profile it is drawn with (the stroke's stroke_width_profile, or one
-// the caller changed). `lightness_additions` (the stroke's stroke_lightness_profile, or null
-// for a flat color) changes the color along the line, and `tint` (or null) is mixed in on top. With `is_mirrored_side` the ribbon is
+// the caller changed). `fades` (the stroke's stroke_fade_profile, or null
+// for a flat color) mixes the color toward the paper along the line, and `tint` (or null) is mixed in on top. With `is_mirrored_side` the ribbon is
 // the stroke's mirror image across the midline (x negated), built for the same camera; a
 // stroke on a turned bone is mirrored from the mirrored side's own turn
 // (stroke_control_points_of_side), so both eyes look the same way.
@@ -54,7 +55,7 @@ export type RibbonTint = { color: Rgb; width_index: number };
 // TOUR pen-stroke-to-ribbon/one-ribbon-per-stroke
 export function append_stroke_ribbon(
   stroke: Stroke, tablet_document: TabletDocument, camera: OrbitCamera, color: Rgb, widths: StrokeWidths,
-  lightness_additions: StrokeWidths | null, tint: RibbonTint | null, is_mirrored_side: boolean, out: VertexSink,
+  fades: StrokeWidths | null, tint: RibbonTint | null, is_mirrored_side: boolean, out: VertexSink,
   outline_pull_borders: OutlinePullBorder[] | null = null, has_depth_pull: boolean = true,
 ): void {
   if (stroke.on_surface === true) {
@@ -65,7 +66,7 @@ export function append_stroke_ribbon(
     if (outline_pull_borders !== null && outline_pull_borders.length > 0) {
       outline_pull = { kind: "along_borders", borders: outline_pull_borders, sample_t: evenly_spaced_sample_t(0, 1, centers.length) };
     }
-    append_sampled_ribbon(centers, widths, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, tint, WHOLE_TAPER_WINDOW, outline_pull, has_depth_pull);
+    append_sampled_ribbon(centers, widths, camera, color, out, fades, BOTH_ENDS_CAPPED, tint, WHOLE_TAPER_WINDOW, outline_pull, has_depth_pull);
     return;
   }
   // The mirrored side's own points (its bones turned the other way), then mirrored.
@@ -80,7 +81,7 @@ export function append_stroke_ribbon(
   if (outline_pull_borders !== null && outline_pull_borders.length > 0) {
     outline_pull = { kind: "along_borders", borders: outline_pull_borders, sample_t: evenly_spaced_sample_t(0, 1, RIBBON_SAMPLES + 1) };
   }
-  append_bezier_ribbon(points, widths, { start: 0, end: 1 }, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, tint, outline_pull, has_depth_pull);
+  append_bezier_ribbon(points, widths, { start: 0, end: 1 }, camera, color, out, fades, BOTH_ENDS_CAPPED, tint, outline_pull, has_depth_pull);
 }
 
 // What a ribbon needs of its camera: the screen plane (right, up) its band lies in, and the
@@ -319,7 +320,7 @@ function ensure_ribbon_sample_room(sample_count: number): void {
 
 // Writes into `fractions` how far along the polyline each of the first `point_count` points
 // of `points` (x, y, z per point) is: the length of the polyline up to the point over its
-// whole length, 0 at the first point, 1 at the last. The stroke's width and lightness values
+// whole length, 0 at the first point, 1 at the last. The stroke's width and fade values
 // are read at these fractions, so they run evenly along the drawn line whatever the speed
 // of the curve parameter. A polyline of zero length falls back to evenly spaced i / (n - 1).
 // Returns the polyline's whole length.
@@ -380,15 +381,15 @@ export function length_fraction_at(fractions: Float64Array, t: number): number {
 }
 
 // The part of `stroke` between curve parameters t_start < t_end, drawn as that part of the
-// stroke's whole ribbon (append_stroke_ribbon) is: the width and the lightness are read
+// stroke's whole ribbon (append_stroke_ribbon) is: the width and the fade are read
 // through a taper window running between the part's two length fractions in
-// `length_fractions` (stroke_length_fractions), `widths` and `lightness_additions` being the
+// `length_fractions` (stroke_length_fractions), `widths` and `fades` being the
 // whole stroke's profiles. Both ends are capped. With
 // `is_mirrored_side` it is the part's mirror image across the midline. `outline_pull_borders`
 // as in append_stroke_ribbon.
 export function append_stroke_part_ribbon(
   stroke: Stroke, tablet_document: TabletDocument, length_fractions: Float64Array, t_start: number, t_end: number,
-  camera: OrbitCamera, color: Rgb, widths: StrokeWidths, lightness_additions: StrokeWidths | null, is_mirrored_side: boolean, out: VertexSink,
+  camera: OrbitCamera, color: Rgb, widths: StrokeWidths, fades: StrokeWidths | null, is_mirrored_side: boolean, out: VertexSink,
   outline_pull_borders: OutlinePullBorder[] | null = null,
 ): void {
   const taper_window: TaperWindow = { start: length_fraction_at(length_fractions, t_start), end: length_fraction_at(length_fractions, t_end) };
@@ -401,7 +402,7 @@ export function append_stroke_part_ribbon(
     if (has_outline_pull) {
       outline_pull = { kind: "along_borders", borders: outline_pull_borders, sample_t: samples_between_sample_t(all_centers.length, t_start, t_end) };
     }
-    append_sampled_ribbon(centers, widths, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, null, taper_window, outline_pull);
+    append_sampled_ribbon(centers, widths, camera, color, out, fades, BOTH_ENDS_CAPPED, null, taper_window, outline_pull);
     return;
   }
   let points = cubic_between(stroke_control_points_of_side(stroke, tablet_document, is_mirrored_side), t_start, t_end);
@@ -415,7 +416,7 @@ export function append_stroke_part_ribbon(
   if (has_outline_pull) {
     outline_pull = { kind: "along_borders", borders: outline_pull_borders, sample_t: evenly_spaced_sample_t(t_start, t_end, RIBBON_SAMPLES + 1) };
   }
-  append_bezier_ribbon(points, widths, taper_window, camera, color, out, lightness_additions, BOTH_ENDS_CAPPED, null, outline_pull);
+  append_bezier_ribbon(points, widths, taper_window, camera, color, out, fades, BOTH_ENDS_CAPPED, null, outline_pull);
 }
 
 // The cubic's two halves at t, by de Casteljau: together they are the same curve.
@@ -487,7 +488,7 @@ const round_cap_rim: RoundCapRim = ((): RoundCapRim => {
 // A ribbon through sample points already on the curve (an on-surface stroke's projected
 // samples), tangents by finite differences between them.
 export function append_sampled_ribbon(
-  centers: V3[], widths: StrokeWidths, camera: OrbitCamera, color: Rgb, out: VertexSink, lightness_additions: StrokeWidths | null = null,
+  centers: V3[], widths: StrokeWidths, camera: OrbitCamera, color: Rgb, out: VertexSink, fades: StrokeWidths | null = null,
   end_caps: RibbonEndCaps = BOTH_ENDS_CAPPED, tint: RibbonTint | null = null, taper_window: TaperWindow = WHOLE_TAPER_WINDOW,
   outline_pull: RibbonOutlinePull = NO_OUTLINE_PULL, has_depth_pull: boolean = true,
 ): void {
@@ -507,7 +508,7 @@ export function append_sampled_ribbon(
     sample_tangents[3 * i + 1] = ahead.y - behind.y;
     sample_tangents[3 * i + 2] = ahead.z - behind.z;
   }
-  append_polyline_ribbon(centers.length, widths, taper_window, ribbon_camera_basis(camera), color, lightness_additions, end_caps, tint, outline_pull, has_depth_pull, out);
+  append_polyline_ribbon(centers.length, widths, taper_window, ribbon_camera_basis(camera), color, fades, end_caps, tint, outline_pull, has_depth_pull, out);
 }
 
 function linear_from_srgb(value: number): number {
@@ -520,14 +521,20 @@ function srgb_from_linear(value: number): number {
   return Math.pow(value, 1 / 2.4) * 1.055 - 0.055;
 }
 
-// The sRGB color with its linear light multiplied by 1 + addition, as the desktop
-// renderer does with `Curve.lightness_additions`.
-function lightened_color(color: Rgb, addition: number): Rgb {
-  const lightened = (channel: number): number => {
-    const linear = linear_from_srgb(channel) * (1 + addition);
-    return srgb_from_linear(Math.max(0, Math.min(1, linear)));
+// `color` mixed toward the paper (render.ts BACKGROUND_COLOR) by `fade`, per channel in
+// linear light: 0 = the line color, 1 = the paper. Fade outside 0..1 is clamped.
+function color_faded_toward_paper(color: Rgb, fade: number): Rgb {
+  const amount = Math.max(0, Math.min(1, fade));
+  const faded = (channel: number, paper_channel: number): number => {
+    const linear = linear_from_srgb(channel);
+    const paper_linear = linear_from_srgb(paper_channel);
+    return srgb_from_linear(linear + (paper_linear - linear) * amount);
   };
-  return { r: lightened(color.r), g: lightened(color.g), b: lightened(color.b) };
+  return {
+    r: faded(color.r, BACKGROUND_COLOR.r),
+    g: faded(color.g, BACKGROUND_COLOR.g),
+    b: faded(color.b, BACKGROUND_COLOR.b),
+  };
 }
 
 // `color` moved toward `toward` by `amount` (0 = color, 1 = toward), per channel.
@@ -550,10 +557,10 @@ const WHOLE_TAPER_WINDOW: TaperWindow = { start: 0, end: 1 };
 // RIBBON_SAMPLES + 1 samples.
 export function append_bezier_ribbon(
   points: StrokeControlPoints, widths: StrokeWidths, taper_window: TaperWindow, camera: OrbitCamera, color: Rgb, out: VertexSink,
-  lightness_additions: StrokeWidths | null = null, end_caps: RibbonEndCaps = BOTH_ENDS_CAPPED, tint: RibbonTint | null = null,
+  fades: StrokeWidths | null = null, end_caps: RibbonEndCaps = BOTH_ENDS_CAPPED, tint: RibbonTint | null = null,
   outline_pull: RibbonOutlinePull = NO_OUTLINE_PULL, has_depth_pull: boolean = true,
 ): void {
-  append_cubic_ribbon(points, widths, taper_window, ribbon_camera_basis(camera), color, lightness_additions, end_caps, tint, RIBBON_SAMPLES, outline_pull, has_depth_pull, out);
+  append_cubic_ribbon(points, widths, taper_window, ribbon_camera_basis(camera), color, fades, end_caps, tint, RIBBON_SAMPLES, outline_pull, has_depth_pull, out);
 }
 
 // The cubic sampled at piece_count + 1 evenly spaced t: bezier_point and bezier_tangent
@@ -561,7 +568,7 @@ export function append_bezier_ribbon(
 // divide RIBBON_SAMPLES (the weight table is read with that stride).
 function append_cubic_ribbon(
   points: StrokeControlPoints, widths: StrokeWidths, taper_window: TaperWindow, basis: CameraBasis, color: Rgb,
-  lightness_additions: StrokeWidths | null, end_caps: RibbonEndCaps, tint: RibbonTint | null, piece_count: number,
+  fades: StrokeWidths | null, end_caps: RibbonEndCaps, tint: RibbonTint | null, piece_count: number,
   outline_pull: RibbonOutlinePull, has_depth_pull: boolean, out: VertexSink,
 ): void {
   const { p0, p1, p2, p3 } = points;
@@ -581,11 +588,11 @@ function append_cubic_ribbon(
     tangents[3 * i + 1] = ((p1.y - p0.y) * w0 + (p2.y - p1.y) * w1) + (p3.y - p2.y) * w2;
     tangents[3 * i + 2] = ((p1.z - p0.z) * w0 + (p2.z - p1.z) * w1) + (p3.z - p2.z) * w2;
   }
-  append_polyline_ribbon(piece_count + 1, widths, taper_window, basis, color, lightness_additions, end_caps, tint, outline_pull, has_depth_pull, out);
+  append_polyline_ribbon(piece_count + 1, widths, taper_window, basis, color, fades, end_caps, tint, outline_pull, has_depth_pull, out);
 }
 
 // The first `sample_count` samples in ribbon_samples.centers / .tangents. The taper and the
-// lightness are read at each sample's length fraction along this polyline
+// fade are read at each sample's length fraction along this polyline
 // (polyline_length_fractions), both mapped into `taper_window`. The part of the line
 // whose width is zero or below is not drawn. The tint (if any) is read at the taper's t,
 // the same t the width is.
@@ -597,7 +604,7 @@ function append_cubic_ribbon(
 // outline pull (`outline_pull`); without `has_depth_pull` by neither.
 function append_polyline_ribbon(
   sample_count: number, widths: StrokeWidths, taper_window: TaperWindow, basis: CameraBasis, color: Rgb,
-  lightness_additions: StrokeWidths | null, end_caps: RibbonEndCaps, tint: RibbonTint | null, outline_pull: RibbonOutlinePull,
+  fades: StrokeWidths | null, end_caps: RibbonEndCaps, tint: RibbonTint | null, outline_pull: RibbonOutlinePull,
   has_depth_pull: boolean, out: VertexSink,
 ): void {
   const { centers, tangents, offsets, radii: sample_radii, colors, length_fractions, outline_pulls } = ribbon_samples;
@@ -614,7 +621,7 @@ function append_polyline_ribbon(
     const radius = Math.max(0, stroke_width_at(widths, taper_t) / 2);
     sample_radii[i] = radius;
     outline_pulls[i] = sample_outline_pull(outline_pull, i, radius, basis);
-    const own_color = lightness_additions === null ? color : lightened_color(color, stroke_width_at(lightness_additions, taper_t));
+    const own_color = fades === null ? color : color_faded_toward_paper(color, stroke_width_at(fades, taper_t));
     if (tint === null) {
       colors[i] = own_color;
     } else {
@@ -729,17 +736,17 @@ function linear_profile(start_value: number, end_value: number, profile: StrokeW
   return profile;
 }
 const chain_cubic_widths: StrokeWidths = [0, 0, 0, 0];
-const chain_cubic_lightness_additions: StrokeWidths = [0, 0, 0, 0];
+const chain_cubic_fades: StrokeWidths = [0, 0, 0, 0];
 
-// A contour chain whose width and lightness are given at its knots (plan Q8): cubic k runs
+// A contour chain whose width and fade are given at its knots (plan Q8): cubic k runs
 // from knot k to knot k + 1 of `knot_widths` (stroke width values, as in stroke_width_profile) and
-// `knot_lightness_additions` (null: the flat color), each linear in length along the
+// `knot_fades` (null: the flat color), each linear in length along the
 // cubic between its two knots. Caps only at the two ends of the whole chain.
 // With `has_outline_pull` the whole chain is drawn nearer the camera by the largest outline
 // pull for its width (outline_line_largest_depth_pull): a contour chain inside a patch lies
 // on the patch's outline by definition.
 export function append_chain_ribbon_with_knot_values(
-  chain: StrokeControlPoints[], knot_widths: Float64Array, knot_lightness_additions: Float64Array | null,
+  chain: StrokeControlPoints[], knot_widths: Float64Array, knot_fades: Float64Array | null,
   camera: OrbitCamera, color: Rgb, out: VertexSink, has_outline_pull: boolean = false,
 ): void {
   const basis = ribbon_camera_basis(camera);
@@ -748,10 +755,10 @@ export function append_chain_ribbon_with_knot_values(
   const last_index = chain.length - 1;
   for (let index = 0; index <= last_index; index++) {
     const widths = linear_profile(knot_widths[index], knot_widths[index + 1], chain_cubic_widths);
-    const lightness_additions = knot_lightness_additions === null
+    const fades = knot_fades === null
       ? null
-      : linear_profile(knot_lightness_additions[index], knot_lightness_additions[index + 1], chain_cubic_lightness_additions);
+      : linear_profile(knot_fades[index], knot_fades[index + 1], chain_cubic_fades);
     const end_caps: RibbonEndCaps = { at_start: index === 0, at_end: index === last_index };
-    append_cubic_ribbon(chain[index], widths, { start: 0, end: 1 }, basis, color, lightness_additions, end_caps, null, CHAIN_CUBIC_PIECES, outline_pull, /* has_depth_pull */ true, out);
+    append_cubic_ribbon(chain[index], widths, { start: 0, end: 1 }, basis, color, fades, end_caps, null, CHAIN_CUBIC_PIECES, outline_pull, /* has_depth_pull */ true, out);
   }
 }

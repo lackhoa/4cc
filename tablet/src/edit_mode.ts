@@ -545,18 +545,18 @@ export function vertex_can_weld_into(tablet_document: TabletDocument, vertex: Ve
 // is rewired to the target, which does not move, and the vertex is removed.
 // Call only when vertex_can_weld_into.
 export function weld_vertex_into(tablet_document: TabletDocument, vertex: VertexId, target_vertex: VertexId): void {
-  // The survivor's width and lightness addition are the larger of the two junctions'
+  // The survivor's width and fade are the larger of the two junctions'
   // (as a v5 file's disagreeing ends load, persistence.ts); a target pinned to a stroke keeps
   // reading its host's (set_vertex_junction_value). The rewired strokes keep their middle
   // offsets, so their middle numbers move with the straight run to the new end.
   const welded_width = Math.max(
     vertex_junction_value(tablet_document, vertex, "width"), vertex_junction_value(tablet_document, target_vertex, "width"),
   );
-  const welded_lightness_addition = Math.max(
-    vertex_junction_value(tablet_document, vertex, "lightness"), vertex_junction_value(tablet_document, target_vertex, "lightness"),
+  const welded_fade = Math.max(
+    vertex_junction_value(tablet_document, vertex, "fade"), vertex_junction_value(tablet_document, target_vertex, "fade"),
   );
   set_vertex_junction_value(tablet_document, target_vertex, "width", welded_width);
-  set_vertex_junction_value(tablet_document, target_vertex, "lightness", welded_lightness_addition);
+  set_vertex_junction_value(tablet_document, target_vertex, "fade", welded_fade);
   // Move first so the strokes ending on the vertex rotate their offsets with
   // the chord change (Q4), then rewire them to the target.
   move_vertex(tablet_document, vertex, vertex_position(tablet_document, target_vertex));

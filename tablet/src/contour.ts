@@ -44,7 +44,7 @@ type Crossing = GridEdgePlace & { edge_id: number };
 
 // A contour chain with the grid places of its knots: cubic k runs from knot_places[k] to
 // knot_places[k + 1] (plan-head-picture-from-contours-and-chosen-lines Q8 reads the width
-// and lightness there).
+// and fade there).
 export type PlacedContourChain = { chain: ContourChain; knot_places: GridEdgePlace[] };
 type Segment = { a: Crossing; b: Crossing };
 
