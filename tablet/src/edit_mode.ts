@@ -13,9 +13,9 @@
 // consumed — the caller orbits the camera instead (Q35).
 
 import { OrbitCamera, camera_basis, camera_pen_ray, camera_screen_projector, camera_world_to_screen, camera_world_units_per_pixel } from "./camera";
-import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, vertex_by_id, vertex_is_on_layers, vertex_position, vertex_world_position } from "./document";
+import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, mirrored_across_midline, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, vertex_by_id, vertex_is_on_layers, vertex_position, vertex_world_position } from "./document";
 import { V2, V3, v3_add, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
-import { drag_surface_pin, stroke_drawn_point, stroke_drawn_polyline } from "./patch";
+import { drag_surface_pin, stroke_drawn_point, stroke_drawn_polyline_of_side } from "./patch";
 
 // NOTE: tap = max displacement from the pen-down point, NOT accumulated path
 // length — a real Apple Pencil tap jitters through many sub-pixel moves whose
@@ -63,70 +63,89 @@ export function nearest_point_on_segment(point: V2, a: V2, b: V2): { t: number; 
   return { t, distance: Math.hypot(point.x - (a.x + abx * t), point.y - (a.y + aby * t)) };
 }
 
+// The point of a world polyline nearest a screen position: its screen distance and
+// where it is in world space, or null when no sample projects. Distance is to the
+// projected segments, not the sample points, so a long or zoomed-in polyline has no
+// dead zones between samples.
+function polyline_point_nearest_screen(
+  polyline: V3[], project: (world: V3) => V2 | null, screen: V2,
+): { distance: number; world: V3 } | null {
+  let best: { distance: number; world: V3 } | null = null;
+  let previous: { screen: V2; world: V3 } | null = null;
+  for (const world of polyline) {
+    const projected = project(world);
+    if (projected === null) {
+      previous = null;
+      continue;
+    }
+    let distance: number;
+    let nearest_world: V3;
+    if (previous === null) {
+      distance = Math.hypot(projected.x - screen.x, projected.y - screen.y);
+      nearest_world = world;
+    } else {
+      // NOTE: t is a screen-space parameter, so lerping the world samples
+      // with it is only approximate under perspective; fine at pick scale.
+      const nearest = nearest_point_on_segment(screen, previous.screen, projected);
+      distance = nearest.distance;
+      nearest_world = v3_lerp(previous.world, world, nearest.t);
+    }
+    if (best === null || distance < best.distance) best = { distance, world: nearest_world };
+    previous = { screen: projected, world };
+  }
+  return best;
+}
+
+// What pick_stroke hit: the stored stroke, and whether the tap was on its mirrored picture.
+export type StrokePick = { stroke_id: StrokeId; is_mirrored_side: boolean };
+
 // Nearest stroke within pick range of a screen tap, or null. Distance is to
-// the projected polyline's segments, not its sample points, so a long or
-// zoomed-in stroke has no dead zones between samples. Only strokes on `layers`
-// count (the sketchpad passes the layers neither locked nor hidden).
-// With `is_point_visible`, a stroke whose point nearest the pen it rejects is
-// skipped and the next nearest wins; it is asked only for strokes within range
-// and nearer than the best so far, once per stroke.
+// the projected polyline's segments (polyline_point_nearest_screen). Only strokes
+// on `layers` count (the sketchpad passes the layers neither locked nor hidden).
+// With `tests_mirrored_side`, the mirrored picture of each stroke that has one
+// (stroke_has_mirrored_picture) is a candidate too, as drawn, after the stored one:
+// a candidate replaces the best only when strictly nearer, so on an equal distance
+// the stored side wins.
+// With `is_point_visible`, a candidate whose point nearest the pen it rejects is
+// skipped and the next nearest wins; it is asked only for candidates within range
+// and nearer than the best so far, once per candidate.
 export function pick_stroke(
   tablet_document: TabletDocument, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement, layers: ReadonlySet<Layer>,
-  is_point_visible?: (world_position: V3) => boolean,
-): StrokeId | null {
-  let best_id: StrokeId | null = null;
+  tests_mirrored_side: boolean, is_point_visible?: (world_position: V3) => boolean,
+): StrokePick | null {
+  let best: StrokePick | null = null;
   let best_distance = STROKE_PICK_RADIUS_PIXELS;
   const project = camera_screen_projector(camera, canvas.clientWidth, canvas.clientHeight);
+  const test_side = (stroke: Stroke, is_mirrored_side: boolean): void => {
+    const polyline = stroke_drawn_polyline_of_side(stroke, tablet_document, PICK_SAMPLES_PER_STROKE, is_mirrored_side);
+    const nearest = polyline_point_nearest_screen(polyline, project, screen);
+    if (nearest === null || nearest.distance >= best_distance) return;
+    if (is_point_visible !== undefined && !is_point_visible(nearest.world)) return;
+    best_distance = nearest.distance;
+    best = { stroke_id: stroke.id, is_mirrored_side };
+  };
   for (const stroke of tablet_document.strokes) {
     if (!layers.has(stroke.layer)) continue;
     if (stroke.is_hidden === true) continue;
-    // This stroke's point nearest the pen on screen, in world space.
-    let stroke_distance = Infinity;
-    let stroke_nearest_world: V3 | null = null;
-    let previous: { screen: V2; world: V3 } | null = null;
-    for (const world of stroke_drawn_polyline(stroke, tablet_document, PICK_SAMPLES_PER_STROKE)) {
-      const projected = project(world);
-      if (projected === null) {
-        previous = null;
-        continue;
-      }
-      let distance: number;
-      let nearest_world: V3;
-      if (previous === null) {
-        distance = Math.hypot(projected.x - screen.x, projected.y - screen.y);
-        nearest_world = world;
-      } else {
-        // NOTE: t is a screen-space parameter, so lerping the world samples
-        // with it is only approximate under perspective; fine at pick scale.
-        const nearest = nearest_point_on_segment(screen, previous.screen, projected);
-        distance = nearest.distance;
-        nearest_world = v3_lerp(previous.world, world, nearest.t);
-      }
-      if (distance < stroke_distance) {
-        stroke_distance = distance;
-        stroke_nearest_world = nearest_world;
-      }
-      previous = { screen: projected, world };
-    }
-    if (stroke_nearest_world === null || stroke_distance >= best_distance) continue;
-    if (is_point_visible !== undefined && !is_point_visible(stroke_nearest_world)) continue;
-    best_distance = stroke_distance;
-    best_id = stroke.id;
+    test_side(stroke, false);
+    if (tests_mirrored_side && stroke_has_mirrored_picture(stroke, tablet_document)) test_side(stroke, true);
   }
-  return best_id;
+  return best;
 }
 
-// Nearest vertex/handle of the edited stroke within pick range, or null.
+// Nearest vertex/handle of the edited stroke within pick range, or null, on the
+// picture of `is_mirrored_side` (the stored one when false).
 export function pick_stroke_point(
   stroke: Stroke, tablet_document: TabletDocument, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement,
+  is_mirrored_side: boolean,
 ): StrokePointKey | null {
-  const points = stroke_control_points(stroke, tablet_document);
+  const points = stroke_drawn_control_points_of_side(stroke, tablet_document, is_mirrored_side);
   let candidates: { key: StrokePointKey; world: V3 }[];
   if (stroke.has_one_handle === true) {
     // The single handle answers to "p1"; there is no "p2" to pick.
     candidates = [
       { key: "p0", world: points.p0 },
-      { key: "p1", world: stroke_single_handle_point(stroke, tablet_document) },
+      { key: "p1", world: stroke_drawn_single_handle_point_of_side(stroke, tablet_document, is_mirrored_side) },
       { key: "p3", world: points.p3 },
     ];
   } else {
@@ -196,18 +215,46 @@ function pick_pin_on_stroke(
   return best;
 }
 
+// NOTE: the mirrored side is edited through a mirrored camera. camera_of_side(camera, true)
+// is the real camera mirrored across the midline (pivot x and yaw negated); a stored point
+// seen through it lands where its mirrored picture lands through the real camera, flipped
+// left to right on the canvas (screen_of_side). So a pen position flipped with
+// screen_of_side, read through that camera, picks and drags the stored item with every
+// stored-side rule (camera-plane drag, pen ray ∩ stroke plane, pin slides, surface pins),
+// and the stored item moves the mirrored way: its mirrored picture stays under the pen.
+// A step in screen pixels flips with it: its x is negated.
+// The bone turns are the stored side's: with the eye turned, an eye-bone item's mirrored
+// picture is a little off the mirror image of the stored one, and the pen with it.
+export function camera_of_side(camera: OrbitCamera, is_mirrored_side: boolean): OrbitCamera {
+  if (!is_mirrored_side) return camera;
+  return { ...camera, pivot: mirrored_across_midline(camera.pivot), yaw: -camera.yaw };
+}
+
+// A screen position in the frame of camera_of_side: flipped left to right on the mirrored
+// side. Its own inverse.
+export function screen_of_side(screen: V2, canvas: HTMLCanvasElement, is_mirrored_side: boolean): V2 {
+  if (!is_mirrored_side) return screen;
+  return { x: canvas.clientWidth - screen.x, y: screen.y };
+}
+
 // Returns false when the pen landed on no control point or pin of the stroke
 // — the caller should treat the drag as a camera orbit.
+// `is_mirrored_side`: the pen is on the stroke's mirrored picture (see camera_of_side).
 export function edit_pen_down(
-  state: EditState, tablet_document: TabletDocument, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement,
+  state: EditState, tablet_document: TabletDocument, real_camera: OrbitCamera, real_screen: V2, canvas: HTMLCanvasElement,
+  is_mirrored_side: boolean,
 ): boolean {
+  const camera = camera_of_side(real_camera, is_mirrored_side);
+  const screen = screen_of_side(real_screen, canvas, is_mirrored_side);
   const stroke = stroke_by_id(tablet_document, state.stroke_id);
   // A handle (p1/p2) is checked first, the same order a tap picks in
   // (sketchpad.ts pick_tap_target). Then the pins, before the endpoints: a pin
   // can sit right next to an endpoint (it rides the curve), and the endpoint is
   // still grabbable a bit further out.
   state.dragging_pin = null;
-  state.dragging = pick_stroke_point(stroke, tablet_document, camera, screen, canvas);
+  // The stored points through the side's camera: on the mirrored side that is the
+  // mirrored picture already, so the stored side is asked for.
+  state.dragging = pick_stroke_point(stroke, tablet_document, camera, screen, canvas, false);
   if (state.dragging !== "p1" && state.dragging !== "p2") {
     const pinned_vertex = pick_pin_on_stroke(tablet_document, state.stroke_id, camera, screen, canvas);
     if (pinned_vertex !== null) {
@@ -224,32 +271,70 @@ export function edit_pen_down(
       state.dragging_pin = vertex_id;
     }
   }
-  state.last_screen = state.dragging !== null || state.dragging_pin !== null ? screen : null;
+  state.last_screen = state.dragging !== null || state.dragging_pin !== null ? real_screen : null;
   return state.last_screen !== null;
 }
+
+// Where each vertex with a mirrored picture is drawn on the mirrored side: the end of a
+// stroke that is drawn mirrored (stroke_has_mirrored_picture), at that stroke's mirrored
+// control point, so with the eye turned the vertex sits where its lines end on that side.
+// A vertex on the centre plane (vertex_is_on_midline) is the same point on both sides
+// and has none; nor has a vertex no mirrored stroke ends on (a landmark, an end of
+// one-sided lines only). Empty when the document is not mirrored.
+export function mirrored_vertex_positions(tablet_document: TabletDocument): Map<VertexId, V3> {
+  const positions = new Map<VertexId, V3>();
+  if (tablet_document.is_mirrored_across_midline !== true) return positions;
+  const vertices_on_midline_strokes = new Set<VertexId>();
+  for (const stroke of tablet_document.strokes) {
+    if (stroke.midline === true) {
+      vertices_on_midline_strokes.add(stroke.p0_vertex);
+      vertices_on_midline_strokes.add(stroke.p3_vertex);
+    }
+    if (!stroke_has_mirrored_picture(stroke, tablet_document)) continue;
+    const points = stroke_drawn_control_points_of_side(stroke, tablet_document, true);
+    if (!positions.has(stroke.p0_vertex)) positions.set(stroke.p0_vertex, points.p0);
+    if (!positions.has(stroke.p3_vertex)) positions.set(stroke.p3_vertex, points.p3);
+  }
+  for (const vertex of tablet_document.vertices) {
+    if (vertex.midline === true || vertices_on_midline_strokes.has(vertex.id)) positions.delete(vertex.id);
+  }
+  return positions;
+}
+
+// What pick_vertex hit: the stored vertex, and whether the tap was on its mirrored picture.
+export type VertexPick = { vertex: VertexId; is_mirrored_side: boolean };
 
 // Nearest document vertex within control-point pick range, or null. Any vertex
 // (a stroke endpoint or a landmark) — sketchpad.ts checks it before the strokes so
 // a tap on a vertex selects the vertex. Only vertices on `layers` count.
-// With `is_vertex_visible`, a vertex it rejects is skipped and the next nearest
-// wins; it is asked only for vertices within range and nearer than the best so far.
+// With `mirrored_positions` (mirrored_vertex_positions), a vertex in it is a candidate
+// at its mirrored position too, after the stored one: a candidate replaces the best
+// only when strictly nearer, so on an equal distance the stored side wins.
+// With `is_vertex_visible`, a candidate it rejects is skipped and the next nearest
+// wins; it is asked only for candidates within range and nearer than the best so far,
+// with the position and the side of the candidate.
 export function pick_vertex(
   tablet_document: TabletDocument, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement, layers: ReadonlySet<Layer>,
-  is_vertex_visible?: (world_position: V3, vertex_id: VertexId) => boolean,
-): VertexId | null {
-  let best: VertexId | null = null;
+  mirrored_positions: ReadonlyMap<VertexId, V3> | null,
+  is_vertex_visible?: (world_position: V3, vertex_id: VertexId, is_mirrored_side: boolean) => boolean,
+): VertexPick | null {
+  let best: VertexPick | null = null;
   let best_distance = CONTROL_POINT_PICK_RADIUS_PIXELS;
   const project = camera_screen_projector(camera, canvas.clientWidth, canvas.clientHeight);
+  const test_position = (vertex_id: VertexId, world_position: V3, is_mirrored_side: boolean): void => {
+    const projected = project(world_position);
+    if (projected === null) return;
+    const distance = Math.hypot(projected.x - screen.x, projected.y - screen.y);
+    if (distance >= best_distance) return;
+    if (is_vertex_visible !== undefined && !is_vertex_visible(world_position, vertex_id, is_mirrored_side)) return;
+    best_distance = distance;
+    best = { vertex: vertex_id, is_mirrored_side };
+  };
   for (const vertex of tablet_document.vertices) {
     if (!vertex_is_on_layers(tablet_document, vertex.id, layers)) continue;
-    const world_position = vertex_world_position(tablet_document, vertex);
-    const projected = project(world_position);
-    if (projected === null) continue;
-    const distance = Math.hypot(projected.x - screen.x, projected.y - screen.y);
-    if (distance >= best_distance) continue;
-    if (is_vertex_visible !== undefined && !is_vertex_visible(world_position, vertex.id)) continue;
-    best_distance = distance;
-    best = vertex.id;
+    test_position(vertex.id, vertex_world_position(tablet_document, vertex), false);
+    const mirrored_position = mirrored_positions?.get(vertex.id);
+    if (mirrored_position !== undefined) test_position(vertex.id, mirrored_position, true);
   }
   return best;
 }
@@ -267,13 +352,18 @@ export function camera_plane_drag(
   );
 }
 
+// `is_mirrored_side`: the drag is on the stroke's mirrored picture (see camera_of_side).
+// state.last_screen stays in real screen pixels.
 export function edit_pen_move(
-  state: EditState, tablet_document: TabletDocument, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement,
-  handle_mode: HandleMode,
+  state: EditState, tablet_document: TabletDocument, real_camera: OrbitCamera, real_screen: V2, canvas: HTMLCanvasElement,
+  handle_mode: HandleMode, is_mirrored_side: boolean,
 ): void {
   if (state.last_screen === null) return;
-  const world_delta = camera_plane_drag(camera, state.last_screen, screen, canvas);
-  state.last_screen = screen;
+  const camera = camera_of_side(real_camera, is_mirrored_side);
+  const screen = screen_of_side(real_screen, canvas, is_mirrored_side);
+  const last_screen = screen_of_side(state.last_screen, canvas, is_mirrored_side);
+  const world_delta = camera_plane_drag(camera, last_screen, screen, canvas);
+  state.last_screen = real_screen;
   const stroke = stroke_by_id(tablet_document, state.stroke_id);
   if (state.dragging_pin !== null && surface_pin_by_vertex(tablet_document, state.dragging_pin) !== null) {
     // A point on surface slides over its layer's surface.
@@ -329,21 +419,27 @@ function move_handle(
 // screen. `forward_distance` is world units along the camera's forward: in
 // plane mode it is projected into the stroke's plane (a plane facing the camera
 // gives no move), in swing mode it applies freely.
+// `is_mirrored_side`: the handle is shown on the mirrored side. `screen_step` is still in
+// real screen pixels (left moves the mirrored picture left), and forward is the real
+// camera's: the stored handle moves the mirrored way (camera_of_side).
 export function edit_nudge_handle(
-  state: EditState, tablet_document: TabletDocument, camera: OrbitCamera, canvas: HTMLCanvasElement,
-  handle: "p1" | "p2", screen_step: V2, forward_distance: number, handle_mode: HandleMode,
+  state: EditState, tablet_document: TabletDocument, real_camera: OrbitCamera, canvas: HTMLCanvasElement,
+  handle: "p1" | "p2", screen_step: V2, forward_distance: number, handle_mode: HandleMode, is_mirrored_side: boolean,
 ): void {
+  const camera = camera_of_side(real_camera, is_mirrored_side);
   const stroke = stroke_by_id(tablet_document, state.stroke_id);
   let handle_world = stroke_control_points(stroke, tablet_document)[handle];
   if (stroke.has_one_handle === true) handle_world = stroke_single_handle_point(stroke, tablet_document);
-  const handle_screen = camera_world_to_screen(camera, handle_world, canvas.clientWidth, canvas.clientHeight);
-  if (handle_screen === null) return; // behind the eye: no screen position to step from
+  const handle_side_screen = camera_world_to_screen(camera, handle_world, canvas.clientWidth, canvas.clientHeight);
+  if (handle_side_screen === null) return; // behind the eye: no screen position to step from
+  const handle_screen = screen_of_side(handle_side_screen, canvas, is_mirrored_side);
   state.dragging = handle;
   state.dragging_pin = null;
   if (screen_step.x !== 0 || screen_step.y !== 0) {
     state.last_screen = handle_screen;
     edit_pen_move(
-      state, tablet_document, camera, { x: handle_screen.x + screen_step.x, y: handle_screen.y + screen_step.y }, canvas, handle_mode,
+      state, tablet_document, real_camera, { x: handle_screen.x + screen_step.x, y: handle_screen.y + screen_step.y }, canvas, handle_mode,
+      is_mirrored_side,
     );
   }
   if (forward_distance !== 0) {

@@ -14,8 +14,8 @@
 // Z-Anatomy skull). The page's HTML supplies the canvas and the toolbar buttons by id.
 
 import { CameraSnapState, camera_basis, camera_eye, camera_orbit, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
-import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_lightness_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_lightness_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_single_handle_point, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
-import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_weld_into, weld_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, pick_stroke, pick_stroke_point, pick_vertex } from "./edit_mode";
+import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_lightness_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_lightness_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_weld_into, weld_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
 import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
@@ -232,6 +232,17 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // (patches have no ids); exclusive with the stroke and vertex selections.
   // Only `del` acts on it. Cleared wherever the others are.
   let selected_patch: number | null = null;
+  // The side the selection is shown on (plan-tablet-select-mirrored-side Q2): true when the
+  // last tap that selected something hit a mirrored picture. The selection itself is the
+  // stored items either way. Set by select_tap_target; a tap on an item with no mirrored
+  // picture leaves it, so does a selection made by a button. False again once nothing is
+  // selected (request_render), and after a selection made on the stored side by the line
+  // tool or a style-mode width grab. Not saved.
+  // Only an item with a mirrored picture is shown on that side, the others where they are
+  // (selected_stroke_is_shown_mirrored and its siblings). A selection shown on the
+  // mirrored side is dragged and nudged there, the stored item moving the mirrored way
+  // (edit_mode.ts camera_of_side); the armed pin and split taps still read the stored side.
+  let selection_is_on_mirrored_side = false;
   let selected_vertex_drag_last_screen: V2 | null = null; // non-null while the pen drags the selected vertex
   // Armed tools: "line" creates strokes. "pin" waits for a tap on the selected
   // stroke's curve and creates a vertex pinned there. "split" waits for a tap on
@@ -307,11 +318,13 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // picks and priority as the tap (pick_tap_target), and drawn in
   // HOT_COLOR so the user knows before committing. In style mode only lines are hot
   // (what the pen-down grabs), drawn tinted (resolve_stroke_width_tint).
+  // `is_mirrored_side`: the hit was on the mirrored picture, and the item lights up there,
+  // on the side under the pen, whatever side the selection is on.
   type HotItem =
-    | { kind: "stroke"; stroke_id: StrokeId }
-    | { kind: "handle"; key: "p1" | "p2" } // handle of the selected stroke
-    | { kind: "vertex"; vertex: VertexId } // any document vertex (endpoints, landmarks, pins)
-    | { kind: "patch"; patch: number }; // index into tablet_document.patches, drawn in PATCH_HOT_COLOR
+    | { kind: "stroke"; stroke_id: StrokeId; is_mirrored_side: boolean }
+    | { kind: "handle"; key: "p1" | "p2"; is_mirrored_side: boolean } // handle of the selected stroke, on the side it is shown
+    | { kind: "vertex"; vertex: VertexId; is_mirrored_side: boolean } // any document vertex (endpoints, landmarks, pins)
+    | { kind: "patch"; patch: number; is_mirrored_side: boolean }; // index into tablet_document.patches, drawn in PATCH_HOT_COLOR
   let hover_screen: V2 | null = null; // null while the pen is down or off the canvas
   let hot_item: HotItem | null = null;
   // The running width drag (stroke_width_drag_begin), and the line and number the tint
@@ -327,18 +340,25 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // What a tap at a screen position selects. One order whatever is selected
   // (plan-sketchpad-selection-revamp.md Q1): a handle of the selected stroke,
   // any vertex, any stroke, a patch fill, nothing.
+  // In a document mirrored across the midline the vertex, stroke and patch picks also test
+  // the mirrored pictures as drawn (plan-tablet-select-mirrored-side Q1, Q4): within a kind
+  // the nearest wins, the stored side on a tie. `is_mirrored_side` says which picture was
+  // hit; the target is the stored item either way.
   type TapTarget =
-    | { kind: "handle"; key: "p1" | "p2" }
-    | { kind: "vertex"; vertex: VertexId }
-    | { kind: "stroke"; stroke_id: StrokeId }
-    | { kind: "patch"; patch: number } // index into tablet_document.patches
+    | { kind: "handle"; key: "p1" | "p2"; is_mirrored_side: boolean }
+    | { kind: "vertex"; vertex: VertexId; is_mirrored_side: boolean }
+    | { kind: "stroke"; stroke_id: StrokeId; is_mirrored_side: boolean }
+    | { kind: "patch"; patch: number; is_mirrored_side: boolean } // index into tablet_document.patches
     | { kind: "nothing" };
   function pick_tap_target(screen: V2): TapTarget {
-    // In style mode the handles are not drawn, so a tap does not pick them.
+    // In style mode the handles are not drawn, so a tap does not pick them. Elsewhere they
+    // are picked on the side they are drawn on (rebuild_edit_overlay).
+    let active_line_is_shown_mirrored = false;
     if (edit_state !== null && !style_mode_is_on()) {
       const stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
-      const key = pick_stroke_point(stroke, tablet_document, camera, screen, canvas);
-      if (key === "p1" || key === "p2") return { kind: "handle", key };
+      active_line_is_shown_mirrored = selected_stroke_is_shown_mirrored(stroke);
+      const key = pick_stroke_point(stroke, tablet_document, camera, screen, canvas, active_line_is_shown_mirrored);
+      if (key === "p1" || key === "p2") return { kind: "handle", key, is_mirrored_side: active_line_is_shown_mirrored };
     }
     // A vertex behind a drawn fill can't be seen, so it isn't picked
     // (plan-tablet-pick-ignores-hidden-vertices Q1); with "surf" off nothing hides (Q4).
@@ -347,24 +367,46 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const is_point_visible = point_visibility_test_for_one_pick();
     const visibility_filter = surface_drawn ? is_point_visible : undefined;
     // The p0 and p3 ends of the active line are drawn on top like its handles, so
-    // they stay pickable behind a fill; they still compete on distance.
+    // they stay pickable behind a fill, on the side the line's markers are drawn on;
+    // they still compete on distance.
     const active_line_end_vertices: VertexId[] = [];
     if (edit_state !== null) {
       const active_stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
+      active_line_is_shown_mirrored = selected_stroke_is_shown_mirrored(active_stroke);
       active_line_end_vertices.push(active_stroke.p0_vertex, active_stroke.p3_vertex);
     }
-    const is_vertex_pickable = (world_position: V3, vertex_id: VertexId): boolean => {
-      if (active_line_end_vertices.includes(vertex_id)) return true;
+    const is_vertex_pickable = (world_position: V3, vertex_id: VertexId, is_mirrored_side: boolean): boolean => {
+      if (active_line_end_vertices.includes(vertex_id) && is_mirrored_side === active_line_is_shown_mirrored) return true;
       return is_point_visible(world_position);
     };
     const vertex_visibility_filter = surface_drawn ? is_vertex_pickable : undefined;
-    const vertex = timed("pick.vertex", () => pick_vertex(tablet_document, camera, screen, canvas, pickable_layers(),vertex_visibility_filter));
-    if (vertex !== null) return { kind: "vertex", vertex };
-    const stroke_id = timed("pick.stroke", () => pick_stroke(tablet_document, camera, screen, canvas, pickable_layers(),visibility_filter));
-    if (stroke_id !== null) return { kind: "stroke", stroke_id };
+    const vertex_mirrored_positions = mirrored_vertex_positions(tablet_document);
+    const vertex = timed("pick.vertex", () => pick_vertex(tablet_document, camera, screen, canvas, pickable_layers(), vertex_mirrored_positions, vertex_visibility_filter));
+    if (vertex !== null) return { kind: "vertex", vertex: vertex.vertex, is_mirrored_side: vertex.is_mirrored_side };
+    const stroke = timed("pick.stroke", () => pick_stroke(tablet_document, camera, screen, canvas, pickable_layers(), /* tests_mirrored_side */ true, visibility_filter));
+    if (stroke !== null) return { kind: "stroke", stroke_id: stroke.stroke_id, is_mirrored_side: stroke.is_mirrored_side };
     const grid_of_patch = (patch: Patch): SurfaceGrid | null => cached_patch_geometry(patch_geometry_cache, patch, tablet_document)?.grid ?? null;
-    const patch = timed("pick.patch", () => pick_patch(tablet_document, camera, screen, canvas, pickable_layers(), grid_of_patch)); // fill = last resort (Q10)
-    return patch === null ? { kind: "nothing" } : { kind: "patch", patch };
+    const mirrored_grid_of_patch = (patch: Patch): SurfaceGrid | null => {
+      const geometry = cached_patch_geometry(patch_geometry_cache, patch, tablet_document);
+      if (geometry === null) return null;
+      return cached_mirrored_grid(geometry);
+    };
+    const patch = timed("pick.patch", () => pick_patch(tablet_document, camera, screen, canvas, pickable_layers(), grid_of_patch, mirrored_grid_of_patch)); // fill = last resort (Q10)
+    if (patch === null) return { kind: "nothing" };
+    return { kind: "patch", patch: patch.patch, is_mirrored_side: patch.is_mirrored_side };
+  }
+
+  // Whether a selected item is drawn on its mirrored picture: the selection is on the
+  // mirrored side and the item has a mirrored picture. An item with none is shown where it is.
+  function selected_stroke_is_shown_mirrored(stroke: Stroke): boolean {
+    return selection_is_on_mirrored_side && stroke_has_mirrored_picture(stroke, tablet_document);
+  }
+  function selected_patch_is_shown_mirrored(patch: Patch): boolean {
+    return selection_is_on_mirrored_side && patch_has_mirrored_picture(patch, tablet_document);
+  }
+  // `mirrored_positions`: mirrored_vertex_positions of the document as it is now.
+  function selected_vertex_is_shown_mirrored(vertex_id: VertexId, mirrored_positions: ReadonlyMap<VertexId, V3>): boolean {
+    return selection_is_on_mirrored_side && mirrored_positions.has(vertex_id);
   }
 
   // Whether a world point is in front of every drawn fill, for the picks of one pen
@@ -381,10 +423,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
 
   // The line a style-mode pen-down at `screen` grabs: the nearest pickable line, judged
   // like a tap's line pick (hidden behind a drawn fill = not picked), but ahead of
-  // vertices and handles, which style mode never moves.
+  // vertices and handles, which style mode never moves. Stored side only: the width drag
+  // works on the stored picture (plan-tablet-select-mirrored-side, out of scope for now).
   function pick_style_mode_stroke(screen: V2): StrokeId | null {
     const visibility_filter = surface_drawn ? point_visibility_test_for_one_pick() : undefined;
-    return timed("pick.stroke", () => pick_stroke(tablet_document, camera, screen, canvas, pickable_layers(),visibility_filter));
+    const picked = timed("pick.stroke", () => pick_stroke(tablet_document, camera, screen, canvas, pickable_layers(), /* tests_mirrored_side */ false, visibility_filter));
+    return picked?.stroke_id ?? null;
   }
 
   // What a style-mode pen-down at `screen` would drag: the line (pick_style_mode_stroke), the
@@ -405,16 +449,17 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   function resolve_hot_item(): HotItem | null {
     if (hover_screen === null || armed_tool === "line") return null;
     if (armed_tool !== null) {
-      // Pin / split armed: the tap feeds the tool, which only reads curves.
-      const picked = pick_stroke(tablet_document, camera, hover_screen, canvas, pickable_layers());
-      return picked === null ? null : { kind: "stroke", stroke_id: picked };
+      // Pin / split armed: the tap feeds the tool, which only reads curves, on the stored side.
+      const picked = pick_stroke(tablet_document, camera, hover_screen, canvas, pickable_layers(), /* tests_mirrored_side */ false);
+      if (picked === null) return null;
+      return { kind: "stroke", stroke_id: picked.stroke_id, is_mirrored_side: false };
     }
     if (style_mode_is_on()) {
       // Style mode: the pen grabs lines only, so only a line lights up, and only where its
       // number can be dragged (style_mode_grab_at).
       const grab = style_mode_grab_at(hover_screen);
       if (grab === null) return null;
-      return { kind: "stroke", stroke_id: grab.stroke_id };
+      return { kind: "stroke", stroke_id: grab.stroke_id, is_mirrored_side: false };
     }
     const target = pick_tap_target(hover_screen);
     if (target.kind === "nothing") return null;
@@ -469,6 +514,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       selected_vertex = extra_vertex;
       extra_vertex = null;
     }
+    // An empty selection is on the stored side, so the next selection made by a button
+    // (not a tap) is too.
+    const selection_is_empty = edit_state === null && extra_selection.length === 0 && selected_vertex === null && extra_vertex === null && selected_patch === null;
+    if (selection_is_empty) selection_is_on_mirrored_side = false;
     refresh_pin_button_armed();
     refresh_split_here_button();
     refresh_lock_buttons();
@@ -584,12 +633,21 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       labels.push(label);
     };
     // A vertex's name shows only while it is hot (hovered) or selected — the
-    // landmarks would otherwise paper the skull with text.
-    const hot_vertex = hot_item !== null && hot_item.kind === "vertex" ? hot_item.vertex : null;
-    for (const vertex_id of new Set([selected_vertex, hot_vertex])) {
-      if (vertex_id === null) continue;
+    // landmarks would otherwise paper the skull with text. The name sits beside the dot
+    // on the side it is drawn: the selection's side, or the side under the pen.
+    const mirrored_positions = mirrored_vertex_positions(tablet_document);
+    const push_vertex_label = (vertex_id: VertexId, is_mirrored_side: boolean) => {
       const vertex = vertex_by_id(tablet_document, vertex_id);
-      if (vertex.name !== undefined) push_label(vertex.name, vertex_world_position(tablet_document, vertex), ANCHOR_SIZE_PIXELS * 2);
+      if (vertex.name === undefined) return;
+      let world = vertex_world_position(tablet_document, vertex);
+      const mirrored_world = mirrored_positions.get(vertex_id);
+      if (is_mirrored_side && mirrored_world !== undefined) world = mirrored_world;
+      push_label(vertex.name, world, ANCHOR_SIZE_PIXELS * 2);
+    };
+    if (selected_vertex !== null) push_vertex_label(selected_vertex, selected_vertex_is_shown_mirrored(selected_vertex, mirrored_positions));
+    if (hot_item !== null && hot_item.kind === "vertex") {
+      const hot_is_on_selected_label = hot_item.vertex === selected_vertex && hot_item.is_mirrored_side === selected_vertex_is_shown_mirrored(hot_item.vertex, mirrored_positions);
+      if (!hot_is_on_selected_label) push_vertex_label(hot_item.vertex, hot_item.is_mirrored_side);
     }
     stroke_labels.replaceChildren(...labels);
   }
@@ -669,6 +727,11 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     reset_vertex_sink(eyeball_stroke_sink);
     reset_vertex_sink(eyeball_unpulled_stroke_sink);
     const selected_vertex_pin = selected_vertex === null ? null : pin_by_vertex(tablet_document, selected_vertex);
+    let selected_pin_is_shown_mirrored = false;
+    if (selected_vertex_pin !== null) {
+      selected_pin_is_shown_mirrored = selected_vertex_is_shown_mirrored(selected_vertex_pin.vertex, mirrored_vertex_positions(tablet_document));
+    }
+    const hot_item_is_on_mirrored_side = hot_item !== null && hot_item.is_mirrored_side;
     strokes_drawn_on_stored_side.clear();
     strokes_drawn_on_mirrored_side.clear();
     const eye = camera_eye(camera);
@@ -687,11 +750,24 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     for (const stroke of tablet_document.strokes) {
       if (hidden_layers.has(stroke.layer)) continue;
       if (stroke.is_hidden === true) continue;
+      // Hot, selected and pin host are each shown on one side: the hot stroke on the side
+      // under the pen, a selected stroke and the selected pin's host on the selection's side
+      // (plan-tablet-select-mirrored-side Q3). A stroke with no mirrored picture shows them
+      // where it is.
+      const has_mirrored_picture = stroke_has_mirrored_picture(stroke, tablet_document);
       const highlighted = stroke.id === highlighted_stroke || extra_selection.includes(stroke.id);
+      const highlighted_side_is_mirrored = selected_stroke_is_shown_mirrored(stroke);
+      const is_highlighted_on_stored_side = highlighted && !highlighted_side_is_mirrored;
+      const is_highlighted_on_mirrored_side = highlighted && highlighted_side_is_mirrored;
       const is_pin_host = selected_vertex_pin !== null && selected_vertex_pin.host_stroke === stroke.id;
+      const pin_host_side_is_mirrored = selected_pin_is_shown_mirrored && has_mirrored_picture;
+      const is_pin_host_on_stored_side = is_pin_host && !pin_host_side_is_mirrored;
+      const is_pin_host_on_mirrored_side = is_pin_host && pin_host_side_is_mirrored;
       const hot = hot_item !== null && hot_item.kind === "stroke" && hot_item.stroke_id === stroke.id;
+      const is_hot_on_mirrored_side = hot && hot_item_is_on_mirrored_side;
+      const is_hot_on_stored_side = hot && !hot_item_is_on_mirrored_side;
       // The picture view draws the always-drawn strokes, on both sides; every other stroke
-      // is still picked, and is drawn on its stored side only while it is hot or selected.
+      // is still picked, and is drawn on a side only while it is hot or selected there.
       // The contours below are drawn either way
       // (plan-head-picture-from-contours-and-chosen-lines Q1, Q2).
       // A stroke is also drawn whole on a side while the eye is within its limit on that
@@ -709,10 +785,15 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         is_in_picture_on_stored_side = stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ false);
         is_in_picture_on_mirrored_side = stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ true);
       }
-      const is_shown_for_picking = hot || highlighted || (stroke_width_tint !== null && stroke_width_tint.stroke_id === stroke.id);
-      if (!is_in_picture_on_stored_side && !is_in_picture_on_mirrored_side && !is_shown_for_picking) continue;
-      // The stroke's own color and lightness: what its mirrored side always shows, and
-      // its stored side while it is neither hot, selected, nor the host of a pin.
+      // The width tint is the style-mode width drag's, which works on the stored side.
+      const is_width_tinted = stroke_width_tint !== null && stroke_width_tint.stroke_id === stroke.id;
+      const is_shown_for_picking_on_stored_side = is_hot_on_stored_side || is_highlighted_on_stored_side || is_width_tinted;
+      const is_shown_for_picking_on_mirrored_side = is_hot_on_mirrored_side || is_highlighted_on_mirrored_side;
+      const is_drawn_on_stored_side = is_in_picture_on_stored_side || is_shown_for_picking_on_stored_side;
+      const is_drawn_on_mirrored_side = has_mirrored_picture && (is_in_picture_on_mirrored_side || is_shown_for_picking_on_mirrored_side);
+      if (!is_drawn_on_stored_side && !is_drawn_on_mirrored_side) continue;
+      // The stroke's own color and lightness: what a side shows while it is neither hot,
+      // selected, nor the host of the selected pin there.
       let own_color = stroke_own_color(stroke);
       let own_lightness_additions = stroke_lightness_profile_or_null(tablet_document, stroke);
       if (is_inhibited) {
@@ -731,24 +812,38 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       const own_widths = stroke_width_profile(tablet_document, stroke);
       let stored_side_widths = own_widths;
       let mirrored_side_widths = own_widths;
-      if (!is_picture_view || is_shown_for_picking) stored_side_widths = widths_with_lowest_drawn_width(own_widths, lowest_drawn_width);
-      if (!is_picture_view) mirrored_side_widths = stored_side_widths;
-      let color = own_color;
-      let lightness_additions = own_lightness_additions;
+      if (!is_picture_view || is_shown_for_picking_on_stored_side) stored_side_widths = widths_with_lowest_drawn_width(own_widths, lowest_drawn_width);
+      if (!is_picture_view || is_shown_for_picking_on_mirrored_side) mirrored_side_widths = widths_with_lowest_drawn_width(own_widths, lowest_drawn_width);
+      let stored_side_color = own_color;
+      let stored_side_lightness_additions = own_lightness_additions;
+      let mirrored_side_color = own_color;
+      let mirrored_side_lightness_additions = own_lightness_additions;
       // The line a width drag changes, or a hovering pen in style mode would grab: its own
       // color on both sides, with HOT_COLOR mixed in where the picked number acts.
       let tint: RibbonTint | null = null;
-      if (stroke_width_tint !== null && stroke_width_tint.stroke_id === stroke.id) {
+      if (stroke_width_tint !== null && is_width_tinted) {
         tint = { color: HOT_COLOR, width_index: stroke_width_tint.width_index };
-      } else if (hot) {
-        color = HOT_COLOR;
-        lightness_additions = null;
-      } else if (highlighted) {
-        color = HIGHLIGHT_COLOR;
-        lightness_additions = null;
-      } else if (is_pin_host) {
-        color = PIN_HOST_STROKE_COLOR;
-        lightness_additions = null;
+      } else {
+        if (is_hot_on_stored_side) {
+          stored_side_color = HOT_COLOR;
+          stored_side_lightness_additions = null;
+        } else if (is_highlighted_on_stored_side) {
+          stored_side_color = HIGHLIGHT_COLOR;
+          stored_side_lightness_additions = null;
+        } else if (is_pin_host_on_stored_side) {
+          stored_side_color = PIN_HOST_STROKE_COLOR;
+          stored_side_lightness_additions = null;
+        }
+        if (is_hot_on_mirrored_side) {
+          mirrored_side_color = HOT_COLOR;
+          mirrored_side_lightness_additions = null;
+        } else if (is_highlighted_on_mirrored_side) {
+          mirrored_side_color = HIGHLIGHT_COLOR;
+          mirrored_side_lightness_additions = null;
+        } else if (is_pin_host_on_mirrored_side) {
+          mirrored_side_color = PIN_HOST_STROKE_COLOR;
+          mirrored_side_lightness_additions = null;
+        }
       }
       // A line on the eyeball bone (both ends on it) goes into the eyeball sinks, on both
       // sides, whatever its look: it has no head start against the skin (render.ts
@@ -756,20 +851,19 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       const is_on_eyeball_bone = stroke_handle_bone_id(stroke, tablet_document) === EYEBALL_BONE_ID;
       let line_sink = vertices;
       if (is_on_eyeball_bone) line_sink = eyeball_stroke_sink;
-      if (is_in_picture_on_stored_side || is_shown_for_picking) {
+      if (is_drawn_on_stored_side) {
         const stored_side_pull_borders = outline_pull_borders_of_stroke(pull_borders, stroke.id, /* is_mirrored_side */ false);
-        append_stroke_ribbon(stroke, tablet_document, camera, color, stored_side_widths, lightness_additions, tint, /* is_mirrored_side */ false, line_sink, stored_side_pull_borders);
+        append_stroke_ribbon(stroke, tablet_document, camera, stored_side_color, stored_side_widths, stored_side_lightness_additions, tint, /* is_mirrored_side */ false, line_sink, stored_side_pull_borders);
         if (is_on_eyeball_bone) {
-          append_stroke_ribbon(stroke, tablet_document, camera, color, stored_side_widths, lightness_additions, tint, /* is_mirrored_side */ false, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
+          append_stroke_ribbon(stroke, tablet_document, camera, stored_side_color, stored_side_widths, stored_side_lightness_additions, tint, /* is_mirrored_side */ false, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
         }
         strokes_drawn_on_stored_side.add(stroke.id);
       }
-      const is_drawn_on_mirrored_side = is_in_picture_on_mirrored_side && tablet_document.is_mirrored_across_midline === true && stroke.midline !== true && stroke.is_one_sided !== true;
       if (is_drawn_on_mirrored_side) {
         const mirrored_side_pull_borders = outline_pull_borders_of_stroke(pull_borders, stroke.id, /* is_mirrored_side */ true);
-        append_stroke_ribbon(stroke, tablet_document, camera, own_color, mirrored_side_widths, own_lightness_additions, tint, /* is_mirrored_side */ true, line_sink, mirrored_side_pull_borders);
+        append_stroke_ribbon(stroke, tablet_document, camera, mirrored_side_color, mirrored_side_widths, mirrored_side_lightness_additions, tint, /* is_mirrored_side */ true, line_sink, mirrored_side_pull_borders);
         if (is_on_eyeball_bone) {
-          append_stroke_ribbon(stroke, tablet_document, camera, own_color, mirrored_side_widths, own_lightness_additions, tint, /* is_mirrored_side */ true, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
+          append_stroke_ribbon(stroke, tablet_document, camera, mirrored_side_color, mirrored_side_widths, mirrored_side_lightness_additions, tint, /* is_mirrored_side */ true, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
         }
         strokes_drawn_on_mirrored_side.add(stroke.id);
       }
@@ -971,19 +1065,36 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       if (is_skin) mark_skin(start, vertices.length);
     };
     const selected_vertex_surface_pin = selected_vertex === null ? null : surface_pin_by_vertex(tablet_document, selected_vertex);
+    let selected_surface_pin_is_shown_mirrored = false;
+    if (selected_vertex_surface_pin !== null) {
+      selected_surface_pin_is_shown_mirrored = selected_vertex_is_shown_mirrored(selected_vertex_surface_pin.vertex, mirrored_vertex_positions(tablet_document));
+    }
+    const hot_patch_is_on_mirrored_side = hot_item !== null && hot_item.kind === "patch" && hot_item.is_mirrored_side;
     tablet_document.patches.forEach((patch, index) => {
       const layer = patch_layer(patch, tablet_document);
       if (hidden_layers.has(layer)) return;
-      const is_pin_host = selected_vertex_surface_pin !== null && selected_vertex_surface_pin.patch === patch.id;
       // The selected and hot patches, and the one the selected vertex is pinned to, are
-      // treated alike below; selected wins the color, then hot.
-      const is_selected_or_hot = index === selected_patch || index === hot_patch || is_pin_host;
-      // The selected patch is drawn even with no fill, so the selection stays visible.
-      // The hot one too, so the pen shows what a tap would select.
-      if (!surface_drawn && !is_selected_or_hot) return;
-      // The mirrored side never shows selected, hot or pin host: it is drawn like any
-      // other patch, so not at all while surfaces are off.
-      const is_drawn_on_mirrored_side = surface_drawn && tablet_document.is_mirrored_across_midline === true && patch.is_one_sided !== true;
+      // each marked on one side: hot on the side under the pen, selected and pin host on
+      // the selection's side, a patch with no mirrored picture where it is
+      // (plan-tablet-select-mirrored-side Q3). A marked side is drawn shaded in the marked
+      // color; selected wins the color, then hot.
+      const has_mirrored_picture = patch_has_mirrored_picture(patch, tablet_document);
+      const is_selected = index === selected_patch;
+      const selected_side_is_mirrored = selected_patch_is_shown_mirrored(patch);
+      const is_hot = index === hot_patch;
+      const is_pin_host = selected_vertex_surface_pin !== null && selected_vertex_surface_pin.patch === patch.id;
+      const pin_host_side_is_mirrored = selected_surface_pin_is_shown_mirrored && has_mirrored_picture;
+      const stored_side_marked_color = marked_patch_color(
+        is_selected && !selected_side_is_mirrored, is_hot && !hot_patch_is_on_mirrored_side, is_pin_host && !pin_host_side_is_mirrored,
+      );
+      const mirrored_side_marked_color = marked_patch_color(
+        is_selected && selected_side_is_mirrored, is_hot && hot_patch_is_on_mirrored_side, is_pin_host && pin_host_side_is_mirrored,
+      );
+      // A marked side is drawn even with the surfaces off: the selected patch so the
+      // selection stays visible, the hot one so the pen shows what a tap would select.
+      const is_drawn_on_stored_side = surface_drawn || stored_side_marked_color !== null;
+      const is_drawn_on_mirrored_side = has_mirrored_picture && (surface_drawn || mirrored_side_marked_color !== null);
+      if (!is_drawn_on_stored_side && !is_drawn_on_mirrored_side) return;
       const geometry = cached_patch_geometry(patch_geometry_cache, patch, tablet_document);
       if (geometry === null) return;
       // With the surfaces off nothing is skin: the eyeball lines keep their head start
@@ -994,32 +1105,28 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       let fill_color = patch.fill_color;
       if (fill_color === undefined && !patches_shaded) fill_color = BACKGROUND_COLOR;
       const own_shaded_color = locked_layers.has(layer) ? LOCKED_LAYER_SURFACE_COLOR : SURFACE_COLOR;
-      // The stored side: a patch with its own fill color is drawn flat in it, unless it is the selected (or hot) one.
-      if (fill_color !== undefined && !is_selected_or_hot) {
-        write_slice(geometry, fill_color, /* is_flat */ true, /* is_drawn_on_mirrored_side */ false, is_skin, () => {
-          append_flat_grid_mesh_with_normals(geometry.grid, fill_color, vertices);
-        });
-      } else {
-        let color = own_shaded_color;
-        if (index === selected_patch) {
-          color = PATCH_HIGHLIGHT_COLOR;
-        } else if (index === hot_patch) {
-          color = PATCH_HOT_COLOR;
-        } else if (is_pin_host) {
-          color = PIN_HOST_PATCH_COLOR;
+      // A side with its own fill color is drawn flat in it, unless it is marked.
+      if (is_drawn_on_stored_side) {
+        if (fill_color !== undefined && stored_side_marked_color === null) {
+          write_slice(geometry, fill_color, /* is_flat */ true, /* is_drawn_on_mirrored_side */ false, is_skin, () => {
+            append_flat_grid_mesh_with_normals(geometry.grid, fill_color, vertices);
+          });
+        } else {
+          const color = stored_side_marked_color ?? own_shaded_color;
+          write_slice(geometry, color, /* is_flat */ false, /* is_drawn_on_mirrored_side */ false, is_skin, () => {
+            append_patch_geometry_mesh_with_normals(geometry, color, vertices);
+          });
         }
-        write_slice(geometry, color, /* is_flat */ false, /* is_drawn_on_mirrored_side */ false, is_skin, () => {
-          append_patch_geometry_mesh_with_normals(geometry, color, vertices);
-        });
       }
       if (!is_drawn_on_mirrored_side) return;
-      if (fill_color !== undefined) {
+      if (fill_color !== undefined && mirrored_side_marked_color === null) {
         write_slice(geometry, fill_color, /* is_flat */ true, /* is_drawn_on_mirrored_side */ true, is_skin, () => {
           append_flat_grid_mesh_with_normals(cached_mirrored_grid(geometry), fill_color, vertices);
         });
       } else {
-        write_slice(geometry, own_shaded_color, /* is_flat */ false, /* is_drawn_on_mirrored_side */ true, is_skin, () => {
-          append_grid_mesh_with_normals(cached_mirrored_grid(geometry), own_shaded_color, vertices);
+        const color = mirrored_side_marked_color ?? own_shaded_color;
+        write_slice(geometry, color, /* is_flat */ false, /* is_drawn_on_mirrored_side */ true, is_skin, () => {
+          append_grid_mesh_with_normals(cached_mirrored_grid(geometry), color, vertices);
         });
       }
     });
@@ -1040,6 +1147,15 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     uploaded_surface_slices = slices;
     if (previous_slices === null) timed("frame.upload", () => set_surface_mesh(renderer, vertex_sink_view(vertices)));
     else timed("frame.upload", () => set_surface_mesh_ranges(renderer, vertex_sink_view(vertices), changed_ranges));
+  }
+
+  // The color a side of a patch is marked in: selected wins, then hot, then pin host; null
+  // when the side is none of them and shows the patch's own look.
+  function marked_patch_color(is_selected: boolean, is_hot: boolean, is_pin_host: boolean): Rgb | null {
+    if (is_selected) return PATCH_HIGHLIGHT_COLOR;
+    if (is_hot) return PATCH_HOT_COLOR;
+    if (is_pin_host) return PIN_HOST_PATCH_COLOR;
+    return null;
   }
 
   // The spheres on visible layers as grids, with their mirror images when the document
@@ -1068,8 +1184,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       const geometry = cached_patch_geometry(patch_geometry_cache, patch, tablet_document);
       if (geometry === null) continue;
       grids.push(geometry.grid);
-      const is_drawn_on_mirrored_side = tablet_document.is_mirrored_across_midline === true && patch.is_one_sided !== true;
-      if (is_drawn_on_mirrored_side) grids.push(cached_mirrored_grid(geometry));
+      if (patch_has_mirrored_picture(patch, tablet_document)) grids.push(cached_mirrored_grid(geometry));
     }
     return grids;
   }
@@ -1137,15 +1252,30 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const triangle_vertices: number[] = [];
 
     // Vertices have no marker of their own: only the hot vertex (grown) and the
-    // selected vertex (anchor-sized, in the highlight colour) draw.
+    // selected vertex (anchor-sized, in the highlight colour) draw. The selected one
+    // draws on the selection's side, the hot one on the side under the pen; a vertex
+    // with no mirrored picture draws where it is. Where both fall on one spot, selected wins.
     const drawn_layers = visible_layers();
+    const mirrored_positions = mirrored_vertex_positions(tablet_document);
+    const hot_vertex_is_on_mirrored_side = hot_item !== null && hot_item.kind === "vertex" && hot_item.is_mirrored_side;
     for (const vertex of tablet_document.vertices) {
       if (!vertex_is_on_layers(tablet_document, vertex.id, drawn_layers)) continue;
       const hot = hot_item !== null && hot_item.kind === "vertex" && hot_item.vertex === vertex.id;
-      const world_position = vertex_world_position(tablet_document, vertex);
-      if (vertex.id === selected_vertex || vertex.id === extra_vertex) {
+      const is_selected = vertex.id === selected_vertex || vertex.id === extra_vertex;
+      if (!hot && !is_selected) continue;
+      const stored_position = vertex_world_position(tablet_document, vertex);
+      const mirrored_position = mirrored_positions.get(vertex.id);
+      const selected_side_is_mirrored = selected_vertex_is_shown_mirrored(vertex.id, mirrored_positions);
+      if (is_selected) {
+        let world_position = stored_position;
+        if (selected_side_is_mirrored && mirrored_position !== undefined) world_position = mirrored_position;
         append_billboard_disc(world_position, anchor_half, basis.right, basis.up, HIGHLIGHT_COLOR, triangle_vertices);
-      } else if (hot) {
+      }
+      const hot_side_is_mirrored = hot_vertex_is_on_mirrored_side && mirrored_position !== undefined;
+      const hot_is_under_selected_disc = is_selected && hot_side_is_mirrored === selected_side_is_mirrored;
+      if (hot && !hot_is_under_selected_disc) {
+        let world_position = stored_position;
+        if (hot_side_is_mirrored && mirrored_position !== undefined) world_position = mirrored_position;
         append_billboard_disc(world_position, handle_half * HOT_SIZE_SCALE, basis.right, basis.up, HOT_COLOR, triangle_vertices);
       }
     }
@@ -1157,13 +1287,15 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       return;
     }
     const selected_stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
-    const points = stroke_control_points(selected_stroke, tablet_document);
+    // The control points draw on the side the selected line is shown on.
+    const selected_stroke_side_is_mirrored = selected_stroke_is_shown_mirrored(selected_stroke);
+    const points = stroke_drawn_control_points_of_side(selected_stroke, tablet_document, selected_stroke_side_is_mirrored);
     const push_line = (a: V3, b: V3, color: { r: number; g: number; b: number } = HANDLE_LINE_COLOR) => {
       line_vertices.push(a.x, a.y, a.z, color.r, color.g, color.b);
       line_vertices.push(b.x, b.y, b.z, color.r, color.g, color.b);
     };
     const has_one_handle = selected_stroke.has_one_handle === true;
-    const single_handle_point = stroke_single_handle_point(selected_stroke, tablet_document);
+    const single_handle_point = stroke_drawn_single_handle_point_of_side(selected_stroke, tablet_document, selected_stroke_side_is_mirrored);
     if (has_one_handle) {
       push_line(points.p0, single_handle_point);
       push_line(points.p3, single_handle_point);
@@ -1171,9 +1303,15 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       push_line(points.p0, points.p1);
       push_line(points.p3, points.p2);
     }
-    // The hot handle / endpoint / pin draws bigger and in HOT_COLOR.
-    const is_hot_handle = (key: "p1" | "p2") => hot_item !== null && hot_item.kind === "handle" && hot_item.key === key;
-    const is_hot_vertex = (vertex: VertexId) => hot_item !== null && hot_item.kind === "vertex" && hot_item.vertex === vertex;
+    // The hot handle / endpoint / pin draws bigger and in HOT_COLOR, when it is hot on
+    // the side these markers are drawn on (an end with no mirrored picture is on both).
+    const is_hot_handle = (key: "p1" | "p2") => {
+      return hot_item !== null && hot_item.kind === "handle" && hot_item.key === key && hot_item.is_mirrored_side === selected_stroke_side_is_mirrored;
+    };
+    const is_hot_vertex = (vertex: VertexId) => {
+      if (hot_item === null || hot_item.kind !== "vertex" || hot_item.vertex !== vertex) return false;
+      return hot_item.is_mirrored_side === selected_stroke_side_is_mirrored || !mirrored_positions.has(vertex);
+    };
     const push_marker = (center: V3, half_size: number, color: { r: number; g: number; b: number }, hot: boolean) => {
       append_billboard_disc(
         center, hot ? half_size * HOT_SIZE_SCALE : half_size, basis.right, basis.up,
@@ -1276,6 +1414,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         settle_new_line_in_mirrored_document(stroke_id, start_is_new_vertex);
       }
       select_stroke_by_tap(stroke_id, false);
+      // The new line is selected on its stored side, wherever it was drawn.
+      selection_is_on_mirrored_side = false;
       pen_history_label = `add line ${stroke_id}`;
     }
     set_armed_tool(null); // also clears line_state
@@ -1329,7 +1469,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // (plan-sketchpad-pin-vertex-to-selected-line.md Q1, and the patch since
   // plan-sketchpad-pin-vertex-to-selected-surface.md Q1). Vertices: two at most;
   // patches: one.
+  // The side of the tap becomes the side of the whole selection, ctrl-taps included,
+  // unless the tapped item has no mirrored picture (plan-tablet-select-mirrored-side Q2).
   function select_tap_target(target: TapTarget, multi: boolean): void {
+    if (target.kind !== "nothing" && tap_target_has_mirrored_picture(target)) {
+      selection_is_on_mirrored_side = target.is_mirrored_side;
+    }
     switch (target.kind) {
       case "handle":
         // Sub-selection of the selected line: the line and its extras stay (Q4).
@@ -1383,7 +1528,24 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         selected_vertex = null;
         extra_vertex = null;
         selected_patch = null;
+        selection_is_on_mirrored_side = false;
         break;
+    }
+  }
+
+  // Whether the tapped vertex, line or patch is also drawn on the mirrored side. A handle
+  // is picked on the side its line is shown, so its tap never moves the selection.
+  function tap_target_has_mirrored_picture(target: TapTarget): boolean {
+    switch (target.kind) {
+      case "vertex":
+        return mirrored_vertex_positions(tablet_document).has(target.vertex);
+      case "stroke":
+        return stroke_has_mirrored_picture(stroke_by_id(tablet_document, target.stroke_id), tablet_document);
+      case "patch":
+        return patch_has_mirrored_picture(tablet_document.patches[target.patch], tablet_document);
+      case "handle":
+      case "nothing":
+        return false;
     }
   }
 
@@ -1436,7 +1598,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         pen_history_label = `pin vertex ${vertex}`;
         // The new pinned vertex becomes the selection, ready for unpin, split
         // here, or a line starting from it.
-        select_tap_target({ kind: "vertex", vertex }, false);
+        select_tap_target({ kind: "vertex", vertex, is_mirrored_side: false }, false);
       }
       set_armed_tool(null); // tap off the curve = cancel, selection kept
       return;
@@ -2479,16 +2641,32 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // move goes through move_vertex, so the attached curves turn with the vertex.
   const NUDGE_STEP_PIXELS = 4;
   const NUDGE_SHIFT_MULTIPLIER = 5;
+
+  // Whether a pen-down at `screen` lands on the selected vertex where it is shown: on its
+  // mirrored picture while the selection is shown there, else on its stored side.
+  function pen_lands_on_draggable_selected_vertex(screen: V2): boolean {
+    if (selected_vertex === null) return false;
+    const mirrored_positions = mirrored_vertex_positions(tablet_document);
+    if (selected_vertex_is_shown_mirrored(selected_vertex, mirrored_positions)) {
+      const picked = pick_vertex(tablet_document, camera, screen, canvas, pickable_layers(), mirrored_positions);
+      return picked !== null && picked.vertex === selected_vertex && picked.is_mirrored_side;
+    }
+    const picked = pick_vertex(tablet_document, camera, screen, canvas, pickable_layers(), /* mirrored_positions */ null);
+    return picked !== null && picked.vertex === selected_vertex;
+  }
   function nudge_selected_vertex(right_steps: number, up_steps: number, forward_steps: number, shift: boolean): void {
     if (selected_vertex === null || pen_down_screen !== null) return;
     if (edit_state !== null) return; // a stroke selected too owns the keys
     if (vertex_is_pinned(tablet_document, selected_vertex)) return;
     const basis = camera_basis(camera);
     const step = NUDGE_STEP_PIXELS * (shift ? NUDGE_SHIFT_MULTIPLIER : 1) * camera_world_units_per_pixel(camera, canvas.clientHeight);
-    const delta = v3_add(
+    const seen_delta = v3_add(
       v3_add(v3_scale(basis.right, right_steps * step), v3_scale(basis.up, up_steps * step)),
       v3_scale(basis.forward, forward_steps * step),
     );
+    // A vertex shown on its mirrored side moves the mirrored way, so its picture takes the step.
+    let delta = seen_delta;
+    if (selected_vertex_is_shown_mirrored(selected_vertex, mirrored_vertex_positions(tablet_document))) delta = mirrored_across_midline(seen_delta);
     reset_blink_before_edit(); // the step is added to the vertex's drawn position
     begin_history_step(history, tablet_document);
     move_vertex(tablet_document, selected_vertex, v3_add(vertex_position(tablet_document, selected_vertex), delta));
@@ -2506,6 +2684,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   function nudge_selected_handle(right_steps: number, up_steps: number, forward_steps: number, shift: boolean, in_plane: boolean): void {
     if (edit_state === null || edit_state.selected_handle === null || pen_down_screen !== null) return;
     if (style_mode_is_on()) return; // the handle is not drawn in style mode
+    // A handle shown on the line's mirrored side moves the mirrored way, so its picture takes the step.
+    const is_mirrored_side = selected_stroke_is_shown_mirrored(stroke_by_id(tablet_document, edit_state.stroke_id));
     const handle = edit_state.selected_handle;
     const step_pixels = NUDGE_STEP_PIXELS * (shift ? NUDGE_SHIFT_MULTIPLIER : 1);
     reset_blink_before_edit(); // the handle is moved from where it is drawn
@@ -2517,6 +2697,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       { x: right_steps * step_pixels, y: -up_steps * step_pixels },
       forward_steps * step_pixels * camera_world_units_per_pixel(camera, canvas.clientHeight),
       in_plane ? "plane" : "swing",
+      is_mirrored_side,
     );
     // edit_nudge_handle can move nothing (handle behind the eye, a forward nudge in a
     // plane facing the camera); the refit is not idempotent, so it runs only after a move.
@@ -2651,15 +2832,20 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         const grab = style_mode_grab_at(position);
         if (grab !== null && stroke_width_drag_begin(grab, position)) {
           if (edit_state === null || edit_state.stroke_id !== grab.stroke_id) select_stroke_by_tap(grab.stroke_id, false);
+          // The width drag grabs the stored side, so the selection is there.
+          selection_is_on_mirrored_side = false;
         } else {
           pen_orbit_last_screen = position;
         }
       } else if (edit_state !== null && armed_tool === null) {
         // Consumed only when the pen lands on a control point or pin of the selection; otherwise orbit.
-        if (!edit_pen_down(edit_state, tablet_document, camera, position, canvas)) {
+        // A line shown on its mirrored side is grabbed and dragged on that picture.
+        const selected_stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
+        const is_mirrored_side = selected_stroke_is_shown_mirrored(selected_stroke);
+        if (!edit_pen_down(edit_state, tablet_document, camera, position, canvas, is_mirrored_side)) {
           pen_orbit_last_screen = position;
         }
-      } else if (selected_vertex !== null && armed_tool === null && pick_vertex(tablet_document, camera, position, canvas, pickable_layers()) === selected_vertex) {
+      } else if (selected_vertex !== null && armed_tool === null && pen_lands_on_draggable_selected_vertex(position)) {
         // Landing on the selected vertex drags it on the camera plane.
         selected_vertex_drag_last_screen = position;
       } else {
@@ -2702,18 +2888,24 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         // The vertex was picked where it is drawn; the drag moves it from where it is
         // stored (Q5). A tap that only selects does not get here, so it keeps the blink.
         reset_blink_before_edit();
+        // A vertex shown on its mirrored side is dragged on that picture: the stored vertex
+        // read through the mirrored camera and pen (camera_of_side) moves the mirrored way.
+        const is_mirrored_side = selected_vertex_is_shown_mirrored(selected_vertex, mirrored_vertex_positions(tablet_document));
+        const side_camera = camera_of_side(camera, is_mirrored_side);
+        const side_position = screen_of_side(position, canvas, is_mirrored_side);
         const pin = pin_by_vertex(tablet_document, selected_vertex);
         if (surface_pin_by_vertex(tablet_document, selected_vertex) !== null) {
           // A surface-pinned vertex slides over its layer's surface (step 5).
-          drag_surface_pin(tablet_document, selected_vertex, camera, position, canvas);
+          drag_surface_pin(tablet_document, selected_vertex, side_camera, side_position, canvas);
         } else if (pin !== null) {
           // A pinned vertex only slides along its host curve, same as a pin drag
           // in edit mode; a free move would be snapped back by the pin anyway.
-          pin.t = nearest_t_on_stroke_screen(tablet_document, pin.host_stroke, camera, position, canvas).t;
+          pin.t = nearest_t_on_stroke_screen(tablet_document, pin.host_stroke, side_camera, side_position, canvas).t;
           const host_points = stroke_control_points(stroke_by_id(tablet_document, pin.host_stroke), tablet_document);
           move_vertex(tablet_document, selected_vertex, bezier_point(host_points, pin.t));
         } else {
-          const drag_delta = camera_plane_drag(camera, selected_vertex_drag_last_screen, position, canvas);
+          const side_last_screen = screen_of_side(selected_vertex_drag_last_screen, canvas, is_mirrored_side);
+          const drag_delta = camera_plane_drag(side_camera, side_last_screen, side_position, canvas);
           move_vertex(tablet_document, selected_vertex, v3_add(vertex_position(tablet_document, selected_vertex), drag_delta));
         }
         selected_vertex_drag_last_screen = position;
@@ -2723,7 +2915,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         const drag_handle_mode: HandleMode = event.ctrlKey || event.metaKey ? "swing" : handle_mode;
         // A point or pin of the selection is being dragged: the same as the vertex drag above.
         if (edit_state.last_screen !== null) reset_blink_before_edit();
-        edit_pen_move(edit_state, tablet_document, camera, position, canvas, drag_handle_mode);
+        const is_mirrored_side = selected_stroke_is_shown_mirrored(stroke_by_id(tablet_document, edit_state.stroke_id));
+        edit_pen_move(edit_state, tablet_document, camera, position, canvas, drag_handle_mode, is_mirrored_side);
       }
       request_render();
     },
@@ -3698,6 +3891,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       extra_selection = [];
       selected_vertex = null;
       extra_vertex = null;
+      // Selected on its stored side, so debug_nudge_selected_handle moves it the stored way.
+      selection_is_on_mirrored_side = false;
       request_render();
     },
     debug_nudge_selected_handle: nudge_selected_handle,
