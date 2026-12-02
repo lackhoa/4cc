@@ -26,6 +26,25 @@ looks like. There is no lip region: "Oral region" covers both lips and the skin 
 them, and the border of the red lip is not marked. The tablet `skin-draw` page colors
 the mouth regions.
 
+## `z-anatomy-body-skeleton.obj`, `z-anatomy-body-skin.obj`
+
+The rest of the same Z-Anatomy body below the head (plan-body-reference-model.md, exported
+2026-12-02 by `P:/autodraw-reference/z-anatomy/tmp/export_body_layers.py`, its log
+`export_body_layers.txt` beside it). Same frame and unit as the head files: mm, Blender
+axes (z up, -y front), shifted by the same offset (minus the bbox center of the full
+skull), so they line up with the head meshes as they are.
+
+- **Skeleton**: every bone below the skull (no cranium, mandible, teeth, ossicles; the
+  hyoid is kept) plus the 20 costal cartilages, 202 objects, one `o` per bone. Decimated
+  to 79943 triangles in total, each bone's share by its surface area with a floor of 150
+  triangles so the small hand and foot bones keep their shape. No larynx or nasal
+  cartilages.
+- **Skin**: the 160 skin regions not in `z-anatomy-head-skin_head.obj`, one `o` per region,
+  36540 triangles, not decimated. Outer surface only: the atlas thickens each region 3 mm
+  inward (a Solidify modifier) and only the original faces are kept. The head skin file
+  holds the whole thickened shell (outer, inner and rim), so the two differ there. At the neck
+  74 boundary vertices of the body skin sit on head skin vertices (within 0.01 mm).
+
 ## `female-skull-hangar79-10k.obj`
 
 A second skull, female, decimated to 10k faces. Not yet used by the tablet pages; the

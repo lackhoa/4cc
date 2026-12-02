@@ -81,12 +81,14 @@ function start_drawing_page(page: DrawingPage): void {
     show_element("clip_offset");
   }
   const load_reference_mesh = page.load_reference_mesh;
+  const load_body_mesh = page.load_body_mesh;
   const load_eyeball_mesh = page.load_eyeball_mesh;
   start_sketchpad({
     load_reference_mesh: async () => {
       if (load_reference_mesh === null) return null;
       return load_reference_mesh(page.page_name);
     },
+    load_body_mesh: load_body_mesh === null ? undefined : () => load_body_mesh(page.page_name),
     load_eyeball_mesh: load_eyeball_mesh === null ? undefined : () => load_eyeball_mesh(page.page_name),
     default_document_name: page.document_name,
     storage_key_prefix: drawing_page_storage_key_prefix(page),

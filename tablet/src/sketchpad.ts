@@ -34,11 +34,11 @@ import { V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_s
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
 import { WORLD_PER_MM } from "./reference_skull_view";
 import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_fractions, stroke_length_fraction_at } from "./ribbon";
-import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
-import { ReferenceMesh, append_reference_mesh } from "./reference";
+import { FLOATS_PER_SHADED_VERTEX, Rgb, VertexSink, create_vertex_sink, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
+import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
-import { BACKGROUND_COLOR, ClipPlane, FLOATS_PER_TRANSLUCENT_VERTEX, FloatRange, VertexRange, create_line_renderer, create_translucent_mesh, draw_mesh_translucent, render_frame, set_eyeball_stroke_meshes, set_overlay_lines, set_overlay_triangles, set_preview_line, set_reference_mesh, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges, set_translucent_mesh } from "./render";
+import { BACKGROUND_COLOR, ClipPlane, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_eyeball_stroke_meshes, set_overlay_lines, set_overlay_triangles, set_preview_line, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
 // One vertex moved by wrap_skull_onto_skin: how it reached the mesh and how far it went.
 type WrapRow = { vertex: VertexId; method: MeshProjectionMethod; push_mm: number };
@@ -47,6 +47,10 @@ type WrapRow = { vertex: VertexId; method: MeshProjectionMethod; push_mm: number
 export type SketchpadSetup = {
   // The mesh behind the drawing, already in world units; null = none (fetch failed).
   load_reference_mesh: () => Promise<ReferenceMesh | null>;
+  // The rest of the body (plan-body-reference-model.md step 3), shown whenever the reference
+  // is; undefined = the page has none. Its own mesh, so `reference_mesh` stays the head
+  // alone for wrap_skull_onto_skin.
+  load_body_mesh?: () => Promise<ReferenceMesh | null>;
   // A second mesh shown with the reference while the page's optional `#eyeball_button`
   // is armed (plan-skin-over-skull-study.md Q9); undefined = the page has none.
   load_eyeball_mesh?: () => Promise<ReferenceMesh | null>;
@@ -144,14 +148,17 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   const history = create_history_state();
   let reference_mesh: ReferenceMesh | null = null;
   let reference_visible = true;
+  let body_mesh: ReferenceMesh | null = null; // setup.load_body_mesh, shown with reference_mesh
   let eyeball_mesh: ReferenceMesh | null = null; // loaded on the first arm of `#eyeball_button`
   let eyeball_visible = false;
   // Reference opacity (plan-skin-over-skull-study.md Q6): the page's optional
-  // `#reference_alpha` slider; below 1 the reference (eyeballs included) goes
-  // through the translucent renderer instead of the opaque reference buffer.
+  // `#reference_alpha` slider; below 1 the reference (eyeballs included) is drawn
+  // translucent, sorted back to front (render.ts draw_reference_model_translucent).
   let reference_alpha = 1;
-  const reference_translucent = create_translucent_mesh(gl);
-  let reference_translucent_vertices = new Float32Array(0); // reused across frames, grown on demand
+  // The meshes whose vertices are on the GPU now (rebuild_reference_mesh), and those
+  // vertices (for debug_frame_vertex_hash).
+  let uploaded_reference_meshes: ReferenceMesh[] = [];
+  let uploaded_reference_vertices: Float32Array = new Float32Array(0);
   // Clipping plane (Q5): one plane cutting both the reference and the drawing,
   // sagittal (x > offset cut away). Driven by the page's optional `#clip_offset`
   // slider; parked at its max it cuts nothing.
@@ -610,7 +617,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const view_projection = camera_view_projection(camera, canvas.width / canvas.height);
     const clip = clip_plane.enabled ? clip_plane : null;
     timed("frame.draw", () => render_frame(renderer, view_projection, clip, () => {
-      draw_mesh_translucent(reference_translucent, view_projection, camera_eye(camera), clip);
+      draw_reference_model_translucent(renderer, view_projection, camera_eye(camera), clip);
     }));
     timed("frame.stroke_labels", rebuild_stroke_labels);
     timed("frame.selection_readout", refresh_selection_readout);
@@ -712,7 +719,6 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   const eyeball_stroke_sink = create_vertex_sink(1 << 12);
   const eyeball_unpulled_stroke_sink = create_vertex_sink(1 << 12);
   const surface_sink = create_vertex_sink(1 << 15);
-  const reference_sink = create_vertex_sink(1 << 15);
 
   // TOUR pen-stroke-to-ribbon/one-ribbon-per-stroke
   // The stroke mesh is not kept between frames: it is built again every frame
@@ -1215,40 +1221,28 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     }
   }
 
-  // Headlight shading is camera-dependent — rebuilt per frame like the surfaces.
-  function rebuild_reference_mesh(): void {
-    if (reference_mesh === null || !reference_visible) {
-      set_reference_mesh(renderer, new Float32Array(0));
-      set_translucent_mesh(reference_translucent, new Float32Array(0));
-      return;
-    }
-    const vertices = reference_sink;
-    reset_vertex_sink(vertices);
-    append_reference_mesh(reference_mesh, camera, vertices);
-    if (eyeball_visible && eyeball_mesh !== null) append_reference_mesh(eyeball_mesh, camera, vertices);
-    if (reference_alpha >= 1) {
-      set_reference_mesh(renderer, vertex_sink_view(vertices));
-      set_translucent_mesh(reference_translucent, new Float32Array(0));
-      return;
-    }
-    set_reference_mesh(renderer, new Float32Array(0));
-    set_translucent_mesh(reference_translucent, translucent_vertices_from_sink(vertices, reference_alpha));
+  // The meshes the reference shows now, in draw order.
+  function visible_reference_meshes(): ReferenceMesh[] {
+    if (reference_mesh === null || !reference_visible) return [];
+    const meshes = [reference_mesh];
+    if (body_mesh !== null) meshes.push(body_mesh);
+    if (eyeball_visible && eyeball_mesh !== null) meshes.push(eyeball_mesh);
+    return meshes;
   }
 
-  // The 6-float headlight-shaded sink, widened to the translucent renderer's
-  // 7-float layout with one alpha for every vertex.
-  function translucent_vertices_from_sink(sink: VertexSink, alpha: number): Float32Array {
-    const vertex_count = sink.length / FLOATS_PER_VERTEX;
-    const float_count = vertex_count * FLOATS_PER_TRANSLUCENT_VERTEX;
-    if (reference_translucent_vertices.length < float_count) reference_translucent_vertices = new Float32Array(float_count);
-    const out = reference_translucent_vertices;
-    for (let vertex = 0; vertex < vertex_count; vertex++) {
-      const source = vertex * FLOATS_PER_VERTEX;
-      const target = vertex * FLOATS_PER_TRANSLUCENT_VERTEX;
-      for (let i = 0; i < FLOATS_PER_VERTEX; i++) out[target + i] = sink.data[source + i];
-      out[target + FLOATS_PER_VERTEX] = alpha;
+  // The reference's vertices go to the GPU only when the meshes shown change (a load, the
+  // ref or eyeball button); the headlight follows the camera in the shader
+  // (plan-body-reference-model.md step 2).
+  function rebuild_reference_mesh(): void {
+    const meshes = visible_reference_meshes();
+    const meshes_changed = meshes.length !== uploaded_reference_meshes.length
+      || meshes.some((mesh, index) => mesh !== uploaded_reference_meshes[index]);
+    if (meshes_changed) {
+      uploaded_reference_vertices = reference_vertices_from_meshes(meshes);
+      set_reference_model_vertices(renderer, uploaded_reference_vertices);
+      uploaded_reference_meshes = meshes;
     }
-    return out.subarray(0, float_count);
+    set_reference_model_shading(renderer, camera_basis(camera).forward, reference_alpha);
   }
 
   function rebuild_edit_overlay(): void {
@@ -3845,6 +3839,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     reference_mesh = mesh;
     request_render();
   });
+  if (setup.load_body_mesh !== undefined) {
+    void setup.load_body_mesh().then((mesh) => {
+      body_mesh = mesh;
+      request_render();
+    });
+  }
   // First draft of the skin drawing (plan-skin-from-skull-wrap.md): copy the skull layer
   // onto the skin layer, then move each copied vertex outward onto the reference mesh,
   // which on the skin-draw page is the skin. Endpoints only: move_vertex rotates the
@@ -3899,12 +3899,15 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // Profiling (2026-11-22): the frame timings above, and a hash of what the last frame
   // put in the stroke, surface and reference vertex sinks (the filled prefix, bit for
   // bit), so a script can check that a speed-up leaves the picture unchanged.
-  const vertex_sink_hash = (sink: VertexSink): string => {
-    const words = new Uint32Array(sink.data.buffer, sink.data.byteOffset, sink.length);
+  // The reference's hash is of its static GPU vertices (unshaded since the shading moved to
+  // the shader), so it no longer changes with the camera.
+  const float_array_hash = (data: Float32Array): string => {
+    const words = new Uint32Array(data.buffer, data.byteOffset, data.length);
     let hash = 0x811c9dc5;
     for (let i = 0; i < words.length; i++) hash = Math.imul(hash ^ words[i], 0x01000193) >>> 0;
-    return `${sink.length}:${hash.toString(16)}`;
+    return `${data.length}:${hash.toString(16)}`;
   };
+  const vertex_sink_hash = (sink: VertexSink): string => float_array_hash(sink.data.subarray(0, sink.length));
   Object.assign(window, {
     debug_frame_timings: () => frame_timings,
     debug_reset_frame_timings: () => {
@@ -3916,7 +3919,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     debug_frame_vertex_hash: () => ({
       strokes: vertex_sink_hash(stroke_sink),
       surfaces: vertex_sink_hash(surface_sink),
-      reference: vertex_sink_hash(reference_sink),
+      reference: float_array_hash(uploaded_reference_vertices),
     }),
     // The next surface mesh goes up whole (so a check can compare a frame drawn from the
     // buffer kept slice by slice with one drawn from a whole upload).

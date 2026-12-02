@@ -4,7 +4,7 @@
 // every record. Adding a drawing page = adding a record here.
 import { Layer } from "./document";
 import { ReferenceMesh } from "./reference";
-import { load_eyeball_mesh_in_skull_frame, load_skin_reference_mesh, load_skull_mandible_teeth_mesh } from "./drawing_page_meshes";
+import { load_body_skeleton_mesh, load_body_skin_mesh, load_eyeball_mesh_in_skull_frame, load_skin_reference_mesh, load_skull_mandible_teeth_mesh } from "./drawing_page_meshes";
 
 // Loads a mesh in world units; null = it could not be loaded. Called with the page name,
 // which only labels console errors.
@@ -17,6 +17,10 @@ export type DrawingPage = {
   locked_layers: Layer[]; // shown, but never picked or drawn on
   hidden_layers: Layer[]; // neither drawn nor picked
   load_reference_mesh: ReferenceMeshLoader | null; // null = no mesh behind the drawing, no "ref" button
+  // The rest of the body, shown and hidden with the reference by the "ref" button
+  // (plan-body-reference-model.md Q2). Kept apart from `load_reference_mesh`, which the
+  // skin wrap projects onto (sketchpad.ts wrap_skull_onto_skin). null = the head alone.
+  load_body_mesh: ReferenceMeshLoader | null;
   load_eyeball_mesh: ReferenceMeshLoader | null; // non-null = the "eyes" button shows it with the reference
   shows_opacity_and_clip_sliders: boolean; // the reference opacity slider and the sagittal clip plane slider
   description_html: string; // the front page's line after the name (trusted HTML: `<code>` etc.)
@@ -35,6 +39,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     // The skin drawing lives in the same document; it belongs to the skin-draw page.
     hidden_layers: ["skin"],
     load_reference_mesh: load_skull_mandible_teeth_mesh,
+    load_body_mesh: load_body_skeleton_mesh, // the bones below the skull
     load_eyeball_mesh: null,
     shows_opacity_and_clip_sliders: false,
     description_html: "the same drawing view over the Z-Anatomy skull + mandible + upper teeth (Frankfurt frame), document <code>skull-zanatomy</code> with the reference landmarks as named vertices.",
@@ -55,6 +60,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     locked_layers: ["skull"],
     hidden_layers: [],
     load_reference_mesh: load_skin_reference_mesh,
+    load_body_mesh: load_body_skin_mesh, // the skin below the head
     load_eyeball_mesh: load_eyeball_mesh_in_skull_frame,
     shows_opacity_and_clip_sliders: true,
     description_html: "the skin drawn over the finished skull: the same <code>skull-zanatomy</code> document as skull-draw (skull layer locked) over the Z-Anatomy skin mesh, with opacity slider, eyeballs and a sagittal clip plane.",
@@ -71,6 +77,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     locked_layers: [],
     hidden_layers: [],
     load_reference_mesh: null,
+    load_body_mesh: null,
     load_eyeball_mesh: null,
     shows_opacity_and_clip_sliders: false,
     description_html: "the same drawing view on document <code>native-head</code>: the head from the native editor, one side stored and the other mirrored.",
@@ -88,6 +95,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     locked_layers: ["skull"],
     hidden_layers: [],
     load_reference_mesh: null,
+    load_body_mesh: null,
     load_eyeball_mesh: null,
     shows_opacity_and_clip_sliders: false,
     description_html: "the corrected head, document <code>head-corrected</code>: the scan head warped to the native head's proportions, one side stored and the other mirrored, the skull layer locked, no reference mesh.",
@@ -103,6 +111,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     locked_layers: [],
     hidden_layers: [],
     load_reference_mesh: null,
+    load_body_mesh: null,
     load_eyeball_mesh: null,
     shows_opacity_and_clip_sliders: false,
     description_html: "two patches sharing one thick stroke, document <code>contour-stub-minimal</code>: in the picture view the outline crosses from one patch to the other along the shared stroke.",

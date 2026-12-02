@@ -7,7 +7,7 @@ import { OrbitCamera, camera_basis } from "./camera";
 import { V3, v3, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_sub } from "./math";
 import { Rgb, VertexSink, push_vertex } from "./vertex_sink";
 
-const REFERENCE_AMBIENT = 0.2; // dimmer than surfaces (LOFT_AMBIENT 0.35)
+export const REFERENCE_AMBIENT = 0.2; // dimmer than surfaces (LOFT_AMBIENT 0.35)
 export const REFERENCE_COLOR: Rgb = { r: 0.5, g: 0.48, b: 0.46 };
 const REFERENCE_HEIGHT_WORLD_UNITS = 0.2; // meters
 
@@ -180,7 +180,41 @@ export function frankfurt_to_mesh(frame: FrankfurtFrame, coordinates: V3): V3 {
   );
 }
 
+// The reference model's static vertex layout (render.ts ReferenceModel, plan-body-reference-model.md
+// step 2): position, the triangle's unit normal, base color, unshaded. The headlight of
+// append_reference_mesh is applied in the vertex shader, so this array is built only when
+// the set of meshes shown changes, not per frame.
+export const FLOATS_PER_REFERENCE_VERTEX = 9;
+
+export function reference_vertices_from_meshes(meshes: ReferenceMesh[]): Float32Array {
+  let triangle_count = 0;
+  for (const mesh of meshes) triangle_count += mesh.triangle_normals.length;
+  const vertices = new Float32Array(triangle_count * 3 * FLOATS_PER_REFERENCE_VERTEX);
+  let at = 0;
+  for (const mesh of meshes) {
+    for (let triangle = 0; triangle < mesh.triangle_normals.length; triangle++) {
+      const normal = mesh.triangle_normals[triangle];
+      const color = mesh.triangle_colors[triangle];
+      for (let corner = 0; corner < 3; corner++) {
+        const position = mesh.triangle_positions[triangle * 3 + corner];
+        vertices[at++] = position.x;
+        vertices[at++] = position.y;
+        vertices[at++] = position.z;
+        vertices[at++] = normal.x;
+        vertices[at++] = normal.y;
+        vertices[at++] = normal.z;
+        vertices[at++] = color.r;
+        vertices[at++] = color.g;
+        vertices[at++] = color.b;
+      }
+    }
+  }
+  return vertices;
+}
+
 // Flat-shaded headlight, same scheme as surfaces but dimmer (two-sided).
+// The sketchpad's reference is shaded on the GPU instead (render.ts REFERENCE_VERTEX_SHADER,
+// the same formula); head_meshes.ts still shades its meshes here.
 export function append_reference_mesh(mesh: ReferenceMesh, camera: OrbitCamera, out: VertexSink): void {
   const camera_forward = camera_basis(camera).forward;
   for (let triangle = 0; triangle < mesh.triangle_normals.length; triangle++) {

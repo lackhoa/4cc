@@ -2,6 +2,7 @@
 
 import { DEFAULT_LINE_HALF_WIDTH, LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES, SURFACE_DEPTH_PUSH_FIXED } from "./line_depth";
 import { Mat4, V3 } from "./math";
+import { FLOATS_PER_REFERENCE_VERTEX, REFERENCE_AMBIENT } from "./reference";
 import { FLOATS_PER_SHADED_VERTEX, UNLIT_NORMAL_WITH_DIRECTION_LENGTH } from "./vertex_sink";
 
 // One clipping plane (plan-skin-over-skull-study.md Q5): fragments with
@@ -44,7 +45,8 @@ export const BACKGROUND_COLOR = { r: 0.384, g: 0.384, b: 0.384 };
 // Headlight on the patch fills and the spheres: brightness
 // SURFACE_AMBIENT + (1 - SURFACE_AMBIENT) * |dot(unit normal, camera forward)|, two-sided
 // through the abs. Lit by SHADED_SURFACE_VERTEX_SHADER; patch.ts brightness_of_normal is
-// the same formula CPU-side. (The reference model is lit CPU-side, reference.ts.)
+// the same formula CPU-side. (The reference model is lit by REFERENCE_VERTEX_SHADER, with
+// its own dimmer ambient, reference.ts REFERENCE_AMBIENT.)
 export const SURFACE_AMBIENT = 0.35;
 
 // The fill program: per-vertex base color and unit normal (FLOATS_PER_SHADED_VERTEX),
@@ -119,8 +121,9 @@ export type LineRenderer = {
   u_view_projection: WebGLUniformLocation;
   u_clip_plane: WebGLUniformLocation;
   u_clip_enabled: WebGLUniformLocation;
-  reference_buffer: WebGLBuffer; // reference model, triangle list, drawn first (depth writes on)
-  reference_vertex_count: number;
+  // The reference model: drawn first (depth writes on) when opaque, by
+  // draw_reference_model_translucent in the caller's blended pass when not.
+  reference: ReferenceModel;
   stroke_buffer: WebGLBuffer; // committed stroke ribbons, triangle list
   stroke_buffer_capacity_bytes: number; // see upload_into_growing_buffer
   stroke_vertex_count: number;
@@ -193,8 +196,7 @@ export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
     u_view_projection: gl.getUniformLocation(program, "u_view_projection")!,
     u_clip_plane: gl.getUniformLocation(program, "u_clip_plane")!,
     u_clip_enabled: gl.getUniformLocation(program, "u_clip_enabled")!,
-    reference_buffer: gl.createBuffer()!,
-    reference_vertex_count: 0,
+    reference: create_reference_model(gl),
     stroke_buffer: gl.createBuffer()!,
     stroke_buffer_capacity_bytes: 0,
     stroke_vertex_count: 0,
@@ -228,13 +230,213 @@ export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
   };
 }
 
-// vertices: interleaved [x,y,z, r,g,b] triangle list of the reference model;
-// empty array hides it.
-export function set_reference_mesh(renderer: LineRenderer, vertices: Float32Array): void {
-  const gl = renderer.gl;
-  gl.bindBuffer(gl.ARRAY_BUFFER, renderer.reference_buffer);
-  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW);
-  renderer.reference_vertex_count = vertices.length / 6;
+// The reference model on the GPU (plan-body-reference-model.md step 2): one static vertex
+// buffer in the reference.ts FLOATS_PER_REFERENCE_VERTEX layout (position, triangle unit
+// normal, base color), uploaded only when the meshes shown change. The headlight of
+// reference.ts append_reference_mesh is applied per vertex here: every corner of a triangle
+// carries the triangle's normal, so the shading stays flat. The opacity is a uniform.
+// Translucent (alpha < 1): drawn back to front through an index buffer, the triangles
+// re-sorted by their center's distance to the eye when the eye moved, depth writes off,
+// as TranslucentMesh draws (the vertex data stays put, only the indices move).
+const REFERENCE_VERTEX_SHADER = `
+attribute vec3 a_position;
+attribute vec3 a_normal;
+attribute vec3 a_color;
+uniform mat4 u_view_projection;
+uniform vec3 u_camera_forward;
+varying vec3 v_color;
+varying vec3 v_world_position;
+void main() {
+  gl_Position = u_view_projection * vec4(a_position, 1.0);
+  float brightness = ${REFERENCE_AMBIENT.toFixed(6)} + ${(1 - REFERENCE_AMBIENT).toFixed(6)} * abs(dot(a_normal, u_camera_forward));
+  v_color = a_color * brightness;
+  v_world_position = a_position;
+}`;
+
+const REFERENCE_FRAGMENT_SHADER = `
+precision mediump float;
+varying vec3 v_color;
+varying vec3 v_world_position;
+uniform float u_alpha;
+${CLIP_SHADER_UNIFORMS}
+void main() {${CLIP_SHADER_DISCARD}
+  gl_FragColor = vec4(v_color * u_alpha, u_alpha);
+}`;
+
+// Sort keys of the translucent draw: the far-first distance rank, quantized to
+// REFERENCE_SORT_DISTANCE_LEVELS steps of the farthest triangle's distance, times
+// REFERENCE_SORT_TRIANGLE_LIMIT, plus the triangle index, so one native numeric sort of a
+// Float64Array orders the triangles (both factors' product stays below 2^53).
+const REFERENCE_SORT_DISTANCE_LEVELS = 2 ** 20;
+const REFERENCE_SORT_TRIANGLE_LIMIT = 2 ** 21;
+
+export type ReferenceModel = {
+  gl: WebGLRenderingContext;
+  program: WebGLProgram;
+  u_view_projection: WebGLUniformLocation;
+  u_camera_forward: WebGLUniformLocation;
+  u_alpha: WebGLUniformLocation;
+  u_clip_plane: WebGLUniformLocation;
+  u_clip_enabled: WebGLUniformLocation;
+  a_position: number;
+  a_normal: number;
+  a_color: number;
+  vertex_buffer: WebGLBuffer;
+  vertex_count: number;
+  triangle_centers: Float32Array; // 3 floats per triangle, for the translucent sort
+  sort_keys: Float64Array; // one per triangle, see REFERENCE_SORT_DISTANCE_LEVELS
+  index_buffer: WebGLBuffer; // the triangles' corners back to front for sorted_eye
+  sorted_indices: Uint32Array;
+  sorted_eye: V3 | null; // eye the upload in `index_buffer` was sorted for; null = needs a sort
+  camera_forward: V3; // the headlight direction of the next draw
+  alpha: number; // 1 = opaque, drawn by render_frame
+};
+
+export function create_reference_model(gl: WebGLRenderingContext): ReferenceModel {
+  // The whole body is more than 65535 vertices: the translucent draw needs 32-bit indices.
+  if (gl.getExtension("OES_element_index_uint") === null) throw new Error("WebGL: OES_element_index_uint not available");
+  const program = link_program(gl, REFERENCE_VERTEX_SHADER, REFERENCE_FRAGMENT_SHADER);
+  return {
+    gl,
+    program,
+    u_view_projection: gl.getUniformLocation(program, "u_view_projection")!,
+    u_camera_forward: gl.getUniformLocation(program, "u_camera_forward")!,
+    u_alpha: gl.getUniformLocation(program, "u_alpha")!,
+    u_clip_plane: gl.getUniformLocation(program, "u_clip_plane")!,
+    u_clip_enabled: gl.getUniformLocation(program, "u_clip_enabled")!,
+    a_position: gl.getAttribLocation(program, "a_position"),
+    a_normal: gl.getAttribLocation(program, "a_normal"),
+    a_color: gl.getAttribLocation(program, "a_color"),
+    vertex_buffer: gl.createBuffer()!,
+    vertex_count: 0,
+    triangle_centers: new Float32Array(0),
+    sort_keys: new Float64Array(0),
+    index_buffer: gl.createBuffer()!,
+    sorted_indices: new Uint32Array(0),
+    sorted_eye: null,
+    camera_forward: { x: 0, y: 0, z: 1 },
+    alpha: 1,
+  };
+}
+
+// vertices: the reference.ts FLOATS_PER_REFERENCE_VERTEX triangle list of every mesh shown;
+// empty array hides the reference. Uploaded once, kept until the next call.
+export function set_reference_model_vertices(renderer: LineRenderer, vertices: Float32Array): void {
+  const model = renderer.reference;
+  const gl = model.gl;
+  gl.bindBuffer(gl.ARRAY_BUFFER, model.vertex_buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+  model.vertex_count = vertices.length / FLOATS_PER_REFERENCE_VERTEX;
+  const triangle_count = model.vertex_count / 3;
+  if (triangle_count >= REFERENCE_SORT_TRIANGLE_LIMIT) throw new Error(`reference model: ${triangle_count} triangles, the sort keys hold ${REFERENCE_SORT_TRIANGLE_LIMIT}`);
+  const stride = FLOATS_PER_REFERENCE_VERTEX;
+  model.triangle_centers = new Float32Array(triangle_count * 3);
+  for (let triangle = 0; triangle < triangle_count; triangle++) {
+    const base = triangle * 3 * stride;
+    for (let axis = 0; axis < 3; axis++) {
+      model.triangle_centers[triangle * 3 + axis] = (vertices[base + axis] + vertices[base + stride + axis] + vertices[base + 2 * stride + axis]) / 3;
+    }
+  }
+  model.sort_keys = new Float64Array(triangle_count);
+  model.sorted_indices = new Uint32Array(triangle_count * 3);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, model.index_buffer);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, model.sorted_indices.byteLength, gl.DYNAMIC_DRAW);
+  model.sorted_eye = null;
+  console.log(`reference model: uploaded ${triangle_count} triangles`);
+}
+
+// The headlight direction and the opacity of the next draw of the reference.
+export function set_reference_model_shading(renderer: LineRenderer, camera_forward: V3, alpha: number): void {
+  renderer.reference.camera_forward = camera_forward;
+  renderer.reference.alpha = alpha;
+}
+
+function sort_reference_model(model: ReferenceModel, eye: V3): void {
+  const triangle_count = model.vertex_count / 3;
+  const centers = model.triangle_centers;
+  const keys = model.sort_keys;
+  let farthest = 0;
+  for (let triangle = 0; triangle < triangle_count; triangle++) {
+    const x = centers[triangle * 3] - eye.x;
+    const y = centers[triangle * 3 + 1] - eye.y;
+    const z = centers[triangle * 3 + 2] - eye.z;
+    const distance = Math.sqrt(x * x + y * y + z * z);
+    keys[triangle] = distance;
+    if (distance > farthest) farthest = distance;
+  }
+  const levels_per_distance = farthest > 0 ? (REFERENCE_SORT_DISTANCE_LEVELS - 1) / farthest : 0;
+  for (let triangle = 0; triangle < triangle_count; triangle++) {
+    const nearness_rank = Math.round((farthest - keys[triangle]) * levels_per_distance);
+    keys[triangle] = nearness_rank * REFERENCE_SORT_TRIANGLE_LIMIT + triangle;
+  }
+  keys.sort();
+  for (let slot = 0; slot < triangle_count; slot++) {
+    const triangle = keys[slot] % REFERENCE_SORT_TRIANGLE_LIMIT;
+    model.sorted_indices[slot * 3] = triangle * 3;
+    model.sorted_indices[slot * 3 + 1] = triangle * 3 + 1;
+    model.sorted_indices[slot * 3 + 2] = triangle * 3 + 2;
+  }
+  const gl = model.gl;
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, model.index_buffer);
+  gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, model.sorted_indices);
+  model.sorted_eye = { x: eye.x, y: eye.y, z: eye.z };
+}
+
+// Puts the reference program in use on the vertex buffer, uniforms set. The caller draws,
+// then calls finish_reference_model_draw.
+function use_reference_program(model: ReferenceModel, view_projection: Mat4, clip: ClipPlane | null): void {
+  const gl = model.gl;
+  const forward = model.camera_forward;
+  gl.useProgram(model.program);
+  gl.uniformMatrix4fv(model.u_view_projection, false, view_projection);
+  gl.uniform3f(model.u_camera_forward, forward.x, forward.y, forward.z);
+  gl.uniform1f(model.u_alpha, model.alpha);
+  set_clip_plane_uniforms(gl, model.u_clip_plane, model.u_clip_enabled, clip);
+  const stride = FLOATS_PER_REFERENCE_VERTEX * 4;
+  gl.bindBuffer(gl.ARRAY_BUFFER, model.vertex_buffer);
+  gl.enableVertexAttribArray(model.a_position);
+  gl.vertexAttribPointer(model.a_position, 3, gl.FLOAT, false, stride, 0);
+  gl.enableVertexAttribArray(model.a_normal);
+  gl.vertexAttribPointer(model.a_normal, 3, gl.FLOAT, false, stride, 3 * 4);
+  gl.enableVertexAttribArray(model.a_color);
+  gl.vertexAttribPointer(model.a_color, 3, gl.FLOAT, false, stride, 6 * 4);
+}
+
+// The other programs enable the arrays they read: leave none of ours enabled behind them.
+function finish_reference_model_draw(model: ReferenceModel): void {
+  const gl = model.gl;
+  gl.disableVertexAttribArray(model.a_position);
+  gl.disableVertexAttribArray(model.a_normal);
+  gl.disableVertexAttribArray(model.a_color);
+}
+
+// The opaque draw, from render_frame (depth writes on).
+function draw_reference_model_opaque(model: ReferenceModel, view_projection: Mat4, clip: ClipPlane | null): void {
+  use_reference_program(model, view_projection, clip);
+  model.gl.drawArrays(model.gl.TRIANGLES, 0, model.vertex_count);
+  finish_reference_model_draw(model);
+}
+
+// The translucent draw, for render_frame's `draw_translucent` pass: over what was drawn
+// before, depth test on, depth writes off, back to front. Does nothing while the reference
+// is opaque or empty.
+export function draw_reference_model_translucent(renderer: LineRenderer, view_projection: Mat4, eye: V3, clip: ClipPlane | null): void {
+  const model = renderer.reference;
+  if (model.vertex_count === 0 || model.alpha >= 1) return;
+  const eye_moved = model.sorted_eye === null
+    || model.sorted_eye.x !== eye.x || model.sorted_eye.y !== eye.y || model.sorted_eye.z !== eye.z;
+  if (eye_moved) sort_reference_model(model, eye);
+  const gl = model.gl;
+  use_reference_program(model, view_projection, clip);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, model.index_buffer);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthMask(false);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); // premultiplied in the fragment shader
+  gl.drawElements(gl.TRIANGLES, model.vertex_count, gl.UNSIGNED_INT, 0);
+  gl.disable(gl.BLEND);
+  gl.depthMask(true);
+  finish_reference_model_draw(model);
 }
 
 // Writes `vertices` to the front of `buffer`, whose storage only grows: an upload that fits
@@ -460,9 +662,9 @@ export function render_frame(renderer: LineRenderer, view_projection: Mat4, clip
 
   set_clip_plane_uniforms(gl, renderer.u_clip_plane, renderer.u_clip_enabled, clip);
 
-  if (renderer.reference_vertex_count > 0) {
-    bind_interleaved_buffer(renderer, renderer.reference_buffer);
-    gl.drawArrays(gl.TRIANGLES, 0, renderer.reference_vertex_count);
+  if (renderer.reference.vertex_count > 0 && renderer.reference.alpha >= 1) {
+    draw_reference_model_opaque(renderer.reference, view_projection, clip);
+    gl.useProgram(renderer.program);
   }
 
   if (renderer.surface_vertex_count > 0) {
