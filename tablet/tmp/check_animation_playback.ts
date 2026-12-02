@@ -12,7 +12,7 @@ import {
   animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame,
 } from "../src/animation";
 import { default_camera } from "../src/camera";
-import { EYEBALL_BONE_ID, empty_document, set_blink_weight, set_bone_turns } from "../src/document";
+import { EYEBALL_BONE_ID, empty_document, enforce_midline, set_blink_weight, set_bone_turns } from "../src/document";
 import { begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, update_pinned_vertex_positions } from "../src/patch";
 import { apply_document_state, serialize_document_state } from "../src/persistence";
 
@@ -151,7 +151,9 @@ if (document_path !== undefined) {
   const tablet_document = empty_document();
   if (!apply_document_state(readFileSync(document_path, "utf8"), tablet_document, default_camera())) throw new Error(`could not load ${document_path}`);
   check(tablet_document.animations.length > 0, `${document_path} has a loop`);
+  // What request_pose_render runs, and what its frame then reads.
   const per_request_pass = (): void => {
+    enforce_midline(tablet_document);
     update_pinned_vertex_positions(tablet_document);
     const cache = document_patch_geometry_cache(tablet_document);
     begin_patch_geometry_check_pass(cache, tablet_document);

@@ -3169,14 +3169,17 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     return true;
   }
   // Step 5: an edit while the loop plays (or waits to play again) pauses it and puts the head
-  // at rest, all three values, so the edit reads the stored shape. A document without a loop,
-  // or a stopped loop, keeps today's behaviour: only the blink opens (reset_blink_before_edit).
+  // at rest, all three values, so the edit reads the stored shape. With no loop in the
+  // document, or the loop stopped, it does nothing: the edit opens the blink alone
+  // (reset_blink_before_edit) and the eye turns stay where their sliders put them.
   function pause_animation_for_edit(): void {
     if (tablet_document.animations.length === 0) return;
     if (!animation_playback.animation_play_is_on) return;
     animation_playback_edit_started(animation_playback, performance.now());
+    const pose_changed = set_pose_to_rest();
+    if (!pose_changed) return;
     // Its passes run now, as in reset_blink_before_edit.
-    if (set_pose_to_rest()) request_render();
+    request_render();
   }
   // Shows the frame of the playing loop for `now_ms` (performance.now() milliseconds), when
   // animation_frame_to_show says a new one is due. The display-frame loop below calls it, and
@@ -3202,21 +3205,22 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // Inside request_render, so it requests no render itself.
   function refresh_animation_playback(): void {
     const document_has_animation = tablet_document.animations.length > 0;
-    if (animation_play_button !== null) {
-      animation_play_button.hidden = !document_has_animation;
-      animation_play_button.classList.toggle("armed", animation_playback.animation_play_is_on);
-      if (animation_playback.animation_play_is_on) {
-        animation_play_button.textContent = "stop";
+    if (document_has_animation !== document_had_animation) {
+      document_had_animation = document_has_animation;
+      if (document_has_animation) {
+        animation_playback_play(animation_playback, performance.now());
       } else {
-        animation_play_button.textContent = "play";
+        set_pose_to_rest();
       }
     }
-    if (document_has_animation === document_had_animation) return;
-    document_had_animation = document_has_animation;
-    if (document_has_animation) {
-      animation_playback_play(animation_playback, performance.now());
+    // After the lines above: a loop that came back plays, and the button says so.
+    if (animation_play_button === null) return;
+    animation_play_button.hidden = !document_has_animation;
+    animation_play_button.classList.toggle("armed", animation_playback.animation_play_is_on);
+    if (animation_playback.animation_play_is_on) {
+      animation_play_button.textContent = "stop";
     } else {
-      set_pose_to_rest();
+      animation_play_button.textContent = "play";
     }
   }
   // Step 6: stop puts the head at rest and keeps the loop off (no resume after an edit); play
