@@ -923,9 +923,13 @@ export function add_patch(tablet_document: TabletDocument, strokes: StrokeId[]):
 // from each end, so the curve is the segment until the user bends it. d0/d3
 // are OFFSETS from those 1/3 and 2/3 points, so straight = zero offsets (a
 // chord-sized offset would put p1 at 2/3 and p2 at 1/3: crossed handles).
+// The new stroke has one handle (has_one_handle; zero offsets are equal offsets); the
+// "1 handle" button gives it two.
 // TOUR pen-stroke-to-ribbon/stroke-enters-document
 export function add_straight_stroke(tablet_document: TabletDocument, p0_vertex: VertexId, p3_vertex: VertexId, layer: Layer): StrokeId {
-  return add_stroke(tablet_document, p0_vertex, p3_vertex, v3(0, 0, 0), v3(0, 0, 0), layer);
+  const stroke_id = add_stroke(tablet_document, p0_vertex, p3_vertex, v3(0, 0, 0), v3(0, 0, 0), layer);
+  stroke_by_id(tablet_document, stroke_id).has_one_handle = true;
+  return stroke_id;
 }
 
 // Delete one stroke. Surfaces built on it are deleted with it; vertices no
@@ -1446,21 +1450,7 @@ export function move_vertex(tablet_document: TabletDocument, vertex_id: VertexId
   const old_position = vertex_position(tablet_document, vertex_id);
   for (const stroke of tablet_document.strokes) {
     if (stroke.p0_vertex !== vertex_id && stroke.p3_vertex !== vertex_id) continue;
-    const other_vertex = stroke.p0_vertex === vertex_id ? stroke.p3_vertex : stroke.p0_vertex;
-    const other = vertex_position(tablet_document, other_vertex);
-    // Chord orientation is irrelevant: the minimal rotation a -> b equals -a -> -b.
-    const old_chord = v3_sub(old_position, other);
-    const new_chord = v3_sub(new_position, other);
-    if (v3_length(old_chord) < COLLINEAR_EPSILON || v3_length(new_chord) < COLLINEAR_EPSILON) continue;
-    const from = v3_normalize(old_chord);
-    const to = v3_normalize(new_chord);
-    const flip_axis = fallback_perpendicular(from);
-    // The chords are world-space, so the offsets are turned in world space too.
-    const world_offsets = stroke_world_handle_offsets(stroke, tablet_document);
-    set_stroke_world_handle_offsets(stroke, tablet_document, {
-      d0: v3_rotate_between_directions(world_offsets.d0, from, to, flip_axis),
-      d3: v3_rotate_between_directions(world_offsets.d3, from, to, flip_axis),
-    });
+    turn_stroke_offsets_with_moved_end(tablet_document, stroke, vertex_id, old_position, new_position);
   }
   set_vertex_world_position(tablet_document, vertex_id, new_position);
   // The chord rotations above changed the tangents at both ends of every
@@ -1472,6 +1462,69 @@ export function move_vertex(tablet_document: TabletDocument, vertex_id: VertexId
   }
   for (const knot of tablet_document.smooth_knots) {
     if (touched_vertices.has(knot.vertex)) enforce_smooth_knot(tablet_document, knot, knot.stroke_a);
+  }
+}
+
+// Turn the offsets of a stroke whose end `moved_vertex` goes from `old_position` to
+// `new_position` (its other end staying) by the minimal rotation taking the old chord
+// direction to the new one (move_vertex). Call before the vertex is moved.
+function turn_stroke_offsets_with_moved_end(
+  tablet_document: TabletDocument, stroke: Stroke, moved_vertex: VertexId, old_position: V3, new_position: V3,
+): void {
+  const other_vertex = stroke.p0_vertex === moved_vertex ? stroke.p3_vertex : stroke.p0_vertex;
+  const other = vertex_position(tablet_document, other_vertex);
+  // Chord orientation is irrelevant: the minimal rotation a -> b equals -a -> -b.
+  const old_chord = v3_sub(old_position, other);
+  const new_chord = v3_sub(new_position, other);
+  if (v3_length(old_chord) < COLLINEAR_EPSILON || v3_length(new_chord) < COLLINEAR_EPSILON) return;
+  const from = v3_normalize(old_chord);
+  const to = v3_normalize(new_chord);
+  const flip_axis = fallback_perpendicular(from);
+  // The chords are world-space, so the offsets are turned in world space too.
+  const world_offsets = stroke_world_handle_offsets(stroke, tablet_document);
+  set_stroke_world_handle_offsets(stroke, tablet_document, {
+    d0: v3_rotate_between_directions(world_offsets.d0, from, to, flip_axis),
+    d3: v3_rotate_between_directions(world_offsets.d3, from, to, flip_axis),
+  });
+}
+
+// Move the vertices together by one world step (a drag of whole lines). A stroke with
+// both ends among them is translated: its offsets are kept, so its shape is exactly the
+// same. A stroke with one end among them turns its offsets with its chord, as in
+// move_vertex. Then the smooth knots at the touched vertices are re-aimed, a translated
+// stroke leading (so it keeps its shape and its neighbour follows), else stroke_a.
+// Moving the vertices one by one with move_vertex would turn a translated stroke at the
+// first end and back at the second, re-aiming its knots in between, which bends it.
+export function translate_vertices(tablet_document: TabletDocument, vertex_ids: readonly VertexId[], world_step: V3): void {
+  const moved_vertices = new Set<VertexId>(vertex_ids);
+  const translated_strokes = new Set<StrokeId>();
+  const touched_vertices = new Set<VertexId>();
+  for (const stroke of tablet_document.strokes) {
+    const start_moves = moved_vertices.has(stroke.p0_vertex);
+    const end_moves = moved_vertices.has(stroke.p3_vertex);
+    if (start_moves && end_moves) translated_strokes.add(stroke.id);
+    if (start_moves || end_moves) {
+      touched_vertices.add(stroke.p0_vertex);
+      touched_vertices.add(stroke.p3_vertex);
+    }
+  }
+  // Every turn reads the old positions: the other end of a turned stroke does not move.
+  for (const stroke of tablet_document.strokes) {
+    if (translated_strokes.has(stroke.id)) continue;
+    for (const end_vertex of [stroke.p0_vertex, stroke.p3_vertex]) {
+      if (!moved_vertices.has(end_vertex)) continue;
+      const old_position = vertex_position(tablet_document, end_vertex);
+      turn_stroke_offsets_with_moved_end(tablet_document, stroke, end_vertex, old_position, v3_add(old_position, world_step));
+    }
+  }
+  for (const vertex_id of moved_vertices) {
+    set_vertex_world_position(tablet_document, vertex_id, v3_add(vertex_position(tablet_document, vertex_id), world_step));
+  }
+  for (const knot of tablet_document.smooth_knots) {
+    if (!touched_vertices.has(knot.vertex)) continue;
+    let leader_stroke = knot.stroke_a;
+    if (translated_strokes.has(knot.stroke_b) && !translated_strokes.has(knot.stroke_a)) leader_stroke = knot.stroke_b;
+    enforce_smooth_knot(tablet_document, knot, leader_stroke);
   }
 }
 
@@ -1660,6 +1713,70 @@ export function bezier_tangent(points: StrokeControlPoints, t: number): V3 {
   );
 }
 
+// A new vertex at `world_position` on the source vertex's bone, with the source's junction
+// width and fade stored as its own numbers (a source pinned to a stroke gives the numbers
+// it reads from its host there).
+function add_vertex_copy(tablet_document: TabletDocument, source_vertex_id: VertexId, world_position: V3): VertexId {
+  const source = vertex_by_id(tablet_document, source_vertex_id);
+  const copy_id = add_vertex(tablet_document, world_position, source.bone_id);
+  const copy = vertex_by_id(tablet_document, copy_id);
+  store_vertex_junction_value(copy, "width", vertex_junction_value(tablet_document, source_vertex_id, "width"));
+  store_vertex_junction_value(copy, "fade", vertex_junction_value(tablet_document, source_vertex_id, "fade"));
+  return copy_id;
+}
+
+// What a copied stroke takes from its source besides its shape and its ends (copy_layer_strokes,
+// duplicate_strokes): the middle width and fade offsets, the inhibited, hidden, one-sided and
+// one-handle flags, the facing within limit and the line color.
+function copy_stroke_look(source: Stroke, copy: Stroke): void {
+  if (source.width_middle_offsets !== undefined) copy.width_middle_offsets = [...source.width_middle_offsets];
+  if (source.is_inhibited === true) copy.is_inhibited = true;
+  if (source.is_hidden === true) copy.is_hidden = true;
+  if (source.is_one_sided === true) copy.is_one_sided = true;
+  if (source.has_one_handle === true) copy.has_one_handle = true;
+  if (source.drawn_whole_facing_within_turns !== undefined) copy.drawn_whole_facing_within_turns = source.drawn_whole_facing_within_turns;
+  if (source.line_color !== undefined) copy.line_color = { ...source.line_color };
+  if (source.fade_middle_offsets !== undefined) copy.fade_middle_offsets = [...source.fade_middle_offsets];
+}
+
+// Copy each of the strokes (the sketchpad's duplicate button): the same shape and look on
+// the same layer, on new end vertices moved by `world_shift`. Two of the strokes sharing an
+// end vertex share its copy, and a smooth knot between two of them is copied. Not carried:
+// names, vertex pins (the copies' ends are free), closes_onto_stroke, on_surface (the
+// shifted copy is off the surface), patches, and the midline flags of strokes and vertices
+// (enforce_midline would pull a flagged copy back onto x = 0, undoing the shift).
+// Returns old stroke id -> copied stroke id.
+export function duplicate_strokes(tablet_document: TabletDocument, stroke_ids: readonly StrokeId[], world_shift: V3): Map<StrokeId, StrokeId> {
+  const copied_vertex = new Map<VertexId, VertexId>();
+  const copied_stroke = new Map<StrokeId, StrokeId>();
+  function copy_vertex(vertex_id: VertexId): VertexId {
+    const existing = copied_vertex.get(vertex_id);
+    if (existing !== undefined) return existing;
+    const source_position = vertex_position(tablet_document, vertex_id);
+    const copy_id = add_vertex_copy(tablet_document, vertex_id, v3_add(source_position, world_shift));
+    copied_vertex.set(vertex_id, copy_id);
+    return copy_id;
+  }
+  for (const stroke_id of stroke_ids) {
+    const source = stroke_by_id(tablet_document, stroke_id);
+    // The handle offsets are stored in the space of the end vertices' bone, which the copies
+    // are on too: a shift leaves them as they are.
+    const copy_id = add_stroke(
+      tablet_document, copy_vertex(source.p0_vertex), copy_vertex(source.p3_vertex), { ...source.d0 }, { ...source.d3 }, source.layer,
+    );
+    copy_stroke_look(source, stroke_by_id(tablet_document, copy_id));
+    copied_stroke.set(stroke_id, copy_id);
+  }
+  // A snapshot: the copied knots are appended to the array being walked.
+  for (const knot of [...tablet_document.smooth_knots]) {
+    const stroke_a = copied_stroke.get(knot.stroke_a);
+    const stroke_b = copied_stroke.get(knot.stroke_b);
+    if (stroke_a === undefined || stroke_b === undefined) continue;
+    tablet_document.smooth_knots.push({ vertex: copy_vertex(knot.vertex), stroke_a, stroke_b });
+  }
+  return copied_stroke;
+}
+
 // Copy every stroke of `from_layer` onto `to_layer`, with the patches, pins and smooth
 // knots built on those strokes (plan-skin-from-skull-wrap.md Q4). The copies get fresh
 // vertex and stroke ids and share nothing with the originals; vertex and stroke names are
@@ -1673,13 +1790,11 @@ export function copy_layer_strokes(tablet_document: TabletDocument, from_layer: 
     const existing = copied_vertex.get(vertex_id);
     if (existing !== undefined) return existing;
     const source = vertex_by_id(tablet_document, vertex_id);
-    const copy_id = add_vertex(tablet_document, vertex_world_position(tablet_document, source), source.bone_id);
-    const copy = vertex_by_id(tablet_document, copy_id);
-    if (source.midline === true) copy.midline = true;
     // The numbers the source has, also when it reads them from its host: a copy whose host
     // is copied too is pinned below and drops them again.
-    store_vertex_junction_value(copy, "width", vertex_junction_value(tablet_document, vertex_id, "width"));
-    store_vertex_junction_value(copy, "fade", vertex_junction_value(tablet_document, vertex_id, "fade"));
+    const copy_id = add_vertex_copy(tablet_document, vertex_id, vertex_world_position(tablet_document, source));
+    const copy = vertex_by_id(tablet_document, copy_id);
+    if (source.midline === true) copy.midline = true;
     copied_vertex.set(vertex_id, copy_id);
     return copy_id;
   }
@@ -1690,15 +1805,8 @@ export function copy_layer_strokes(tablet_document: TabletDocument, from_layer: 
     );
     const copy = stroke_by_id(tablet_document, copy_id);
     if (source.midline === true) copy.midline = true;
-    if (source.width_middle_offsets !== undefined) copy.width_middle_offsets = [...source.width_middle_offsets];
-    if (source.is_inhibited === true) copy.is_inhibited = true;
     if (source.on_surface === true) copy.on_surface = true;
-    if (source.is_hidden === true) copy.is_hidden = true;
-    if (source.is_one_sided === true) copy.is_one_sided = true;
-    if (source.has_one_handle === true) copy.has_one_handle = true;
-    if (source.drawn_whole_facing_within_turns !== undefined) copy.drawn_whole_facing_within_turns = source.drawn_whole_facing_within_turns;
-    if (source.line_color !== undefined) copy.line_color = { ...source.line_color };
-    if (source.fade_middle_offsets !== undefined) copy.fade_middle_offsets = [...source.fade_middle_offsets];
+    copy_stroke_look(source, copy);
     // closes_onto_stroke is not carried: it names a stroke of the source layer.
     copied_stroke.set(source.id, copy_id);
   }

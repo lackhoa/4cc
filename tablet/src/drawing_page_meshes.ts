@@ -1,7 +1,7 @@
 // Reference meshes the drawing pages (src/drawing_pages.ts) put behind the drawing, in
 // the skull's Frankfurt frame (mm * WORLD_PER_MM, same as the skull-* pages). Each takes
 // the page name, which only labels the console errors of a missing mesh.
-import { ReferenceMesh, fetch_reference_text, frankfurt_coordinates, parse_obj_mesh_raw, reference_mesh_from_positions } from "./reference";
+import { RawObjMesh, ReferenceMesh, fetch_reference_text, frankfurt_coordinates, parse_obj_mesh_raw, reference_mesh_from_positions } from "./reference";
 import { Skull, WORLD_PER_MM, load_eyeball, load_mandible, load_skull, load_teeth_upper } from "./reference_skull_view";
 import { v3_scale } from "./math";
 
@@ -25,10 +25,38 @@ function concatenate_reference_meshes(meshes: ReferenceMesh[]): ReferenceMesh {
   };
 }
 
+// The bones of the arms in the body skeleton, by .obj object name with its `.l` / `.r` side
+// suffix removed (both sides go to the arms): the shoulder blade, the arm and forearm bones,
+// and the eight carpals. The metacarpals and the hand phalanges are matched by substring in
+// is_arm_bone_name. The clavicle is not an arm bone here: it stays with the trunk.
+const ARM_BONE_NAMES = new Set([
+  "Scapula",
+  "Humerus",
+  "Radius",
+  "Ulna",
+  "Scaphoid bone",
+  "Lunate bone",
+  "Triquetrum bone",
+  "Pisiform bone",
+  "Trapezium bone",
+  "Trapezoid bone",
+  "Capitate bone",
+  "Hamate bone",
+]);
+
+// An arm bone: in ARM_BONE_NAMES, a metacarpal ("First metacarpal bone" ...), or a phalanx
+// "... finger of hand" (the foot's bones say "metatarsal" / "of foot").
+function is_arm_bone_name(object_name: string): boolean {
+  const name_without_side = object_name.replace(/\.[lr]$/, "");
+  if (ARM_BONE_NAMES.has(name_without_side)) return true;
+  if (name_without_side.includes("metacarpal")) return true;
+  return name_without_side.endsWith("of hand");
+}
+
 // A body .obj in the skull's Frankfurt frame, world units: the same transform as the head
-// skin (load_skin_reference_mesh). The skull is loaded for its frame only. Every triangle
-// is REFERENCE_COLOR.
-async function load_body_mesh_in_skull_frame(page_name: string, mesh_name: string): Promise<ReferenceMesh | null> {
+// skin (load_skin_reference_mesh). The skull is loaded for its frame only. The positions
+// of the returned mesh are in world units.
+async function load_body_obj_in_skull_frame(page_name: string, mesh_name: string): Promise<RawObjMesh | null> {
   const [skull, obj_text] = await Promise.all([load_skull(page_name), fetch_reference_text(`/reference/${mesh_name}.obj`)]);
   if (skull === null || obj_text === null) return null;
   const raw = parse_obj_mesh_raw(obj_text);
@@ -37,17 +65,50 @@ async function load_body_mesh_in_skull_frame(page_name: string, mesh_name: strin
     return null;
   }
   const positions_world = raw.positions.map((p) => v3_scale(frankfurt_coordinates(skull.frame, p), WORLD_PER_MM));
-  const mesh = reference_mesh_from_positions(positions_world, raw.triangle_indices);
   console.log(`${page_name}: loaded ${mesh_name}, ${raw.triangle_indices.length / 3} triangles`);
+  return { positions: positions_world, triangle_indices: raw.triangle_indices, triangle_object_names: raw.triangle_object_names };
+}
+
+// The triangles of `obj_world` (positions in world units) whose object name passes
+// `keeps_object_name`. Every triangle is REFERENCE_COLOR.
+function reference_mesh_of_objects(obj_world: RawObjMesh, keeps_object_name: (object_name: string) => boolean): ReferenceMesh {
+  const triangle_indices: number[] = [];
+  obj_world.triangle_object_names.forEach((object_name, triangle) => {
+    if (!keeps_object_name(object_name)) return;
+    triangle_indices.push(obj_world.triangle_indices[3 * triangle], obj_world.triangle_indices[3 * triangle + 1], obj_world.triangle_indices[3 * triangle + 2]);
+  });
+  return reference_mesh_from_positions(obj_world.positions, triangle_indices);
+}
+
+// The body skeleton is fetched and parsed once for both of its loaders below; the first
+// caller's page name labels its console messages.
+let body_skeleton_obj_world_promise: Promise<RawObjMesh | null> | null = null;
+
+function load_body_skeleton_obj_world(page_name: string): Promise<RawObjMesh | null> {
+  if (body_skeleton_obj_world_promise === null) body_skeleton_obj_world_promise = load_body_obj_in_skull_frame(page_name, BODY_SKELETON_NAME);
+  return body_skeleton_obj_world_promise;
+}
+
+// Every bone below the skull except the arms (is_arm_bone_name); the clavicle is in here.
+export async function load_body_skeleton_mesh_without_arms(page_name: string): Promise<ReferenceMesh | null> {
+  const obj_world = await load_body_skeleton_obj_world(page_name);
+  if (obj_world === null) return null;
+  return reference_mesh_of_objects(obj_world, (object_name) => !is_arm_bone_name(object_name));
+}
+
+// The arm bones of the body skeleton, both sides: scapula to hand (is_arm_bone_name).
+export async function load_body_skeleton_arms_mesh(page_name: string): Promise<ReferenceMesh | null> {
+  const obj_world = await load_body_skeleton_obj_world(page_name);
+  if (obj_world === null) return null;
+  const mesh = reference_mesh_of_objects(obj_world, is_arm_bone_name);
+  if (mesh.triangle_colors.length === 0) console.error(`${page_name}: ${BODY_SKELETON_NAME} has no arm bones (ARM_BONE_NAMES matched no object name)`);
   return mesh;
 }
 
-export async function load_body_skeleton_mesh(page_name: string): Promise<ReferenceMesh | null> {
-  return load_body_mesh_in_skull_frame(page_name, BODY_SKELETON_NAME);
-}
-
 export async function load_body_skin_mesh(page_name: string): Promise<ReferenceMesh | null> {
-  return load_body_mesh_in_skull_frame(page_name, BODY_SKIN_NAME);
+  const obj_world = await load_body_obj_in_skull_frame(page_name, BODY_SKIN_NAME);
+  if (obj_world === null) return null;
+  return reference_mesh_from_positions(obj_world.positions, obj_world.triangle_indices);
 }
 
 // Skull + mandible + upper teeth (the skull mesh stops at the alveolar edge, and the

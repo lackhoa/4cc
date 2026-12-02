@@ -2,8 +2,8 @@
 // on the mirrored side is dragged and nudged there, the stored item moving the mirrored way
 // so the mirrored picture stays under the pen; the stored side drags exactly as before.
 // Usage (from tablet/): npx tsx tmp/verify_drag_mirrored_side.ts
-import { add_patch, add_stroke, add_vertex, bezier_point, empty_document, smooth_strokes, stroke_by_id, stroke_control_points, stroke_single_handle_point, vertex_position } from "../src/document";
-import { begin_edit_state, camera_of_side, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, nearest_t_on_stroke_screen, screen_of_side } from "../src/edit_mode";
+import { ALL_LAYERS, TabletDocument, add_patch, add_stroke, add_vertex, bezier_point, empty_document, smooth_strokes, stroke_by_id, stroke_control_points, stroke_single_handle_point, vertex_position } from "../src/document";
+import { EditState, begin_edit_state, camera_of_side, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, nearest_t_on_stroke_screen, screen_of_side } from "../src/edit_mode";
 import { drag_surface_pin, pin_vertex_to_surface } from "../src/patch";
 import { OrbitCamera, camera_basis, camera_world_to_screen, camera_world_units_per_pixel } from "../src/camera";
 import { V2, V3, v3, v3_add, v3_scale, v3_sub } from "../src/math";
@@ -19,6 +19,11 @@ const screen_through = (through: OrbitCamera, world: V3): V2 => {
   return screen;
 };
 const screen_of = (world: V3): V2 => screen_through(camera, world);
+// The pen-down of these checks grabs points only: with no line selected, a pen on a line's
+// body grabs nothing (the move of the selected lines is checked in tmp/move_selected_lines/).
+const pen_down_on_points = (
+  state: EditState, doc: TabletDocument, through: OrbitCamera, screen: V2, on_canvas: HTMLCanvasElement, is_mirrored_side: boolean,
+): boolean => edit_pen_down(state, doc, through, screen, on_canvas, is_mirrored_side, [], new Set(ALL_LAYERS), undefined);
 // The projection goes through 32-bit float matrices: "under the pen" is to ~1e-6 pixel.
 const SCREEN_TOLERANCE_PIXELS = 1e-4;
 const mirrored = (point: V3): V3 => v3(-point.x, point.y, point.z);
@@ -83,7 +88,7 @@ const before = {
 {
   const { doc, b, line } = make_doc();
   const state = begin_edit_state(line);
-  assert.equal(edit_pen_down(state, doc, camera, screen_of(vertex_position(doc, b)), canvas, false), true);
+  assert.equal(pen_down_on_points(state, doc,camera, screen_of(vertex_position(doc, b)), canvas, false), true);
   edit_pen_move(state, doc, camera, step(screen_of(vertex_position(doc, b)), 30, -20), canvas, "plane", false);
   assert.deepEqual(vertex_position(doc, b), before.vertex);
 }
@@ -91,7 +96,7 @@ for (const handle_mode of ["plane", "swing"] as const) {
   const { doc, line } = make_doc();
   const state = begin_edit_state(line);
   const p1 = stroke_control_points(stroke_by_id(doc, line), doc).p1;
-  edit_pen_down(state, doc, camera, screen_of(p1), canvas, false);
+  pen_down_on_points(state, doc,camera, screen_of(p1), canvas, false);
   edit_pen_move(state, doc, camera, step(screen_of(p1), -25, 15), canvas, handle_mode, false);
   const points = stroke_control_points(stroke_by_id(doc, line), doc);
   if (handle_mode === "plane") assert.deepEqual(points.p1, before.handle_plane_p1);
@@ -101,7 +106,7 @@ for (const handle_mode of ["plane", "swing"] as const) {
   const { doc, one_handle_line } = make_doc();
   const state = begin_edit_state(one_handle_line);
   const handle = stroke_single_handle_point(stroke_by_id(doc, one_handle_line), doc);
-  edit_pen_down(state, doc, camera, screen_of(handle), canvas, false);
+  pen_down_on_points(state, doc,camera, screen_of(handle), canvas, false);
   edit_pen_move(state, doc, camera, step(screen_of(handle), 20, 25), canvas, "plane", false);
   assert.deepEqual(stroke_single_handle_point(stroke_by_id(doc, one_handle_line), doc), before.one_handle);
 }
@@ -109,7 +114,7 @@ for (const handle_mode of ["plane", "swing"] as const) {
   const { doc, line, pinned } = make_doc();
   const state = begin_edit_state(line);
   const pinned_screen = screen_of(vertex_position(doc, pinned));
-  edit_pen_down(state, doc, camera, pinned_screen, canvas, false);
+  pen_down_on_points(state, doc,camera, pinned_screen, canvas, false);
   edit_pen_move(state, doc, camera, step(pinned_screen, 40, 10), canvas, "plane", false);
   assert.equal(doc.vertex_pins[0].t, before.pin_t);
   assert.deepEqual(vertex_position(doc, pinned), before.pin_position);
@@ -132,9 +137,9 @@ console.log("ok: stored-side vertex, handle (plane, swing, one handle), pin drag
   const at_picture: OrbitCamera = { ...camera, pivot: mirrored(vertex_position(doc, b)) };
   const state = begin_edit_state(line);
   const stored_screen = screen_through(at_picture, vertex_position(doc, b));
-  assert.equal(edit_pen_down(state, doc, at_picture, stored_screen, canvas, true), false, "the stored picture is not grabbed on the mirrored side");
+  assert.equal(pen_down_on_points(state, doc,at_picture, stored_screen, canvas, true), false, "the stored picture is not grabbed on the mirrored side");
   const picture_screen = screen_through(at_picture, mirrored(vertex_position(doc, b)));
-  assert.equal(edit_pen_down(state, doc, at_picture, picture_screen, canvas, true), true);
+  assert.equal(pen_down_on_points(state, doc,at_picture, picture_screen, canvas, true), true);
   assert.equal(state.dragging, "p3");
   const middle = step(picture_screen, 15, -10);
   const target = step(picture_screen, 30, -20);
@@ -148,7 +153,7 @@ console.log("ok: stored-side vertex, handle (plane, swing, one handle), pin drag
   const state = begin_edit_state(line);
   const picture_before = mirrored(vertex_position(doc, b));
   const picture_screen = screen_of(picture_before);
-  edit_pen_down(state, doc, camera, picture_screen, canvas, true);
+  pen_down_on_points(state, doc,camera, picture_screen, canvas, true);
   edit_pen_move(state, doc, camera, step(picture_screen, 30, -20), canvas, "plane", true);
   const expected = v3_add(picture_before, camera_plane_drag(camera, picture_screen, step(picture_screen, 30, -20), canvas));
   assert_v3_near(mirrored(vertex_position(doc, b)), expected, 1e-12, "mirrored vertex moved by the real plane drag");
@@ -162,7 +167,7 @@ console.log("ok: vertex drag on the mirrored side keeps the mirrored picture und
   const state = begin_edit_state(line);
   const points_before = stroke_control_points(stroke_by_id(doc, line), doc);
   const picture_screen = screen_of(mirrored(points_before.p1));
-  assert.equal(edit_pen_down(state, doc, camera, picture_screen, canvas, true), true);
+  assert.equal(pen_down_on_points(state, doc,camera, picture_screen, canvas, true), true);
   assert.equal(state.dragging, "p1");
   const target = step(picture_screen, -25, 15);
   edit_pen_move(state, doc, camera, target, canvas, "plane", true);
@@ -174,7 +179,7 @@ console.log("ok: vertex drag on the mirrored side keeps the mirrored picture und
   const { doc, one_handle_line } = make_doc();
   const state = begin_edit_state(one_handle_line);
   const picture_screen = screen_of(mirrored(stroke_single_handle_point(stroke_by_id(doc, one_handle_line), doc)));
-  assert.equal(edit_pen_down(state, doc, camera, picture_screen, canvas, true), true);
+  assert.equal(pen_down_on_points(state, doc,camera, picture_screen, canvas, true), true);
   assert.equal(state.dragging, "p1");
   const target = step(picture_screen, 20, 25);
   edit_pen_move(state, doc, camera, target, canvas, "plane", true);
@@ -186,7 +191,7 @@ console.log("ok: vertex drag on the mirrored side keeps the mirrored picture und
   const state = begin_edit_state(line);
   const p1_before = stroke_control_points(stroke_by_id(doc, line), doc).p1;
   const picture_screen = screen_of(mirrored(p1_before));
-  edit_pen_down(state, doc, camera, picture_screen, canvas, true);
+  pen_down_on_points(state, doc,camera, picture_screen, canvas, true);
   edit_pen_move(state, doc, camera, step(picture_screen, -25, 15), canvas, "swing", true);
   const expected = v3_add(mirrored(p1_before), camera_plane_drag(camera, picture_screen, step(picture_screen, -25, 15), canvas));
   assert_v3_near(mirrored(stroke_control_points(stroke_by_id(doc, line), doc).p1), expected, 1e-12, "swing: mirrored p1 moved by the real plane drag");
@@ -199,7 +204,7 @@ console.log("ok: handle drags (plane, one handle, swing) on the mirrored side fo
   const { doc, line, pinned } = make_doc();
   const state = begin_edit_state(line);
   const picture_screen = screen_of(mirrored(vertex_position(doc, pinned)));
-  assert.equal(edit_pen_down(state, doc, camera, picture_screen, canvas, true), true);
+  assert.equal(pen_down_on_points(state, doc,camera, picture_screen, canvas, true), true);
   assert.equal(state.dragging_pin, pinned);
   const target = screen_of(mirrored(bezier_point(stroke_control_points(stroke_by_id(doc, line), doc), 0.7)));
   edit_pen_move(state, doc, camera, target, canvas, "plane", true);
@@ -307,7 +312,7 @@ const drag_handle_of = (stroke_of: (made: ReturnType<typeof make_knot_doc>) => n
     const state = begin_edit_state(stroke_id);
     const handle = stroke_control_points(stroke_by_id(made.doc, stroke_id), made.doc)[key];
     const handle_screen = screen_of(is_mirrored_side ? mirrored(handle) : handle);
-    assert.equal(edit_pen_down(state, made.doc, camera, handle_screen, canvas, is_mirrored_side), true);
+    assert.equal(pen_down_on_points(state, made.doc, camera, handle_screen, canvas, is_mirrored_side), true);
     assert.equal(state.dragging, key);
     edit_pen_move(state, made.doc, camera, step(handle_screen, dx / 2, dy / 2), canvas, handle_mode, is_mirrored_side);
     edit_pen_move(state, made.doc, camera, step(handle_screen, dx, dy), canvas, handle_mode, is_mirrored_side);

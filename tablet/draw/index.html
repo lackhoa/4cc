@@ -84,6 +84,7 @@
     <button id="smooth_button">smooth</button>
     <button id="straighten_button" title="make the selected line(s) straight between their endpoints">straight</button>
     <button id="one_handle_button" title="switches the selected lines between one handle (like a parabola) and two">1 handle</button>
+    <button id="duplicate_button" title="copies the selected lines, shifted a little to the right on screen; the copies become the selection">duplicate</button>
     <button id="always_drawn_button" title="marks the selected lines as always drawn (in the picture view too), or back to construction lines">always (K)</button>
     <button id="pin_button" title="a line selected: tap the line to drop a pinned vertex; a pinned vertex selected: unpin it; a vertex and a line or a surface selected (tap one, ctrl-tap the other): pin the vertex there, at the nearest point">pin</button>
     <button id="detach_end_button" hidden title="give this end of the selected line its own vertex, detaching it from the other lines welded at the selected vertex">detach end</button>
@@ -99,6 +100,7 @@
     <button id="reference_button" title="reference mesh on/off">ref (R)</button>
     <!-- Shown by main.ts only for a drawing page that has them (src/drawing_pages.ts: skin-draw). -->
     <button id="eyeball_button" hidden title="show the eyeballs with the reference">eyes</button>
+    <button id="arms_button" hidden title="show the arm bones (scapula to hand) with the reference">arms</button>
     <input type="range" id="reference_alpha" hidden min="0.05" max="1" step="0.05" value="1" title="reference opacity">
     <input type="range" id="clip_offset" hidden min="-0.1" max="0.1" step="0.001" value="0.1" title="sagittal clip: cuts away the far side of the plane; all the way right = off">
     <!-- Shown by the sketchpad only while the document has the eyeball bone. Turns, not saved. -->

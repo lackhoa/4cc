@@ -77,6 +77,7 @@ function start_drawing_page(page: DrawingPage): void {
   // Without a mesh the "ref" button has nothing to toggle; sketchpad.ts still wires it, so it stays, hidden.
   if (page.load_reference_mesh === null) hide_element("reference_button");
   if (page.load_eyeball_mesh !== null) show_element("eyeball_button");
+  if (page.load_arms_mesh !== null) show_element("arms_button");
   if (page.shows_opacity_and_clip_sliders) {
     show_element("reference_alpha");
     show_element("clip_offset");
@@ -84,6 +85,7 @@ function start_drawing_page(page: DrawingPage): void {
   const load_reference_mesh = page.load_reference_mesh;
   const load_body_mesh = page.load_body_mesh;
   const load_eyeball_mesh = page.load_eyeball_mesh;
+  const load_arms_mesh = page.load_arms_mesh;
   start_sketchpad({
     load_reference_mesh: async () => {
       if (load_reference_mesh === null) return null;
@@ -91,6 +93,7 @@ function start_drawing_page(page: DrawingPage): void {
     },
     load_body_mesh: load_body_mesh === null ? undefined : () => load_body_mesh(page.page_name),
     load_eyeball_mesh: load_eyeball_mesh === null ? undefined : () => load_eyeball_mesh(page.page_name),
+    load_arms_mesh: load_arms_mesh === null ? undefined : () => load_arms_mesh(page.page_name),
     default_document_name: page.document_name,
     storage_key_prefix: drawing_page_storage_key_prefix(page),
     can_switch_documents: false,

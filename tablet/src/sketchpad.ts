@@ -1,8 +1,9 @@
 // autodraw tablet — iPad drawing companion prototype.
 // Sketchpad rework (plan step 7): strokes are single cubics put down with the
 // armed line tool and shaped afterwards; endpoints live in a shared vertex
-// table so joined strokes can never tear. Bare pen drags orbit (Q27/Q35), also
-// when they start on the selected stroke; vertex/handle drags reshape. In style mode
+// table so joined strokes can never tear. Bare pen drags orbit (Q27/Q35); a drag
+// starting on a selected line moves the selected lines in the camera plane;
+// vertex/handle drags reshape. In style mode
 // (the style panel open) a pen drag on any line changes its width instead, and
 // nothing is reshaped.
 // Finger = camera throughout (1-finger orbit, 2-finger pan/zoom).
@@ -14,7 +15,7 @@
 // Z-Anatomy skull). The page's HTML supplies the canvas and the toolbar buttons by id.
 
 import { CameraSnapState, camera_basis, camera_eye, camera_orbit, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
-import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_weld_into, weld_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
@@ -54,6 +55,9 @@ export type SketchpadSetup = {
   // A second mesh shown with the reference while the page's optional `#eyeball_button`
   // is armed (plan-skin-over-skull-study.md Q9); undefined = the page has none.
   load_eyeball_mesh?: () => Promise<ReferenceMesh | null>;
+  // The arm bones, shown with the reference while the page's optional `#arms_button` is
+  // armed; undefined = the page has none.
+  load_arms_mesh?: () => Promise<ReferenceMesh | null>;
   default_document_name: string; // opened when localStorage remembers no current document
   storage_key_prefix: string; // localStorage keys `<prefix>_current_document`, `<prefix>_crash_buffer`, `<prefix>_camera`
   // True: the docs panel lists every server document plus "new…"/"rename…". False: the
@@ -152,6 +156,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   let body_mesh: ReferenceMesh | null = null; // setup.load_body_mesh, shown with reference_mesh
   let eyeball_mesh: ReferenceMesh | null = null; // loaded on the first arm of `#eyeball_button`
   let eyeball_visible = false;
+  let arms_mesh: ReferenceMesh | null = null; // loaded on the first arm of `#arms_button`
+  let arms_visible = false; // the arms start hidden
   // Reference opacity (plan-skin-over-skull-study.md Q6): the page's optional
   // `#reference_alpha` slider; below 1 the reference (eyeballs included) is drawn
   // translucent, sorted back to front (render.ts draw_reference_model_translucent).
@@ -1228,11 +1234,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const meshes = [reference_mesh];
     if (body_mesh !== null) meshes.push(body_mesh);
     if (eyeball_visible && eyeball_mesh !== null) meshes.push(eyeball_mesh);
+    if (arms_visible && arms_mesh !== null) meshes.push(arms_mesh);
     return meshes;
   }
 
   // The reference's vertices go to the GPU only when the meshes shown change (a load, the
-  // ref or eyeball button); the headlight follows the camera in the shader
+  // ref, eyeball or arms button); the headlight follows the camera in the shader
   // (plan-body-reference-model.md step 2).
   function rebuild_reference_mesh(): void {
     const meshes = visible_reference_meshes();
@@ -1565,6 +1572,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // A drag of a handle refits the stroke if it is on the surface; a drag of an end
   // or of a pinned vertex refits every on-surface stroke ending on that vertex
   // (refit_on_surface_stroke_control_points), inside the drag's history step.
+  // A drag of the selected lines (MovingLines) refits every on-surface stroke ending on
+  // a vertex it moved; it is one history entry of its own.
   function edit_mode_pen_up(position: V2, multi: boolean): void {
     if (edit_state === null) return;
     const was_tap = pen_max_displacement_pixels < pen_tap_max_movement_pixels;
@@ -1576,8 +1585,15 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         pen_history_label = `move ${edit_state.dragging} of stroke ${edit_state.stroke_id}`;
         pen_history_merge = true;
       }
+      if (edit_state.moving_lines !== null) pen_history_label = `move lines ${selected_strokes().join(", ")}`;
       const stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
-      if (edit_state.dragging_pin !== null) {
+      if (edit_state.moving_lines !== null) {
+        const strokes_on_moved_vertices = new Set<StrokeId>();
+        for (const vertex of edit_state.moving_lines.vertices) {
+          for (const stroke_id of strokes_ending_on_vertex(vertex)) strokes_on_moved_vertices.add(stroke_id);
+        }
+        refit_on_surface_stroke_control_points(tablet_document, [...strokes_on_moved_vertices]);
+      } else if (edit_state.dragging_pin !== null) {
         refit_on_surface_stroke_control_points(tablet_document, strokes_ending_on_vertex(edit_state.dragging_pin));
       } else if (edit_state.dragging === "p0" || edit_state.dragging === "p3") {
         const dragged_vertex = edit_state.dragging === "p0" ? stroke.p0_vertex : stroke.p3_vertex;
@@ -1689,6 +1705,37 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     begin_history_step(history, tablet_document);
     set_strokes_have_one_handle(tablet_document, strokes, turn_on);
     end_history_step(history, tablet_document, `${turn_on ? "one handle" : "two handles"} on strokes ${strokes.join(" ")}`);
+    request_render();
+  });
+  const duplicate_button = document.getElementById("duplicate_button") as HTMLButtonElement;
+  // How far the duplicate button shifts the copies to the right on screen, in CSS pixels at
+  // the camera pivot's depth.
+  const DUPLICATE_SHIFT_PIXELS = 24;
+  // Copies the selected lines (duplicate_strokes) on new end vertices, shifted
+  // DUPLICATE_SHIFT_PIXELS to the right on screen, and makes the copies the selection: the
+  // copy of the primary is the primary. One undo step.
+  // In a document mirrored across the midline the copies are neither landed on the midline
+  // nor reflected onto the stored side, as a new line of the line tool is: they stay next to
+  // their sources. When the primary is shown on its mirrored picture, the shift is mirrored
+  // too (the stored line is drawn mirrored there), so the copy still shows to the right, and
+  // the copies are selected on the mirrored side.
+  duplicate_button.addEventListener("click", () => {
+    if (edit_state === null) return;
+    const strokes = selected_strokes();
+    const primary_is_shown_mirrored = selected_stroke_is_shown_mirrored(stroke_by_id(tablet_document, edit_state.stroke_id));
+    reset_blink_before_edit(); // the copies' ends are read where the lines are stored
+    const screen_right = camera_basis(camera).right;
+    const world_right = primary_is_shown_mirrored ? mirrored_across_midline(screen_right) : screen_right;
+    const world_shift = v3_scale(world_right, DUPLICATE_SHIFT_PIXELS * camera_world_units_per_pixel(camera, canvas.clientHeight));
+    begin_history_step(history, tablet_document);
+    const copies = duplicate_strokes(tablet_document, strokes, world_shift);
+    end_history_step(history, tablet_document, `duplicate strokes ${strokes.join(" ")}`);
+    selected_patch = null;
+    selected_vertex = null;
+    extra_vertex = null;
+    edit_state = begin_edit_state(copies.get(edit_state.stroke_id)!);
+    extra_selection = strokes.slice(1).map((stroke_id) => copies.get(stroke_id)!);
+    selection_is_on_mirrored_side = primary_is_shown_mirrored;
     request_render();
   });
   const always_drawn_button = document.getElementById("always_drawn_button") as HTMLButtonElement;
@@ -2880,11 +2927,17 @@ export function start_sketchpad(setup: SketchpadSetup): void {
           pen_orbit_last_screen = position;
         }
       } else if (edit_state !== null && armed_tool === null) {
-        // Consumed only when the pen lands on a control point or pin of the selection; otherwise orbit.
+        // Consumed only when the pen lands on a control point or pin of the selection, or on
+        // the body of a selected line (that drag moves the selected lines); otherwise orbit.
         // A line shown on its mirrored side is grabbed and dragged on that picture.
+        // The body is picked as a tap picks a line: behind a drawn fill it is not hit.
         const selected_stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
         const is_mirrored_side = selected_stroke_is_shown_mirrored(selected_stroke);
-        if (!edit_pen_down(edit_state, tablet_document, camera, position, canvas, is_mirrored_side)) {
+        const line_visibility_filter = surface_drawn ? point_visibility_test_for_one_pick() : undefined;
+        if (!edit_pen_down(
+          edit_state, tablet_document, camera, position, canvas, is_mirrored_side,
+          selected_strokes(), pickable_layers(), line_visibility_filter,
+        )) {
           pen_orbit_last_screen = position;
         }
       } else if (selected_vertex !== null && armed_tool === null && pen_lands_on_draggable_selected_vertex(position)) {
@@ -2955,7 +3008,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         // Ctrl/cmd held during a handle drag = swing for that drag, without
         // reaching for the swing button; the button stays the sticky mode.
         const drag_handle_mode: HandleMode = event.ctrlKey || event.metaKey ? "swing" : handle_mode;
-        // A point or pin of the selection is being dragged: the same as the vertex drag above.
+        // A point or pin of the selection, or the selected lines, are being dragged: the same
+        // as the vertex drag above.
         if (edit_state.last_screen !== null) reset_blink_before_edit();
         const is_mirrored_side = selected_stroke_is_shown_mirrored(stroke_by_id(tablet_document, edit_state.stroke_id));
         edit_pen_move(edit_state, tablet_document, camera, position, canvas, drag_handle_mode, is_mirrored_side);
@@ -3145,6 +3199,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     set_button_availability(midline_button, line_or_vertex_selected, null);
     set_button_availability(on_surface_button, edit_state !== null, null);
     set_button_availability(one_handle_button, edit_state !== null, null);
+    set_button_availability(duplicate_button, edit_state !== null, null);
     set_button_availability(always_drawn_button, edit_state !== null, null);
     set_button_availability(name_button, line_or_vertex_selected, null);
   }
@@ -3300,6 +3355,22 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       if (eyeball_visible && eyeball_mesh === null) {
         void load_eyeball_mesh().then((mesh) => {
           eyeball_mesh = mesh;
+          request_render();
+        });
+      }
+      request_render();
+    });
+  }
+  // Arm bones with the reference: the mesh is fetched on the first arm only.
+  const arms_button = document.getElementById("arms_button") as HTMLButtonElement | null;
+  if (arms_button !== null && setup.load_arms_mesh !== undefined) {
+    const load_arms_mesh = setup.load_arms_mesh;
+    arms_button.addEventListener("click", () => {
+      arms_visible = !arms_visible;
+      arms_button.classList.toggle("armed", arms_visible);
+      if (arms_visible && arms_mesh === null) {
+        void load_arms_mesh().then((mesh) => {
+          arms_mesh = mesh;
           request_render();
         });
       }

@@ -9,11 +9,13 @@
 // merges the two into one shared junction; releasing it near another stroke's
 // curve instead pins it there (plan-tablet-vertex-to-line-snap.md). Pinned vertices (vertex_pins) only
 // ever slide along their host curve, whichever way they're grabbed.
-// A drag starting anywhere else (the stroke body, empty space) is NOT
-// consumed — the caller orbits the camera instead (Q35).
+// A drag starting on the body of a selected line moves every selected line in
+// the camera plane (MovingLines). A drag starting anywhere else (empty space,
+// a line that is not selected) is NOT consumed — the caller orbits the camera
+// instead (Q35).
 
 import { OrbitCamera, camera_basis, camera_pen_ray, camera_screen_projector, camera_world_to_screen, camera_world_units_per_pixel } from "./camera";
-import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, mirrored_across_midline, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, vertex_by_id, vertex_is_on_layers, vertex_position, vertex_world_position } from "./document";
+import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, mirrored_across_midline, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, translate_vertices, vertex_by_id, vertex_is_on_layers, vertex_position, vertex_world_position } from "./document";
 import { V2, V3, v3_add, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { drag_surface_pin, stroke_drawn_point, stroke_drawn_polyline_of_side } from "./patch";
 
@@ -45,11 +47,21 @@ export type EditState = {
   dragging_pin: VertexId | null; // pen is down on a pinned vertex
   selected_handle: "p1" | "p2" | null; // the handle the nudge keys move, set by a tap on it; survives pen-up
   last_screen: V2 | null; // previous pen position while a drag is active
+  moving_lines: MovingLines | null; // pen is down on the body of a selected line
+};
+
+// A drag that started on the body of a selected line: it moves every selected line.
+// `vertices`: the end vertices of the selected lines, each once, without the pinned
+// ones (a pin places its vertex on its host line or surface).
+// `is_mirrored_side`: the pen landed on the line's mirrored picture (see camera_of_side).
+export type MovingLines = {
+  vertices: VertexId[];
+  is_mirrored_side: boolean;
 };
 
 export function begin_edit_state(stroke_id: StrokeId): EditState {
   return {
-    stroke_id, dragging: null, dragging_pin: null, selected_handle: null, last_screen: null,
+    stroke_id, dragging: null, dragging_pin: null, selected_handle: null, last_screen: null, moving_lines: null,
   };
 }
 
@@ -237,12 +249,17 @@ export function screen_of_side(screen: V2, canvas: HTMLCanvasElement, is_mirrore
   return { x: canvas.clientWidth - screen.x, y: screen.y };
 }
 
-// Returns false when the pen landed on no control point or pin of the stroke
-// — the caller should treat the drag as a camera orbit.
+// Returns false when the pen landed on no control point or pin of the stroke, nor on
+// the body of a selected line — the caller should treat the drag as a camera orbit.
 // `is_mirrored_side`: the pen is on the stroke's mirrored picture (see camera_of_side).
+// The body is picked last, with pick_stroke over `layers` (and `is_point_visible`), on
+// either picture of a mirrored line; the nearest line must be one of `selected_stroke_ids`
+// (the edited stroke and the other selected lines). That drag moves them all (MovingLines),
+// on the picture the pen landed on.
 export function edit_pen_down(
   state: EditState, tablet_document: TabletDocument, real_camera: OrbitCamera, real_screen: V2, canvas: HTMLCanvasElement,
-  is_mirrored_side: boolean,
+  is_mirrored_side: boolean, selected_stroke_ids: readonly StrokeId[], layers: ReadonlySet<Layer>,
+  is_point_visible: ((world_position: V3) => boolean) | undefined,
 ): boolean {
   const camera = camera_of_side(real_camera, is_mirrored_side);
   const screen = screen_of_side(real_screen, canvas, is_mirrored_side);
@@ -271,8 +288,31 @@ export function edit_pen_down(
       state.dragging_pin = vertex_id;
     }
   }
-  state.last_screen = state.dragging !== null || state.dragging_pin !== null ? real_screen : null;
-  return state.last_screen !== null;
+  state.moving_lines = null;
+  if (state.dragging === null && state.dragging_pin === null) {
+    const picked = pick_stroke(tablet_document, real_camera, real_screen, canvas, layers, /* tests_mirrored_side */ true, is_point_visible);
+    if (picked !== null && selected_stroke_ids.includes(picked.stroke_id)) {
+      state.moving_lines = {
+        vertices: unpinned_end_vertices_of_strokes(tablet_document, selected_stroke_ids),
+        is_mirrored_side: picked.is_mirrored_side,
+      };
+    }
+  }
+  const grabbed_something = state.dragging !== null || state.dragging_pin !== null || state.moving_lines !== null;
+  state.last_screen = grabbed_something ? real_screen : null;
+  return grabbed_something;
+}
+
+// The end vertices of the strokes, each once (two lines can share one), without the
+// pinned ones.
+function unpinned_end_vertices_of_strokes(tablet_document: TabletDocument, stroke_ids: readonly StrokeId[]): VertexId[] {
+  const vertices = new Set<VertexId>();
+  for (const stroke_id of stroke_ids) {
+    const stroke = stroke_by_id(tablet_document, stroke_id);
+    vertices.add(stroke.p0_vertex);
+    vertices.add(stroke.p3_vertex);
+  }
+  return [...vertices].filter((vertex) => !vertex_is_pinned(tablet_document, vertex));
 }
 
 // Where each vertex with a mirrored picture is drawn on the mirrored side: the end of a
@@ -353,17 +393,31 @@ export function camera_plane_drag(
 }
 
 // `is_mirrored_side`: the drag is on the stroke's mirrored picture (see camera_of_side).
+// A move of the selected lines (MovingLines) is on the picture its pen-down landed on instead.
 // state.last_screen stays in real screen pixels.
 export function edit_pen_move(
   state: EditState, tablet_document: TabletDocument, real_camera: OrbitCamera, real_screen: V2, canvas: HTMLCanvasElement,
   handle_mode: HandleMode, is_mirrored_side: boolean,
 ): void {
   if (state.last_screen === null) return;
-  const camera = camera_of_side(real_camera, is_mirrored_side);
-  const screen = screen_of_side(real_screen, canvas, is_mirrored_side);
-  const last_screen = screen_of_side(state.last_screen, canvas, is_mirrored_side);
+  let drag_is_on_mirrored_side = is_mirrored_side;
+  if (state.moving_lines !== null) drag_is_on_mirrored_side = state.moving_lines.is_mirrored_side;
+  const camera = camera_of_side(real_camera, drag_is_on_mirrored_side);
+  const screen = screen_of_side(real_screen, canvas, drag_is_on_mirrored_side);
+  const last_screen = screen_of_side(state.last_screen, canvas, drag_is_on_mirrored_side);
   const world_delta = camera_plane_drag(camera, last_screen, screen, canvas);
   state.last_screen = real_screen;
+  if (state.moving_lines !== null) {
+    // d0/d3 are translation-invariant; moving both vertices moves the stroke (and drags any
+    // strokes sharing those vertices — vertices connect). Through translate_vertices, so
+    // those other strokes' offsets rotate with their chords and a selected stroke keeps
+    // its shape exactly. A pinned end stays where its pin places it, so a line with one
+    // turns and stretches from there; a pinned vertex riding a moved line moves with it.
+    // A vertex on the midline is pulled back onto it (enforce_midline): it moves only
+    // within the midline plane.
+    translate_vertices(tablet_document, state.moving_lines.vertices, world_delta);
+    return;
+  }
   const stroke = stroke_by_id(tablet_document, state.stroke_id);
   if (state.dragging_pin !== null && surface_pin_by_vertex(tablet_document, state.dragging_pin) !== null) {
     // A point on surface slides over its layer's surface.
@@ -435,6 +489,7 @@ export function edit_nudge_handle(
   const handle_screen = screen_of_side(handle_side_screen, canvas, is_mirrored_side);
   state.dragging = handle;
   state.dragging_pin = null;
+  state.moving_lines = null;
   if (screen_step.x !== 0 || screen_step.y !== 0) {
     state.last_screen = handle_screen;
     edit_pen_move(
@@ -594,4 +649,5 @@ export function edit_pen_up(state: EditState): void {
   state.dragging = null;
   state.dragging_pin = null;
   state.last_screen = null;
+  state.moving_lines = null;
 }
