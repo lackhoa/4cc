@@ -127,6 +127,7 @@ start_sketchpad({
   default_document_name: "skull-zanatomy",
   storage_key_prefix: "autodraw_fit_hairline_to_loomis_girl",
   can_switch_documents: false,
+  patches_shaded_at_start: false,
   active_layer: "skin",
   locked_layers: [],
   hidden_layers: ["skull"],

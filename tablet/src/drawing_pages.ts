@@ -23,6 +23,7 @@ export type DrawingPage = {
   load_body_mesh: ReferenceMeshLoader | null;
   load_eyeball_mesh: ReferenceMeshLoader | null; // non-null = the "eyes" button shows it with the reference
   shows_opacity_and_clip_sliders: boolean; // the reference opacity slider and the sagittal clip plane slider
+  patches_shaded_at_start: boolean; // the "shade" button is on when the page opens
   description_html: string; // the front page's line after the name (trusted HTML: `<code>` etc.)
 };
 
@@ -42,6 +43,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_body_mesh: load_body_skeleton_mesh, // the bones below the skull
     load_eyeball_mesh: null,
     shows_opacity_and_clip_sliders: false,
+    patches_shaded_at_start: true,
     description_html: "the same drawing view over the Z-Anatomy skull + mandible + upper teeth (Frankfurt frame), document <code>skull-zanatomy</code> with the reference landmarks as named vertices.",
   },
   // Page `skin-draw` (plan-skin-over-skull-study.md): the sketchpad drawing the skin over
@@ -63,6 +65,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_body_mesh: load_body_skin_mesh, // the skin below the head
     load_eyeball_mesh: load_eyeball_mesh_in_skull_frame,
     shows_opacity_and_clip_sliders: true,
+    patches_shaded_at_start: false,
     description_html: "the skin drawn over the finished skull: the same <code>skull-zanatomy</code> document as skull-draw (skull layer locked) over the Z-Anatomy skin mesh, with opacity slider, eyeballs and a sagittal clip plane.",
   },
   // Document `native-head`, the head drawing ported from the native C++ editor. The document
@@ -80,6 +83,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_body_mesh: null,
     load_eyeball_mesh: null,
     shows_opacity_and_clip_sliders: false,
+    patches_shaded_at_start: false,
     description_html: "the same drawing view on document <code>native-head</code>: the head from the native editor, one side stored and the other mirrored.",
   },
   // Document `head-corrected` (plan-native-head-topology.md, step 5): the scan head
@@ -98,6 +102,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_body_mesh: null,
     load_eyeball_mesh: null,
     shows_opacity_and_clip_sliders: false,
+    patches_shaded_at_start: false,
     description_html: "the corrected head, document <code>head-corrected</code>: the scan head warped to the native head's proportions, one side stored and the other mirrored, the skull layer locked, no reference mesh.",
   },
   // Document `contour-stub-minimal`: two patches that share one thick stroke (width 0.8 mm,
@@ -114,6 +119,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_body_mesh: null,
     load_eyeball_mesh: null,
     shows_opacity_and_clip_sliders: false,
+    patches_shaded_at_start: false,
     description_html: "two patches sharing one thick stroke, document <code>contour-stub-minimal</code>: in the picture view the outline crosses from one patch to the other along the shared stroke.",
   },
 ];

@@ -59,6 +59,7 @@ export type SketchpadSetup = {
   // True: the docs panel lists every server document plus "new…"/"rename…". False: the
   // page is tied to its one document, the panel only names it.
   can_switch_documents: boolean;
+  patches_shaded_at_start: boolean; // the "shade" button is on when the page opens
   // Layers (plan-skin-over-skull-study.md Q4/Q10): new strokes go to
   // `active_layer`; `locked_layers` are locked for good (the page's optional
   // `#layer_bar` shows them locked but cannot unlock them or draw on them).
@@ -164,7 +165,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // slider; parked at its max it cuts nothing.
   const clip_plane: ClipPlane = { normal: v3(1, 0, 0), offset: 0, enabled: false };
   let surface_drawn = true; // "surf" button: off = no fill, the reference shows through everywhere
-  let patches_shaded = false; // "shade" button: off = a patch without its own fill color is filled flat in the background color
+  let patches_shaded = setup.patches_shaded_at_start; // "shade" button: off = a patch without its own fill color is filled flat in the background color
   // "picture" button / V key (plan-head-picture-from-contours-and-chosen-lines Q1): on = draw
   // and pick only the always drawn strokes (stroke_is_always_drawn), plus the computed contours. A view
   // state, never saved in the document. Strokes the eye looks at within their limit are
@@ -3534,6 +3535,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // Patch shading on/off: the "shade" button, optional per page.
   const shade_button = document.getElementById("shade_button") as HTMLButtonElement | null;
   if (shade_button !== null) {
+    shade_button.classList.toggle("armed", patches_shaded);
     shade_button.addEventListener("click", () => {
       patches_shaded = !patches_shaded;
       shade_button.classList.toggle("armed", patches_shaded);
