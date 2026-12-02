@@ -14,6 +14,7 @@
 // A document's `revision` is the SHA-256 of its file's bytes: computed here only, never
 // written to disk, and compared for equality only.
 
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -307,6 +308,67 @@ function reload_on_rebuild_plugin(): Plugin {
   };
 }
 
+// The git branch of the checkout this config lives in (not the process cwd), read once at
+// server start / build time.
+// branch_name is null when git cannot be read or HEAD is detached; short_commit_hash is
+// null when git cannot be read.
+// AUTODRAW_BRANCH_OVERRIDE, when set and not empty, replaces the branch name; it exists
+// for checking the master and test-branch looks without switching branches.
+type CheckoutBranch = { branch_name: string | null; short_commit_hash: string | null };
+
+function run_git(directory: string, arguments_list: string[]): string | null {
+  try {
+    return execFileSync("git", arguments_list, { cwd: directory, windowsHide: true, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return null;
+  }
+}
+
+function read_checkout_branch(directory: string): CheckoutBranch {
+  const override = process.env.AUTODRAW_BRANCH_OVERRIDE;
+  const short_commit_hash = run_git(directory, ["rev-parse", "--short", "HEAD"]);
+  if (override !== undefined && override !== "") return { branch_name: override, short_commit_hash };
+  const abbreviated_ref = run_git(directory, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  // A detached HEAD reads as the literal "HEAD".
+  if (abbreviated_ref === null || abbreviated_ref === "" || abbreviated_ref === "HEAD") return { branch_name: null, short_commit_hash };
+  return { branch_name: abbreviated_ref, short_commit_hash };
+}
+
+// What the warning calls a checkout that is not master. Anything unknown is a test
+// branch too: a missing name never passes for master.
+function test_branch_label(checkout: CheckoutBranch): string {
+  if (checkout.branch_name !== null) return checkout.branch_name;
+  if (checkout.short_commit_hash !== null) return `detached HEAD ${checkout.short_commit_hash}`;
+  return "unknown branch (git not readable)";
+}
+
+function escape_html_attribute(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// Off master, every page (dev and build) gets src/test_branch_warning.ts and the meta tag
+// carrying the branch label it shows: a red frame and badge, a warning favicon and a
+// "[<branch>] " title prefix. On master the pages are left exactly as written.
+// Order "pre": the script tag is added before Vite processes the HTML, so the build
+// bundles it like a script written in the page.
+function test_branch_warning_plugin(directory: string): Plugin {
+  const checkout = read_checkout_branch(directory);
+  const is_test_branch = checkout.branch_name !== "master";
+  const label = test_branch_label(checkout);
+  return {
+    name: "test-branch-warning",
+    transformIndexHtml: {
+      order: "pre",
+      handler(html) {
+        if (!is_test_branch) return html;
+        const tags = `<meta name="autodraw-test-branch" content="${escape_html_attribute(label)}">\n`
+          + `<script type="module" src="/src/test_branch_warning.ts"></script>\n`;
+        return html.replace("</head>", `${tags}</head>`);
+      },
+    },
+  };
+}
+
 // Multi-page build: the main menu at /, the drawing view at /draw/, and every document
 // page under pages/ (pages/<name>/index.html = document <name> = URL /pages/<name>/).
 const tablet_directory = path.dirname(fileURLToPath(import.meta.url));
@@ -325,6 +387,6 @@ export default defineConfig({
   appType: "mpa",
   // Type errors surface in dev (tsc --watch in the dev server: terminal +
   // browser overlay); the build itself doesn't type-check, so it stays fast.
-  plugins: [tablet_server_plugin(), reload_on_rebuild_plugin(), checker({ typescript: true, enableBuild: false })],
+  plugins: [tablet_server_plugin(), reload_on_rebuild_plugin(), test_branch_warning_plugin(tablet_directory), checker({ typescript: true, enableBuild: false })],
   build: { rollupOptions: { input: page_inputs } },
 });
