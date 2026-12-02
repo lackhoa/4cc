@@ -1,0 +1,61 @@
+document head-corrected, eyeball centre {"x":0.02997897310988401,"y":-0.030271764954053853,"z":0.060240707997153975}
+
+== Check 1: stroke pieces bounding the patches near the eye ==
+patches without a fill (drawn as nothing): 77, 83
+  patch 77: strokes 213, 217, 209, nearest end vertex 67.3423 mm from the eyeball centre
+  patch 83: strokes 223, 213, 64, nearest end vertex 67.3423 mm from the eyeball centre
+stroke 59 (71->68), 24.4863 mm from the eyeball centre: t 0.000..1.000: patches 16, 35
+stroke 60 (71->72), 24.4863 mm from the eyeball centre: t 0.000..0.367: patches 16, 44; t 0.367..0.797: patches 16, 63; t 0.797..1.000: patches 16, 68
+stroke 73 (71->88), 24.4863 mm from the eyeball centre: t 0.000..0.393: patches 37, 44; t 0.393..0.859: patches 44, 55; t 0.859..1.000: patches 44, 54
+stroke 117 (111->112), 13.2974 mm from the eyeball centre: t 0.000..0.422: patches 28; t 0.422..1.000: patches 27
+stroke 118 (111->112), 13.6377 mm from the eyeball centre: t 0.000..1.000: patches 38
+stroke 120 (115->114), 16.5200 mm from the eyeball centre: t 0.000..1.000: patches 27, 29
+stroke 121 (116->114), 20.2587 mm from the eyeball centre: t 0.000..1.000: patches 28, 62
+stroke 122 (112->115), 14.8942 mm from the eyeball centre: t 0.000..1.000: patches 27, 36
+stroke 123 (111->116), 21.8261 mm from the eyeball centre: t 0.000..1.000: patches 28, 40
+stroke 124 (117->114), 18.3032 mm from the eyeball centre: t 0.000..1.000: patches 27, 28
+stroke 128 (68->115), 19.2800 mm from the eyeball centre: t 0.000..1.000: patches 29, 35
+stroke 129 (114->121), 20.2587 mm from the eyeball centre: t 0.000..1.000: patches 29, 61
+stroke 137 (115->71), 18.7876 mm from the eyeball centre: t 0.000..1.000: patches 35, 36
+stroke 139 (130->112), 14.2784 mm from the eyeball centre: t 0.000..1.000: patches 36, 38
+stroke 140 (130->131), 18.9568 mm from the eyeball centre: t 0.000..1.000: patches 37, 39
+stroke 143 (111->132), 21.8261 mm from the eyeball centre: t 0.000..0.328: patches 38, 40; t 0.328..0.648: patches 39, 42; t 0.648..1.000: patches 39, 43
+stroke 144 (133->71), 18.1370 mm from the eyeball centre: t 0.000..0.708: patches 38, 39; t 0.708..1.000: patches 36, 37
+stroke 184 (110->114), 20.2587 mm from the eyeball centre: t 0.000..1.000: patches 61, 62
+
+skin edges near the eye (a stroke piece used by exactly one patch):
+  stroke 117 (111->112) t 0.000..0.422: only patch 28
+  stroke 117 (111->112) t 0.422..1.000: only patch 27
+  stroke 118 (111->112) t 0.000..1.000: only patch 38
+edges other than the lid strokes 117 and 118: none
+
+== Lid strokes against the nearest patch border ==
+stroke 117: along t 0..1 the nearest patch border is at most 0.0160 mm away (0.0772 px front, at t 0.730); patches along it: P28, P27, P38
+stroke 118: along t 0..1 the nearest patch border is at most 0.0300 mm away (0.1450 px front, at t 0.220); patches along it: P28, P38
+vertex 111 at {"x":0.015808021247386936,"y":-0.03083445286750794,"z":0.07683122301101691}, 21.8261 mm from the eyeball centre
+vertex 112 at {"x":0.04466406226158145,"y":-0.030834452867507963,"z":0.06266322445869453}, 14.8942 mm from the eyeball centre
+
+== Check 2 (rest): grid borders within 25 mm of the eyeball centre ==
+border points: 844; on another patch's border within 0.0100 mm: 751; on the lid strokes (the opening): 93; neither: 0
+widest distance between two borders taken as one seam: 0.0000 mm (0.0000 px front)
+front camera scale at the eyeball centre: 4.83 px per mm
+
+== Check 2 (yaw+0.13): grid borders within 25 mm of the eyeball centre ==
+border points: 844; on another patch's border within 0.0100 mm: 751; on the lid strokes (the opening): 93; neither: 0
+widest distance between two borders taken as one seam: 0.0000 mm (0.0000 px front)
+front camera scale at the eyeball centre: 4.83 px per mm
+
+== Check 2 (yaw-0.13): grid borders within 25 mm of the eyeball centre ==
+border points: 844; on another patch's border within 0.0100 mm: 751; on the lid strokes (the opening): 93; neither: 0
+widest distance between two borders taken as one seam: 0.0000 mm (0.0000 px front)
+front camera scale at the eyeball centre: 4.83 px per mm
+
+== Check 2 (pitch+0.13): grid borders within 25 mm of the eyeball centre ==
+border points: 844; on another patch's border within 0.0100 mm: 751; on the lid strokes (the opening): 93; neither: 0
+widest distance between two borders taken as one seam: 0.0000 mm (0.0000 px front)
+front camera scale at the eyeball centre: 4.83 px per mm
+
+== Check 2 (pitch-0.13): grid borders within 25 mm of the eyeball centre ==
+border points: 844; on another patch's border within 0.0100 mm: 751; on the lid strokes (the opening): 93; neither: 0
+widest distance between two borders taken as one seam: 0.0000 mm (0.0000 px front)
+front camera scale at the eyeball centre: 4.83 px per mm

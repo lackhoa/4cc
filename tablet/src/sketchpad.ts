@@ -20,7 +20,7 @@ import { begin_history_step, clear_history, create_history_state, end_history_st
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
 import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
 import { join_refusal_reason, merge_adjacent_strokes } from "./stroke_merge";
-import { SPHERE_COLOR, sphere_drawn_grids } from "./sphere";
+import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, sphere_drawn_grids } from "./sphere";
 import { PatchGeometry, SurfaceGrid, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, pick_patch, patch_junction_vertices, resolve_patch_fill, pin_is_locked, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
@@ -867,6 +867,14 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         }
         strokes_drawn_on_mirrored_side.add(stroke.id);
       }
+    }
+    // Every sphere's outline, in the edit view and the picture view alike, like the contours
+    // (plan-head-eye-holes-and-cornea.md step 1).
+    const sphere_outline_sinks: SphereOutlineSinks = { line_sink: vertices, eyeball_line_sink: eyeball_stroke_sink, eyeball_unpulled_line_sink: eyeball_unpulled_stroke_sink };
+    for (const sphere of drawn_spheres()) {
+      let sphere_outline_color = STROKE_COLOR;
+      if (locked_layers.has(sphere.layer)) sphere_outline_color = LOCKED_LAYER_STROKE_COLOR;
+      append_sphere_outline_ribbons(sphere, tablet_document, camera, sphere_outline_color, tablet_document.is_mirrored_across_midline === true, sphere_outline_sinks);
     }
     timed("frame.contours", () => append_contour_ribbons(pull_borders, vertices));
     timed("frame.upload", () => {

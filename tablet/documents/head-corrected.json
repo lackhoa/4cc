@@ -11,7 +11,7 @@
   "distance": 0.2716764205159521
  },
  "document": {
-  "next_vertex_id": 246,
+  "next_vertex_id": 247,
   "next_stroke_id": 273,
   "next_patch_id": 100,
   "bones": [
@@ -1380,6 +1380,15 @@
      "z": 0.011499406550803793
     },
     "width": 0.0007381523896940052
+   },
+   {
+    "id": 246,
+    "bone_id": "eyeball",
+    "position": {
+     "x": 1.1815259326475314e-9,
+     "y": -1.0939786311017651e-10,
+     "z": 0.007920709450657716
+    }
    }
   ],
   "vertex_pins": [
@@ -5457,6 +5466,14 @@
     "radius": 0.01322070974503435,
     "layer": "skin",
     "name": "eyeball"
+   },
+   {
+    "id": 1,
+    "center_vertex": 246,
+    "radius": 0.0078,
+    "layer": "skin",
+    "name": "cornea",
+    "transparent": true
    }
   ],
   "animations": [

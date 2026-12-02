@@ -1,0 +1,333 @@
+document head-corrected; margin 1.5 px; sides: stored, mirrored
+rest front stored: lid polygon crosses itself 0 times
+  iris: 114/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 114; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 4/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+rest front mirrored: lid polygon crosses itself 0 times
+  iris: 114/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 114; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 4/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+rest three_quarter_stored_side stored: lid polygon crosses itself 0 times
+  iris: 129/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 129; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 10/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 10; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+rest three_quarter_stored_side mirrored: lid polygon crosses itself 0 times
+  iris: 61/204 unhidden; outside (even-odd) 29, outside (nonzero) 29; ray through the cap 27; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 29 (unhidden, not through the cap: 34, up to 9.0 px from the lid polygon)
+    iris screen (448.5, 401.2), 8.1 px outside: no skin behind; 1.22 mm in front of the cap plane; nearest skin on screen 8.1 px away
+    iris screen (448.6, 400.2), 7.6 px outside: no skin behind; 1.22 mm in front of the cap plane; nearest skin on screen 7.6 px away
+    iris screen (448.6, 399.3), 7.1 px outside: no skin behind; 1.20 mm in front of the cap plane; nearest skin on screen 7.2 px away
+    iris screen (448.6, 398.4), 6.7 px outside: no skin behind; 1.19 mm in front of the cap plane; nearest skin on screen 6.7 px away
+    iris screen (448.7, 397.4), 6.1 px outside: no skin behind; 1.17 mm in front of the cap plane; nearest skin on screen 6.1 px away
+    iris screen (448.8, 396.5), 5.6 px outside: no skin behind; 1.16 mm in front of the cap plane; nearest skin on screen 5.6 px away
+    iris screen (448.9, 395.6), 5.1 px outside: no skin behind; 1.13 mm in front of the cap plane; nearest skin on screen 5.1 px away
+    iris screen (449.0, 394.7), 4.6 px outside: no skin behind; 1.11 mm in front of the cap plane; nearest skin on screen 4.6 px away
+    iris screen (449.1, 393.8), 4.1 px outside: no skin behind; 1.08 mm in front of the cap plane; nearest skin on screen 4.1 px away
+    iris screen (449.3, 392.9), 3.5 px outside: no skin behind; 1.05 mm in front of the cap plane; nearest skin on screen 3.5 px away
+    iris screen (449.4, 392.0), 3.0 px outside: no skin behind; 1.02 mm in front of the cap plane; nearest skin on screen 3.0 px away
+    iris screen (449.6, 391.2), 2.4 px outside: no skin behind; 0.98 mm in front of the cap plane; nearest skin on screen 2.4 px away
+    iris screen (449.8, 390.3), 1.9 px outside: no skin behind; 0.94 mm in front of the cap plane; nearest skin on screen 1.9 px away
+    iris screen (450.5, 414.6), 1.7 px outside: no skin behind; 0.99 mm in front of the cap plane; nearest skin on screen 1.8 px away
+    iris screen (450.2, 413.7), 2.3 px outside: no skin behind; 1.02 mm in front of the cap plane; nearest skin on screen 2.4 px away
+    iris screen (450.0, 412.9), 2.9 px outside: no skin behind; 1.05 mm in front of the cap plane; nearest skin on screen 3.0 px away
+    iris screen (449.8, 412.1), 3.5 px outside: no skin behind; 1.08 mm in front of the cap plane; nearest skin on screen 3.5 px away
+    iris screen (449.6, 411.2), 4.1 px outside: no skin behind; 1.11 mm in front of the cap plane; nearest skin on screen 4.1 px away
+    iris screen (449.4, 410.4), 4.7 px outside: no skin behind; 1.13 mm in front of the cap plane; nearest skin on screen 4.7 px away
+    iris screen (449.3, 409.5), 5.3 px outside: no skin behind; 1.16 mm in front of the cap plane; nearest skin on screen 5.3 px away
+    iris screen (449.1, 408.6), 5.8 px outside: no skin behind; 1.17 mm in front of the cap plane; nearest skin on screen 5.8 px away
+    iris screen (449.0, 407.7), 6.4 px outside: no skin behind; 1.19 mm in front of the cap plane; nearest skin on screen 6.4 px away
+    iris screen (448.9, 406.8), 7.0 px outside: no skin behind; 1.20 mm in front of the cap plane; nearest skin on screen 7.0 px away
+    iris screen (448.8, 405.9), 7.5 px outside: no skin behind; 1.22 mm in front of the cap plane; nearest skin on screen 7.5 px away
+    iris screen (448.7, 405.0), 8.1 px outside: no skin behind; 1.22 mm in front of the cap plane; nearest skin on screen 8.1 px away
+    iris screen (448.6, 404.1), 8.6 px outside: no skin behind; 1.23 mm in front of the cap plane; nearest skin on screen 8.6 px away
+    iris screen (448.6, 403.1), 9.0 px outside: no skin behind; 1.23 mm in front of the cap plane; nearest skin on screen 9.0 px away
+    iris screen (448.6, 402.2), 8.6 px outside: no skin behind; 1.23 mm in front of the cap plane; nearest skin on screen 8.6 px away
+    iris screen (448.5, 401.2), 8.1 px outside: no skin behind; 1.22 mm in front of the cap plane; nearest skin on screen 8.1 px away
+  eyeball outline: 10/720 unhidden; outside (even-odd) 5, outside (nonzero) 5; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 5 (unhidden, not through the cap: 6, up to 8.4 px from the lid polygon)
+    outline screen (449.1, 391.1), 2.9 px outside: no skin behind; 0.79 mm in front of the cap plane; nearest skin on screen 2.9 px away
+    outline screen (448.4, 396.1), 5.8 px outside: no skin behind; 0.97 mm in front of the cap plane; nearest skin on screen 5.8 px away
+    outline screen (448.2, 401.2), 8.4 px outside: no skin behind; 1.05 mm in front of the cap plane; nearest skin on screen 8.4 px away
+    outline screen (448.4, 406.3), 7.7 px outside: no skin behind; 1.03 mm in front of the cap plane; nearest skin on screen 7.7 px away
+    outline screen (449.1, 411.3), 4.6 px outside: no skin behind; 0.92 mm in front of the cap plane; nearest skin on screen 4.6 px away
+rest three_quarter_mirrored_side stored: lid polygon crosses itself 0 times
+  iris: 61/204 unhidden; outside (even-odd) 29, outside (nonzero) 29; ray through the cap 27; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 29 (unhidden, not through the cap: 34, up to 9.0 px from the lid polygon)
+    iris screen (751.5, 401.2), 8.1 px outside: no skin behind; 1.22 mm in front of the cap plane; nearest skin on screen 8.1 px away
+    iris screen (751.4, 400.2), 7.6 px outside: no skin behind; 1.22 mm in front of the cap plane; nearest skin on screen 7.6 px away
+    iris screen (751.4, 399.3), 7.1 px outside: no skin behind; 1.20 mm in front of the cap plane; nearest skin on screen 7.2 px away
+    iris screen (751.4, 398.4), 6.7 px outside: no skin behind; 1.19 mm in front of the cap plane; nearest skin on screen 6.7 px away
+    iris screen (751.3, 397.4), 6.1 px outside: no skin behind; 1.17 mm in front of the cap plane; nearest skin on screen 6.1 px away
+    iris screen (751.2, 396.5), 5.6 px outside: no skin behind; 1.16 mm in front of the cap plane; nearest skin on screen 5.6 px away
+    iris screen (751.1, 395.6), 5.1 px outside: no skin behind; 1.13 mm in front of the cap plane; nearest skin on screen 5.1 px away
+    iris screen (751.0, 394.7), 4.6 px outside: no skin behind; 1.11 mm in front of the cap plane; nearest skin on screen 4.6 px away
+    iris screen (750.9, 393.8), 4.1 px outside: no skin behind; 1.08 mm in front of the cap plane; nearest skin on screen 4.1 px away
+    iris screen (750.7, 392.9), 3.5 px outside: no skin behind; 1.05 mm in front of the cap plane; nearest skin on screen 3.5 px away
+    iris screen (750.6, 392.0), 3.0 px outside: no skin behind; 1.02 mm in front of the cap plane; nearest skin on screen 3.0 px away
+    iris screen (750.4, 391.2), 2.4 px outside: no skin behind; 0.98 mm in front of the cap plane; nearest skin on screen 2.4 px away
+    iris screen (750.2, 390.3), 1.9 px outside: no skin behind; 0.94 mm in front of the cap plane; nearest skin on screen 1.9 px away
+    iris screen (749.5, 414.6), 1.7 px outside: no skin behind; 0.99 mm in front of the cap plane; nearest skin on screen 1.8 px away
+    iris screen (749.8, 413.7), 2.3 px outside: no skin behind; 1.02 mm in front of the cap plane; nearest skin on screen 2.4 px away
+    iris screen (750.0, 412.9), 2.9 px outside: no skin behind; 1.05 mm in front of the cap plane; nearest skin on screen 3.0 px away
+    iris screen (750.2, 412.1), 3.5 px outside: no skin behind; 1.08 mm in front of the cap plane; nearest skin on screen 3.5 px away
+    iris screen (750.4, 411.2), 4.1 px outside: no skin behind; 1.11 mm in front of the cap plane; nearest skin on screen 4.1 px away
+    iris screen (750.6, 410.4), 4.7 px outside: no skin behind; 1.13 mm in front of the cap plane; nearest skin on screen 4.7 px away
+    iris screen (750.7, 409.5), 5.3 px outside: no skin behind; 1.16 mm in front of the cap plane; nearest skin on screen 5.3 px away
+    iris screen (750.9, 408.6), 5.8 px outside: no skin behind; 1.17 mm in front of the cap plane; nearest skin on screen 5.8 px away
+    iris screen (751.0, 407.7), 6.4 px outside: no skin behind; 1.19 mm in front of the cap plane; nearest skin on screen 6.4 px away
+    iris screen (751.1, 406.8), 7.0 px outside: no skin behind; 1.20 mm in front of the cap plane; nearest skin on screen 7.0 px away
+    iris screen (751.2, 405.9), 7.5 px outside: no skin behind; 1.22 mm in front of the cap plane; nearest skin on screen 7.5 px away
+    iris screen (751.3, 405.0), 8.1 px outside: no skin behind; 1.22 mm in front of the cap plane; nearest skin on screen 8.1 px away
+    iris screen (751.4, 404.1), 8.6 px outside: no skin behind; 1.23 mm in front of the cap plane; nearest skin on screen 8.6 px away
+    iris screen (751.4, 403.1), 9.0 px outside: no skin behind; 1.23 mm in front of the cap plane; nearest skin on screen 9.0 px away
+    iris screen (751.4, 402.2), 8.6 px outside: no skin behind; 1.23 mm in front of the cap plane; nearest skin on screen 8.6 px away
+    iris screen (751.5, 401.2), 8.1 px outside: no skin behind; 1.22 mm in front of the cap plane; nearest skin on screen 8.1 px away
+  eyeball outline: 10/720 unhidden; outside (even-odd) 5, outside (nonzero) 5; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 5 (unhidden, not through the cap: 6, up to 8.4 px from the lid polygon)
+    outline screen (751.8, 401.2), 8.4 px outside: no skin behind; 1.05 mm in front of the cap plane; nearest skin on screen 8.4 px away
+    outline screen (751.6, 396.1), 5.8 px outside: no skin behind; 0.97 mm in front of the cap plane; nearest skin on screen 5.8 px away
+    outline screen (750.9, 391.1), 2.9 px outside: no skin behind; 0.79 mm in front of the cap plane; nearest skin on screen 2.9 px away
+    outline screen (750.9, 411.3), 4.6 px outside: no skin behind; 0.92 mm in front of the cap plane; nearest skin on screen 4.6 px away
+    outline screen (751.6, 406.3), 7.7 px outside: no skin behind; 1.03 mm in front of the cap plane; nearest skin on screen 7.7 px away
+rest three_quarter_mirrored_side mirrored: lid polygon crosses itself 0 times
+  iris: 129/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 129; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 10/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 10; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+rest side_stored stored: lid polygon crosses itself 0 times
+  iris: 54/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 54; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 9/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 9; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+rest side_stored mirrored: lid polygon crosses itself 0 times
+  iris: 0/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 0; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 0/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 0; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+rest above stored: lid polygon crosses itself 0 times
+  iris: 122/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 122; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 16/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 16; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+rest above mirrored: lid polygon crosses itself 0 times
+  iris: 122/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 122; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 16/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 16; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+rest below stored: lid polygon crosses itself 0 times
+  iris: 131/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 131; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 17/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 17; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+rest below mirrored: lid polygon crosses itself 0 times
+  iris: 131/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 131; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 17/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 17; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw+0.13 front stored: lid polygon crosses itself 0 times
+  iris: 82/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 82; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 4/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw+0.13 front mirrored: lid polygon crosses itself 0 times
+  iris: 48/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 48; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 4/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw+0.13 three_quarter_stored_side stored: lid polygon crosses itself 0 times
+  iris: 68/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 68; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 10/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 10; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw+0.13 three_quarter_stored_side mirrored: lid polygon crosses itself 0 times
+  iris: 13/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 13; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 10/720 unhidden; outside (even-odd) 5, outside (nonzero) 5; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 5 (unhidden, not through the cap: 6, up to 8.4 px from the lid polygon)
+    outline screen (449.1, 391.1), 2.9 px outside: no skin behind; 0.79 mm in front of the cap plane; nearest skin on screen 2.9 px away
+    outline screen (448.4, 396.1), 5.8 px outside: no skin behind; 0.97 mm in front of the cap plane; nearest skin on screen 5.8 px away
+    outline screen (448.2, 401.2), 8.4 px outside: no skin behind; 1.05 mm in front of the cap plane; nearest skin on screen 8.4 px away
+    outline screen (448.4, 406.3), 7.7 px outside: no skin behind; 1.03 mm in front of the cap plane; nearest skin on screen 7.7 px away
+    outline screen (449.1, 411.3), 4.6 px outside: no skin behind; 0.92 mm in front of the cap plane; nearest skin on screen 4.6 px away
+yaw+0.13 three_quarter_mirrored_side stored: lid polygon crosses itself 0 times
+  iris: 66/204 unhidden; outside (even-odd) 22, outside (nonzero) 22; ray through the cap 37; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 22 (unhidden, not through the cap: 29, up to 6.6 px from the lid polygon)
+    iris screen (748.4, 393.7), 1.9 px outside: no skin behind; 0.96 mm in front of the cap plane; nearest skin on screen 1.9 px away
+    iris screen (748.5, 394.6), 2.3 px outside: no skin behind; 0.99 mm in front of the cap plane; nearest skin on screen 2.3 px away
+    iris screen (748.5, 395.5), 2.8 px outside: no skin behind; 1.01 mm in front of the cap plane; nearest skin on screen 2.8 px away
+    iris screen (748.5, 396.5), 3.3 px outside: no skin behind; 1.03 mm in front of the cap plane; nearest skin on screen 3.3 px away
+    iris screen (748.6, 397.4), 3.7 px outside: no skin behind; 1.04 mm in front of the cap plane; nearest skin on screen 3.7 px away
+    iris screen (748.6, 398.3), 4.2 px outside: no skin behind; 1.06 mm in front of the cap plane; nearest skin on screen 4.2 px away
+    iris screen (748.6, 399.3), 4.7 px outside: no skin behind; 1.07 mm in front of the cap plane; nearest skin on screen 4.7 px away
+    iris screen (748.6, 400.3), 5.2 px outside: no skin behind; 1.08 mm in front of the cap plane; nearest skin on screen 5.2 px away
+    iris screen (748.6, 401.2), 5.7 px outside: no skin behind; 1.09 mm in front of the cap plane; nearest skin on screen 5.7 px away
+    iris screen (748.6, 401.2), 5.7 px outside: no skin behind; 1.09 mm in front of the cap plane; nearest skin on screen 5.7 px away
+    iris screen (748.6, 402.2), 6.1 px outside: no skin behind; 1.09 mm in front of the cap plane; nearest skin on screen 6.1 px away
+    iris screen (748.6, 403.2), 6.6 px outside: no skin behind; 1.09 mm in front of the cap plane; nearest skin on screen 6.6 px away
+    iris screen (748.6, 404.1), 6.3 px outside: no skin behind; 1.09 mm in front of the cap plane; nearest skin on screen 6.3 px away
+    iris screen (748.6, 405.0), 5.7 px outside: no skin behind; 1.09 mm in front of the cap plane; nearest skin on screen 5.7 px away
+    iris screen (748.5, 406.0), 5.2 px outside: no skin behind; 1.09 mm in front of the cap plane; nearest skin on screen 5.2 px away
+    iris screen (748.5, 406.9), 4.7 px outside: no skin behind; 1.08 mm in front of the cap plane; nearest skin on screen 4.7 px away
+    iris screen (748.5, 407.8), 4.2 px outside: no skin behind; 1.07 mm in front of the cap plane; nearest skin on screen 4.2 px away
+    iris screen (748.4, 408.7), 3.7 px outside: no skin behind; 1.06 mm in front of the cap plane; nearest skin on screen 3.7 px away
+    iris screen (748.4, 409.6), 3.2 px outside: no skin behind; 1.04 mm in front of the cap plane; nearest skin on screen 3.2 px away
+    iris screen (748.3, 410.5), 2.7 px outside: no skin behind; 1.03 mm in front of the cap plane; nearest skin on screen 2.7 px away
+    iris screen (748.3, 411.3), 2.2 px outside: no skin behind; 1.01 mm in front of the cap plane; nearest skin on screen 2.2 px away
+    iris screen (748.2, 412.2), 1.7 px outside: no skin behind; 0.99 mm in front of the cap plane; nearest skin on screen 1.8 px away
+  eyeball outline: 10/720 unhidden; outside (even-odd) 5, outside (nonzero) 5; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 5 (unhidden, not through the cap: 6, up to 8.4 px from the lid polygon)
+    outline screen (751.8, 401.2), 8.4 px outside: no skin behind; 1.05 mm in front of the cap plane; nearest skin on screen 8.4 px away
+    outline screen (751.6, 396.1), 5.8 px outside: no skin behind; 0.97 mm in front of the cap plane; nearest skin on screen 5.8 px away
+    outline screen (750.9, 391.1), 2.9 px outside: no skin behind; 0.79 mm in front of the cap plane; nearest skin on screen 2.9 px away
+    outline screen (750.9, 411.3), 4.6 px outside: no skin behind; 0.92 mm in front of the cap plane; nearest skin on screen 4.6 px away
+    outline screen (751.6, 406.3), 7.7 px outside: no skin behind; 1.03 mm in front of the cap plane; nearest skin on screen 7.7 px away
+yaw+0.13 three_quarter_mirrored_side mirrored: lid polygon crosses itself 0 times
+  iris: 67/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 67; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 10/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 10; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw+0.13 side_stored stored: lid polygon crosses itself 0 times
+  iris: 56/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 56; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 9/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 9; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw+0.13 side_stored mirrored: lid polygon crosses itself 0 times
+  iris: 0/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 0; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 0/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 0; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw+0.13 above stored: lid polygon crosses itself 0 times
+  iris: 70/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 70; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 16/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 16; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw+0.13 above mirrored: lid polygon crosses itself 0 times
+  iris: 73/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 73; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 16/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 16; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw+0.13 below stored: lid polygon crosses itself 0 times
+  iris: 72/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 72; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 17/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 17; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw+0.13 below mirrored: lid polygon crosses itself 0 times
+  iris: 80/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 80; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 17/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 17; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw-0.13 front stored: lid polygon crosses itself 0 times
+  iris: 48/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 48; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 4/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw-0.13 front mirrored: lid polygon crosses itself 0 times
+  iris: 82/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 82; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 4/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw-0.13 three_quarter_stored_side stored: lid polygon crosses itself 0 times
+  iris: 67/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 67; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 10/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 10; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw-0.13 three_quarter_stored_side mirrored: lid polygon crosses itself 0 times
+  iris: 66/204 unhidden; outside (even-odd) 22, outside (nonzero) 22; ray through the cap 37; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 22 (unhidden, not through the cap: 29, up to 6.6 px from the lid polygon)
+    iris screen (451.6, 393.7), 1.9 px outside: no skin behind; 0.96 mm in front of the cap plane; nearest skin on screen 1.9 px away
+    iris screen (451.5, 394.6), 2.3 px outside: no skin behind; 0.99 mm in front of the cap plane; nearest skin on screen 2.3 px away
+    iris screen (451.5, 395.5), 2.8 px outside: no skin behind; 1.01 mm in front of the cap plane; nearest skin on screen 2.8 px away
+    iris screen (451.5, 396.5), 3.3 px outside: no skin behind; 1.03 mm in front of the cap plane; nearest skin on screen 3.3 px away
+    iris screen (451.4, 397.4), 3.7 px outside: no skin behind; 1.04 mm in front of the cap plane; nearest skin on screen 3.7 px away
+    iris screen (451.4, 398.3), 4.2 px outside: no skin behind; 1.06 mm in front of the cap plane; nearest skin on screen 4.2 px away
+    iris screen (451.4, 399.3), 4.7 px outside: no skin behind; 1.07 mm in front of the cap plane; nearest skin on screen 4.7 px away
+    iris screen (451.4, 400.3), 5.2 px outside: no skin behind; 1.08 mm in front of the cap plane; nearest skin on screen 5.2 px away
+    iris screen (451.4, 401.2), 5.7 px outside: no skin behind; 1.09 mm in front of the cap plane; nearest skin on screen 5.7 px away
+    iris screen (451.4, 401.2), 5.7 px outside: no skin behind; 1.09 mm in front of the cap plane; nearest skin on screen 5.7 px away
+    iris screen (451.4, 402.2), 6.1 px outside: no skin behind; 1.09 mm in front of the cap plane; nearest skin on screen 6.1 px away
+    iris screen (451.4, 403.2), 6.6 px outside: no skin behind; 1.09 mm in front of the cap plane; nearest skin on screen 6.6 px away
+    iris screen (451.4, 404.1), 6.3 px outside: no skin behind; 1.09 mm in front of the cap plane; nearest skin on screen 6.3 px away
+    iris screen (451.4, 405.0), 5.7 px outside: no skin behind; 1.09 mm in front of the cap plane; nearest skin on screen 5.7 px away
+    iris screen (451.5, 406.0), 5.2 px outside: no skin behind; 1.09 mm in front of the cap plane; nearest skin on screen 5.2 px away
+    iris screen (451.5, 406.9), 4.7 px outside: no skin behind; 1.08 mm in front of the cap plane; nearest skin on screen 4.7 px away
+    iris screen (451.5, 407.8), 4.2 px outside: no skin behind; 1.07 mm in front of the cap plane; nearest skin on screen 4.2 px away
+    iris screen (451.6, 408.7), 3.7 px outside: no skin behind; 1.06 mm in front of the cap plane; nearest skin on screen 3.7 px away
+    iris screen (451.6, 409.6), 3.2 px outside: no skin behind; 1.04 mm in front of the cap plane; nearest skin on screen 3.2 px away
+    iris screen (451.7, 410.5), 2.7 px outside: no skin behind; 1.03 mm in front of the cap plane; nearest skin on screen 2.7 px away
+    iris screen (451.7, 411.3), 2.2 px outside: no skin behind; 1.01 mm in front of the cap plane; nearest skin on screen 2.2 px away
+    iris screen (451.8, 412.2), 1.7 px outside: no skin behind; 0.99 mm in front of the cap plane; nearest skin on screen 1.8 px away
+  eyeball outline: 10/720 unhidden; outside (even-odd) 5, outside (nonzero) 5; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 5 (unhidden, not through the cap: 6, up to 8.4 px from the lid polygon)
+    outline screen (449.1, 391.1), 2.9 px outside: no skin behind; 0.79 mm in front of the cap plane; nearest skin on screen 2.9 px away
+    outline screen (448.4, 396.1), 5.8 px outside: no skin behind; 0.97 mm in front of the cap plane; nearest skin on screen 5.8 px away
+    outline screen (448.2, 401.2), 8.4 px outside: no skin behind; 1.05 mm in front of the cap plane; nearest skin on screen 8.4 px away
+    outline screen (448.4, 406.3), 7.7 px outside: no skin behind; 1.03 mm in front of the cap plane; nearest skin on screen 7.7 px away
+    outline screen (449.1, 411.3), 4.6 px outside: no skin behind; 0.92 mm in front of the cap plane; nearest skin on screen 4.6 px away
+yaw-0.13 three_quarter_mirrored_side stored: lid polygon crosses itself 0 times
+  iris: 13/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 13; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 10/720 unhidden; outside (even-odd) 5, outside (nonzero) 5; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 5 (unhidden, not through the cap: 6, up to 8.4 px from the lid polygon)
+    outline screen (751.8, 401.2), 8.4 px outside: no skin behind; 1.05 mm in front of the cap plane; nearest skin on screen 8.4 px away
+    outline screen (751.6, 396.1), 5.8 px outside: no skin behind; 0.97 mm in front of the cap plane; nearest skin on screen 5.8 px away
+    outline screen (750.9, 391.1), 2.9 px outside: no skin behind; 0.79 mm in front of the cap plane; nearest skin on screen 2.9 px away
+    outline screen (750.9, 411.3), 4.6 px outside: no skin behind; 0.92 mm in front of the cap plane; nearest skin on screen 4.6 px away
+    outline screen (751.6, 406.3), 7.7 px outside: no skin behind; 1.03 mm in front of the cap plane; nearest skin on screen 7.7 px away
+yaw-0.13 three_quarter_mirrored_side mirrored: lid polygon crosses itself 0 times
+  iris: 68/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 68; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 10/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 10; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw-0.13 side_stored stored: lid polygon crosses itself 0 times
+  iris: 0/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 0; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 9/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 9; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw-0.13 side_stored mirrored: lid polygon crosses itself 0 times
+  iris: 0/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 0; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 0/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 0; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw-0.13 above stored: lid polygon crosses itself 0 times
+  iris: 73/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 73; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 16/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 16; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw-0.13 above mirrored: lid polygon crosses itself 0 times
+  iris: 70/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 70; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 16/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 16; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw-0.13 below stored: lid polygon crosses itself 0 times
+  iris: 80/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 80; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 17/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 17; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+yaw-0.13 below mirrored: lid polygon crosses itself 0 times
+  iris: 72/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 72; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 17/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 17; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch+0.13 front stored: lid polygon crosses itself 0 times
+  iris: 44/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 44; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 4/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch+0.13 front mirrored: lid polygon crosses itself 0 times
+  iris: 44/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 44; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 4/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch+0.13 three_quarter_stored_side stored: lid polygon crosses itself 0 times
+  iris: 51/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 51; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 10/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 10; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch+0.13 three_quarter_stored_side mirrored: lid polygon crosses itself 0 times
+  iris: 26/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 26; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 10/720 unhidden; outside (even-odd) 5, outside (nonzero) 5; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 5 (unhidden, not through the cap: 6, up to 8.4 px from the lid polygon)
+    outline screen (449.1, 391.1), 2.9 px outside: no skin behind; 0.79 mm in front of the cap plane; nearest skin on screen 2.9 px away
+    outline screen (448.4, 396.1), 5.8 px outside: no skin behind; 0.97 mm in front of the cap plane; nearest skin on screen 5.8 px away
+    outline screen (448.2, 401.2), 8.4 px outside: no skin behind; 1.05 mm in front of the cap plane; nearest skin on screen 8.4 px away
+    outline screen (448.4, 406.3), 7.7 px outside: no skin behind; 1.03 mm in front of the cap plane; nearest skin on screen 7.7 px away
+    outline screen (449.1, 411.3), 4.6 px outside: no skin behind; 0.92 mm in front of the cap plane; nearest skin on screen 4.6 px away
+pitch+0.13 three_quarter_mirrored_side stored: lid polygon crosses itself 0 times
+  iris: 26/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 26; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 10/720 unhidden; outside (even-odd) 5, outside (nonzero) 5; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 5 (unhidden, not through the cap: 6, up to 8.4 px from the lid polygon)
+    outline screen (751.8, 401.2), 8.4 px outside: no skin behind; 1.05 mm in front of the cap plane; nearest skin on screen 8.4 px away
+    outline screen (751.6, 396.1), 5.8 px outside: no skin behind; 0.97 mm in front of the cap plane; nearest skin on screen 5.8 px away
+    outline screen (750.9, 391.1), 2.9 px outside: no skin behind; 0.79 mm in front of the cap plane; nearest skin on screen 2.9 px away
+    outline screen (750.9, 411.3), 4.6 px outside: no skin behind; 0.92 mm in front of the cap plane; nearest skin on screen 4.6 px away
+    outline screen (751.6, 406.3), 7.7 px outside: no skin behind; 1.03 mm in front of the cap plane; nearest skin on screen 7.7 px away
+pitch+0.13 three_quarter_mirrored_side mirrored: lid polygon crosses itself 0 times
+  iris: 51/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 51; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 10/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 10; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch+0.13 side_stored stored: lid polygon crosses itself 0 times
+  iris: 13/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 13; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 9/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 9; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch+0.13 side_stored mirrored: lid polygon crosses itself 0 times
+  iris: 0/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 0; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 0/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 0; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch+0.13 above stored: lid polygon crosses itself 0 times
+  iris: 0/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 0; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 16/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 16; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch+0.13 above mirrored: lid polygon crosses itself 0 times
+  iris: 0/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 0; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 16/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 16; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch+0.13 below stored: lid polygon crosses itself 0 times
+  iris: 104/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 104; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 17/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 17; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch+0.13 below mirrored: lid polygon crosses itself 0 times
+  iris: 104/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 104; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 17/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 17; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch-0.13 front stored: lid polygon crosses itself 0 times
+  iris: 49/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 49; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 4/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch-0.13 front mirrored: lid polygon crosses itself 0 times
+  iris: 49/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 49; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 4/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch-0.13 three_quarter_stored_side stored: lid polygon crosses itself 0 times
+  iris: 57/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 57; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 10/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 10; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch-0.13 three_quarter_stored_side mirrored: lid polygon crosses itself 0 times
+  iris: 37/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 37; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 10/720 unhidden; outside (even-odd) 5, outside (nonzero) 5; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 5 (unhidden, not through the cap: 6, up to 8.4 px from the lid polygon)
+    outline screen (449.1, 391.1), 2.9 px outside: no skin behind; 0.79 mm in front of the cap plane; nearest skin on screen 2.9 px away
+    outline screen (448.4, 396.1), 5.8 px outside: no skin behind; 0.97 mm in front of the cap plane; nearest skin on screen 5.8 px away
+    outline screen (448.2, 401.2), 8.4 px outside: no skin behind; 1.05 mm in front of the cap plane; nearest skin on screen 8.4 px away
+    outline screen (448.4, 406.3), 7.7 px outside: no skin behind; 1.03 mm in front of the cap plane; nearest skin on screen 7.7 px away
+    outline screen (449.1, 411.3), 4.6 px outside: no skin behind; 0.92 mm in front of the cap plane; nearest skin on screen 4.6 px away
+pitch-0.13 three_quarter_mirrored_side stored: lid polygon crosses itself 0 times
+  iris: 37/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 37; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 10/720 unhidden; outside (even-odd) 5, outside (nonzero) 5; ray through the cap 4; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 5 (unhidden, not through the cap: 6, up to 8.4 px from the lid polygon)
+    outline screen (751.8, 401.2), 8.4 px outside: no skin behind; 1.05 mm in front of the cap plane; nearest skin on screen 8.4 px away
+    outline screen (751.6, 396.1), 5.8 px outside: no skin behind; 0.97 mm in front of the cap plane; nearest skin on screen 5.8 px away
+    outline screen (750.9, 391.1), 2.9 px outside: no skin behind; 0.79 mm in front of the cap plane; nearest skin on screen 2.9 px away
+    outline screen (750.9, 411.3), 4.6 px outside: no skin behind; 0.92 mm in front of the cap plane; nearest skin on screen 4.6 px away
+    outline screen (751.6, 406.3), 7.7 px outside: no skin behind; 1.03 mm in front of the cap plane; nearest skin on screen 7.7 px away
+pitch-0.13 three_quarter_mirrored_side mirrored: lid polygon crosses itself 0 times
+  iris: 57/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 57; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 10/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 10; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch-0.13 side_stored stored: lid polygon crosses itself 0 times
+  iris: 20/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 20; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 9/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 9; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch-0.13 side_stored mirrored: lid polygon crosses itself 0 times
+  iris: 0/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 0; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 0/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 0; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch-0.13 above stored: lid polygon crosses itself 0 times
+  iris: 108/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 108; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 16/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 16; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch-0.13 above mirrored: lid polygon crosses itself 0 times
+  iris: 108/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 108; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 16/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 16; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch-0.13 below stored: lid polygon crosses itself 0 times
+  iris: 19/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 19; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 17/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 17; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+pitch-0.13 below mirrored: lid polygon crosses itself 0 times
+  iris: 19/204 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 19; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0
+  eyeball outline: 17/720 unhidden; outside (even-odd) 0, outside (nonzero) 0; ray through the cap 17; outside (even-odd) but through the cap 0; outside (even-odd) and not through the cap 0

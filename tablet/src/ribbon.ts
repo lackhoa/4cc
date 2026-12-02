@@ -184,8 +184,8 @@ export type RibbonOutlinePull =
   | { kind: "none" }
   | { kind: "along_borders"; borders: OutlinePullBorder[]; sample_t: Float64Array }
   | { kind: "full" };
-const NO_OUTLINE_PULL: RibbonOutlinePull = { kind: "none" };
-const FULL_OUTLINE_PULL: RibbonOutlinePull = { kind: "full" };
+export const NO_OUTLINE_PULL: RibbonOutlinePull = { kind: "none" };
+export const FULL_OUTLINE_PULL: RibbonOutlinePull = { kind: "full" };
 
 // The stroke parameters of a ribbon's samples for an along_borders pull, reused by every
 // ribbon (one is built at a time).
@@ -551,7 +551,7 @@ function mixed_color(color: Rgb, toward: Rgb, amount: number): Rgb {
 // contour chain spreads one taper over all its cubics by chord length, and
 // inside each cubic by its length fraction.
 export type TaperWindow = { start: number; end: number };
-const WHOLE_TAPER_WINDOW: TaperWindow = { start: 0, end: 1 };
+export const WHOLE_TAPER_WINDOW: TaperWindow = { start: 0, end: 1 };
 
 // `outline_pull` along_borders: sample_t holds the stroke parameter of each of the
 // RIBBON_SAMPLES + 1 samples.

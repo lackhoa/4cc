@@ -1,0 +1,198 @@
+﻿document head-corrected: 6 cameras x 5 eye poses, viewport 1200x800, pivot (0, -0.03, 0.06), distance 0.2
+
+[front, rest] iris drawn: stored 112/200 (outside opening 0, farthest 0.0 px), mirrored 112/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 39/720 samples, 4.49 mm, 22.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 4.49 mm / 22.0 px, clock 3.4->2.8, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 125.8 px, centroid (809.9, 405.2)
+  eyeball mirrored: drawn 39/720 samples, 4.49 mm, 22.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 4.49 mm / 22.0 px, clock 9.2->8.6, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 125.8 px, centroid (390.1, 405.2)
+
+[three_quarter_stored_side, rest] iris drawn: stored 127/200 (outside opening 0, farthest 0.0 px), mirrored 60/200 (outside opening 28, farthest 9.0 px)
+  eyeball stored: drawn 100/720 samples, 11.50 mm, 62.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.50 mm / 62.0 px, clock 9.8->8.2, 0/100 samples outside opening (farthest 0.0 px), nearest inner corner 46.2 px, centroid (644.4, 401.8)
+  eyeball mirrored: drawn 100/720 samples, 11.51 mm, 50.8 px; outside opening 54 samples (6.22 mm, 0 with skin behind, up to 0.00 mm in front of it, 54 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.51 mm / 50.8 px, clock 9.8->8.2, 54/100 samples outside opening (farthest 9.4 px), nearest inner corner 39.7 px, centroid (450.1, 401.9)
+
+[three_quarter_mirrored_side, rest] iris drawn: stored 60/200 (outside opening 28, farthest 9.0 px), mirrored 127/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 100/720 samples, 11.51 mm, 50.8 px; outside opening 54 samples (6.22 mm, 0 with skin behind, up to 0.00 mm in front of it, 54 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.51 mm / 50.8 px, clock 3.8->2.2, 54/100 samples outside opening (farthest 9.4 px), nearest inner corner 39.7 px, centroid (749.9, 401.9)
+  eyeball mirrored: drawn 100/720 samples, 11.50 mm, 62.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.50 mm / 62.0 px, clock 3.8->2.2, 0/100 samples outside opening (farthest 0.0 px), nearest inner corner 46.2 px, centroid (555.6, 401.8)
+
+[side_stored, rest] iris drawn: stored 53/200 (outside opening 0, farthest 0.0 px), mirrored 0/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 91/720 samples, 10.46 mm, 59.8 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 10.46 mm / 59.8 px, clock 9.7->8.2, 0/91 samples outside opening (farthest 0.0 px), nearest inner corner 11.7 px, centroid (525.3, 403.5)
+  eyeball mirrored: drawn 0/720 samples, 0.00 mm, 0.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+
+[above, rest] iris drawn: stored 120/200 (outside opening 0, farthest 0.0 px), mirrored 120/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 159/720 samples, 18.30 mm, 89.4 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 10.82 mm / 52.7 px, clock 7.7->6.1, 0/94 samples outside opening (farthest 0.0 px), nearest inner corner 14.2 px, centroid (716.2, 456.8)
+    run: 7.48 mm / 36.7 px, clock 4.3->3.2, 0/65 samples outside opening (farthest 0.0 px), nearest inner corner 113.1 px, centroid (803.9, 427.1)
+  eyeball mirrored: drawn 159/720 samples, 18.30 mm, 89.4 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 7.48 mm / 36.7 px, clock 8.8->7.7, 0/65 samples outside opening (farthest 0.0 px), nearest inner corner 113.1 px, centroid (396.1, 427.1)
+    run: 10.82 mm / 52.7 px, clock 5.9->4.3, 0/94 samples outside opening (farthest 0.0 px), nearest inner corner 14.2 px, centroid (483.8, 456.8)
+
+[below, rest] iris drawn: stored 128/200 (outside opening 0, farthest 0.0 px), mirrored 128/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 175/720 samples, 20.14 mm, 98.5 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 4.49 mm / 22.0 px, clock 2.9->2.3, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 124.2 px, centroid (808.5, 386.6)
+    run: 15.65 mm / 76.4 px, clock 12.4->10.2, 0/136 samples outside opening (farthest 0.0 px), nearest inner corner 10.9 px, centroid (723.5, 344.3)
+  eyeball mirrored: drawn 175/720 samples, 20.14 mm, 98.5 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 15.65 mm / 76.5 px, clock 1.8->11.6, 0/136 samples outside opening (farthest 0.0 px), nearest inner corner 10.9 px, centroid (476.5, 344.3)
+    run: 4.49 mm / 22.0 px, clock 9.7->9.1, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 124.2 px, centroid (391.5, 386.6)
+
+[front, yaw+0.13] iris drawn: stored 80/200 (outside opening 0, farthest 0.0 px), mirrored 47/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 39/720 samples, 4.49 mm, 22.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 4.49 mm / 22.0 px, clock 3.4->2.8, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 125.8 px, centroid (809.9, 405.2)
+  eyeball mirrored: drawn 39/720 samples, 4.49 mm, 22.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 4.49 mm / 22.0 px, clock 9.2->8.6, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 125.8 px, centroid (390.1, 405.2)
+
+[three_quarter_stored_side, yaw+0.13] iris drawn: stored 66/200 (outside opening 0, farthest 0.0 px), mirrored 12/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 100/720 samples, 11.50 mm, 62.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.50 mm / 62.0 px, clock 9.8->8.2, 0/100 samples outside opening (farthest 0.0 px), nearest inner corner 46.2 px, centroid (644.4, 401.8)
+  eyeball mirrored: drawn 100/720 samples, 11.51 mm, 50.8 px; outside opening 54 samples (6.22 mm, 0 with skin behind, up to 0.00 mm in front of it, 54 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.51 mm / 50.8 px, clock 9.8->8.2, 54/100 samples outside opening (farthest 9.4 px), nearest inner corner 39.7 px, centroid (450.1, 401.9)
+
+[three_quarter_mirrored_side, yaw+0.13] iris drawn: stored 65/200 (outside opening 21, farthest 6.6 px), mirrored 66/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 100/720 samples, 11.51 mm, 50.8 px; outside opening 54 samples (6.22 mm, 0 with skin behind, up to 0.00 mm in front of it, 54 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.51 mm / 50.8 px, clock 3.8->2.2, 54/100 samples outside opening (farthest 9.4 px), nearest inner corner 39.7 px, centroid (749.9, 401.9)
+  eyeball mirrored: drawn 100/720 samples, 11.50 mm, 62.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.50 mm / 62.0 px, clock 3.8->2.2, 0/100 samples outside opening (farthest 0.0 px), nearest inner corner 46.2 px, centroid (555.6, 401.8)
+
+[side_stored, yaw+0.13] iris drawn: stored 55/200 (outside opening 0, farthest 0.0 px), mirrored 0/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 91/720 samples, 10.46 mm, 59.8 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 10.46 mm / 59.8 px, clock 9.7->8.2, 0/91 samples outside opening (farthest 0.0 px), nearest inner corner 11.7 px, centroid (525.3, 403.5)
+  eyeball mirrored: drawn 0/720 samples, 0.00 mm, 0.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+
+[above, yaw+0.13] iris drawn: stored 106/200 (outside opening 0, farthest 0.0 px), mirrored 71/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 159/720 samples, 18.30 mm, 89.4 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 10.82 mm / 52.7 px, clock 7.7->6.1, 0/94 samples outside opening (farthest 0.0 px), nearest inner corner 14.2 px, centroid (716.2, 456.8)
+    run: 7.48 mm / 36.7 px, clock 4.3->3.2, 0/65 samples outside opening (farthest 0.0 px), nearest inner corner 113.1 px, centroid (803.9, 427.1)
+  eyeball mirrored: drawn 159/720 samples, 18.30 mm, 89.4 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 7.48 mm / 36.7 px, clock 8.8->7.7, 0/65 samples outside opening (farthest 0.0 px), nearest inner corner 113.1 px, centroid (396.1, 427.1)
+    run: 10.82 mm / 52.7 px, clock 5.9->4.3, 0/94 samples outside opening (farthest 0.0 px), nearest inner corner 14.2 px, centroid (483.8, 456.8)
+
+[below, yaw+0.13] iris drawn: stored 89/200 (outside opening 0, farthest 0.0 px), mirrored 78/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 175/720 samples, 20.14 mm, 98.5 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 4.49 mm / 22.0 px, clock 2.9->2.3, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 124.2 px, centroid (808.5, 386.6)
+    run: 15.65 mm / 76.4 px, clock 12.4->10.2, 0/136 samples outside opening (farthest 0.0 px), nearest inner corner 10.9 px, centroid (723.5, 344.3)
+  eyeball mirrored: drawn 175/720 samples, 20.14 mm, 98.5 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 15.65 mm / 76.5 px, clock 1.8->11.6, 0/136 samples outside opening (farthest 0.0 px), nearest inner corner 10.9 px, centroid (476.5, 344.3)
+    run: 4.49 mm / 22.0 px, clock 9.7->9.1, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 124.2 px, centroid (391.5, 386.6)
+
+[front, yaw-0.13] iris drawn: stored 47/200 (outside opening 0, farthest 0.0 px), mirrored 80/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 39/720 samples, 4.49 mm, 22.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 4.49 mm / 22.0 px, clock 3.4->2.8, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 125.8 px, centroid (809.9, 405.2)
+  eyeball mirrored: drawn 39/720 samples, 4.49 mm, 22.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 4.49 mm / 22.0 px, clock 9.2->8.6, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 125.8 px, centroid (390.1, 405.2)
+
+[three_quarter_stored_side, yaw-0.13] iris drawn: stored 66/200 (outside opening 0, farthest 0.0 px), mirrored 65/200 (outside opening 21, farthest 6.6 px)
+  eyeball stored: drawn 100/720 samples, 11.50 mm, 62.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.50 mm / 62.0 px, clock 9.8->8.2, 0/100 samples outside opening (farthest 0.0 px), nearest inner corner 46.2 px, centroid (644.4, 401.8)
+  eyeball mirrored: drawn 100/720 samples, 11.51 mm, 50.8 px; outside opening 54 samples (6.22 mm, 0 with skin behind, up to 0.00 mm in front of it, 54 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.51 mm / 50.8 px, clock 9.8->8.2, 54/100 samples outside opening (farthest 9.4 px), nearest inner corner 39.7 px, centroid (450.1, 401.9)
+
+[three_quarter_mirrored_side, yaw-0.13] iris drawn: stored 12/200 (outside opening 0, farthest 0.0 px), mirrored 66/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 100/720 samples, 11.51 mm, 50.8 px; outside opening 54 samples (6.22 mm, 0 with skin behind, up to 0.00 mm in front of it, 54 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.51 mm / 50.8 px, clock 3.8->2.2, 54/100 samples outside opening (farthest 9.4 px), nearest inner corner 39.7 px, centroid (749.9, 401.9)
+  eyeball mirrored: drawn 100/720 samples, 11.50 mm, 62.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.50 mm / 62.0 px, clock 3.8->2.2, 0/100 samples outside opening (farthest 0.0 px), nearest inner corner 46.2 px, centroid (555.6, 401.8)
+
+[side_stored, yaw-0.13] iris drawn: stored 0/200 (outside opening 0, farthest 0.0 px), mirrored 0/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 91/720 samples, 10.46 mm, 59.8 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 10.46 mm / 59.8 px, clock 9.7->8.2, 0/91 samples outside opening (farthest 0.0 px), nearest inner corner 11.7 px, centroid (525.3, 403.5)
+  eyeball mirrored: drawn 0/720 samples, 0.00 mm, 0.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+
+[above, yaw-0.13] iris drawn: stored 71/200 (outside opening 0, farthest 0.0 px), mirrored 106/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 159/720 samples, 18.30 mm, 89.4 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 10.82 mm / 52.7 px, clock 7.7->6.1, 0/94 samples outside opening (farthest 0.0 px), nearest inner corner 14.2 px, centroid (716.2, 456.8)
+    run: 7.48 mm / 36.7 px, clock 4.3->3.2, 0/65 samples outside opening (farthest 0.0 px), nearest inner corner 113.1 px, centroid (803.9, 427.1)
+  eyeball mirrored: drawn 159/720 samples, 18.30 mm, 89.4 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 7.48 mm / 36.7 px, clock 8.8->7.7, 0/65 samples outside opening (farthest 0.0 px), nearest inner corner 113.1 px, centroid (396.1, 427.1)
+    run: 10.82 mm / 52.7 px, clock 5.9->4.3, 0/94 samples outside opening (farthest 0.0 px), nearest inner corner 14.2 px, centroid (483.8, 456.8)
+
+[below, yaw-0.13] iris drawn: stored 78/200 (outside opening 0, farthest 0.0 px), mirrored 89/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 175/720 samples, 20.14 mm, 98.5 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 4.49 mm / 22.0 px, clock 2.9->2.3, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 124.2 px, centroid (808.5, 386.6)
+    run: 15.65 mm / 76.4 px, clock 12.4->10.2, 0/136 samples outside opening (farthest 0.0 px), nearest inner corner 10.9 px, centroid (723.5, 344.3)
+  eyeball mirrored: drawn 175/720 samples, 20.14 mm, 98.5 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 15.65 mm / 76.5 px, clock 1.8->11.6, 0/136 samples outside opening (farthest 0.0 px), nearest inner corner 10.9 px, centroid (476.5, 344.3)
+    run: 4.49 mm / 22.0 px, clock 9.7->9.1, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 124.2 px, centroid (391.5, 386.6)
+
+[front, pitch+0.13] iris drawn: stored 43/200 (outside opening 0, farthest 0.0 px), mirrored 43/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 39/720 samples, 4.49 mm, 22.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 4.49 mm / 22.0 px, clock 3.4->2.8, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 125.8 px, centroid (809.9, 405.2)
+  eyeball mirrored: drawn 39/720 samples, 4.49 mm, 22.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 4.49 mm / 22.0 px, clock 9.2->8.6, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 125.8 px, centroid (390.1, 405.2)
+
+[three_quarter_stored_side, pitch+0.13] iris drawn: stored 50/200 (outside opening 0, farthest 0.0 px), mirrored 25/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 100/720 samples, 11.50 mm, 62.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.50 mm / 62.0 px, clock 9.8->8.2, 0/100 samples outside opening (farthest 0.0 px), nearest inner corner 46.2 px, centroid (644.4, 401.8)
+  eyeball mirrored: drawn 100/720 samples, 11.51 mm, 50.8 px; outside opening 54 samples (6.22 mm, 0 with skin behind, up to 0.00 mm in front of it, 54 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.51 mm / 50.8 px, clock 9.8->8.2, 54/100 samples outside opening (farthest 9.4 px), nearest inner corner 39.7 px, centroid (450.1, 401.9)
+
+[three_quarter_mirrored_side, pitch+0.13] iris drawn: stored 25/200 (outside opening 0, farthest 0.0 px), mirrored 50/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 100/720 samples, 11.51 mm, 50.8 px; outside opening 54 samples (6.22 mm, 0 with skin behind, up to 0.00 mm in front of it, 54 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.51 mm / 50.8 px, clock 3.8->2.2, 54/100 samples outside opening (farthest 9.4 px), nearest inner corner 39.7 px, centroid (749.9, 401.9)
+  eyeball mirrored: drawn 100/720 samples, 11.50 mm, 62.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.50 mm / 62.0 px, clock 3.8->2.2, 0/100 samples outside opening (farthest 0.0 px), nearest inner corner 46.2 px, centroid (555.6, 401.8)
+
+[side_stored, pitch+0.13] iris drawn: stored 19/200 (outside opening 0, farthest 0.0 px), mirrored 0/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 91/720 samples, 10.46 mm, 59.8 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 10.46 mm / 59.8 px, clock 9.7->8.2, 0/91 samples outside opening (farthest 0.0 px), nearest inner corner 11.7 px, centroid (525.3, 403.5)
+  eyeball mirrored: drawn 0/720 samples, 0.00 mm, 0.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+
+[above, pitch+0.13] iris drawn: stored 0/200 (outside opening 0, farthest 0.0 px), mirrored 0/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 159/720 samples, 18.30 mm, 89.4 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 10.82 mm / 52.7 px, clock 7.7->6.1, 0/94 samples outside opening (farthest 0.0 px), nearest inner corner 14.2 px, centroid (716.2, 456.8)
+    run: 7.48 mm / 36.7 px, clock 4.3->3.2, 0/65 samples outside opening (farthest 0.0 px), nearest inner corner 113.1 px, centroid (803.9, 427.1)
+  eyeball mirrored: drawn 159/720 samples, 18.30 mm, 89.4 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 7.48 mm / 36.7 px, clock 8.8->7.7, 0/65 samples outside opening (farthest 0.0 px), nearest inner corner 113.1 px, centroid (396.1, 427.1)
+    run: 10.82 mm / 52.7 px, clock 5.9->4.3, 0/94 samples outside opening (farthest 0.0 px), nearest inner corner 14.2 px, centroid (483.8, 456.8)
+
+[below, pitch+0.13] iris drawn: stored 105/200 (outside opening 0, farthest 0.0 px), mirrored 105/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 175/720 samples, 20.14 mm, 98.5 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 4.49 mm / 22.0 px, clock 2.9->2.3, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 124.2 px, centroid (808.5, 386.6)
+    run: 15.65 mm / 76.4 px, clock 12.4->10.2, 0/136 samples outside opening (farthest 0.0 px), nearest inner corner 10.9 px, centroid (723.5, 344.3)
+  eyeball mirrored: drawn 175/720 samples, 20.14 mm, 98.5 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 15.65 mm / 76.5 px, clock 1.8->11.6, 0/136 samples outside opening (farthest 0.0 px), nearest inner corner 10.9 px, centroid (476.5, 344.3)
+    run: 4.49 mm / 22.0 px, clock 9.7->9.1, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 124.2 px, centroid (391.5, 386.6)
+
+[front, pitch-0.13] iris drawn: stored 48/200 (outside opening 0, farthest 0.0 px), mirrored 48/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 39/720 samples, 4.49 mm, 22.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 4.49 mm / 22.0 px, clock 3.4->2.8, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 125.8 px, centroid (809.9, 405.2)
+  eyeball mirrored: drawn 39/720 samples, 4.49 mm, 22.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 4.49 mm / 22.0 px, clock 9.2->8.6, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 125.8 px, centroid (390.1, 405.2)
+
+[three_quarter_stored_side, pitch-0.13] iris drawn: stored 56/200 (outside opening 0, farthest 0.0 px), mirrored 36/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 100/720 samples, 11.50 mm, 62.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.50 mm / 62.0 px, clock 9.8->8.2, 0/100 samples outside opening (farthest 0.0 px), nearest inner corner 46.2 px, centroid (644.4, 401.8)
+  eyeball mirrored: drawn 100/720 samples, 11.51 mm, 50.8 px; outside opening 54 samples (6.22 mm, 0 with skin behind, up to 0.00 mm in front of it, 54 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.51 mm / 50.8 px, clock 9.8->8.2, 54/100 samples outside opening (farthest 9.4 px), nearest inner corner 39.7 px, centroid (450.1, 401.9)
+
+[three_quarter_mirrored_side, pitch-0.13] iris drawn: stored 36/200 (outside opening 0, farthest 0.0 px), mirrored 56/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 100/720 samples, 11.51 mm, 50.8 px; outside opening 54 samples (6.22 mm, 0 with skin behind, up to 0.00 mm in front of it, 54 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.51 mm / 50.8 px, clock 3.8->2.2, 54/100 samples outside opening (farthest 9.4 px), nearest inner corner 39.7 px, centroid (749.9, 401.9)
+  eyeball mirrored: drawn 100/720 samples, 11.50 mm, 62.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 11.50 mm / 62.0 px, clock 3.8->2.2, 0/100 samples outside opening (farthest 0.0 px), nearest inner corner 46.2 px, centroid (555.6, 401.8)
+
+[side_stored, pitch-0.13] iris drawn: stored 26/200 (outside opening 0, farthest 0.0 px), mirrored 0/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 91/720 samples, 10.46 mm, 59.8 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 10.46 mm / 59.8 px, clock 9.7->8.2, 0/91 samples outside opening (farthest 0.0 px), nearest inner corner 11.7 px, centroid (525.3, 403.5)
+  eyeball mirrored: drawn 0/720 samples, 0.00 mm, 0.0 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+
+[above, pitch-0.13] iris drawn: stored 109/200 (outside opening 0, farthest 0.0 px), mirrored 109/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 159/720 samples, 18.30 mm, 89.4 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 10.82 mm / 52.7 px, clock 7.7->6.1, 0/94 samples outside opening (farthest 0.0 px), nearest inner corner 14.2 px, centroid (716.2, 456.8)
+    run: 7.48 mm / 36.7 px, clock 4.3->3.2, 0/65 samples outside opening (farthest 0.0 px), nearest inner corner 113.1 px, centroid (803.9, 427.1)
+  eyeball mirrored: drawn 159/720 samples, 18.30 mm, 89.4 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 7.48 mm / 36.7 px, clock 8.8->7.7, 0/65 samples outside opening (farthest 0.0 px), nearest inner corner 113.1 px, centroid (396.1, 427.1)
+    run: 10.82 mm / 52.7 px, clock 5.9->4.3, 0/94 samples outside opening (farthest 0.0 px), nearest inner corner 14.2 px, centroid (483.8, 456.8)
+
+[below, pitch-0.13] iris drawn: stored 18/200 (outside opening 0, farthest 0.0 px), mirrored 18/200 (outside opening 0, farthest 0.0 px)
+  eyeball stored: drawn 175/720 samples, 20.14 mm, 98.5 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 4.49 mm / 22.0 px, clock 2.9->2.3, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 124.2 px, centroid (808.5, 386.6)
+    run: 15.65 mm / 76.4 px, clock 12.4->10.2, 0/136 samples outside opening (farthest 0.0 px), nearest inner corner 10.9 px, centroid (723.5, 344.3)
+  eyeball mirrored: drawn 175/720 samples, 20.14 mm, 98.5 px; outside opening 0 samples (0.00 mm, 0 with skin behind, up to 0.00 mm in front of it, 0 with none); hidden by own sphere: centre 0, inner edge 0
+    run: 15.65 mm / 76.5 px, clock 1.8->11.6, 0/136 samples outside opening (farthest 0.0 px), nearest inner corner 10.9 px, centroid (476.5, 344.3)
+    run: 4.49 mm / 22.0 px, clock 9.7->9.1, 0/39 samples outside opening (farthest 0.0 px), nearest inner corner 124.2 px, centroid (391.5, 386.6)
+
+wrote tmp\eye_outline_visibility\head-corrected/*.svg and summary.json

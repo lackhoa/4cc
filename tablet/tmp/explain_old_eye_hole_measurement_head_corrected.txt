@@ -1,0 +1,91 @@
+document head-corrected: 78 patches, without geometry: 77, 83
+
+== Part 1: iris samples outside the opening with no patch in front (iris_probe.ts item 1) ==
+yaw 0 camera front side stored: 31 of 68 outside the opening; no patch in front: old loop 4, full grid 0
+    iris 271 t=0.563 screen (732.5, 427.2): full grid hits P38 cell (15, 11) of 16x16 = last column, 5.05 mm in front of the iris
+    iris 271 t=0.625 screen (735.1, 429.1): full grid hits P38 cell (15, 11) of 16x16 = last column, 4.98 mm in front of the iris
+    iris 272 t=0.250 screen (766.8, 432.2): full grid hits P38 cell (15, 8) of 16x16 = last column, 2.58 mm in front of the iris
+    iris 272 t=0.313 screen (769.7, 430.8): full grid hits P38 cell (15, 7) of 16x16 = last column, 2.35 mm in front of the iris
+yaw 0 camera front side mirrored: 31 of 68 outside the opening; no patch in front: old loop 4, full grid 0
+    iris 271 t=0.563 screen (467.5, 427.2): full grid hits P38m cell (15, 11) of 16x16 = last column, 5.05 mm in front of the iris
+    iris 271 t=0.625 screen (464.9, 429.1): full grid hits P38m cell (15, 11) of 16x16 = last column, 4.98 mm in front of the iris
+    iris 272 t=0.250 screen (433.2, 432.2): full grid hits P38m cell (15, 8) of 16x16 = last column, 2.58 mm in front of the iris
+    iris 272 t=0.313 screen (430.3, 430.8): full grid hits P38m cell (15, 7) of 16x16 = last column, 2.35 mm in front of the iris
+yaw 0 camera front-close side stored: 31 of 68 outside the opening; no patch in front: old loop 5, full grid 0
+    iris 271 t=0.500 screen (877.5, 453.4): full grid hits P38 cell (15, 12) of 16x16 = last column, 5.39 mm in front of the iris
+    iris 271 t=0.563 screen (882.6, 458.0): full grid hits P38 cell (15, 12) of 16x16 = last column, 5.41 mm in front of the iris
+    iris 271 t=0.625 screen (888.1, 462.1): full grid hits P38 cell (15, 11) of 16x16 = last column, 5.37 mm in front of the iris
+    iris 272 t=0.188 screen (949.3, 471.1): full grid hits P38 cell (15, 8) of 16x16 = last column, 3.37 mm in front of the iris
+    iris 272 t=0.250 screen (955.8, 468.7): full grid hits P38 cell (15, 8) of 16x16 = last column, 3.06 mm in front of the iris
+yaw 0 camera front-close side mirrored: 31 of 68 outside the opening; no patch in front: old loop 5, full grid 0
+    iris 271 t=0.500 screen (322.5, 453.4): full grid hits P38m cell (15, 12) of 16x16 = last column, 5.39 mm in front of the iris
+    iris 271 t=0.563 screen (317.4, 458.0): full grid hits P38m cell (15, 12) of 16x16 = last column, 5.41 mm in front of the iris
+    iris 271 t=0.625 screen (311.9, 462.1): full grid hits P38m cell (15, 11) of 16x16 = last column, 5.37 mm in front of the iris
+    iris 272 t=0.188 screen (250.7, 471.1): full grid hits P38m cell (15, 8) of 16x16 = last column, 3.37 mm in front of the iris
+    iris 272 t=0.250 screen (244.2, 468.7): full grid hits P38m cell (15, 8) of 16x16 = last column, 3.06 mm in front of the iris
+yaw 0.13 camera front side stored: 41 of 68 outside the opening; no patch in front: old loop 2, full grid 0
+    iris 271 t=0.625 screen (783.0, 429.0): full grid hits P38 cell (15, 6) of 16x16 = last column, 1.52 mm in front of the iris
+    iris 272 t=0.688 screen (808.3, 416.7): full grid hits P38 cell (15, 2) of 16x16 = last column, 2.78 mm in front of the iris
+yaw 0.13 camera front side mirrored: 52 of 68 outside the opening; no patch in front: old loop 9, full grid 0
+    iris 271 t=0.125 screen (515.4, 407.8): full grid hits P38m cell (15, 15) of 16x16 = last column and last row, 13.75 mm in front of the iris
+    iris 271 t=0.188 screen (514.8, 410.9): full grid hits P38m cell (14, 15) of 16x16 = last row, 13.94 mm in front of the iris
+    iris 271 t=0.250 screen (514.0, 413.8): full grid hits P38m cell (13, 15) of 16x16 = last row, 14.06 mm in front of the iris
+    iris 271 t=0.313 screen (513.0, 416.7): full grid hits P38m cell (13, 15) of 16x16 = last row, 14.11 mm in front of the iris
+    iris 271 t=0.375 screen (511.8, 419.3): full grid hits P38m cell (12, 15) of 16x16 = last row, 14.10 mm in front of the iris
+    iris 271 t=0.438 screen (510.4, 421.8): full grid hits P38m cell (12, 15) of 16x16 = last row, 14.01 mm in front of the iris
+    iris 271 t=0.500 screen (508.8, 424.2): full grid hits P38m cell (11, 15) of 16x16 = last row, 13.87 mm in front of the iris
+    iris 271 t=0.563 screen (507.1, 426.3): full grid hits P38m cell (11, 15) of 16x16 = last row, 13.66 mm in front of the iris
+    iris 272 t=0.500 screen (473.2, 425.0): full grid hits P38m cell (15, 12) of 16x16 = last column, 5.49 mm in front of the iris
+yaw 0.13 camera front-close side stored: 36 of 68 outside the opening; no patch in front: old loop 2, full grid 0
+    iris 271 t=0.688 screen (990.4, 464.7): full grid hits P38 cell (15, 6) of 16x16 = last column, 1.98 mm in front of the iris
+    iris 272 t=0.563 screen (1022.5, 444.7): full grid hits P38 cell (15, 3) of 16x16 = last column, 4.43 mm in front of the iris
+yaw 0.13 camera front-close side mirrored: 53 of 68 outside the opening; no patch in front: old loop 10, full grid 0
+    iris 270 t=0.875 screen (427.7, 389.6): full grid hits P28m cell (6, 15) of 16x16 = last row, 14.20 mm in front of the iris
+    iris 270 t=0.938 screen (428.5, 396.0): full grid hits P28m cell (5, 15) of 16x16 = last row, 14.18 mm in front of the iris
+    iris 270 t=1.000 screen (428.8, 402.7): full grid hits P40m cell (15, 5) of 16x16 = last column, 14.52 mm in front of the iris
+    iris 271 t=0.000 screen (428.8, 402.7): full grid hits P40m cell (15, 5) of 16x16 = last column, 14.52 mm in front of the iris
+    iris 271 t=0.500 screen (413.1, 449.5): full grid hits P38m cell (11, 15) of 16x16 = last row, 14.27 mm in front of the iris
+    iris 271 t=0.563 screen (409.2, 454.0): full grid hits P38m cell (11, 15) of 16x16 = last row, 14.06 mm in front of the iris
+    iris 271 t=0.625 screen (404.9, 458.0): full grid hits P38m cell (11, 15) of 16x16 = last row, 13.79 mm in front of the iris
+    iris 271 t=0.688 screen (400.3, 461.6): full grid hits P38m cell (10, 15) of 16x16 = last row, 13.45 mm in front of the iris
+    iris 271 t=0.750 screen (395.4, 464.7): full grid hits P38m cell (10, 15) of 16x16 = last row, 13.06 mm in front of the iris
+    iris 272 t=0.500 screen (330.0, 453.3): full grid hits P38m cell (15, 12) of 16x16 = last column, 5.81 mm in front of the iris
+yaw -0.13 camera front side stored: 52 of 68 outside the opening; no patch in front: old loop 9, full grid 0
+    iris 271 t=0.125 screen (684.6, 407.8): full grid hits P38 cell (15, 15) of 16x16 = last column and last row, 13.75 mm in front of the iris
+    iris 271 t=0.188 screen (685.2, 410.9): full grid hits P38 cell (14, 15) of 16x16 = last row, 13.94 mm in front of the iris
+    iris 271 t=0.250 screen (686.0, 413.8): full grid hits P38 cell (13, 15) of 16x16 = last row, 14.06 mm in front of the iris
+    iris 271 t=0.313 screen (687.0, 416.7): full grid hits P38 cell (13, 15) of 16x16 = last row, 14.11 mm in front of the iris
+    iris 271 t=0.375 screen (688.2, 419.3): full grid hits P38 cell (12, 15) of 16x16 = last row, 14.10 mm in front of the iris
+    iris 271 t=0.438 screen (689.6, 421.8): full grid hits P38 cell (12, 15) of 16x16 = last row, 14.01 mm in front of the iris
+    iris 271 t=0.500 screen (691.2, 424.2): full grid hits P38 cell (11, 15) of 16x16 = last row, 13.87 mm in front of the iris
+    iris 271 t=0.563 screen (692.9, 426.3): full grid hits P38 cell (11, 15) of 16x16 = last row, 13.66 mm in front of the iris
+    iris 272 t=0.500 screen (726.8, 425.0): full grid hits P38 cell (15, 12) of 16x16 = last column, 5.49 mm in front of the iris
+yaw -0.13 camera front side mirrored: 41 of 68 outside the opening; no patch in front: old loop 2, full grid 0
+    iris 271 t=0.625 screen (417.0, 429.0): full grid hits P38m cell (15, 6) of 16x16 = last column, 1.52 mm in front of the iris
+    iris 272 t=0.688 screen (391.7, 416.7): full grid hits P38m cell (15, 2) of 16x16 = last column, 2.78 mm in front of the iris
+yaw -0.13 camera front-close side stored: 53 of 68 outside the opening; no patch in front: old loop 10, full grid 0
+    iris 270 t=0.875 screen (772.3, 389.6): full grid hits P28 cell (6, 15) of 16x16 = last row, 14.20 mm in front of the iris
+    iris 270 t=0.938 screen (771.5, 396.0): full grid hits P28 cell (5, 15) of 16x16 = last row, 14.18 mm in front of the iris
+    iris 270 t=1.000 screen (771.2, 402.7): full grid hits P40 cell (15, 5) of 16x16 = last column, 14.52 mm in front of the iris
+    iris 271 t=0.000 screen (771.2, 402.7): full grid hits P40 cell (15, 5) of 16x16 = last column, 14.52 mm in front of the iris
+    iris 271 t=0.500 screen (786.9, 449.5): full grid hits P38 cell (11, 15) of 16x16 = last row, 14.27 mm in front of the iris
+    iris 271 t=0.563 screen (790.8, 454.0): full grid hits P38 cell (11, 15) of 16x16 = last row, 14.06 mm in front of the iris
+    iris 271 t=0.625 screen (795.1, 458.0): full grid hits P38 cell (11, 15) of 16x16 = last row, 13.79 mm in front of the iris
+    iris 271 t=0.688 screen (799.7, 461.6): full grid hits P38 cell (10, 15) of 16x16 = last row, 13.45 mm in front of the iris
+    iris 271 t=0.750 screen (804.6, 464.7): full grid hits P38 cell (10, 15) of 16x16 = last row, 13.06 mm in front of the iris
+    iris 272 t=0.500 screen (870.0, 453.3): full grid hits P38 cell (15, 12) of 16x16 = last column, 5.81 mm in front of the iris
+yaw -0.13 camera front-close side mirrored: 36 of 68 outside the opening; no patch in front: old loop 2, full grid 0
+    iris 271 t=0.688 screen (209.6, 464.7): full grid hits P38m cell (15, 6) of 16x16 = last column, 1.98 mm in front of the iris
+    iris 272 t=0.563 screen (177.5, 444.7): full grid hits P38m cell (15, 3) of 16x16 = last column, 4.43 mm in front of the iris
+
+== Part 2: eyeball sphere seen outside the opening, rest, front camera (hole_probe.ts) ==
+old loop: 3526 samples over the sphere outside the opening, sphere is the first surface at 336
+  of those, covered in the full grid: 336; by patch and cell kind:
+    P38 last column: 120
+    P38 last row: 92
+    P27 last column: 51
+    P29 last row: 40
+    P38 last column and last row: 21
+    P28 last row: 8
+    P40 last column: 4
+full grid: 3526 samples over the sphere outside the opening, sphere is the first surface at 0

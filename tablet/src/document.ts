@@ -463,6 +463,11 @@ export type Sphere = {
   radius: number; // world units
   layer: Layer;
   name?: string;
+  // True: the sphere is fully clear (no fill, no blending, no tint) and hides nothing
+  // behind it; only its outline is drawn (the cornea, plan-head-eye-holes-and-cornea.md).
+  // Absent: it is filled and hides what is behind it. Files saved before the field carry
+  // no key and load as before, so the format version is unchanged.
+  transparent?: boolean;
 };
 
 export type SmoothKnot = { vertex: VertexId; stroke_a: StrokeId; stroke_b: StrokeId };
@@ -637,6 +642,15 @@ function world_from_bone_with_turns(tablet_document: TabletDocument, bone_id: Bo
 // where it is drawn (vertex_drawn_position_in_bone).
 export function vertex_world_position(tablet_document: TabletDocument, vertex: Vertex): V3 {
   return mat4_transform_point(world_from_bone(tablet_document, vertex.bone_id), vertex_drawn_position_in_bone(tablet_document, vertex));
+}
+
+// The vertex's world position as one side is drawn from, before any mirroring: on the
+// mirrored side its bones are turned the mirrored side's way (DocumentBoneTurns), as
+// stroke_control_points_of_side does for a stroke; the caller mirrors the result across
+// x = 0. With no bone turned both sides give vertex_world_position.
+export function vertex_world_position_of_side(tablet_document: TabletDocument, vertex: Vertex, is_mirrored_side: boolean): V3 {
+  const world_from_bone_of_side = world_from_bone_with_turns(tablet_document, vertex.bone_id, bone_turns_of_side(tablet_document, is_mirrored_side));
+  return mat4_transform_point(world_from_bone_of_side, vertex_drawn_position_in_bone(tablet_document, vertex));
 }
 
 // Store a world point as the vertex's bone-space position. Writes the position
