@@ -14,8 +14,8 @@
 // Z-Anatomy skull). The page's HTML supplies the canvas and the toolbar buttons by id.
 
 import { CameraSnapState, camera_basis, camera_eye, camera_orbit, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
-import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_lightness_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_lightness_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
-import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_weld_into, weld_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex } from "./edit_mode";
+import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, Patch, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_lightness_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_lightness_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_weld_into, weld_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
 import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
@@ -228,8 +228,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // selected (request_render), and after a selection made on the stored side by the line
   // tool or a style-mode width grab. Not saved.
   // Only an item with a mirrored picture is shown on that side, the others where they are
-  // (selected_stroke_is_shown_mirrored and its siblings). Drags and nudges start only on a
-  // selection shown on the stored side: on the mirrored side the pen orbits and taps.
+  // (selected_stroke_is_shown_mirrored and its siblings). A selection shown on the
+  // mirrored side is dragged and nudged there, the stored item moving the mirrored way
+  // (edit_mode.ts camera_of_side); the armed pin and split taps still read the stored side.
   let selection_is_on_mirrored_side = false;
   let selected_vertex_drag_last_screen: V2 | null = null; // non-null while the pen drags the selected vertex
   // Armed tools: "line" creates strokes. "pin" waits for a tap on the selected
@@ -2615,12 +2616,15 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   const NUDGE_STEP_PIXELS = 4;
   const NUDGE_SHIFT_MULTIPLIER = 5;
 
-  // Whether a pen-down at `screen` lands on the selected vertex where it can be dragged:
-  // on its stored side (the pick tests that side only), while the selection is not shown
-  // on its mirrored side, which is not dragged yet.
+  // Whether a pen-down at `screen` lands on the selected vertex where it is shown: on its
+  // mirrored picture while the selection is shown there, else on its stored side.
   function pen_lands_on_draggable_selected_vertex(screen: V2): boolean {
     if (selected_vertex === null) return false;
-    if (selected_vertex_is_shown_mirrored(selected_vertex, mirrored_vertex_positions(tablet_document))) return false;
+    const mirrored_positions = mirrored_vertex_positions(tablet_document);
+    if (selected_vertex_is_shown_mirrored(selected_vertex, mirrored_positions)) {
+      const picked = pick_vertex(tablet_document, camera, screen, canvas, pickable_layers(), mirrored_positions);
+      return picked !== null && picked.vertex === selected_vertex && picked.is_mirrored_side;
+    }
     const picked = pick_vertex(tablet_document, camera, screen, canvas, pickable_layers(), /* mirrored_positions */ null);
     return picked !== null && picked.vertex === selected_vertex;
   }
@@ -2628,14 +2632,15 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (selected_vertex === null || pen_down_screen !== null) return;
     if (edit_state !== null) return; // a stroke selected too owns the keys
     if (vertex_is_pinned(tablet_document, selected_vertex)) return;
-    // A vertex shown on its mirrored side is not moved yet.
-    if (selected_vertex_is_shown_mirrored(selected_vertex, mirrored_vertex_positions(tablet_document))) return;
     const basis = camera_basis(camera);
     const step = NUDGE_STEP_PIXELS * (shift ? NUDGE_SHIFT_MULTIPLIER : 1) * camera_world_units_per_pixel(camera, canvas.clientHeight);
-    const delta = v3_add(
+    const seen_delta = v3_add(
       v3_add(v3_scale(basis.right, right_steps * step), v3_scale(basis.up, up_steps * step)),
       v3_scale(basis.forward, forward_steps * step),
     );
+    // A vertex shown on its mirrored side moves the mirrored way, so its picture takes the step.
+    const is_mirrored_side = selected_vertex_is_shown_mirrored(selected_vertex, mirrored_vertex_positions(tablet_document));
+    const delta = is_mirrored_side ? mirrored_across_midline(seen_delta) : seen_delta;
     reset_blink_before_edit(); // the step is added to the vertex's drawn position
     begin_history_step(history, tablet_document);
     move_vertex(tablet_document, selected_vertex, v3_add(vertex_position(tablet_document, selected_vertex), delta));
@@ -2653,8 +2658,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   function nudge_selected_handle(right_steps: number, up_steps: number, forward_steps: number, shift: boolean, in_plane: boolean): void {
     if (edit_state === null || edit_state.selected_handle === null || pen_down_screen !== null) return;
     if (style_mode_is_on()) return; // the handle is not drawn in style mode
-    // A handle shown on the line's mirrored side is not moved yet.
-    if (selected_stroke_is_shown_mirrored(stroke_by_id(tablet_document, edit_state.stroke_id))) return;
+    // A handle shown on the line's mirrored side moves the mirrored way, so its picture takes the step.
+    const is_mirrored_side = selected_stroke_is_shown_mirrored(stroke_by_id(tablet_document, edit_state.stroke_id));
     const handle = edit_state.selected_handle;
     const step_pixels = NUDGE_STEP_PIXELS * (shift ? NUDGE_SHIFT_MULTIPLIER : 1);
     reset_blink_before_edit(); // the handle is moved from where it is drawn
@@ -2666,6 +2671,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       { x: right_steps * step_pixels, y: -up_steps * step_pixels },
       forward_steps * step_pixels * camera_world_units_per_pixel(camera, canvas.clientHeight),
       in_plane ? "plane" : "swing",
+      is_mirrored_side,
     );
     // edit_nudge_handle can move nothing (handle behind the eye, a forward nudge in a
     // plane facing the camera); the refit is not idempotent, so it runs only after a move.
@@ -2804,11 +2810,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         }
       } else if (edit_state !== null && armed_tool === null) {
         // Consumed only when the pen lands on a control point or pin of the selection; otherwise orbit.
-        // A line shown on its mirrored side is not dragged yet: the pen orbits, and a tap
-        // still selects at pen-up.
+        // A line shown on its mirrored side is grabbed and dragged on that picture.
         const selected_stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
-        const is_draggable = !selected_stroke_is_shown_mirrored(selected_stroke);
-        if (!is_draggable || !edit_pen_down(edit_state, tablet_document, camera, position, canvas)) {
+        const is_mirrored_side = selected_stroke_is_shown_mirrored(selected_stroke);
+        if (!edit_pen_down(edit_state, tablet_document, camera, position, canvas, is_mirrored_side)) {
           pen_orbit_last_screen = position;
         }
       } else if (selected_vertex !== null && armed_tool === null && pen_lands_on_draggable_selected_vertex(position)) {
@@ -2854,18 +2859,24 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         // The vertex was picked where it is drawn; the drag moves it from where it is
         // stored (Q5). A tap that only selects does not get here, so it keeps the blink.
         reset_blink_before_edit();
+        // A vertex shown on its mirrored side is dragged on that picture: the stored vertex
+        // read through the mirrored camera and pen (camera_of_side) moves the mirrored way.
+        const is_mirrored_side = selected_vertex_is_shown_mirrored(selected_vertex, mirrored_vertex_positions(tablet_document));
+        const side_camera = camera_of_side(camera, is_mirrored_side);
+        const side_position = screen_of_side(position, canvas, is_mirrored_side);
         const pin = pin_by_vertex(tablet_document, selected_vertex);
         if (surface_pin_by_vertex(tablet_document, selected_vertex) !== null) {
           // A surface-pinned vertex slides over its layer's surface (step 5).
-          drag_surface_pin(tablet_document, selected_vertex, camera, position, canvas);
+          drag_surface_pin(tablet_document, selected_vertex, side_camera, side_position, canvas);
         } else if (pin !== null) {
           // A pinned vertex only slides along its host curve, same as a pin drag
           // in edit mode; a free move would be snapped back by the pin anyway.
-          pin.t = nearest_t_on_stroke_screen(tablet_document, pin.host_stroke, camera, position, canvas).t;
+          pin.t = nearest_t_on_stroke_screen(tablet_document, pin.host_stroke, side_camera, side_position, canvas).t;
           const host_points = stroke_control_points(stroke_by_id(tablet_document, pin.host_stroke), tablet_document);
           move_vertex(tablet_document, selected_vertex, bezier_point(host_points, pin.t));
         } else {
-          const drag_delta = camera_plane_drag(camera, selected_vertex_drag_last_screen, position, canvas);
+          const side_last_screen = screen_of_side(selected_vertex_drag_last_screen, canvas, is_mirrored_side);
+          const drag_delta = camera_plane_drag(side_camera, side_last_screen, side_position, canvas);
           move_vertex(tablet_document, selected_vertex, v3_add(vertex_position(tablet_document, selected_vertex), drag_delta));
         }
         selected_vertex_drag_last_screen = position;
@@ -2875,7 +2886,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         const drag_handle_mode: HandleMode = event.ctrlKey || event.metaKey ? "swing" : handle_mode;
         // A point or pin of the selection is being dragged: the same as the vertex drag above.
         if (edit_state.last_screen !== null) reset_blink_before_edit();
-        edit_pen_move(edit_state, tablet_document, camera, position, canvas, drag_handle_mode);
+        const is_mirrored_side = selected_stroke_is_shown_mirrored(stroke_by_id(tablet_document, edit_state.stroke_id));
+        edit_pen_move(edit_state, tablet_document, camera, position, canvas, drag_handle_mode, is_mirrored_side);
       }
       request_render();
     },
@@ -3738,7 +3750,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       extra_selection = [];
       selected_vertex = null;
       extra_vertex = null;
-      // Selected on its stored side, so debug_nudge_selected_handle moves it.
+      // Selected on its stored side, so debug_nudge_selected_handle moves it the stored way.
       selection_is_on_mirrored_side = false;
       request_render();
     },

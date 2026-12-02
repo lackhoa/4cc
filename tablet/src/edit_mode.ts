@@ -13,7 +13,7 @@
 // consumed — the caller orbits the camera instead (Q35).
 
 import { OrbitCamera, camera_basis, camera_pen_ray, camera_screen_projector, camera_world_to_screen, camera_world_units_per_pixel } from "./camera";
-import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, vertex_by_id, vertex_is_on_layers, vertex_position, vertex_world_position } from "./document";
+import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, mirrored_across_midline, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, vertex_by_id, vertex_is_on_layers, vertex_position, vertex_world_position } from "./document";
 import { V2, V3, v3_add, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { drag_surface_pin, stroke_drawn_point, stroke_drawn_polyline_of_side } from "./patch";
 
@@ -215,17 +215,45 @@ function pick_pin_on_stroke(
   return best;
 }
 
+// NOTE: the mirrored side is edited through a mirrored camera. camera_of_side(camera, true)
+// is the real camera mirrored across the midline (pivot x and yaw negated); a stored point
+// seen through it lands where its mirrored picture lands through the real camera, flipped
+// left to right on the canvas (screen_of_side). So a pen position flipped with
+// screen_of_side, read through that camera, picks and drags the stored item with every
+// stored-side rule (camera-plane drag, pen ray ∩ stroke plane, pin slides, surface pins),
+// and the stored item moves the mirrored way: its mirrored picture stays under the pen.
+// A step in screen pixels flips with it: its x is negated.
+// The bone turns are the stored side's: with the eye turned, an eye-bone item's mirrored
+// picture is a little off the mirror image of the stored one, and the pen with it.
+export function camera_of_side(camera: OrbitCamera, is_mirrored_side: boolean): OrbitCamera {
+  if (!is_mirrored_side) return camera;
+  return { ...camera, pivot: mirrored_across_midline(camera.pivot), yaw: -camera.yaw };
+}
+
+// A screen position in the frame of camera_of_side: flipped left to right on the mirrored
+// side. Its own inverse.
+export function screen_of_side(screen: V2, canvas: HTMLCanvasElement, is_mirrored_side: boolean): V2 {
+  if (!is_mirrored_side) return screen;
+  return { x: canvas.clientWidth - screen.x, y: screen.y };
+}
+
 // Returns false when the pen landed on no control point or pin of the stroke
 // — the caller should treat the drag as a camera orbit.
+// `is_mirrored_side`: the pen is on the stroke's mirrored picture (see camera_of_side).
 export function edit_pen_down(
-  state: EditState, tablet_document: TabletDocument, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement,
+  state: EditState, tablet_document: TabletDocument, real_camera: OrbitCamera, real_screen: V2, canvas: HTMLCanvasElement,
+  is_mirrored_side: boolean,
 ): boolean {
+  const camera = camera_of_side(real_camera, is_mirrored_side);
+  const screen = screen_of_side(real_screen, canvas, is_mirrored_side);
   const stroke = stroke_by_id(tablet_document, state.stroke_id);
   // A handle (p1/p2) is checked first, the same order a tap picks in
   // (sketchpad.ts pick_tap_target). Then the pins, before the endpoints: a pin
   // can sit right next to an endpoint (it rides the curve), and the endpoint is
   // still grabbable a bit further out.
   state.dragging_pin = null;
+  // The stored points through the side's camera: on the mirrored side that is the
+  // mirrored picture already, so the stored side is asked for.
   state.dragging = pick_stroke_point(stroke, tablet_document, camera, screen, canvas, false);
   if (state.dragging !== "p1" && state.dragging !== "p2") {
     const pinned_vertex = pick_pin_on_stroke(tablet_document, state.stroke_id, camera, screen, canvas);
@@ -243,7 +271,7 @@ export function edit_pen_down(
       state.dragging_pin = vertex_id;
     }
   }
-  state.last_screen = state.dragging !== null || state.dragging_pin !== null ? screen : null;
+  state.last_screen = state.dragging !== null || state.dragging_pin !== null ? real_screen : null;
   return state.last_screen !== null;
 }
 
@@ -324,13 +352,18 @@ export function camera_plane_drag(
   );
 }
 
+// `is_mirrored_side`: the drag is on the stroke's mirrored picture (see camera_of_side).
+// state.last_screen stays in real screen pixels.
 export function edit_pen_move(
-  state: EditState, tablet_document: TabletDocument, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement,
-  handle_mode: HandleMode,
+  state: EditState, tablet_document: TabletDocument, real_camera: OrbitCamera, real_screen: V2, canvas: HTMLCanvasElement,
+  handle_mode: HandleMode, is_mirrored_side: boolean,
 ): void {
   if (state.last_screen === null) return;
-  const world_delta = camera_plane_drag(camera, state.last_screen, screen, canvas);
-  state.last_screen = screen;
+  const camera = camera_of_side(real_camera, is_mirrored_side);
+  const screen = screen_of_side(real_screen, canvas, is_mirrored_side);
+  const last_screen = screen_of_side(state.last_screen, canvas, is_mirrored_side);
+  const world_delta = camera_plane_drag(camera, last_screen, screen, canvas);
+  state.last_screen = real_screen;
   const stroke = stroke_by_id(tablet_document, state.stroke_id);
   if (state.dragging_pin !== null && surface_pin_by_vertex(tablet_document, state.dragging_pin) !== null) {
     // A point on surface slides over its layer's surface.
@@ -386,21 +419,27 @@ function move_handle(
 // screen. `forward_distance` is world units along the camera's forward: in
 // plane mode it is projected into the stroke's plane (a plane facing the camera
 // gives no move), in swing mode it applies freely.
+// `is_mirrored_side`: the handle is shown on the mirrored side. `screen_step` is still in
+// real screen pixels (left moves the mirrored picture left), and forward is the real
+// camera's: the stored handle moves the mirrored way (camera_of_side).
 export function edit_nudge_handle(
-  state: EditState, tablet_document: TabletDocument, camera: OrbitCamera, canvas: HTMLCanvasElement,
-  handle: "p1" | "p2", screen_step: V2, forward_distance: number, handle_mode: HandleMode,
+  state: EditState, tablet_document: TabletDocument, real_camera: OrbitCamera, canvas: HTMLCanvasElement,
+  handle: "p1" | "p2", screen_step: V2, forward_distance: number, handle_mode: HandleMode, is_mirrored_side: boolean,
 ): void {
+  const camera = camera_of_side(real_camera, is_mirrored_side);
   const stroke = stroke_by_id(tablet_document, state.stroke_id);
   let handle_world = stroke_control_points(stroke, tablet_document)[handle];
   if (stroke.has_one_handle === true) handle_world = stroke_single_handle_point(stroke, tablet_document);
-  const handle_screen = camera_world_to_screen(camera, handle_world, canvas.clientWidth, canvas.clientHeight);
-  if (handle_screen === null) return; // behind the eye: no screen position to step from
+  const handle_side_screen = camera_world_to_screen(camera, handle_world, canvas.clientWidth, canvas.clientHeight);
+  if (handle_side_screen === null) return; // behind the eye: no screen position to step from
+  const handle_screen = screen_of_side(handle_side_screen, canvas, is_mirrored_side);
   state.dragging = handle;
   state.dragging_pin = null;
   if (screen_step.x !== 0 || screen_step.y !== 0) {
     state.last_screen = handle_screen;
     edit_pen_move(
-      state, tablet_document, camera, { x: handle_screen.x + screen_step.x, y: handle_screen.y + screen_step.y }, canvas, handle_mode,
+      state, tablet_document, real_camera, { x: handle_screen.x + screen_step.x, y: handle_screen.y + screen_step.y }, canvas, handle_mode,
+      is_mirrored_side,
     );
   }
   if (forward_distance !== 0) {
