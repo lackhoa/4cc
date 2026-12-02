@@ -56,8 +56,11 @@ export const EYEBALL_BONE_ID: BoneId = "eyeball";
 // Which drawing a stroke belongs to. Layers are shown, hidden and locked
 // separately (plan-skin-over-skull-study.md Q10); the active layer decides the
 // bone of new vertices (Q15).
-export type Layer = "skull" | "skin";
-export const ALL_LAYERS: readonly Layer[] = ["skull", "skin"];
+// `skull` also holds the bones drawn below the skull (spine, ribcage, pelvis); `arm` and
+// `leg` are the arm and leg bones. Every layer but `skin` is bone: pages with a "skull"
+// checkbox show and hide them together.
+export type Layer = "skull" | "skin" | "arm" | "leg";
+export const ALL_LAYERS: readonly Layer[] = ["skull", "skin", "arm", "leg"];
 
 // The first layer, in ALL_LAYERS order, that has at least one stroke; the first of
 // ALL_LAYERS when the document has no strokes at all.

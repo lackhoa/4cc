@@ -81,7 +81,7 @@ const WHOLE_STROKE: TaperWindow = { start: 0, end: 1 };
 function surface_triangles_of(tablet_document: TabletDocument, options: HeadMeshOptions): ReferenceMesh {
   const positions: V3[] = [];
   for (const patch of tablet_document.patches) {
-    if (patch_layer(patch, tablet_document) === "skull" && !options.skull_visible) continue;
+    if (patch_layer(patch, tablet_document) !== "skin" && !options.skull_visible) continue;
     const grid = patch_surface_grid(patch, tablet_document);
     if (grid === null) continue;
     for (let j = 0; j < grid.rows; j++) {
@@ -98,7 +98,7 @@ function surface_triangles_of(tablet_document: TabletDocument, options: HeadMesh
   }
   const triangle_colors = Array.from({ length: positions.length / 3 }, () => SURFACE_COLOR);
   for (const sphere of tablet_document.spheres) {
-    if (sphere.layer === "skull" && !options.skull_visible) continue;
+    if (sphere.layer !== "skin" && !options.skull_visible) continue;
     for (const grid of sphere_drawn_grids(sphere, tablet_document, options.mirrored)) {
       for (let j = 0; j < grid.rows; j++) {
         for (let i = 0; i < grid.columns; i++) {
@@ -121,7 +121,7 @@ function contour_surfaces_of(tablet_document: TabletDocument, options: HeadMeshO
   if (!options.is_picture_view) return contour_surfaces;
   for (const patch of tablet_document.patches) {
     const layer = patch_layer(patch, tablet_document);
-    if (layer === "skull" && !options.skull_visible) continue;
+    if (layer !== "skin" && !options.skull_visible) continue;
     // A flat fill has no shape to turn away from the eye: no contour line.
     if (patch.fill_color !== undefined) continue;
     const fill = resolve_patch_fill(patch, tablet_document);
@@ -146,7 +146,7 @@ function head_border_piece_look_of(tablet_document: TabletDocument, eye: V3, opt
   return (stroke, is_mirrored_side) => {
     if (stroke.is_hidden === true) return null;
     if (stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, is_mirrored_side)) return null;
-    if (stroke.layer === "skull" && !options.skull_visible) return null;
+    if (stroke.layer !== "skin" && !options.skull_visible) return null;
     const color = stroke.layer === "skin" ? options.skin_stroke_color : options.skull_stroke_color;
     return { color, widths: stroke_width_profile(tablet_document, stroke), fades: null };
   };
@@ -209,7 +209,7 @@ export function update_head_meshes(meshes: HeadMeshes, tablet_document: TabletDo
   reset_vertex_sink(meshes.shaded_vertices);
   if (options.strokes_visible) {
     for (const stroke of tablet_document.strokes) {
-      if (stroke.layer === "skull" && !options.skull_visible) continue;
+      if (stroke.layer !== "skin" && !options.skull_visible) continue;
       if (stroke.is_hidden === true) continue;
       // The picture view draws a stroke whole on each side on its own: always drawn, or the
       // eye within its limit on that side (stroke_is_drawn_whole_in_picture); elsewhere

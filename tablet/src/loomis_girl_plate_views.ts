@@ -480,7 +480,7 @@ function background_vertex_to_pin_near_mark(state: PlateViewsState, view: PlateV
   const vertex_ids = new Set<number>();
   for (const stroke of background_document.strokes) {
     if (stroke.is_hidden === true) continue;
-    if (stroke.layer === "skull" && !state.skull_visible) continue;
+    if (stroke.layer !== "skin" && !state.skull_visible) continue;
     vertex_ids.add(stroke.p0_vertex);
     vertex_ids.add(stroke.p3_vertex);
   }
