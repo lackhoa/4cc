@@ -1939,7 +1939,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   function refresh_pin_button_armed(): void {
     const pins_selected_pair = selected_pin_to_line_pair() !== null || selected_pin_to_surface_pair() !== null;
     pin_button.classList.toggle("armed", armed_tool === "pin" || (!pins_selected_pair && selected_pinned_vertex() !== null));
-    const label = selected_pin_to_line_pair() !== null ? "pin to line" : selected_pin_to_surface_pair() !== null ? "pin to surface" : "pin";
+    const label = selected_pin_to_line_pair() !== null ? "pin to line" : selected_pin_to_surface_pair() !== null ? "pin to surface" : "pin (P)";
     if (pin_button.textContent !== label) pin_button.textContent = label;
   }
   function set_armed_tool(tool: ArmedTool | null): void {
@@ -2978,14 +2978,22 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       case "i": nudge(0, 0, 1); break;
       case "o": nudge(0, 0, -1); break;
       // l = the line button, p = the patch button. Not while typing a name or a width.
+      // With exactly one line and no vertex selected, where the patch button does nothing,
+      // p = the pin button instead: the next tap on the line drops a pinned vertex.
       case "l":
         if (modifier_held || event.repeat || typing) return;
         line_button.click();
         break;
-      case "p":
+      case "p": {
         if (modifier_held || event.repeat || typing) return;
-        patch_button.click();
+        const only_one_line_selected = edit_state !== null && extra_selection.length === 0 && selected_vertex === null && extra_vertex === null;
+        if (only_one_line_selected) {
+          pin_button.click();
+        } else {
+          patch_button.click();
+        }
         break;
+      }
       // Delete / Backspace (a Mac keyboard's "delete") / d = the del button, lock
       // included (plan-patch-subcurve-boundary.md Q12). Not while typing a name
       // or a width.
