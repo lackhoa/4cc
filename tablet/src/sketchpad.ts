@@ -37,6 +37,7 @@ import { RIBBON_RADIUS, RibbonTint, append_stroke_ribbon, drawn_stroke_points, p
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, append_reference_mesh } from "./reference";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
+import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
 import { BACKGROUND_COLOR, ClipPlane, FLOATS_PER_TRANSLUCENT_VERTEX, FloatRange, VertexRange, create_line_renderer, create_translucent_mesh, draw_mesh_translucent, render_frame, set_eyeball_stroke_meshes, set_overlay_lines, set_overlay_triangles, set_preview_line, set_reference_mesh, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges, set_translucent_mesh } from "./render";
 
 // One vertex moved by wrap_skull_onto_skin: how it reached the mesh and how far it went.
@@ -182,6 +183,16 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // the document has the bone. The sliders start hidden, and hiding them keeps the pose.
   const eye_button = document.getElementById("eye_button") as HTMLButtonElement | null;
   let eye_sliders_shown = false;
+  // The loop (plan-native-head-animation.md steps 4-6): a document with at least one entry in
+  // `animations` plays the first one, setting the three pose values above (and their sliders)
+  // frame by frame. When to show which frame is decided by animation.ts
+  // (animation_frame_to_show); apply_animation_frame_at_time applies it. Not saved: every
+  // document that gains a loop (a load, a reload, an undo) starts playing it.
+  const animation_playback = create_animation_playback();
+  let document_had_animation = false; // what refresh_animation_playback saw last
+  let pose_slider_is_held = false; // one of the three pose sliders is grabbed by the pointer
+  // The page's optional `#animation_play_button`: play / stop, shown while the document has a loop.
+  const animation_play_button = document.getElementById("animation_play_button") as HTMLButtonElement | null;
   // Layers (plan-skin-over-skull-study.md): new strokes and their vertices go to
   // active_layer; locked layers are ignored by every pick and snap; hidden
   // layers are not drawn (and not picked either). A vertex is on the layers of
@@ -442,6 +453,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     // First: a document without the eyeball bone puts the eye back at rest, and the passes
     // below read the bones as turned.
     refresh_eye_sliders();
+    // Also first: a document that lost its loop puts the head at rest the same way.
+    refresh_animation_playback();
     timed("request.midline", () => enforce_midline(tablet_document));
     timed("request.pins", () => update_pinned_vertex_positions(tablet_document));
     // Anything may have changed the document since the last full request: each patch's
@@ -499,6 +512,19 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     frame_timings.hover_request_count++;
     // Nothing to save; this only keeps a pending save armed, as a camera request does.
     schedule_autosave(persistence, tablet_document, camera);
+    next_frame_is_camera_only = false;
+    request_frame();
+  }
+  // A render request from a frame of the playing loop alone: only the page's pose changed,
+  // never the stored document (set_bone_turns and set_blink_weight keep it beside the
+  // document), so the passes that read the pose (midline, pins, patch grids) run as in
+  // request_render, and the panels, the history snapshot and the autosave are left alone.
+  // NOTE: request_render here would rebuild the open history panel 12 times a second, and a
+  // tap on one of its rows would land on a row already replaced.
+  function request_pose_render(): void {
+    timed("request.midline", () => enforce_midline(tablet_document));
+    timed("request.pins", () => update_pinned_vertex_positions(tablet_document));
+    begin_patch_geometry_check_pass(patch_geometry_cache, tablet_document);
     next_frame_is_camera_only = false;
     request_frame();
   }
@@ -2600,6 +2626,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     // `pen_orbit_last_screen` and the others) to carry that on. With the line
     // tool armed nothing is added to the document yet.
     on_pen_down: (position) => {
+      // First, so an edit this gesture starts (reset_blink_before_edit, here or in pen move)
+      // waits for the pen-up before the loop's resume wait begins. An orbit pauses nothing.
+      animation_playback_pen_or_slider_down(animation_playback);
       // An armed tool's tap reads the lines on screen (Q5); arming opened the eye, but the
       // blink slider can have moved since.
       if (armed_tool !== null) reset_blink_before_edit();
@@ -2729,6 +2758,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       selected_vertex_drag_last_screen = null;
       hover_screen = position;
       end_history_step(history, tablet_document, pen_history_label, pen_history_merge);
+      // A loop paused by an edit plays again ANIMATION_RESUME_DELAY_MS after this.
+      animation_playback_pen_or_slider_up(animation_playback, performance.now());
       request_render();
     },
     on_pen_hover: (position) => {
@@ -3109,17 +3140,121 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   }
   // Q5: an edit that reads a position on screen and writes it into the document starts by
   // opening the eye, so the lid it reads is the lid in the document. Called at the start of
-  // each such edit, before the position is read.
+  // each such edit, before the position is read. While the loop plays it also pauses the
+  // loop and turns the eyes back to rest (pause_animation_for_edit).
   function reset_blink_before_edit(): void {
+    pause_animation_for_edit();
     if (blink_weight === 0) return;
     set_blink_back_to_open();
     // Its passes run now, not in the next frame: the pinned vertices and the patch grids are
     // back at their stored places before the edit reads them.
     request_render();
   }
+  // The three pose values at once, their sliders moved along, applied to the document. The
+  // caller requests the render.
+  function set_pose_values(pose_values: AnimationPoseValues): void {
+    blink_weight = pose_values.blink_weight;
+    eye_yaw_turns = pose_values.eye_yaw_turns;
+    eye_pitch_turns = pose_values.eye_pitch_turns;
+    if (blink_slider !== null) blink_slider.value = String(blink_weight);
+    if (eye_yaw_slider !== null) eye_yaw_slider.value = String(eye_yaw_turns);
+    if (eye_pitch_slider !== null) eye_pitch_slider.value = String(eye_pitch_turns);
+    set_blink_weight(tablet_document, blink_weight);
+    apply_eye_turns();
+  }
+  // All three pose values back to 0; returns whether any of them changed.
+  function set_pose_to_rest(): boolean {
+    if (blink_weight === 0 && eye_yaw_turns === 0 && eye_pitch_turns === 0) return false;
+    set_pose_values({ blink_weight: 0, eye_yaw_turns: 0, eye_pitch_turns: 0 });
+    return true;
+  }
+  // Step 5: an edit while the loop plays (or waits to play again) pauses it and puts the head
+  // at rest, all three values, so the edit reads the stored shape. A document without a loop,
+  // or a stopped loop, keeps today's behaviour: only the blink opens (reset_blink_before_edit).
+  function pause_animation_for_edit(): void {
+    if (tablet_document.animations.length === 0) return;
+    if (!animation_playback.animation_play_is_on) return;
+    animation_playback_edit_started(animation_playback, performance.now());
+    // Its passes run now, as in reset_blink_before_edit.
+    if (set_pose_to_rest()) request_render();
+  }
+  // Shows the frame of the playing loop for `now_ms` (performance.now() milliseconds), when
+  // animation_frame_to_show says a new one is due. The display-frame loop below calls it, and
+  // the debug hook `window.debug_apply_animation_frame_at_time` for a check in a hidden tab.
+  function apply_animation_frame_at_time(now_ms: number): void {
+    if (tablet_document.animations.length === 0) return;
+    const animation = tablet_document.animations[0];
+    const frame = animation_frame_to_show(animation_playback, now_ms, animation.frames_per_second);
+    if (frame === null) return;
+    set_pose_values(pose_values_at_animation_frame(animation, frame));
+    request_pose_render();
+  }
+  // NOTE: requestAnimationFrame never fires in a hidden tab, so a hidden page holds its pose
+  // until it is shown again (a check there calls the debug hook instead).
+  function play_animation_on_every_display_frame(): void {
+    apply_animation_frame_at_time(performance.now());
+    requestAnimationFrame(play_animation_on_every_display_frame);
+  }
+  requestAnimationFrame(play_animation_on_every_display_frame);
+  // Called first thing by request_render, after refresh_eye_sliders: the button follows the
+  // document the page has now. A document that gains a loop (the first load, a reload, an undo
+  // or redo that brings it back) starts playing it; one that loses it puts the head at rest.
+  // Inside request_render, so it requests no render itself.
+  function refresh_animation_playback(): void {
+    const document_has_animation = tablet_document.animations.length > 0;
+    if (animation_play_button !== null) {
+      animation_play_button.hidden = !document_has_animation;
+      animation_play_button.classList.toggle("armed", animation_playback.animation_play_is_on);
+      if (animation_playback.animation_play_is_on) {
+        animation_play_button.textContent = "stop";
+      } else {
+        animation_play_button.textContent = "play";
+      }
+    }
+    if (document_has_animation === document_had_animation) return;
+    document_had_animation = document_has_animation;
+    if (document_has_animation) {
+      animation_playback_play(animation_playback, performance.now());
+    } else {
+      set_pose_to_rest();
+    }
+  }
+  // Step 6: stop puts the head at rest and keeps the loop off (no resume after an edit); play
+  // starts it again from frame 0.
+  if (animation_play_button !== null) {
+    animation_play_button.addEventListener("click", () => {
+      if (animation_playback.animation_play_is_on) {
+        animation_playback_stop(animation_playback);
+        set_pose_to_rest();
+      } else {
+        animation_playback_play(animation_playback, performance.now());
+      }
+      request_render();
+    });
+  }
+  // A grabbed pose slider pauses the loop like the pen (its own value applies, nothing goes to
+  // rest), and the wait starts when it is let go. The release is listened for on the window:
+  // the pointer may leave the slider before it is lifted. A slider moved without the pointer
+  // (keys) pauses in its input handler, with the wait starting at once.
+  for (const slider of [blink_slider, eye_yaw_slider, eye_pitch_slider]) {
+    if (slider === null) continue;
+    slider.addEventListener("pointerdown", () => {
+      pose_slider_is_held = true;
+      animation_playback_pen_or_slider_down(animation_playback);
+      animation_playback_edit_started(animation_playback, performance.now());
+    });
+  }
+  function release_pose_slider(): void {
+    if (!pose_slider_is_held) return;
+    pose_slider_is_held = false;
+    animation_playback_pen_or_slider_up(animation_playback, performance.now());
+  }
+  window.addEventListener("pointerup", release_pose_slider);
+  window.addEventListener("pointercancel", release_pose_slider);
   if (blink_slider !== null) {
     blink_slider.value = "0";
     blink_slider.addEventListener("input", () => {
+      animation_playback_edit_started(animation_playback, performance.now());
       blink_weight = Number(blink_slider.value);
       set_blink_weight(tablet_document, blink_weight);
       request_render();
@@ -3128,6 +3263,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   if (eye_yaw_slider !== null) {
     eye_yaw_slider.value = "0";
     eye_yaw_slider.addEventListener("input", () => {
+      animation_playback_edit_started(animation_playback, performance.now());
       eye_yaw_turns = Number(eye_yaw_slider.value);
       apply_eye_turns();
       request_render();
@@ -3136,6 +3272,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   if (eye_pitch_slider !== null) {
     eye_pitch_slider.value = "0";
     eye_pitch_slider.addEventListener("input", () => {
+      animation_playback_edit_started(animation_playback, performance.now());
       eye_pitch_turns = Number(eye_pitch_slider.value);
       apply_eye_turns();
       request_render();
@@ -3562,6 +3699,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     debug_nudge_selected_handle: nudge_selected_handle,
     debug_request_render: request_render,
     debug_request_camera_render: request_camera_render,
+    // The loop in a hidden tab (no display frames there): apply the frame for a time in
+    // performance.now() milliseconds, and read the playback state.
+    debug_apply_animation_frame_at_time: apply_animation_frame_at_time,
+    debug_animation_playback: () => animation_playback,
   });
   // Read by the page-reload script of the build (vite.config.ts reload_on_rebuild_plugin).
   (window as unknown as { tablet_has_unsaved_edits: unknown }).tablet_has_unsaved_edits = () => has_unsaved_edits(persistence);
