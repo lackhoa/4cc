@@ -135,7 +135,7 @@ export async function load_body_skeleton_trunk_mesh(page_name: string): Promise<
 // where its vertex `porion_r` is, so the bone file and the landmarks name the sides the other
 // way round). Stored side = `.l`, mirrored side = `.r`.
 export const STORED_SIDE_OBJECT_SUFFIX = ".l";
-const MIRRORED_SIDE_OBJECT_SUFFIX = ".r";
+export const MIRRORED_SIDE_OBJECT_SUFFIX = ".r";
 
 // The bones of one limb on one side: the objects that pass `is_limb_bone_name` and end in
 // `side_suffix`. `limb_name` and `limb_bone_names_name` only label the console error.

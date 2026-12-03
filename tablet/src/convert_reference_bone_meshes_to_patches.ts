@@ -598,6 +598,45 @@ export type ReferenceBoneInDocument = {
   vertex_ids: VertexId[];
 };
 
+// Whether a drawing holds any of a reference bone: a patch or a stroke carrying its name.
+export function reference_bone_is_held(bone: ReferenceBoneInDocument): boolean {
+  if (bone.patch_ids.length > 0) return true;
+  return bone.stroke_ids.length > 0;
+}
+
+// A copy of `tablet_document` with only its converted reference bones in it: the strokes
+// and patches carrying converted_from_reference_bone (a patch also needs all of its strokes
+// kept), the end vertices of those strokes, the smooth knots and pins between kept pieces;
+// no spheres. The bones, the animations and the id counters are copied as they are. For
+// drawing only; `tablet_document` is not changed.
+export function converted_reference_bones_of_document(tablet_document: TabletDocument): TabletDocument {
+  const copy: TabletDocument = structuredClone(tablet_document);
+  const kept_strokes = copy.strokes.filter((stroke) => stroke.converted_from_reference_bone !== undefined);
+  const kept_stroke_ids = new Set(kept_strokes.map((stroke) => stroke.id));
+  const kept_patches = copy.patches.filter((patch) => {
+    if (patch.converted_from_reference_bone === undefined) return false;
+    return patch.strokes.every((stroke_id) => kept_stroke_ids.has(stroke_id));
+  });
+  const kept_patch_ids = new Set(kept_patches.map((patch) => patch.id));
+  // A kept stroke that closes onto a dropped one forgets it, as delete_stroke does.
+  for (const stroke of kept_strokes) {
+    if (stroke.closes_onto_stroke !== undefined && !kept_stroke_ids.has(stroke.closes_onto_stroke)) delete stroke.closes_onto_stroke;
+  }
+  const kept_vertex_ids = new Set<VertexId>();
+  for (const stroke of kept_strokes) {
+    kept_vertex_ids.add(stroke.p0_vertex);
+    kept_vertex_ids.add(stroke.p3_vertex);
+  }
+  copy.strokes = kept_strokes;
+  copy.patches = kept_patches;
+  copy.vertices = copy.vertices.filter((vertex) => kept_vertex_ids.has(vertex.id));
+  copy.smooth_knots = copy.smooth_knots.filter((knot) => kept_stroke_ids.has(knot.stroke_a) && kept_stroke_ids.has(knot.stroke_b));
+  copy.vertex_pins = copy.vertex_pins.filter((pin) => kept_stroke_ids.has(pin.host_stroke) && kept_vertex_ids.has(pin.vertex));
+  copy.vertex_surface_pins = copy.vertex_surface_pins.filter((pin) => kept_patch_ids.has(pin.patch) && kept_vertex_ids.has(pin.vertex));
+  copy.spheres = [];
+  return copy;
+}
+
 // A piece of the drawing outside a reference bone that depends on it, so the bone cannot be
 // removed without breaking it. `id` is the vertex's id for a pin of either kind (a vertex
 // has at most one pin). `layer` is the line's layer, null for the other kinds.

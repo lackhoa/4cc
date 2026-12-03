@@ -5,7 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>convert-bone-to-patches</title>
 <style>
-  #convert_canvas { height: min(640px, 70vh); touch-action: none; }
+  .convert_layout { display: flex; gap: 12px; align-items: flex-start; margin: 10px 0; }
+  #convert_canvas { flex: 1; min-width: 0; height: min(640px, 70vh); margin: 0; touch-action: none; }
+  .bone_list_panel { width: 270px; flex-shrink: 0; height: min(640px, 70vh); display: flex; flex-direction: column; }
+  #done_count { margin: 0 0 6px; font-size: 14px; color: var(--ink); }
+  #done_count.is_error { color: #ff7b7b; }
+  /* Scrolls on its own; a finger or the pen drags it up and down. */
+  #bone_list { position: relative; flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; list-style: none; margin: 0; padding: 0 4px 0 0; }
+  #bone_list li { margin: 0; }
+  .bone_list_heading { font-size: 13px; font-weight: bold; color: var(--accent); padding: 8px 6px 2px; }
+  .bone_list_row { display: block; width: 100%; text-align: left; font: inherit; font-size: 13px; color: var(--ink); background: none; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; cursor: pointer; }
+  .bone_list_row:hover { border-color: var(--faded); }
+  .bone_list_row::before { content: ""; display: inline-block; width: 1.4em; }
+  .bone_list_row.is_done { color: var(--muted); opacity: 0.7; }
+  .bone_list_row.is_done::before { content: "\2713"; color: var(--teal); }
+  .bone_list_row.is_picked { border-color: var(--accent); background: var(--bg); opacity: 1; }
   #ring_count_value { display: inline-block; min-width: 2ch; font-weight: bold; }
   #points_per_ring_value { display: inline-block; min-width: 2ch; font-weight: bold; }
   #write_message.is_error { color: #ff7b7b; }
@@ -14,11 +28,10 @@
 <body>
 <main>
   <h1>Reference bone to patches</h1>
-  <p class="sub">One bone of the stored side (or a block of bones), turned into rings of 4, 6 or 8 points with patches between them, shown over the bone. "write" adds it to a drawing on layer arm or leg. <a href="/">main menu</a></p>
+  <p class="sub">One bone of the stored side (or a block of bones), turned into rings of 4, 6 or 8 points with patches between them, shown over the bone and the rest of the skeleton. The list beside the picture marks the bones the drawing already holds; "write" adds the picked one to the drawing on layer arm or leg and goes on to the next bone not done. <a href="/">main menu</a></p>
 
   <section>
     <div class="controls">
-      <label>bone <select id="bone_picker"></select></label>
       <label>rings <input type="range" id="ring_count" min="2" max="12" step="1" value="4"> <span id="ring_count_value">4</span></label>
       <label>points per ring <input type="range" id="points_per_ring" min="4" max="8" step="2" value="4"> <span id="points_per_ring_value">4</span></label>
       <span id="conversion_summary"></span>
@@ -27,15 +40,25 @@
       <label><input type="checkbox" id="bone_visible" checked> bone</label>
       <label><input type="checkbox" id="surfaces_visible" checked> surfaces</label>
       <label><input type="checkbox" id="lines_visible" checked> lines</label>
+      <label><input type="checkbox" id="skeleton_visible" checked> skeleton</label>
+      <label><input type="checkbox" id="done_bones_visible" checked> done bones</label>
+      <button id="whole_body_button">whole body</button>
+      <button id="this_bone_button">this bone</button>
     </div>
-    <canvas id="convert_canvas"></canvas>
+    <div class="convert_layout">
+      <canvas id="convert_canvas"></canvas>
+      <div class="bone_list_panel">
+        <p id="done_count"></p>
+        <ul id="bone_list"></ul>
+      </div>
+    </div>
     <div class="controls">
-      <label>drawing <input type="text" id="drawing_name" value="converted-bone-trial" spellcheck="false"></label>
+      <label>drawing <input type="text" id="drawing_name" value="skull-zanatomy" spellcheck="false"></label>
       <label id="start_empty_label"><input type="checkbox" id="start_empty"> start the drawing empty</label>
       <button id="write_button">write</button>
     </div>
     <p id="write_message"></p>
-    <p class="hint">Drag to orbit, wheel or two fingers to zoom, alt or middle drag to pan. "write" adds the bone to the drawing; when the drawing already holds that bone, it asks and replaces it (refused while lines, patches or pins drawn by hand hang on it); "start the drawing empty" is offered for the drawing <code>converted-bone-trial</code> only.</p>
+    <p class="hint">Pick a bone in the list; a check mark means the drawing already holds it. Drag to orbit, wheel or two fingers to zoom, alt or middle drag to pan; "whole body" and "this bone" frame the camera. "skeleton" shows the rest of the skeleton faint, "done bones" the bones the drawing already holds; neither is written. "write" adds the bone to the drawing, then picks the next bone not done; when the drawing already holds that bone, it asks and replaces it (refused while lines, patches or pins drawn by hand hang on it); "start the drawing empty" is offered for the drawing <code>converted-bone-trial</code> only.</p>
   </section>
 </main>
 <script type="module" src="./main.ts"></script>
