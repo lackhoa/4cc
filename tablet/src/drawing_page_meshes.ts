@@ -53,6 +53,34 @@ function is_arm_bone_name(object_name: string): boolean {
   return name_without_side.endsWith("of hand");
 }
 
+// The bones of the legs in the body skeleton, by .obj object name with its `.l` / `.r` side
+// suffix removed (both sides go to the legs): the thigh and leg bones, and the tarsals. The
+// metatarsals and the foot phalanges are matched by substring in is_leg_bone_name. The hip
+// bone is not a leg bone here: it stays with the trunk, as the pelvis.
+const LEG_BONE_NAMES = new Set([
+  "Femur",
+  "Patella",
+  "Tibia",
+  "Fibula",
+  "Calcaneus",
+  "Talus",
+  "Cuboid bone",
+  "Navicular bone",
+  "Medial cuneiform bone",
+  "Intermediate cuneiform bone",
+  "Lateral cuneiform bone",
+  "Sesamoid bones of foot",
+]);
+
+// A leg bone: in LEG_BONE_NAMES, a metatarsal ("First metatarsal bone" ...), or a phalanx
+// "... of foot".
+function is_leg_bone_name(object_name: string): boolean {
+  const name_without_side = object_name.replace(/\.[lr]$/, "");
+  if (LEG_BONE_NAMES.has(name_without_side)) return true;
+  if (name_without_side.includes("metatarsal")) return true;
+  return name_without_side.endsWith("of foot");
+}
+
 // A body .obj in the skull's Frankfurt frame, world units: the same transform as the head
 // skin (load_skin_reference_mesh). The skull is loaded for its frame only. The positions
 // of the returned mesh are in world units.
@@ -80,7 +108,7 @@ function reference_mesh_of_objects(obj_world: RawObjMesh, keeps_object_name: (ob
   return reference_mesh_from_positions(obj_world.positions, triangle_indices);
 }
 
-// The body skeleton is fetched and parsed once for both of its loaders below; the first
+// The body skeleton is fetched and parsed once for all of its loaders below; the first
 // caller's page name labels its console messages.
 let body_skeleton_obj_world_promise: Promise<RawObjMesh | null> | null = null;
 
@@ -89,11 +117,15 @@ function load_body_skeleton_obj_world(page_name: string): Promise<RawObjMesh | n
   return body_skeleton_obj_world_promise;
 }
 
-// Every bone below the skull except the arms (is_arm_bone_name); the clavicle is in here.
-export async function load_body_skeleton_mesh_without_arms(page_name: string): Promise<ReferenceMesh | null> {
+// The trunk: every bone below the skull except the arms (is_arm_bone_name) and the legs
+// (is_leg_bone_name); the clavicle and the hip bone are in here.
+export async function load_body_skeleton_trunk_mesh(page_name: string): Promise<ReferenceMesh | null> {
   const obj_world = await load_body_skeleton_obj_world(page_name);
   if (obj_world === null) return null;
-  return reference_mesh_of_objects(obj_world, (object_name) => !is_arm_bone_name(object_name));
+  return reference_mesh_of_objects(obj_world, (object_name) => {
+    if (is_arm_bone_name(object_name)) return false;
+    return !is_leg_bone_name(object_name);
+  });
 }
 
 // The arm bones of the body skeleton, both sides: scapula to hand (is_arm_bone_name).
@@ -102,6 +134,15 @@ export async function load_body_skeleton_arms_mesh(page_name: string): Promise<R
   if (obj_world === null) return null;
   const mesh = reference_mesh_of_objects(obj_world, is_arm_bone_name);
   if (mesh.triangle_colors.length === 0) console.error(`${page_name}: ${BODY_SKELETON_NAME} has no arm bones (ARM_BONE_NAMES matched no object name)`);
+  return mesh;
+}
+
+// The leg bones of the body skeleton, both sides: femur to foot (is_leg_bone_name).
+export async function load_body_skeleton_legs_mesh(page_name: string): Promise<ReferenceMesh | null> {
+  const obj_world = await load_body_skeleton_obj_world(page_name);
+  if (obj_world === null) return null;
+  const mesh = reference_mesh_of_objects(obj_world, is_leg_bone_name);
+  if (mesh.triangle_colors.length === 0) console.error(`${page_name}: ${BODY_SKELETON_NAME} has no leg bones (LEG_BONE_NAMES matched no object name)`);
   return mesh;
 }
 

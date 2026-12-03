@@ -16,7 +16,7 @@
 // The URL is parsed here and only here; a bad one says so on the page instead of drawing.
 import { ALL_LAYERS, Layer } from "../src/document";
 import { DrawingPage, drawing_page_storage_key_prefix, find_drawing_page } from "../src/drawing_pages";
-import { fetch_reference_mesh } from "../src/reference";
+import { ReferenceMesh, fetch_reference_mesh } from "../src/reference";
 import { start_sketchpad } from "../src/sketchpad";
 import { ViewPose, parse_view_pose } from "../src/view_link";
 import { DEFAULT_VIEW_STATE_USER_NAME, VIEW_STATE_NAME_PATTERN } from "../src/view_state";
@@ -85,7 +85,6 @@ function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_state_u
   // Without a mesh the "ref" button has nothing to toggle; sketchpad.ts still wires it, so it stays, hidden.
   if (page.load_reference_mesh === null) hide_element("reference_button");
   if (page.load_eyeball_mesh !== null) show_element("eyeball_button");
-  if (page.load_arms_mesh !== null) show_element("arms_button");
   if (page.shows_opacity_and_clip_sliders) {
     show_element("reference_alpha");
     show_element("clip_offset");
@@ -93,7 +92,12 @@ function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_state_u
   const load_reference_mesh = page.load_reference_mesh;
   const load_body_mesh = page.load_body_mesh;
   const load_eyeball_mesh = page.load_eyeball_mesh;
-  const load_arms_mesh = page.load_arms_mesh;
+  const load_layer_reference_meshes: Partial<Record<Layer, () => Promise<ReferenceMesh | null>>> = {};
+  for (const layer of ALL_LAYERS) {
+    const load_layer_reference_mesh = page.layer_reference_meshes[layer];
+    if (load_layer_reference_mesh === undefined) continue;
+    load_layer_reference_meshes[layer] = () => load_layer_reference_mesh(page.page_name);
+  }
   start_sketchpad({
     view_pose_from_link: view_pose,
     view_state: { page_name: page.page_name, user_name: view_state_user_name },
@@ -103,7 +107,7 @@ function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_state_u
     },
     load_body_mesh: load_body_mesh === null ? undefined : () => load_body_mesh(page.page_name),
     load_eyeball_mesh: load_eyeball_mesh === null ? undefined : () => load_eyeball_mesh(page.page_name),
-    load_arms_mesh: load_arms_mesh === null ? undefined : () => load_arms_mesh(page.page_name),
+    load_layer_reference_meshes,
     default_document_name: page.document_name,
     storage_key_prefix: drawing_page_storage_key_prefix(page),
     can_switch_documents: false,

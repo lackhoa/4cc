@@ -58,9 +58,10 @@ export type SketchpadSetup = {
   // A second mesh shown with the reference while the page's optional `#eyeball_button`
   // is armed (plan-skin-over-skull-study.md Q9); undefined = the page has none.
   load_eyeball_mesh?: () => Promise<ReferenceMesh | null>;
-  // The arm bones, shown with the reference while the page's optional `#arms_button` is
-  // armed; undefined = the page has none.
-  load_arms_mesh?: () => Promise<ReferenceMesh | null>;
+  // The reference bones of a layer: drawn with the reference while that layer's lines are
+  // shown (the active layer, or any layer while "others" is on). Each is loaded the first
+  // time its layer is shown; undefined = the page has none.
+  load_layer_reference_meshes?: Partial<Record<Layer, () => Promise<ReferenceMesh | null>>>;
   default_document_name: string; // opened when localStorage remembers no current document
   storage_key_prefix: string; // localStorage keys `<prefix>_current_document`, `<prefix>_crash_buffer`, `<prefix>_camera`, `<prefix>_new_line_width`
   // True: the docs panel lists every server document plus "new…"/"rename…". False: the
@@ -182,8 +183,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   let body_mesh: ReferenceMesh | null = null; // setup.load_body_mesh, shown with reference_mesh
   let eyeball_mesh: ReferenceMesh | null = null; // loaded on the first arm of `#eyeball_button`
   let eyeball_visible = false;
-  let arms_mesh: ReferenceMesh | null = null; // loaded on the first arm of `#arms_button`
-  let arms_visible = false; // the arms start hidden
+  // setup.load_layer_reference_meshes: the layers whose load has started, and the meshes
+  // loaded so far (a mesh that failed to load is left out).
+  const layer_reference_mesh_loads_started = new Set<Layer>();
+  const layer_reference_meshes = new Map<Layer, ReferenceMesh>();
   // Reference opacity (plan-skin-over-skull-study.md Q6): the page's optional
   // `#reference_alpha` slider; below 1 the reference (eyeballs included) is drawn
   // translucent, sorted back to front (render.ts draw_reference_model_translucent).
@@ -266,6 +269,23 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       if (layer === active_layer) continue;
       if (other_layers_are_shown) locked_layers.add(layer);
       else hidden_layers.add(layer);
+    }
+    load_reference_meshes_of_shown_layers();
+  }
+  // Starts the load of the reference mesh of each shown layer that has one and is not
+  // loaded yet; the frame after it arrives draws it (visible_reference_meshes).
+  function load_reference_meshes_of_shown_layers(): void {
+    if (setup.load_layer_reference_meshes === undefined) return;
+    for (const layer of ALL_LAYERS) {
+      if (hidden_layers.has(layer)) continue;
+      if (layer_reference_mesh_loads_started.has(layer)) continue;
+      const load_layer_reference_mesh = setup.load_layer_reference_meshes[layer];
+      if (load_layer_reference_mesh === undefined) continue;
+      layer_reference_mesh_loads_started.add(layer);
+      void load_layer_reference_mesh().then((mesh) => {
+        if (mesh !== null) layer_reference_meshes.set(layer, mesh);
+        request_render();
+      });
     }
   }
   set_layers_from_active_layer();
@@ -1416,13 +1436,18 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (reference_mesh === null || !reference_visible) return [];
     const meshes = [reference_mesh];
     if (body_mesh !== null) meshes.push(body_mesh);
+    // A layer's reference bones go with its lines: drawn while the layer is not hidden.
+    for (const layer of ALL_LAYERS) {
+      if (hidden_layers.has(layer)) continue;
+      const layer_reference_mesh = layer_reference_meshes.get(layer);
+      if (layer_reference_mesh !== undefined) meshes.push(layer_reference_mesh);
+    }
     if (eyeball_visible && eyeball_mesh !== null) meshes.push(eyeball_mesh);
-    if (arms_visible && arms_mesh !== null) meshes.push(arms_mesh);
     return meshes;
   }
 
   // The reference's vertices go to the GPU only when the meshes shown change (a load, the
-  // ref, eyeball or arms button); the headlight follows the camera in the shader
+  // ref or eyeball button, a layer switch); the headlight follows the camera in the shader
   // (plan-body-reference-model.md step 2).
   function rebuild_reference_mesh(): void {
     const meshes = visible_reference_meshes();
@@ -3599,22 +3624,6 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       if (eyeball_visible && eyeball_mesh === null) {
         void load_eyeball_mesh().then((mesh) => {
           eyeball_mesh = mesh;
-          request_render();
-        });
-      }
-      request_render();
-    });
-  }
-  // Arm bones with the reference: the mesh is fetched on the first arm only.
-  const arms_button = document.getElementById("arms_button") as HTMLButtonElement | null;
-  if (arms_button !== null && setup.load_arms_mesh !== undefined) {
-    const load_arms_mesh = setup.load_arms_mesh;
-    arms_button.addEventListener("click", () => {
-      arms_visible = !arms_visible;
-      arms_button.classList.toggle("armed", arms_visible);
-      if (arms_visible && arms_mesh === null) {
-        void load_arms_mesh().then((mesh) => {
-          arms_mesh = mesh;
           request_render();
         });
       }

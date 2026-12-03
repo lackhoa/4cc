@@ -4,7 +4,7 @@
 // every record. Adding a drawing page = adding a record here.
 import { Layer } from "./document";
 import { ReferenceMesh } from "./reference";
-import { load_body_skeleton_arms_mesh, load_body_skeleton_mesh_without_arms, load_body_skin_mesh, load_eyeball_mesh_in_skull_frame, load_skin_reference_mesh, load_skull_mandible_teeth_mesh } from "./drawing_page_meshes";
+import { load_body_skeleton_arms_mesh, load_body_skeleton_legs_mesh, load_body_skeleton_trunk_mesh, load_body_skin_mesh, load_eyeball_mesh_in_skull_frame, load_skin_reference_mesh, load_skull_mandible_teeth_mesh } from "./drawing_page_meshes";
 
 // Loads a mesh in world units; null = it could not be loaded. Called with the page name,
 // which only labels console errors.
@@ -23,7 +23,9 @@ export type DrawingPage = {
   // skin wrap projects onto (sketchpad.ts wrap_skull_onto_skin). null = the head alone.
   load_body_mesh: ReferenceMeshLoader | null;
   load_eyeball_mesh: ReferenceMeshLoader | null; // non-null = the "eyes" button shows it with the reference
-  load_arms_mesh: ReferenceMeshLoader | null; // non-null = the "arms" button shows it with the reference
+  // The reference bones of a layer: drawn with the reference while that layer's lines are
+  // shown (the active layer, or any layer while "others" is on). {} = none.
+  layer_reference_meshes: Partial<Record<Layer, ReferenceMeshLoader>>;
   shows_opacity_and_clip_sliders: boolean; // the reference opacity slider and the sagittal clip plane slider
   patches_shaded_at_start: boolean; // the "shade" button is on when the page opens
   description_html: string; // the front page's line after the name (trusted HTML: `<code>` etc.)
@@ -41,9 +43,12 @@ export const DRAWING_PAGES: DrawingPage[] = [
     // The skin drawing lives in the same document; it belongs to the skin-draw page.
     hidden_layers: ["skin"],
     load_reference_mesh: load_skull_mandible_teeth_mesh,
-    load_body_mesh: load_body_skeleton_mesh_without_arms, // the bones below the skull, the arms apart
+    load_body_mesh: load_body_skeleton_trunk_mesh, // the bones below the skull, the arms and legs apart
     load_eyeball_mesh: null,
-    load_arms_mesh: load_body_skeleton_arms_mesh, // scapula to hand, both sides
+    layer_reference_meshes: {
+      arm: load_body_skeleton_arms_mesh, // scapula to hand, both sides
+      leg: load_body_skeleton_legs_mesh, // femur to foot, both sides
+    },
     shows_opacity_and_clip_sliders: false,
     patches_shaded_at_start: true,
     description_html: "the same drawing view over the Z-Anatomy skull + mandible + upper teeth (Frankfurt frame), document <code>skull-zanatomy</code> with the reference landmarks as named vertices.",
@@ -67,7 +72,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_reference_mesh: load_skin_reference_mesh,
     load_body_mesh: load_body_skin_mesh, // the skin below the head
     load_eyeball_mesh: load_eyeball_mesh_in_skull_frame,
-    load_arms_mesh: null,
+    layer_reference_meshes: {},
     shows_opacity_and_clip_sliders: true,
     patches_shaded_at_start: false,
     description_html: "the skin drawn over the finished skull: the same <code>skull-zanatomy</code> document as skull-draw (skull layer locked) over the Z-Anatomy skin mesh, with opacity slider, eyeballs and a sagittal clip plane.",
@@ -85,7 +90,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_reference_mesh: null,
     load_body_mesh: null,
     load_eyeball_mesh: null,
-    load_arms_mesh: null,
+    layer_reference_meshes: {},
     shows_opacity_and_clip_sliders: false,
     patches_shaded_at_start: false,
     description_html: "the same drawing view on document <code>native-head</code>: the head from the native editor, one side stored and the other mirrored.",
@@ -105,7 +110,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_reference_mesh: null,
     load_body_mesh: null,
     load_eyeball_mesh: null,
-    load_arms_mesh: null,
+    layer_reference_meshes: {},
     shows_opacity_and_clip_sliders: false,
     patches_shaded_at_start: false,
     description_html: "the corrected head, document <code>head-corrected</code>: the scan head warped to the native head's proportions, one side stored and the other mirrored, the skull layer locked, no reference mesh.",
@@ -122,7 +127,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_reference_mesh: null,
     load_body_mesh: null,
     load_eyeball_mesh: null,
-    load_arms_mesh: null,
+    layer_reference_meshes: {},
     shows_opacity_and_clip_sliders: false,
     patches_shaded_at_start: false,
     description_html: "two patches sharing one thick stroke, document <code>contour-stub-minimal</code>: in the picture view the outline crosses from one patch to the other along the shared stroke.",
