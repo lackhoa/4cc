@@ -4,20 +4,31 @@
 // every record. Adding a drawing page = adding a record here.
 import { Layer } from "./document";
 import { ReferenceMesh } from "./reference";
-import { load_body_skeleton_arms_mesh, load_body_skeleton_legs_mesh, load_body_skeleton_trunk_mesh, load_body_skin_mesh, load_eyeball_mesh_in_skull_frame, load_skin_reference_mesh, load_skull_mandible_teeth_mesh } from "./drawing_page_meshes";
+import { load_body_skeleton_arms_mesh_of_mirrored_side, load_body_skeleton_arms_mesh_of_stored_side, load_body_skeleton_legs_mesh_of_mirrored_side, load_body_skeleton_legs_mesh_of_stored_side, load_body_skeleton_trunk_mesh, load_body_skin_mesh, load_eyeball_mesh_in_skull_frame, load_skin_reference_mesh, load_skull_mandible_teeth_mesh } from "./drawing_page_meshes";
 
 // Loads a mesh in world units; null = it could not be loaded. Called with the page name,
 // which only labels console errors.
 export type ReferenceMeshLoader = (page_name: string) => Promise<ReferenceMesh | null>;
 
+// The reference bones of one layer, one mesh per side of the midline: the stored side
+// (+x, the side a mirrored document stores) and the mirrored side, which the sketchpad
+// hides while its "mirror" switch is off.
+export type LayerReferenceMeshLoaders = {
+  stored_side: ReferenceMeshLoader;
+  mirrored_side: ReferenceMeshLoader;
+};
+
 export type DrawingPage = {
   page_name: string; // `/draw/?page=<page_name>`; also gives the page its localStorage keys
   document_name: string; // the one document the page opens (no switching)
-  active_layer: Layer; // the layer the page opens on: new strokes go here; the layer panel switches to the others
+  // The layer the page opens on the first time: new strokes go here; the layer panel switches
+  // to the others. Like hidden_layers and patches_shaded_at_start, a first-opening value:
+  // after that the page opens on its saved view settings (src/page_view_settings.ts).
+  active_layer: Layer;
   // A layer other than the active one is shown locked (in the edit view only, never picked
   // or drawn on) while its eye switch in the layer panel is on, hidden (neither drawn nor
   // picked) while it is off.
-  hidden_layers: Layer[]; // the layers whose eye switch is off when the page opens; [] = all on
+  hidden_layers: Layer[]; // the layers whose eye switch is off when the page first opens; [] = all on
   load_reference_mesh: ReferenceMeshLoader | null; // null = no mesh behind the drawing, no "ref" button
   // The layer the reference mesh and the body mesh (and the eyeballs) belong to: drawn only
   // while that layer is shown. null = no layer, they follow the "ref" button alone.
@@ -29,9 +40,9 @@ export type DrawingPage = {
   load_eyeball_mesh: ReferenceMeshLoader | null; // non-null = the "eyes" button shows it with the reference
   // The reference bones of a layer: drawn with the reference while that layer's lines are
   // shown (the active layer, or a layer whose eye switch is on). {} = none.
-  layer_reference_meshes: Partial<Record<Layer, ReferenceMeshLoader>>;
+  layer_reference_meshes: Partial<Record<Layer, LayerReferenceMeshLoaders>>;
   shows_opacity_and_clip_sliders: boolean; // the reference opacity slider and the sagittal clip plane slider
-  patches_shaded_at_start: boolean; // the "shade" button is on when the page opens
+  patches_shaded_at_start: boolean; // the "shade" button is on when the page first opens
   description_html: string; // the front page's line after the name (trusted HTML: `<code>` etc.)
 };
 
@@ -52,8 +63,9 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_body_mesh: load_body_skeleton_trunk_mesh, // the bones below the skull, the arms and legs apart
     load_eyeball_mesh: null,
     layer_reference_meshes: {
-      arm: load_body_skeleton_arms_mesh, // scapula to hand, both sides
-      leg: load_body_skeleton_legs_mesh, // femur to foot, both sides
+      // scapula to hand, femur to foot; each side its own mesh
+      arm: { stored_side: load_body_skeleton_arms_mesh_of_stored_side, mirrored_side: load_body_skeleton_arms_mesh_of_mirrored_side },
+      leg: { stored_side: load_body_skeleton_legs_mesh_of_stored_side, mirrored_side: load_body_skeleton_legs_mesh_of_mirrored_side },
     },
     shows_opacity_and_clip_sliders: false,
     patches_shaded_at_start: true,
@@ -151,7 +163,8 @@ export function find_drawing_page(page_name: string): DrawingPage | null {
 
 // `autodraw_<page name with - as _>`: each page keeps its own remembered document, camera,
 // and crash buffer. These are the keys the pages had as their own folders
-// (`autodraw_skull_draw`, `autodraw_skin_draw`, `autodraw_native_head_draw`).
+// (`autodraw_skull_draw`, `autodraw_skin_draw`, `autodraw_native_head_draw`). The prefix
+// also names the page's view settings file on the server (src/page_view_settings.ts).
 export function drawing_page_storage_key_prefix(page: DrawingPage): string {
   return `autodraw_${page.page_name.replace(/-/g, "_")}`;
 }

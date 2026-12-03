@@ -26,7 +26,7 @@ function concatenate_reference_meshes(meshes: ReferenceMesh[]): ReferenceMesh {
 }
 
 // The bones of the arms in the body skeleton, by .obj object name with its `.l` / `.r` side
-// suffix removed (both sides go to the arms): the shoulder blade, the arm and forearm bones,
+// suffix removed (each side has its own mesh, by the suffix: STORED_SIDE_OBJECT_SUFFIX): the shoulder blade, the arm and forearm bones,
 // and the eight carpals. The metacarpals and the hand phalanges are matched by substring in
 // is_arm_bone_name. The clavicle is not an arm bone here: it stays with the trunk.
 const ARM_BONE_NAMES = new Set([
@@ -54,7 +54,7 @@ function is_arm_bone_name(object_name: string): boolean {
 }
 
 // The bones of the legs in the body skeleton, by .obj object name with its `.l` / `.r` side
-// suffix removed (both sides go to the legs): the thigh and leg bones, and the tarsals. The
+// suffix removed (each side has its own mesh, by the suffix: STORED_SIDE_OBJECT_SUFFIX): the thigh and leg bones, and the tarsals. The
 // metatarsals and the foot phalanges are matched by substring in is_leg_bone_name. The hip
 // bone is not a leg bone here: it stays with the trunk, as the pelvis.
 const LEG_BONE_NAMES = new Set([
@@ -128,22 +128,43 @@ export async function load_body_skeleton_trunk_mesh(page_name: string): Promise<
   });
 }
 
-// The arm bones of the body skeleton, both sides: scapula to hand (is_arm_bone_name).
-export async function load_body_skeleton_arms_mesh(page_name: string): Promise<ReferenceMesh | null> {
+// The limb bones come in two meshes, one per side, so the sketchpad can hide the mirrored
+// side's (its "mirror" switch). In the skull's Frankfurt frame the `.l` objects lie at +x,
+// the side a mirrored document stores (checked 2026-12-03: every `.l` object of the file has
+// its mean x > 0, every `.r` one its mean x < 0; the stored side of `skull-zanatomy` is +x,
+// where its vertex `porion_r` is, so the bone file and the landmarks name the sides the other
+// way round). Stored side = `.l`, mirrored side = `.r`.
+const STORED_SIDE_OBJECT_SUFFIX = ".l";
+const MIRRORED_SIDE_OBJECT_SUFFIX = ".r";
+
+// The bones of one limb on one side: the objects that pass `is_limb_bone_name` and end in
+// `side_suffix`. `limb_name` and `limb_bone_names_name` only label the console error.
+async function load_body_skeleton_limb_mesh_of_side(page_name: string, is_limb_bone_name: (object_name: string) => boolean, side_suffix: string, limb_name: string, limb_bone_names_name: string): Promise<ReferenceMesh | null> {
   const obj_world = await load_body_skeleton_obj_world(page_name);
   if (obj_world === null) return null;
-  const mesh = reference_mesh_of_objects(obj_world, is_arm_bone_name);
-  if (mesh.triangle_colors.length === 0) console.error(`${page_name}: ${BODY_SKELETON_NAME} has no arm bones (ARM_BONE_NAMES matched no object name)`);
+  const mesh = reference_mesh_of_objects(obj_world, (object_name) => is_limb_bone_name(object_name) && object_name.endsWith(side_suffix));
+  if (mesh.triangle_colors.length === 0) console.error(`${page_name}: ${BODY_SKELETON_NAME} has no ${limb_name} bones ending in "${side_suffix}" (${limb_bone_names_name} matched no object name)`);
   return mesh;
 }
 
-// The leg bones of the body skeleton, both sides: femur to foot (is_leg_bone_name).
-export async function load_body_skeleton_legs_mesh(page_name: string): Promise<ReferenceMesh | null> {
-  const obj_world = await load_body_skeleton_obj_world(page_name);
-  if (obj_world === null) return null;
-  const mesh = reference_mesh_of_objects(obj_world, is_leg_bone_name);
-  if (mesh.triangle_colors.length === 0) console.error(`${page_name}: ${BODY_SKELETON_NAME} has no leg bones (LEG_BONE_NAMES matched no object name)`);
-  return mesh;
+// The arm bones of the body skeleton on the stored side: scapula to hand (is_arm_bone_name).
+export function load_body_skeleton_arms_mesh_of_stored_side(page_name: string): Promise<ReferenceMesh | null> {
+  return load_body_skeleton_limb_mesh_of_side(page_name, is_arm_bone_name, STORED_SIDE_OBJECT_SUFFIX, "arm", "ARM_BONE_NAMES");
+}
+
+// The arm bones of the body skeleton on the mirrored side.
+export function load_body_skeleton_arms_mesh_of_mirrored_side(page_name: string): Promise<ReferenceMesh | null> {
+  return load_body_skeleton_limb_mesh_of_side(page_name, is_arm_bone_name, MIRRORED_SIDE_OBJECT_SUFFIX, "arm", "ARM_BONE_NAMES");
+}
+
+// The leg bones of the body skeleton on the stored side: femur to foot (is_leg_bone_name).
+export function load_body_skeleton_legs_mesh_of_stored_side(page_name: string): Promise<ReferenceMesh | null> {
+  return load_body_skeleton_limb_mesh_of_side(page_name, is_leg_bone_name, STORED_SIDE_OBJECT_SUFFIX, "leg", "LEG_BONE_NAMES");
+}
+
+// The leg bones of the body skeleton on the mirrored side.
+export function load_body_skeleton_legs_mesh_of_mirrored_side(page_name: string): Promise<ReferenceMesh | null> {
+  return load_body_skeleton_limb_mesh_of_side(page_name, is_leg_bone_name, MIRRORED_SIDE_OBJECT_SUFFIX, "leg", "LEG_BONE_NAMES");
 }
 
 export async function load_body_skin_mesh(page_name: string): Promise<ReferenceMesh | null> {

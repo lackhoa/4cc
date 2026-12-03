@@ -7,5 +7,7 @@ tours/*.review-log.jsonl
 tours/*.review-actions-seen.json
 # Each drawing page's saved view per user (GET/POST /api/view-state, vite.config.ts): changes every second, per machine.
 view_state/
+# Each page's saved view settings: layers, toggles, sliders (GET/POST /api/page-view-settings, vite.config.ts): per machine.
+page_view_settings/
 # Scratch: one-off scripts, logs, backups. A script worth keeping does not live in tmp/.
 tmp/

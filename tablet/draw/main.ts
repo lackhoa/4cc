@@ -13,11 +13,15 @@
 // `?user=<name>` names the user, `default` without it. A view in the URL wins over the
 // saved one. The plain sketchpad and the document links keep only the camera remembered in
 // localStorage.
+// Each of the three also saves its view settings (layers, toggles, sliders) on the server,
+// one file per page (src/page_view_settings.ts), loaded here before the sketchpad starts.
+// A document link's `?layer=` wins over its saved active layer.
 // The URL is parsed here and only here; a bad one says so on the page instead of drawing.
 import { ALL_LAYERS, Layer } from "../src/document";
 import { DrawingPage, drawing_page_storage_key_prefix, find_drawing_page } from "../src/drawing_pages";
-import { ReferenceMesh, fetch_reference_mesh } from "../src/reference";
-import { start_sketchpad } from "../src/sketchpad";
+import { fetch_reference_mesh } from "../src/reference";
+import { default_page_view_settings, load_page_view_settings, page_view_settings_name } from "../src/page_view_settings";
+import { LayerReferenceMeshLoads, start_sketchpad } from "../src/sketchpad";
 import { ViewPose, parse_view_pose } from "../src/view_link";
 import { DEFAULT_VIEW_STATE_USER_NAME, VIEW_STATE_NAME_PATTERN } from "../src/view_state";
 
@@ -67,21 +71,23 @@ function hide_element(id: string): void {
   document.getElementById(id)!.hidden = true;
 }
 
-function start_plain_sketchpad(view_pose: ViewPose): void {
+async function start_plain_sketchpad(view_pose: ViewPose): Promise<void> {
+  const storage_key_prefix = "autodraw_tablet";
+  const first_opening = { active_layer: "skull" as const, hidden_layers: [], patches_shaded_at_start: false };
+  const saved_page_view_settings = await load_page_view_settings(page_view_settings_name(storage_key_prefix), default_page_view_settings(first_opening));
   start_sketchpad({
     view_pose_from_link: view_pose,
     load_reference_mesh: () => fetch_reference_mesh("/reference/skull.obj"),
     reference_mesh_layer: null,
     default_document_name: "untitled",
-    storage_key_prefix: "autodraw_tablet",
+    storage_key_prefix,
     can_switch_documents: true,
-    patches_shaded_at_start: false,
-    active_layer: "skull",
-    hidden_layers: [],
+    ...first_opening,
+    saved_page_view_settings,
   });
 }
 
-function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_state_user_name: string): void {
+async function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_state_user_name: string): Promise<void> {
   document.title = page.page_name;
   // Without a mesh the "ref" button has nothing to toggle; sketchpad.ts still wires it, so it stays, hidden.
   if (page.load_reference_mesh === null) hide_element("reference_button");
@@ -93,12 +99,20 @@ function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_state_u
   const load_reference_mesh = page.load_reference_mesh;
   const load_body_mesh = page.load_body_mesh;
   const load_eyeball_mesh = page.load_eyeball_mesh;
-  const load_layer_reference_meshes: Partial<Record<Layer, () => Promise<ReferenceMesh | null>>> = {};
+  const load_layer_reference_meshes: Partial<Record<Layer, LayerReferenceMeshLoads>> = {};
   for (const layer of ALL_LAYERS) {
-    const load_layer_reference_mesh = page.layer_reference_meshes[layer];
-    if (load_layer_reference_mesh === undefined) continue;
-    load_layer_reference_meshes[layer] = () => load_layer_reference_mesh(page.page_name);
+    const layer_reference_mesh_loaders = page.layer_reference_meshes[layer];
+    if (layer_reference_mesh_loaders === undefined) continue;
+    load_layer_reference_meshes[layer] = {
+      stored_side: () => layer_reference_mesh_loaders.stored_side(page.page_name),
+      mirrored_side: () => layer_reference_mesh_loaders.mirrored_side(page.page_name),
+    };
   }
+  const storage_key_prefix = drawing_page_storage_key_prefix(page);
+  const saved_page_view_settings = await load_page_view_settings(
+    page_view_settings_name(storage_key_prefix),
+    default_page_view_settings({ active_layer: page.active_layer, hidden_layers: page.hidden_layers, patches_shaded_at_start: page.patches_shaded_at_start }),
+  );
   start_sketchpad({
     view_pose_from_link: view_pose,
     view_state: { page_name: page.page_name, user_name: view_state_user_name },
@@ -111,30 +125,40 @@ function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_state_u
     load_eyeball_mesh: load_eyeball_mesh === null ? undefined : () => load_eyeball_mesh(page.page_name),
     load_layer_reference_meshes,
     default_document_name: page.document_name,
-    storage_key_prefix: drawing_page_storage_key_prefix(page),
+    storage_key_prefix,
     can_switch_documents: false,
     patches_shaded_at_start: page.patches_shaded_at_start,
     active_layer: page.active_layer,
     hidden_layers: page.hidden_layers,
+    saved_page_view_settings,
   });
 }
 
 // Its own localStorage keys per document: the remembered current document of a prefix wins
 // over the default name (src/persistence.ts), so a shared prefix would open the last
 // document linked instead of this one.
-function start_document_link(document_name: string, active_layer: Layer | "first_layer_with_strokes", view_pose: ViewPose): void {
+// The view settings file is named after the same prefix, so each document link has its own.
+async function start_document_link(document_name: string, active_layer: Layer | "first_layer_with_strokes", view_pose: ViewPose): Promise<void> {
   document.title = document_name;
   hide_element("reference_button");
+  const storage_key_prefix = `autodraw_document_${document_name}`;
+  const saved_page_view_settings = await load_page_view_settings(
+    page_view_settings_name(storage_key_prefix),
+    default_page_view_settings({ active_layer, hidden_layers: [], patches_shaded_at_start: false }),
+  );
+  // An explicit `?layer=` in the link wins over the saved active layer.
+  if (active_layer !== "first_layer_with_strokes") saved_page_view_settings.settings.active_layer = active_layer;
   start_sketchpad({
     view_pose_from_link: view_pose,
     load_reference_mesh: async () => null,
     reference_mesh_layer: null,
     default_document_name: document_name,
-    storage_key_prefix: `autodraw_document_${document_name}`,
+    storage_key_prefix,
     can_switch_documents: false,
     patches_shaded_at_start: false,
     active_layer,
     hidden_layers: [],
+    saved_page_view_settings,
   });
 }
 
@@ -164,7 +188,7 @@ if (request.kind === "bad_url") {
   show_bad_url(`Bad user name '${view_state_user_name}': letters, digits, - and _ only.`);
 } else {
   const view_pose = view_pose_request.view_pose;
-  if (request.kind === "plain_sketchpad") start_plain_sketchpad(view_pose);
-  if (request.kind === "drawing_page") start_drawing_page(request.page, view_pose, view_state_user_name);
-  if (request.kind === "document_link") start_document_link(request.document_name, request.active_layer, view_pose);
+  if (request.kind === "plain_sketchpad") void start_plain_sketchpad(view_pose);
+  if (request.kind === "drawing_page") void start_drawing_page(request.page, view_pose, view_state_user_name);
+  if (request.kind === "document_link") void start_document_link(request.document_name, request.active_layer, view_pose);
 }

@@ -14,6 +14,9 @@
 //   GET  /api/view-state/<page>    -> view_state/<page>.json, {} when there is none (src/view_state.ts)
 //   POST /api/view-state/<page>?user=<name> -> body = that user's entry, written into
 //                                    view_state/<page>.json beside the other users' entries
+//   GET  /api/page-view-settings/<page> -> page_view_settings/<page>.json, {} when there is none
+//                                    (src/page_view_settings.ts)
+//   POST /api/page-view-settings/<page> -> write body to page_view_settings/<page>.json
 // A document's `revision` is the SHA-256 of its file's bytes: computed here only, never
 // written to disk, and compared for equality only.
 
@@ -32,6 +35,8 @@ const fit_landmarks_directory = path.join(path.dirname(fileURLToPath(import.meta
 const reference_models_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "../data/reference-models");
 // Not git-tracked (.gitignore): each page's saved view per user, written about once a second.
 const view_state_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "view_state");
+// Not git-tracked (.gitignore): each page's saved view settings (layers, toggles, sliders).
+const page_view_settings_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "page_view_settings");
 
 // Document names come from URLs — restrict to a safe charset so they can never
 // escape the documents directory.
@@ -268,8 +273,69 @@ function handle_view_state_save(page_name: string, user_name: string, request: I
   });
 }
 
+function handle_page_view_settings_load(page_name: string, response: ServerResponse): void {
+  const file_path = path.join(page_view_settings_directory, `${page_name}.json`);
+  if (!fs.existsSync(file_path)) {
+    send_json(response, 200, {});
+    return;
+  }
+  response.setHeader("Content-Type", "application/json");
+  response.end(fs.readFileSync(file_path));
+}
+
+// The body replaces the whole file. No document_backup: the file is not a drawing.
+function handle_page_view_settings_save(page_name: string, request: IncomingMessage, response: ServerResponse): void {
+  const chunks: Buffer[] = [];
+  request.on("data", (chunk: Buffer) => chunks.push(chunk));
+  request.on("end", () => {
+    let settings: unknown;
+    try {
+      settings = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch (error) {
+      console.error(`refused view settings of page ${page_name}: body is not valid JSON`, error);
+      send_json(response, 400, { error: "body is not valid JSON" });
+      return;
+    }
+    const settings_is_object = typeof settings === "object" && settings !== null && !Array.isArray(settings);
+    if (!settings_is_object) {
+      console.error(`refused view settings of page ${page_name}: body is not a JSON object`);
+      send_json(response, 400, { error: "body is not a JSON object" });
+      return;
+    }
+    const file_path = path.join(page_view_settings_directory, `${page_name}.json`);
+    // Temp file + rename: a reader never sees a half-written file.
+    const temporary_path = `${file_path}.tmp-${process.pid}`;
+    try {
+      if (!fs.existsSync(page_view_settings_directory)) fs.mkdirSync(page_view_settings_directory);
+      fs.writeFileSync(temporary_path, JSON.stringify(settings, null, 2));
+      fs.renameSync(temporary_path, file_path);
+    } catch (error) {
+      console.error(`writing view settings of page ${page_name} failed`, error);
+      send_json(response, 500, { error: `writing view settings of page ${page_name} failed: ${error}` });
+      return;
+    }
+    send_json(response, 200, { ok: true });
+  });
+}
+
 function tablet_api_middleware(request: IncomingMessage, response: ServerResponse, next: () => void): void {
   const url = request.url ?? "";
+  if (url.startsWith("/api/page-view-settings/")) {
+    const page_name = decodeURIComponent(url.slice("/api/page-view-settings/".length));
+    if (!is_safe_document_name(page_name)) {
+      console.error(`refused view settings request ${request.method} ${url}: bad page name`);
+      send_json(response, 400, { error: "bad page name" });
+      return;
+    }
+    if (request.method === "GET") {
+      handle_page_view_settings_load(page_name, response);
+      return;
+    }
+    if (request.method === "POST") {
+      handle_page_view_settings_save(page_name, request, response);
+      return;
+    }
+  }
   // Parsed as a URL, not sliced like the routes below: a POST carries `?user=`.
   if (url.startsWith("/api/view-state/")) {
     const parsed_url = new URL(url, "http://localhost");

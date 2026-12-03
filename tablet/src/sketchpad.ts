@@ -32,6 +32,7 @@ import {
 import { append_contour_ribbons_with_blend, cached_contour_width_blend, create_contour_width_blend_cache } from "./contour_width";
 import { describe_selection } from "./selection_readout";
 import { ViewPose, empty_view_pose, encode_view_link, view_pose_has_any_field } from "./view_link";
+import { PageViewSettings, PageViewSettingsWriter, SavedPageViewSettings, create_page_view_settings_writer, default_page_view_settings, flush_page_view_settings_write, schedule_page_view_settings_write } from "./page_view_settings";
 import { VIEW_STATE_WRITE_INTERVAL_MS, ViewStateEntry, fetch_view_state_entry, post_view_state_entry, view_state_device_name } from "./view_state";
 import { ALWAYS_DRAWN_FACING_WITHIN_TURNS, DEFAULT_JUNCTION_WIDTH, stroke_is_always_drawn, stroke_is_drawn_whole_in_picture } from "./document";
 import { V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
@@ -47,6 +48,13 @@ import { BACKGROUND_COLOR, ClipPlane, FloatRange, VertexRange, create_line_rende
 // One vertex moved by wrap_skull_onto_skin: how it reached the mesh and how far it went.
 type WrapRow = { vertex: VertexId; method: MeshProjectionMethod; push_mm: number };
 
+// The loads of one layer's reference bones, one mesh per side: the stored side (+x, the side a
+// mirrored document stores) and the mirrored side.
+export type LayerReferenceMeshLoads = {
+  stored_side: () => Promise<ReferenceMesh | null>;
+  mirrored_side: () => Promise<ReferenceMesh | null>;
+};
+
 // What differs between the pages that run the sketchpad.
 export type SketchpadSetup = {
   // The mesh behind the drawing, already in world units; null = none (fetch failed).
@@ -60,8 +68,10 @@ export type SketchpadSetup = {
   load_eyeball_mesh?: () => Promise<ReferenceMesh | null>;
   // The reference bones of a layer: drawn with the reference while that layer's lines are
   // shown (the active layer, or a layer whose eye switch is on). Each is loaded the first
-  // time its layer is shown; undefined = the page has none.
-  load_layer_reference_meshes?: Partial<Record<Layer, () => Promise<ReferenceMesh | null>>>;
+  // time its layer is shown; undefined = the page has none. One mesh per side of the
+  // midline: the mirrored side's is hidden with the mirror picture of the lines ("mirror"
+  // switch, mirrored_side_is_drawn_now).
+  load_layer_reference_meshes?: Partial<Record<Layer, LayerReferenceMeshLoads>>;
   // The layer that `load_reference_mesh` and `load_body_mesh` (and the eyeballs with them)
   // belong to: they are drawn only while that layer is shown. null = no layer, they
   // follow the "ref" button alone.
@@ -71,6 +81,9 @@ export type SketchpadSetup = {
   // True: the docs panel lists every server document plus "new…"/"rename…". False: the
   // page is tied to its one document, the panel only names it.
   can_switch_documents: boolean;
+  // `patches_shaded_at_start`, `active_layer` and `hidden_layers` are what the page opens on
+  // the first time: once it has saved view settings (`saved_page_view_settings`), the saved
+  // values win.
   patches_shaded_at_start: boolean; // the "shade" button is on when the page opens
   // Layers (plan-skin-over-skull-study.md Q4/Q10): new strokes go to
   // `active_layer`, the layer the page opens on; the page's optional `#layer_panel` switches
@@ -98,6 +111,11 @@ export type SketchpadSetup = {
   // `user_name` the entry this tab reads at start and writes while the view changes.
   // Undefined = no saved view: the camera is remembered in localStorage only.
   view_state?: { page_name: string; user_name: string };
+  // The page's saved view settings (src/page_view_settings.ts), loaded by the page before it
+  // starts the sketchpad: the layers, the toggles and the sliders open as saved, and every
+  // change writes them again (unless `saves_are_on` is false). Undefined = the page saves
+  // none: it opens on the defaults of the three fields above (default_page_view_settings).
+  saved_page_view_settings?: SavedPageViewSettings;
 };
 
 // Ported from the desktop app (driver.kc default_line_color = gray 0.03
@@ -182,19 +200,29 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   const renderer = create_line_renderer(gl);
   const persistence = create_persistence_state(setup.default_document_name, setup.storage_key_prefix);
   const history = create_history_state();
+  // The view settings the page opens on (src/page_view_settings.ts): the saved ones, or the
+  // defaults of a page that saves none. The states below start from them;
+  // current_page_view_settings reads them back for the write.
+  let opening_page_view_settings = default_page_view_settings({
+    active_layer: setup.active_layer,
+    hidden_layers: setup.hidden_layers,
+    patches_shaded_at_start: setup.patches_shaded_at_start,
+  });
+  if (setup.saved_page_view_settings !== undefined) opening_page_view_settings = setup.saved_page_view_settings.settings;
   let reference_mesh: ReferenceMesh | null = null;
-  let reference_visible = true;
+  let reference_visible = opening_page_view_settings.reference_visible;
   let body_mesh: ReferenceMesh | null = null; // setup.load_body_mesh, shown with reference_mesh
   let eyeball_mesh: ReferenceMesh | null = null; // loaded on the first arm of `#eyeball_button`
   let eyeball_visible = false;
-  // setup.load_layer_reference_meshes: the layers whose load has started, and the meshes
-  // loaded so far (a mesh that failed to load is left out).
+  // setup.load_layer_reference_meshes: the layers whose loads (both sides) have started, and
+  // the meshes loaded so far, one map per side (a mesh that failed to load is left out).
   const layer_reference_mesh_loads_started = new Set<Layer>();
-  const layer_reference_meshes = new Map<Layer, ReferenceMesh>();
+  const layer_reference_meshes_of_stored_side = new Map<Layer, ReferenceMesh>();
+  const layer_reference_meshes_of_mirrored_side = new Map<Layer, ReferenceMesh>();
   // Reference opacity (plan-skin-over-skull-study.md Q6): the page's optional
   // `#reference_alpha` slider; below 1 the reference (eyeballs included) is drawn
   // translucent, sorted back to front (render.ts draw_reference_model_translucent).
-  let reference_alpha = 1;
+  let reference_alpha = opening_page_view_settings.reference_alpha; // clamped to the slider's range below
   // The meshes whose vertices are on the GPU now (rebuild_reference_mesh), and those
   // vertices (for debug_frame_vertex_hash).
   let uploaded_reference_meshes: ReferenceMesh[] = [];
@@ -203,13 +231,38 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // sagittal (x > offset cut away). Driven by the page's optional `#clip_offset`
   // slider; parked at its max it cuts nothing.
   const clip_plane: ClipPlane = { normal: v3(1, 0, 0), offset: 0, enabled: false };
-  let surface_drawn = true; // "surf" button: off = no fill, the reference shows through everywhere
-  let patches_shaded = setup.patches_shaded_at_start; // "shade" button: off = a patch without its own fill color is filled flat in the background color
+  let surface_drawn = opening_page_view_settings.surface_drawn; // "surf" button: off = no fill, the reference shows through everywhere
+  let patches_shaded = opening_page_view_settings.patches_shaded; // "shade" button: off = a patch without its own fill color is filled flat in the background color
   // "picture" button / V key (plan-head-picture-from-contours-and-chosen-lines Q1): on = draw
   // and pick only the always drawn strokes (stroke_is_always_drawn), plus the computed contours. A view
   // state, never saved in the document. Strokes the eye looks at within their limit are
   // drawn too (stroke_is_drawn_whole_in_picture, plan-stroke-drawn-by-camera-angle).
   let is_picture_view = false;
+  // "mirror" button / M key (plan-mirror-switch-and-saved-view-settings Q1-Q4): off = the edit
+  // view of a document mirrored across the midline leaves out the mirrored side: the mirror
+  // picture of its lines, fills, spheres and contours (not drawn, picked, hovered, labelled,
+  // nor in the hidden-surface test) and the other side's arm and leg bones. A view switch:
+  // the document stays mirrored, and the picture view shows both sides whatever it says.
+  // Saved with the page view settings.
+  let mirrored_side_is_shown = opening_page_view_settings.mirrored_side_is_shown;
+  // Whether this frame draws and picks the mirrored side: the one question every drawing,
+  // picking, hidden-surface and label site asks. The places where the flag means how the
+  // stored data is written (the settle step, bone turns) read the document flag itself.
+  function mirrored_side_is_drawn_now(): boolean {
+    if (tablet_document.is_mirrored_across_midline !== true) return false;
+    return is_picture_view || mirrored_side_is_shown;
+  }
+  function stroke_mirrored_picture_is_drawn(stroke: Stroke): boolean {
+    return mirrored_side_is_drawn_now() && stroke_has_mirrored_picture(stroke, tablet_document);
+  }
+  function patch_mirrored_picture_is_drawn(patch: Patch): boolean {
+    return mirrored_side_is_drawn_now() && patch_has_mirrored_picture(patch, tablet_document);
+  }
+  // mirrored_vertex_positions of the drawn mirror picture: empty while it is not drawn.
+  function drawn_mirrored_vertex_positions(): Map<VertexId, V3> {
+    if (!mirrored_side_is_drawn_now()) return new Map();
+    return mirrored_vertex_positions(tablet_document);
+  }
   // Eye direction (plan-native-head-pose.md Q4): two pose numbers held by the page, in turns,
   // 0 when the page opens and never saved. They turn the document's `eyeball` bone through
   // set_bone_turns, which keeps them beside the document, where autosave, the crash buffer
@@ -250,6 +303,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   let view_state_last_written_fields_text: string | null = null;
   // The page's optional `#animation_play_button`: play / stop, shown while the document has a loop.
   const animation_play_button = document.getElementById("animation_play_button") as HTMLButtonElement | null;
+  // The page's optional `#mirror_button`: the mirrored side on/off (toggle_mirrored_side_shown),
+  // shown while the document is mirrored (refresh_mirror_button).
+  const mirror_button = document.getElementById("mirror_button") as HTMLButtonElement | null;
   // Layers (plan-skin-over-skull-study.md): new strokes and their vertices go to
   // active_layer; locked layers are ignored by every pick and snap; hidden
   // layers are not drawn (and not picked either). A vertex is on the layers of
@@ -262,10 +318,15 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // The picture view also leaves out the locked layers (layer_is_drawn): there they are
   // only something to draw over, like a reference.
   // Until the document has loaded, a page that lets the document decide draws on the first layer.
+  // (active_layer_waits_for_document: the view settings then still say
+  // "first_layer_with_strokes", not that placeholder).
   let active_layer: Layer = ALL_LAYERS[0];
-  if (setup.active_layer !== "first_layer_with_strokes") active_layer = setup.active_layer;
-  // The layers whose eye switch is on: at the start, all but the page's `hidden_layers`.
-  const layers_with_eye_on = new Set<Layer>(ALL_LAYERS.filter((layer) => !setup.hidden_layers.includes(layer)));
+  const opening_active_layer = opening_page_view_settings.active_layer;
+  let active_layer_waits_for_document = opening_active_layer === "first_layer_with_strokes";
+  if (opening_active_layer !== "first_layer_with_strokes") active_layer = opening_active_layer;
+  // The layers whose eye switch is on: at the start, as in the view settings (the page's
+  // first opening: all but its `hidden_layers`).
+  const layers_with_eye_on = new Set<Layer>(opening_page_view_settings.layers_with_eye_on);
   const locked_layers = new Set<Layer>();
   const hidden_layers = new Set<Layer>();
   function set_layers_from_active_layer_and_eyes(): void {
@@ -285,16 +346,50 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     for (const layer of ALL_LAYERS) {
       if (hidden_layers.has(layer)) continue;
       if (layer_reference_mesh_loads_started.has(layer)) continue;
-      const load_layer_reference_mesh = setup.load_layer_reference_meshes[layer];
-      if (load_layer_reference_mesh === undefined) continue;
+      const layer_reference_mesh_loads = setup.load_layer_reference_meshes[layer];
+      if (layer_reference_mesh_loads === undefined) continue;
       layer_reference_mesh_loads_started.add(layer);
-      void load_layer_reference_mesh().then((mesh) => {
-        if (mesh !== null) layer_reference_meshes.set(layer, mesh);
+      void layer_reference_mesh_loads.stored_side().then((mesh) => {
+        if (mesh !== null) layer_reference_meshes_of_stored_side.set(layer, mesh);
+        request_render();
+      });
+      void layer_reference_mesh_loads.mirrored_side().then((mesh) => {
+        if (mesh !== null) layer_reference_meshes_of_mirrored_side.set(layer, mesh);
         request_render();
       });
     }
   }
   set_layers_from_active_layer_and_eyes();
+  // Two view settings without a state of their own elsewhere: the clip slider's value as
+  // saved (null = the slider's start value, off), and the layer panel folded.
+  let clip_plane_offset_setting = opening_page_view_settings.clip_plane_offset;
+  let layer_panel_is_folded = opening_page_view_settings.layer_panel_is_folded;
+  // Writes the view settings (setup.saved_page_view_settings); null = the page saves none.
+  let page_view_settings_writer: PageViewSettingsWriter | null = null;
+  if (setup.saved_page_view_settings !== undefined) page_view_settings_writer = create_page_view_settings_writer(setup.saved_page_view_settings);
+  // The view settings as the page shows them now.
+  function current_page_view_settings(): PageViewSettings {
+    let saved_active_layer: Layer | "first_layer_with_strokes" = active_layer;
+    if (active_layer_waits_for_document) saved_active_layer = "first_layer_with_strokes";
+    return {
+      active_layer: saved_active_layer,
+      layers_with_eye_on: ALL_LAYERS.filter((layer) => layers_with_eye_on.has(layer)),
+      mirrored_side_is_shown,
+      reference_visible,
+      eyeball_visible,
+      reference_alpha,
+      clip_plane_offset: clip_plane_offset_setting,
+      surface_drawn,
+      patches_shaded,
+      layer_panel_is_folded,
+    };
+  }
+  // Called by every change of a view setting: the write goes out a little later
+  // (src/page_view_settings.ts), and only when the settings differ from the last written.
+  function schedule_page_view_settings_save(): void {
+    if (page_view_settings_writer === null) return;
+    schedule_page_view_settings_write(page_view_settings_writer, current_page_view_settings());
+  }
   function visible_layers(): Set<Layer> {
     return new Set(ALL_LAYERS.filter((layer) => !hidden_layers.has(layer)));
   }
@@ -478,10 +573,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       return is_point_visible(world_position);
     };
     const vertex_visibility_filter = surface_drawn ? is_vertex_pickable : undefined;
-    const vertex_mirrored_positions = mirrored_vertex_positions(tablet_document);
+    // A mirrored side that is not drawn is not picked either (mirrored_side_is_drawn_now).
+    const mirrored_side_is_drawn = mirrored_side_is_drawn_now();
+    const vertex_mirrored_positions = drawn_mirrored_vertex_positions();
     const vertex = timed("pick.vertex", () => pick_vertex(tablet_document, camera, screen, canvas, pickable_layers(), vertex_mirrored_positions, vertex_visibility_filter));
     if (vertex !== null) return { kind: "vertex", vertex: vertex.vertex, is_mirrored_side: vertex.is_mirrored_side };
-    const stroke = timed("pick.stroke", () => pick_stroke(tablet_document, camera, screen, canvas, pickable_layers(), /* tests_mirrored_side */ true, visibility_filter));
+    const stroke = timed("pick.stroke", () => pick_stroke(tablet_document, camera, screen, canvas, pickable_layers(), /* tests_mirrored_side */ mirrored_side_is_drawn, visibility_filter));
     if (stroke !== null) return { kind: "stroke", stroke_id: stroke.stroke_id, is_mirrored_side: stroke.is_mirrored_side };
     const grid_of_patch = (patch: Patch): SurfaceGrid | null => cached_patch_geometry(patch_geometry_cache, patch, tablet_document)?.grid ?? null;
     const mirrored_grid_of_patch = (patch: Patch): SurfaceGrid | null => {
@@ -489,7 +586,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       if (geometry === null) return null;
       return cached_mirrored_grid(geometry);
     };
-    const patch = timed("pick.patch", () => pick_patch(tablet_document, camera, screen, canvas, pickable_layers(), grid_of_patch, mirrored_grid_of_patch)); // fill = last resort (Q10)
+    let drawn_mirrored_grid_of_patch: ((patch: Patch) => SurfaceGrid | null) | null = null; // null = the mirrored side is not tested
+    if (mirrored_side_is_drawn) drawn_mirrored_grid_of_patch = mirrored_grid_of_patch;
+    const patch = timed("pick.patch", () => pick_patch(tablet_document, camera, screen, canvas, pickable_layers(), grid_of_patch, drawn_mirrored_grid_of_patch)); // fill = last resort (Q10)
     if (patch === null) return { kind: "nothing" };
     return { kind: "patch", patch: patch.patch, is_mirrored_side: patch.is_mirrored_side };
   }
@@ -497,12 +596,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // Whether a selected item is drawn on its mirrored picture: the selection is on the
   // mirrored side and the item has a mirrored picture. An item with none is shown where it is.
   function selected_stroke_is_shown_mirrored(stroke: Stroke): boolean {
-    return selection_is_on_mirrored_side && stroke_has_mirrored_picture(stroke, tablet_document);
+    return selection_is_on_mirrored_side && stroke_mirrored_picture_is_drawn(stroke);
   }
   function selected_patch_is_shown_mirrored(patch: Patch): boolean {
-    return selection_is_on_mirrored_side && patch_has_mirrored_picture(patch, tablet_document);
+    return selection_is_on_mirrored_side && patch_mirrored_picture_is_drawn(patch);
   }
-  // `mirrored_positions`: mirrored_vertex_positions of the document as it is now.
+  // `mirrored_positions`: drawn_mirrored_vertex_positions of the document as it is now.
   function selected_vertex_is_shown_mirrored(vertex_id: VertexId, mirrored_positions: ReadonlyMap<VertexId, V3>): boolean {
     return selection_is_on_mirrored_side && mirrored_positions.has(vertex_id);
   }
@@ -601,6 +700,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     refresh_eye_sliders();
     // Also first: a document that lost its loop puts the head at rest the same way.
     refresh_animation_playback();
+    refresh_mirror_button();
     timed("request.midline", () => enforce_midline(tablet_document));
     timed("request.pins", () => update_pinned_vertex_positions(tablet_document));
     // Anything may have changed the document since the last full request: each patch's
@@ -739,8 +839,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     // A vertex's name shows only while it is hot (hovered) or selected — the
     // landmarks would otherwise paper the skull with text. The name sits beside the dot
     // on the side it is drawn: the selection's side, or the side under the pen.
-    const mirrored_positions = mirrored_vertex_positions(tablet_document);
-    const push_vertex_label = (vertex_id: VertexId, is_mirrored_side: boolean) => {
+    const mirrored_positions = drawn_mirrored_vertex_positions();
+    const push_vertex_label =(vertex_id: VertexId, is_mirrored_side: boolean) => {
       const vertex = vertex_by_id(tablet_document, vertex_id);
       if (vertex.name === undefined) return;
       let world = vertex_world_position(tablet_document, vertex);
@@ -879,7 +979,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const selected_vertex_pin = selected_vertex === null ? null : pin_by_vertex(tablet_document, selected_vertex);
     let selected_pin_is_shown_mirrored = false;
     if (selected_vertex_pin !== null) {
-      selected_pin_is_shown_mirrored = selected_vertex_is_shown_mirrored(selected_vertex_pin.vertex, mirrored_vertex_positions(tablet_document));
+      selected_pin_is_shown_mirrored = selected_vertex_is_shown_mirrored(selected_vertex_pin.vertex, drawn_mirrored_vertex_positions());
     }
     const hot_item_is_on_mirrored_side = hot_item !== null && hot_item.is_mirrored_side;
     strokes_drawn_on_stored_side.clear();
@@ -904,7 +1004,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       // under the pen, a selected stroke and the selected pin's host on the selection's side
       // (plan-tablet-select-mirrored-side Q3). A stroke with no mirrored picture shows them
       // where it is.
-      const has_mirrored_picture = stroke_has_mirrored_picture(stroke, tablet_document);
+      const has_mirrored_picture = stroke_mirrored_picture_is_drawn(stroke);
       const highlighted = stroke.id === highlighted_stroke || extra_selection.includes(stroke.id);
       const highlighted_side_is_mirrored = selected_stroke_is_shown_mirrored(stroke);
       const is_highlighted_on_stored_side = highlighted && !highlighted_side_is_mirrored;
@@ -1044,10 +1144,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       if (outline_is_on_eyeball_bone) unpulled_outline_sink = eyeball_unpulled_stroke_sink;
       const outline_start = outline_sink.length;
       const unpulled_outline_start = eyeball_unpulled_stroke_sink.length;
-      append_sphere_outline_ribbons(sphere, tablet_document, camera, sphere_outline_color, tablet_document.is_mirrored_across_midline === true, sphere_outline_sinks);
+      append_sphere_outline_ribbons(sphere, tablet_document, camera, sphere_outline_color, mirrored_side_is_drawn_now(), sphere_outline_sinks);
       if (drawn_thing_tags !== null) {
         const tag = drawn_line_tag("sphere_outline", sphere.id, /* is_mirror_copy */ false, outline_sink, outline_start, unpulled_outline_sink, unpulled_outline_start);
-        tag.side_centers = sphere_drawn_sides(sphere, tablet_document, tablet_document.is_mirrored_across_midline === true);
+        tag.side_centers = sphere_drawn_sides(sphere, tablet_document, mirrored_side_is_drawn_now());
         drawn_thing_tags.push(tag);
       }
     }
@@ -1067,7 +1167,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       let geometry: PatchGeometry | null = null;
       if (layer_is_drawn(patch_layer(patch, tablet_document))) geometry = cached_patch_geometry(patch_geometry_cache, patch, tablet_document);
       frame_outline_pull_geometries.push(geometry);
-      frame_outline_pull_mirroring.push(tablet_document.is_mirrored_across_midline === true && patch.is_one_sided !== true);
+      frame_outline_pull_mirroring.push(patch_mirrored_picture_is_drawn(patch));
     }
     const is_built_from_frame_patches = patch_geometry_lists_match(
       frame_outline_pull_geometries, frame_outline_pull_mirroring, outline_pull_borders_built_from_geometries, outline_pull_borders_built_from_mirroring,
@@ -1107,7 +1207,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       if (patch.fill_color !== undefined) continue;
       const geometry = timed("contours.grids", () => cached_patch_geometry(patch_geometry_cache, patch, tablet_document));
       if (geometry === null) continue;
-      const is_mirrored = tablet_document.is_mirrored_across_midline === true && patch.is_one_sided !== true;
+      const is_mirrored = patch_mirrored_picture_is_drawn(patch);
       frame_contour_geometries[frame_contour_geometries.length - 1] = geometry;
       frame_contour_mirroring[frame_contour_mirroring.length - 1] = is_mirrored;
       const grid = geometry.grid;
@@ -1263,7 +1363,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const selected_vertex_surface_pin = selected_vertex === null ? null : surface_pin_by_vertex(tablet_document, selected_vertex);
     let selected_surface_pin_is_shown_mirrored = false;
     if (selected_vertex_surface_pin !== null) {
-      selected_surface_pin_is_shown_mirrored = selected_vertex_is_shown_mirrored(selected_vertex_surface_pin.vertex, mirrored_vertex_positions(tablet_document));
+      selected_surface_pin_is_shown_mirrored = selected_vertex_is_shown_mirrored(selected_vertex_surface_pin.vertex, drawn_mirrored_vertex_positions());
     }
     const hot_patch_is_on_mirrored_side = hot_item !== null && hot_item.kind === "patch" && hot_item.is_mirrored_side;
     tablet_document.patches.forEach((patch, index) => {
@@ -1274,7 +1374,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       // the selection's side, a patch with no mirrored picture where it is
       // (plan-tablet-select-mirrored-side Q3). A marked side is drawn shaded in the marked
       // color; selected wins the color, then hot.
-      const has_mirrored_picture = patch_has_mirrored_picture(patch, tablet_document);
+      const has_mirrored_picture = patch_mirrored_picture_is_drawn(patch);
       const is_selected = index === selected_patch;
       const selected_side_is_mirrored = selected_patch_is_shown_mirrored(patch);
       const is_hot = index === hot_patch;
@@ -1336,7 +1436,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         const sphere_is_skin = !sphere_is_on_bone(sphere, tablet_document, EYEBALL_BONE_ID);
         // The stored side's grid first, then the mirrored side's (sphere_drawn_grids).
         let is_mirrored_grid = false;
-        for (const grid of sphere_drawn_grids(sphere, tablet_document, tablet_document.is_mirrored_across_midline === true)) {
+        for (const grid of sphere_drawn_grids(sphere, tablet_document, mirrored_side_is_drawn_now())) {
           const grid_start = vertices.length;
           if (patches_shaded) append_grid_mesh_with_normals(grid, SPHERE_COLOR, vertices);
           else append_flat_grid_mesh_with_normals(grid, BACKGROUND_COLOR, vertices);
@@ -1350,7 +1450,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         // never shows in front of the eyeball.
         const bowl_start = vertices.length;
         let is_mirrored_bowl = false;
-        for (const grid of socket_bowl_drawn_grids(sphere, tablet_document, tablet_document.is_mirrored_across_midline === true)) {
+        for (const grid of socket_bowl_drawn_grids(sphere, tablet_document, mirrored_side_is_drawn_now())) {
           const grid_start = vertices.length;
           if (patches_shaded) append_grid_mesh_with_normals(grid, SPHERE_COLOR, vertices);
           else append_flat_grid_mesh_with_normals(grid, BACKGROUND_COLOR, vertices);
@@ -1378,12 +1478,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     return null;
   }
 
-  // The spheres on visible layers as grids, with their mirror images when the document
-  // is mirrored across the midline.
+  // The spheres on visible layers as grids, with their mirror images while the mirrored
+  // side is drawn (mirrored_side_is_drawn_now).
   function drawn_sphere_grids(): SurfaceGrid[] {
     const grids: SurfaceGrid[] = [];
     for (const sphere of drawn_spheres()) {
-      grids.push(...sphere_drawn_grids(sphere, tablet_document, tablet_document.is_mirrored_across_midline === true));
+      grids.push(...sphere_drawn_grids(sphere, tablet_document, mirrored_side_is_drawn_now()));
     }
     return grids;
   }
@@ -1393,7 +1493,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   function drawn_socket_bowl_grids(): SurfaceGrid[] {
     const grids: SurfaceGrid[] = [];
     for (const sphere of drawn_spheres()) {
-      grids.push(...socket_bowl_drawn_grids(sphere, tablet_document, tablet_document.is_mirrored_across_midline === true));
+      grids.push(...socket_bowl_drawn_grids(sphere, tablet_document, mirrored_side_is_drawn_now()));
     }
     return grids;
   }
@@ -1414,7 +1514,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       const geometry = cached_patch_geometry(patch_geometry_cache, patch, tablet_document);
       if (geometry === null) continue;
       grids.push(geometry.grid);
-      if (patch_has_mirrored_picture(patch, tablet_document)) grids.push(cached_mirrored_grid(geometry));
+      if (patch_mirrored_picture_is_drawn(patch)) grids.push(cached_mirrored_grid(geometry));
     }
     return grids;
   }
@@ -1447,11 +1547,17 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (setup.reference_mesh_layer !== null) page_meshes_are_shown = !hidden_layers.has(setup.reference_mesh_layer);
     if (page_meshes_are_shown && reference_mesh !== null) meshes.push(reference_mesh);
     if (page_meshes_are_shown && body_mesh !== null) meshes.push(body_mesh);
-    // A layer's reference bones go with its lines: drawn while the layer is not hidden.
+    // A layer's reference bones go with its lines: drawn while the layer is not hidden. The
+    // mirrored side's bones go with the mirror picture of the lines (mirrored_side_is_drawn_now),
+    // except on a document that is not mirrored: there both sides are drawn lines, so both
+    // sides' bones stay, whatever the "mirror" switch says.
+    const mirrored_side_bones_are_shown = tablet_document.is_mirrored_across_midline !== true || mirrored_side_is_drawn_now();
     for (const layer of ALL_LAYERS) {
       if (hidden_layers.has(layer)) continue;
-      const layer_reference_mesh = layer_reference_meshes.get(layer);
-      if (layer_reference_mesh !== undefined) meshes.push(layer_reference_mesh);
+      const stored_side_mesh = layer_reference_meshes_of_stored_side.get(layer);
+      if (stored_side_mesh !== undefined) meshes.push(stored_side_mesh);
+      const mirrored_side_mesh = layer_reference_meshes_of_mirrored_side.get(layer);
+      if (mirrored_side_bones_are_shown && mirrored_side_mesh !== undefined) meshes.push(mirrored_side_mesh);
     }
     const eyeballs_are_shown = page_meshes_are_shown && eyeball_visible;
     if (eyeballs_are_shown && eyeball_mesh !== null) meshes.push(eyeball_mesh);
@@ -1486,7 +1592,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     // draws on the selection's side, the hot one on the side under the pen; a vertex
     // with no mirrored picture draws where it is. Where both fall on one spot, selected wins.
     const drawn_layers = visible_layers();
-    const mirrored_positions = mirrored_vertex_positions(tablet_document);
+    const mirrored_positions = drawn_mirrored_vertex_positions();
     const hot_vertex_is_on_mirrored_side = hot_item !== null && hot_item.kind === "vertex" && hot_item.is_mirrored_side;
     for (const vertex of tablet_document.vertices) {
       if (!vertex_is_on_layers(tablet_document, vertex.id, drawn_layers)) continue;
@@ -1798,11 +1904,11 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   function tap_target_has_mirrored_picture(target: TapTarget): boolean {
     switch (target.kind) {
       case "vertex":
-        return mirrored_vertex_positions(tablet_document).has(target.vertex);
+        return drawn_mirrored_vertex_positions().has(target.vertex);
       case "stroke":
-        return stroke_has_mirrored_picture(stroke_by_id(tablet_document, target.stroke_id), tablet_document);
+        return stroke_mirrored_picture_is_drawn(stroke_by_id(tablet_document, target.stroke_id));
       case "patch":
-        return patch_has_mirrored_picture(tablet_document.patches[target.patch], tablet_document);
+        return patch_mirrored_picture_is_drawn(tablet_document.patches[target.patch]);
       case "handle":
       case "nothing":
         return false;
@@ -3002,7 +3108,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // mirrored picture while the selection is shown there, else on its stored side.
   function pen_lands_on_draggable_selected_vertex(screen: V2): boolean {
     if (selected_vertex === null) return false;
-    const mirrored_positions = mirrored_vertex_positions(tablet_document);
+    const mirrored_positions = drawn_mirrored_vertex_positions();
     if (selected_vertex_is_shown_mirrored(selected_vertex, mirrored_positions)) {
       const picked = pick_vertex(tablet_document, camera, screen, canvas, pickable_layers(), mirrored_positions);
       return picked !== null && picked.vertex === selected_vertex && picked.is_mirrored_side;
@@ -3022,7 +3128,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     );
     // A vertex shown on its mirrored side moves the mirrored way, so its picture takes the step.
     let delta = seen_delta;
-    if (selected_vertex_is_shown_mirrored(selected_vertex, mirrored_vertex_positions(tablet_document))) delta = mirrored_across_midline(seen_delta);
+    if (selected_vertex_is_shown_mirrored(selected_vertex, drawn_mirrored_vertex_positions())) delta = mirrored_across_midline(seen_delta);
     reset_blink_before_edit(); // the step is added to the vertex's drawn position
     begin_history_step(history, tablet_document);
     move_vertex(tablet_document, selected_vertex, v3_add(vertex_position(tablet_document, selected_vertex), delta));
@@ -3214,7 +3320,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         const line_visibility_filter = surface_drawn ? point_visibility_test_for_one_pick() : undefined;
         if (!edit_pen_down(
           edit_state, tablet_document, camera, position, canvas, is_mirrored_side,
-          selected_strokes(), pickable_layers(), line_visibility_filter,
+          selected_strokes(), pickable_layers(), line_visibility_filter, /* tests_mirrored_side */ mirrored_side_is_drawn_now(),
         )) {
           pen_orbit_last_screen = position;
         }
@@ -3263,7 +3369,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         reset_blink_before_edit();
         // A vertex shown on its mirrored side is dragged on that picture: the stored vertex
         // read through the mirrored camera and pen (camera_of_side) moves the mirrored way.
-        const is_mirrored_side = selected_vertex_is_shown_mirrored(selected_vertex, mirrored_vertex_positions(tablet_document));
+        const is_mirrored_side = selected_vertex_is_shown_mirrored(selected_vertex, drawn_mirrored_vertex_positions());
         const side_camera = camera_of_side(camera, is_mirrored_side);
         const side_position = screen_of_side(position, canvas, is_mirrored_side);
         const pin = pin_by_vertex(tablet_document, selected_vertex);
@@ -3609,10 +3715,36 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   function toggle_reference_visible(): void {
     reference_visible = !reference_visible;
     reference_button.classList.toggle("armed", reference_visible);
+    schedule_page_view_settings_save();
     request_render();
   }
   reference_button.addEventListener("click", toggle_reference_visible);
   reference_button.classList.toggle("armed", reference_visible);
+  // The mirrored side on/off in the edit view (mirrored_side_is_drawn_now): the "mirror"
+  // button, or the m key. A view switch: the document stays mirrored. The button is shown
+  // only while the document is mirrored (refresh_mirror_button, from request_render, so a
+  // document switch shows or hides it); the page of the hairline fit has no button.
+  function toggle_mirrored_side_shown(): void {
+    if (tablet_document.is_mirrored_across_midline !== true) return;
+    mirrored_side_is_shown = !mirrored_side_is_shown;
+    if (mirror_button !== null) mirror_button.classList.toggle("armed", mirrored_side_is_shown);
+    schedule_page_view_settings_save();
+    // A selection on the mirror picture can no longer be seen nor edited: dropped.
+    if (!mirrored_side_is_drawn_now() && selection_is_on_mirrored_side) {
+      selection_is_on_mirrored_side = false;
+      clear_selection_after_history_jump();
+      return;
+    }
+    request_render();
+  }
+  function refresh_mirror_button(): void {
+    if (mirror_button === null) return;
+    mirror_button.hidden = tablet_document.is_mirrored_across_midline !== true;
+  }
+  if (mirror_button !== null) {
+    mirror_button.addEventListener("click", toggle_mirrored_side_shown);
+    mirror_button.classList.toggle("armed", mirrored_side_is_shown);
+  }
   // A slider gives up the focus when it is released: left there, the arrow keys would move
   // the slider as well as nudge the selection.
   window.addEventListener("change", (event) => {
@@ -3626,6 +3758,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     if (event.key === "r" || event.key === "q") toggle_reference_visible();
     if (event.key === "s") toggle_surface_drawn();
     if (event.key === "v") toggle_picture_view();
+    if (event.key === "m") toggle_mirrored_side_shown(); // nothing while the document is not mirrored
     if (event.key === "k") document_toggle_always_drawn();
     if (event.key === "w") style_button.click(); // style mode on / off, as the "style" button
   });
@@ -3633,23 +3766,40 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   const eyeball_button = document.getElementById("eyeball_button") as HTMLButtonElement | null;
   if (eyeball_button !== null && setup.load_eyeball_mesh !== undefined) {
     const load_eyeball_mesh = setup.load_eyeball_mesh;
+    let eyeball_mesh_load_started = false;
+    function load_eyeball_mesh_once(): void {
+      if (eyeball_mesh_load_started) return;
+      eyeball_mesh_load_started = true;
+      void load_eyeball_mesh().then((mesh) => {
+        eyeball_mesh = mesh;
+        if (mesh === null) eyeball_mesh_load_started = false; // failed: the next arm tries again
+        request_render();
+      });
+    }
     eyeball_button.addEventListener("click", () => {
       eyeball_visible = !eyeball_visible;
       eyeball_button.classList.toggle("armed", eyeball_visible);
-      if (eyeball_visible && eyeball_mesh === null) {
-        void load_eyeball_mesh().then((mesh) => {
-          eyeball_mesh = mesh;
-          request_render();
-        });
-      }
+      if (eyeball_visible) load_eyeball_mesh_once();
+      schedule_page_view_settings_save();
       request_render();
     });
+    // Saved as shown (the view settings): armed, and the mesh fetched now.
+    eyeball_visible = opening_page_view_settings.eyeball_visible;
+    eyeball_button.classList.toggle("armed", eyeball_visible);
+    if (eyeball_visible) load_eyeball_mesh_once();
   }
   // Reference opacity slider (Q6), optional per page.
   const reference_alpha_slider = document.getElementById("reference_alpha") as HTMLInputElement | null;
+  // A value saved outside the slider's range is brought into it.
+  function clamped_to_slider_range(value: number, slider: HTMLInputElement): number {
+    return Math.min(Number(slider.max), Math.max(Number(slider.min), value));
+  }
   if (reference_alpha_slider !== null) {
+    reference_alpha = clamped_to_slider_range(reference_alpha, reference_alpha_slider);
+    reference_alpha_slider.value = String(reference_alpha);
     reference_alpha_slider.addEventListener("input", () => {
       reference_alpha = Number(reference_alpha_slider.value);
+      schedule_page_view_settings_save();
       request_render();
     });
   }
@@ -3659,11 +3809,24 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // orbit.
   const clip_offset_slider = document.getElementById("clip_offset") as HTMLInputElement | null;
   if (clip_offset_slider !== null) {
+    function set_clip_plane_from_slider(slider: HTMLInputElement): void {
+      clip_plane.offset = Number(slider.value);
+      clip_plane.enabled = clip_plane.offset < Number(slider.max);
+    }
     clip_offset_slider.addEventListener("input", () => {
-      clip_plane.offset = Number(clip_offset_slider.value);
-      clip_plane.enabled = clip_plane.offset < Number(clip_offset_slider.max);
+      set_clip_plane_from_slider(clip_offset_slider);
+      clip_plane_offset_setting = clip_plane.offset;
+      schedule_page_view_settings_save();
       request_render();
     });
+    // The saved value (the view settings); null = the slider at its start, its max: off.
+    if (clip_plane_offset_setting === null) {
+      clip_offset_slider.value = clip_offset_slider.max;
+    } else {
+      clip_plane_offset_setting = clamped_to_slider_range(clip_plane_offset_setting, clip_offset_slider);
+      clip_offset_slider.value = String(clip_plane_offset_setting);
+    }
+    set_clip_plane_from_slider(clip_offset_slider);
   }
 
   // Eye direction sliders (Q4), optional per page: the slider value is the pose number in
@@ -3866,6 +4029,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   function toggle_surface_drawn(): void {
     surface_drawn = !surface_drawn;
     refresh_surface_button();
+    schedule_page_view_settings_save();
     request_render();
   }
   surface_button.addEventListener("click", toggle_surface_drawn);
@@ -3878,6 +4042,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     shade_button.addEventListener("click", () => {
       patches_shaded = !patches_shaded;
       shade_button.classList.toggle("armed", patches_shaded);
+      schedule_page_view_settings_save();
       request_render();
     });
   }
@@ -4056,7 +4221,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
         console.warn(`${pose_source}: stroke ${selected_stroke_id} is on the ${selected_stroke.layer} layer, not the active ${active_layer} layer`);
       } else {
         select_stroke_by_tap(selected_stroke_id, /* multi */ false);
-        selection_is_on_mirrored_side = view_pose.selected_stroke_is_on_mirrored_side;
+        // With the mirrored side switched off, the stroke is selected on its stored side.
+        selection_is_on_mirrored_side = view_pose.selected_stroke_is_on_mirrored_side && mirrored_side_is_drawn_now();
       }
     }
     request_render();
@@ -4095,7 +4261,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   }
   function switch_active_layer(new_active_layer: Layer): void {
     active_layer = new_active_layer;
+    active_layer_waits_for_document = false; // chosen before the document loaded: kept
     set_layers_from_active_layer_and_eyes();
+    schedule_page_view_settings_save();
     drop_selection_after_layer_change();
   }
   function toggle_layer_eye(layer: Layer): void {
@@ -4105,6 +4273,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       layers_with_eye_on.add(layer);
     }
     set_layers_from_active_layer_and_eyes();
+    schedule_page_view_settings_save();
     drop_selection_after_layer_change();
   }
   if (layer_panel !== null) {
@@ -4112,7 +4281,12 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     layer_panel_header.className = "layer_panel_header";
     layer_panel_header.textContent = "layers";
     layer_panel_header.title = "fold or open the layer list";
-    layer_panel_header.addEventListener("click", () => layer_panel.classList.toggle("folded"));
+    layer_panel_header.addEventListener("click", () => {
+      layer_panel_is_folded = !layer_panel_is_folded;
+      layer_panel.classList.toggle("folded", layer_panel_is_folded);
+      schedule_page_view_settings_save();
+    });
+    layer_panel.classList.toggle("folded", layer_panel_is_folded);
     layer_panel.appendChild(layer_panel_header);
     for (const layer of ALL_LAYERS) {
       const row = document.createElement("div");
@@ -4249,6 +4423,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   window.addEventListener("pagehide", () => {
     remember_camera(persistence, camera);
     flush_view_state_write();
+    if (page_view_settings_writer !== null) flush_page_view_settings_write(page_view_settings_writer, /* keepalive */ true);
     void flush_autosave(persistence, tablet_document, camera, true);
   });
   // The exit flush is not guaranteed to arrive (a keepalive body is limited to 64 KB),
@@ -4339,6 +4514,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     } else {
       remember_camera(persistence, camera);
       flush_view_state_write();
+      if (page_view_settings_writer !== null) flush_page_view_settings_write(page_view_settings_writer, /* keepalive */ true);
     }
   });
 
@@ -4375,8 +4551,9 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   let saved_view_state_entry_request: Promise<ViewStateEntry | null> = Promise.resolve(null);
   if (setup.view_state !== undefined) saved_view_state_entry_request = fetch_view_state_entry(setup.view_state.page_name, setup.view_state.user_name);
   void load_current_document_on_startup(persistence, tablet_document, camera).then(async () => {
-    if (setup.active_layer === "first_layer_with_strokes") {
+    if (active_layer_waits_for_document) {
       active_layer = first_layer_with_strokes(tablet_document);
+      active_layer_waits_for_document = false;
       set_layers_from_active_layer_and_eyes();
       refresh_layer_panel();
     }

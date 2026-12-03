@@ -253,13 +253,14 @@ export function screen_of_side(screen: V2, canvas: HTMLCanvasElement, is_mirrore
 // the body of a selected line — the caller should treat the drag as a camera orbit.
 // `is_mirrored_side`: the pen is on the stroke's mirrored picture (see camera_of_side).
 // The body is picked last, with pick_stroke over `layers` (and `is_point_visible`), on
-// either picture of a mirrored line; the nearest line must be one of `selected_stroke_ids`
+// either picture of a mirrored line (the mirrored one only when `tests_mirrored_side`: the
+// view draws it); the nearest line must be one of `selected_stroke_ids`
 // (the edited stroke and the other selected lines). That drag moves them all (MovingLines),
 // on the picture the pen landed on.
 export function edit_pen_down(
   state: EditState, tablet_document: TabletDocument, real_camera: OrbitCamera, real_screen: V2, canvas: HTMLCanvasElement,
   is_mirrored_side: boolean, selected_stroke_ids: readonly StrokeId[], layers: ReadonlySet<Layer>,
-  is_point_visible: ((world_position: V3) => boolean) | undefined,
+  is_point_visible: ((world_position: V3) => boolean) | undefined, tests_mirrored_side: boolean,
 ): boolean {
   const camera = camera_of_side(real_camera, is_mirrored_side);
   const screen = screen_of_side(real_screen, canvas, is_mirrored_side);
@@ -290,7 +291,7 @@ export function edit_pen_down(
   }
   state.moving_lines = null;
   if (state.dragging === null && state.dragging_pin === null) {
-    const picked = pick_stroke(tablet_document, real_camera, real_screen, canvas, layers, /* tests_mirrored_side */ true, is_point_visible);
+    const picked = pick_stroke(tablet_document, real_camera, real_screen, canvas, layers, tests_mirrored_side, is_point_visible);
     if (picked !== null && selected_stroke_ids.includes(picked.stroke_id)) {
       state.moving_lines = {
         vertices: unpinned_end_vertices_of_strokes(tablet_document, selected_stroke_ids),
