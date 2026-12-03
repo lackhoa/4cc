@@ -88,7 +88,6 @@ type PendingRun = { run_number: number; bone_name: string; mesh: WeldedMesh; sta
 const canvas = document.getElementById("merge_canvas") as HTMLCanvasElement;
 const bone_select = document.getElementById("bone_select") as HTMLSelectElement;
 const limit_input = document.getElementById("limit_mm") as HTMLInputElement;
-const both_ways_checkbox = document.getElementById("both_ways") as HTMLInputElement;
 const sharp_lines_select = document.getElementById("sharp_lines") as HTMLSelectElement;
 const sharp_degrees_input = document.getElementById("sharp_degrees") as HTMLInputElement;
 const straight_sides_checkbox = document.getElementById("straight_sides") as HTMLInputElement;
@@ -150,7 +149,6 @@ function read_settings(): ReadSettings {
   }
   const sharp_lines = sharp_lines_select.value;
   const options: BoneMergeRuleOptions = {
-    both_ways: both_ways_checkbox.checked,
     sharp_forbidden: sharp_lines !== "off",
     ignore_mid_surface_sharp: sharp_lines === "all_except_middle_of_surface",
     sharp_degrees,
@@ -343,9 +341,7 @@ function update_readouts(): void {
   const result = shown.result;
   region_count_line.textContent = `${result.regions.length} regions on ${shown.bone_name} (${result.triangle_count} triangles, ${result.vertex_count} vertices, ${result.forbidden_edge_count} sharp edges kept as borders)`;
   bone_to_patch_line.textContent = `bone to patch: mean ${result.bone_to_patch_mean_mm.toFixed(2)} mm, largest ${result.bone_to_patch_largest_mm.toFixed(2)} mm`;
-  let both_ways_text = "not checked by the rules: both ways is off";
-  if (result.options.both_ways) both_ways_text = "checked by the rules";
-  patch_to_bone_line.textContent = `patch to bone: mean ${result.patch_to_bone_mean_mm.toFixed(2)} mm, largest ${result.patch_to_bone_largest_mm.toFixed(2)} mm (${both_ways_text})`;
+  patch_to_bone_line.textContent = `patch to bone: mean ${result.patch_to_bone_mean_mm.toFixed(2)} mm, largest ${result.patch_to_bone_largest_mm.toFixed(2)} mm`;
   const over_limit_count = result.over_limit_region_count;
   over_limit_line.classList.toggle("is_over", over_limit_count > 0);
   if (over_limit_count === 0) {

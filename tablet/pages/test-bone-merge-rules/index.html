@@ -31,13 +31,12 @@
 <body>
 <main>
   <h1>Bone merge rules</h1>
-  <p class="sub">One bone of the body skeleton: its mesh triangles merged into regions, each region filled with a patch, under the rules set below. Each region's fill is drawn in its own colour; red ones are over the limit. Click a border to see why its two regions did not merge; select regions and send remarks on them. <a href="/">main menu</a></p>
+  <p class="sub">One bone of the body skeleton: its mesh triangles merged into regions, each region filled with a patch, under the rules set below. Each region's fill is drawn in its own colour; red ones are over the limit (bone to patch or patch to bone). Click a border to see why its two regions did not merge; select regions and send remarks on them. <a href="/">main menu</a></p>
 
   <section>
     <div class="controls">
       <label>bone <select id="bone_select"></select></label>
       <label>limit <input type="number" id="limit_mm" min="0.1" step="0.5" value="4"> mm</label>
-      <label><input type="checkbox" id="both_ways" checked> distance checked both ways</label>
     </div>
     <div class="controls">
       <label>sharp lines stay borders

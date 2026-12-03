@@ -1,9 +1,10 @@
 // Merges a bone mesh's triangles into patch-sized regions. A mesh is already patches, one per
 // triangle: neighbouring regions are merged, flattest pair first, as long as each region stays
 // a disc with 2 to 4 corners whose patch fill (the real one, patch.ts patch_surface_grid)
-// stays within `limit_mm` of every vertex and centroid of the region's own mesh triangles.
-// Rule options add more refusals: the distance checked both ways, sharp lines kept as
-// borders, and two shape rules on the region's border (A: straight sides, D: no inward bend).
+// stays within `limit_mm` of every vertex and centroid of the region's own mesh triangles,
+// and every point of that fill stays within `limit_mm` of those triangles (the distance is
+// checked both ways). Rule options add more refusals: sharp lines kept as borders, and two
+// shape rules on the region's border (A: straight sides, D: no inward bend).
 //
 // Works in the browser and in Node: the caller passes the parsed OBJ (welded_bone_mesh) and
 // gets a plain, structured-clonable result (it crosses a Web Worker's postMessage). The fill
@@ -303,9 +304,6 @@ function sharp_chains_of_mesh(mesh: WeldedMesh, sharp_edges: EdgeAngle[]): Sharp
 // ---- rule options --------------------------------------------------------------------------
 
 export type BoneMergeRuleOptions = {
-  // Also refuse a merge when a fill grid point is farther than the limit from the joined
-  // region's own mesh triangles.
-  both_ways: boolean;
   // Never merge two regions whose common border has a sharp edge.
   sharp_forbidden: boolean;
   // With sharp_forbidden: sharp chains with both ends free (a line in the middle of a
@@ -357,9 +355,10 @@ export type BoneMergeStatistics = {
   rejected_neighbour_fails: number;
   milliseconds_in_fill: number;
   milliseconds_in_distance: number;
+  // A fill point too far from the joined region's own mesh (the second distance test).
+  rejected_both_ways: number;
   // These stay 0 when their rule option is off.
   rejected_sharp_edge: number;
-  rejected_both_ways: number;
   rejected_side_turn: number;
   rejected_inward_bend: number;
 };
@@ -761,7 +760,7 @@ function grid_points(grid: SurfaceGrid): V3[] {
   return grid.positions.flat();
 }
 
-// both_ways: every fill grid point within the limit of the region's OWN mesh triangles
+// The second distance test: every fill grid point within the limit of the region's OWN mesh triangles
 // (not the whole bone: a fill that drifts to the opposite face of a thin blade must fail).
 function region_fill_is_within_limit_of_own_mesh(state: MergeState, triangles: number[], fill: RegionFill): boolean {
   const distance_start_time = performance.now();
@@ -927,7 +926,7 @@ function region_rule_failure(state: MergeState, triangles: number[], region_id: 
     if (state.options.no_inward_bend && shape.largest_inward_stretch_degrees > state.options.inward_bend_degrees) return "inward_bend";
   }
   if (!region_fill_is_within_limit(state, triangles, fill)) return "over_limit";
-  if (state.options.both_ways && !region_fill_is_within_limit_of_own_mesh(state, triangles, fill)) return "both_ways";
+  if (!region_fill_is_within_limit_of_own_mesh(state, triangles, fill)) return "both_ways";
   return null;
 }
 
@@ -1173,7 +1172,7 @@ export type MergedRegion = {
   patch_to_bone_mean_mm: number;
   patch_to_bone_largest_mm: number;
   patch_to_bone_point_count: number;
-  // bone_to_patch_largest_mm > limit, or with both_ways patch_to_bone_largest_mm > limit.
+  // bone_to_patch_largest_mm > limit or patch_to_bone_largest_mm > limit.
   is_over_limit: boolean;
   shape: ShapeMeasure; // rules A and D, measured whether or not they are switched on
 };
@@ -1228,7 +1227,7 @@ function merged_region_of(state: MergeState, region: Region): MergedRegion {
   const bone_to_patch = distance_summary(region_test_points(state, region.triangles), grid_triangles(fill.grid));
   const patch_to_bone = distance_summary(grid_points(fill.grid), region_mesh_triangles(state, region.triangles));
   let is_over_limit = bone_to_patch.largest > state.limit_mm;
-  if (state.options.both_ways && patch_to_bone.largest > state.limit_mm) is_over_limit = true;
+  if (patch_to_bone.largest > state.limit_mm) is_over_limit = true;
   return {
     merged_region_id: Math.min(...region.triangles),
     triangles: region.triangles,
