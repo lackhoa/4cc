@@ -13,18 +13,22 @@ export type ReferenceMeshLoader = (page_name: string) => Promise<ReferenceMesh |
 export type DrawingPage = {
   page_name: string; // `/draw/?page=<page_name>`; also gives the page its localStorage keys
   document_name: string; // the one document the page opens (no switching)
-  active_layer: Layer; // the layer the page opens on: new strokes go here; the layer bar switches to the others
-  // The layers other than the active one open locked (shown in the edit view only, never
-  // picked or drawn on) unless `hidden_layers` is non-empty.
-  hidden_layers: Layer[]; // non-empty: the page opens with the other layers hidden (neither drawn nor picked)
+  active_layer: Layer; // the layer the page opens on: new strokes go here; the layer panel switches to the others
+  // A layer other than the active one is shown locked (in the edit view only, never picked
+  // or drawn on) while its eye switch in the layer panel is on, hidden (neither drawn nor
+  // picked) while it is off.
+  hidden_layers: Layer[]; // the layers whose eye switch is off when the page opens; [] = all on
   load_reference_mesh: ReferenceMeshLoader | null; // null = no mesh behind the drawing, no "ref" button
+  // The layer the reference mesh and the body mesh (and the eyeballs) belong to: drawn only
+  // while that layer is shown. null = no layer, they follow the "ref" button alone.
+  reference_mesh_layer: Layer | null;
   // The rest of the body, shown and hidden with the reference by the "ref" button
   // (plan-body-reference-model.md Q2). Kept apart from `load_reference_mesh`, which the
   // skin wrap projects onto (sketchpad.ts wrap_skull_onto_skin). null = the head alone.
   load_body_mesh: ReferenceMeshLoader | null;
   load_eyeball_mesh: ReferenceMeshLoader | null; // non-null = the "eyes" button shows it with the reference
   // The reference bones of a layer: drawn with the reference while that layer's lines are
-  // shown (the active layer, or any layer while "others" is on). {} = none.
+  // shown (the active layer, or a layer whose eye switch is on). {} = none.
   layer_reference_meshes: Partial<Record<Layer, ReferenceMeshLoader>>;
   shows_opacity_and_clip_sliders: boolean; // the reference opacity slider and the sagittal clip plane slider
   patches_shaded_at_start: boolean; // the "shade" button is on when the page opens
@@ -40,9 +44,11 @@ export const DRAWING_PAGES: DrawingPage[] = [
     page_name: "skull-draw",
     document_name: "skull-zanatomy",
     active_layer: "skull",
-    // The skin drawing lives in the same document; it belongs to the skin-draw page.
-    hidden_layers: ["skin"],
+    // The skin drawing lives in the same document; it belongs to the skin-draw page. The
+    // page opens on the skull alone.
+    hidden_layers: ["skin", "arm", "leg"],
     load_reference_mesh: load_skull_mandible_teeth_mesh,
+    reference_mesh_layer: "skull", // the skull and the trunk bones go with the skull layer
     load_body_mesh: load_body_skeleton_trunk_mesh, // the bones below the skull, the arms and legs apart
     load_eyeball_mesh: null,
     layer_reference_meshes: {
@@ -56,7 +62,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
   // Page `skin-draw` (plan-skin-over-skull-study.md): the sketchpad drawing the skin over
   // the finished skull. It opens the SAME document as skull-draw, `skull-zanatomy`: the skull
   // strokes + landmarks live on its `skull` layer (shown locked while the skin is the active
-  // layer; the layer bar switches to it), the skin goes on
+  // layer; the layer panel switches to it), the skin goes on
   // the `skin` layer. The reference is the Z-Anatomy skin mesh in the skull's Frankfurt frame,
   // its mouth and eyebrow regions colored, the eyeballs behind a toggle.
   // Both pages save the whole file. They may be open together: a save based on an older
@@ -66,10 +72,11 @@ export const DRAWING_PAGES: DrawingPage[] = [
     page_name: "skin-draw",
     document_name: "skull-zanatomy",
     // The skull is done: the page opens drawing skin over it, the skull strokes locked
-    // until the layer bar switches to the skull (Q4/Q10).
+    // until the layer panel switches to the skull (Q4/Q10).
     active_layer: "skin",
     hidden_layers: [],
     load_reference_mesh: load_skin_reference_mesh,
+    reference_mesh_layer: null,
     load_body_mesh: load_body_skin_mesh, // the skin below the head
     load_eyeball_mesh: load_eyeball_mesh_in_skull_frame,
     layer_reference_meshes: {},
@@ -88,6 +95,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     active_layer: "skin",
     hidden_layers: [],
     load_reference_mesh: null,
+    reference_mesh_layer: null,
     load_body_mesh: null,
     load_eyeball_mesh: null,
     layer_reference_meshes: {},
@@ -100,7 +108,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
   // head's proportions (tmp/make_corrected_head_document.ts), with the native features
   // copied in as loose skin strokes (tmp/copy_native_features_into_corrected_head.ts).
   // The skin is drawn here; the skull came along unchanged and opens locked (Q2, Q3); the
-  // layer bar switches to it to adjust it.
+  // layer panel switches to it to adjust it.
   // No scan mesh: the scan's skin no longer matches the warped head.
   {
     page_name: "head-corrected-draw",
@@ -108,6 +116,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     active_layer: "skin",
     hidden_layers: [],
     load_reference_mesh: null,
+    reference_mesh_layer: null,
     load_body_mesh: null,
     load_eyeball_mesh: null,
     layer_reference_meshes: {},
@@ -125,6 +134,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     active_layer: "skin",
     hidden_layers: [],
     load_reference_mesh: null,
+    reference_mesh_layer: null,
     load_body_mesh: null,
     load_eyeball_mesh: null,
     layer_reference_meshes: {},

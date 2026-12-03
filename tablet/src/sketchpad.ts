@@ -59,9 +59,13 @@ export type SketchpadSetup = {
   // is armed (plan-skin-over-skull-study.md Q9); undefined = the page has none.
   load_eyeball_mesh?: () => Promise<ReferenceMesh | null>;
   // The reference bones of a layer: drawn with the reference while that layer's lines are
-  // shown (the active layer, or any layer while "others" is on). Each is loaded the first
+  // shown (the active layer, or a layer whose eye switch is on). Each is loaded the first
   // time its layer is shown; undefined = the page has none.
   load_layer_reference_meshes?: Partial<Record<Layer, () => Promise<ReferenceMesh | null>>>;
+  // The layer that `load_reference_mesh` and `load_body_mesh` (and the eyeballs with them)
+  // belong to: they are drawn only while that layer is shown. null = no layer, they
+  // follow the "ref" button alone.
+  reference_mesh_layer: Layer | null;
   default_document_name: string; // opened when localStorage remembers no current document
   storage_key_prefix: string; // localStorage keys `<prefix>_current_document`, `<prefix>_crash_buffer`, `<prefix>_camera`, `<prefix>_new_line_width`
   // True: the docs panel lists every server document plus "new…"/"rename…". False: the
@@ -69,14 +73,14 @@ export type SketchpadSetup = {
   can_switch_documents: boolean;
   patches_shaded_at_start: boolean; // the "shade" button is on when the page opens
   // Layers (plan-skin-over-skull-study.md Q4/Q10): new strokes go to
-  // `active_layer`, the layer the page opens on; the page's optional `#layer_bar` switches
-  // to any other layer. The layers other than the active one are shown locked (drawn in
-  // the edit view only, never picked or drawn on) or hidden (the bar's "others" button).
+  // `active_layer`, the layer the page opens on; the page's optional `#layer_panel` switches
+  // to any other layer. A layer other than the active one is shown locked (drawn in the
+  // edit view only, never picked or drawn on) while its eye switch in the panel is on,
+  // hidden while it is off.
   // "first_layer_with_strokes": decided once the document has loaded
   // (`first_layer_with_strokes`, src/document.ts); a link that names only a document.
   active_layer: Layer | "first_layer_with_strokes";
-  // Non-empty: the page opens with the layers other than the active one hidden instead of
-  // locked.
+  // The layers whose eye switch is off when the page opens; every other layer's is on.
   hidden_layers: Layer[];
   // A page that embeds the sketchpad beside other views (fit-hairline-to-loomis-girl,
   // plan-hairline-reference-plate Q26/Q27): called with the document after it loaded and
@@ -250,24 +254,26 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // active_layer; locked layers are ignored by every pick and snap; hidden
   // layers are not drawn (and not picked either). A vertex is on the layers of
   // its strokes (vertex_is_on_layers), a patch on its first stroke's.
-  // Only the active layer is ever pickable: every other layer is locked while the other
-  // layers are shown, hidden while they are not (set_layers_from_active_layer). The page's
-  // optional `#layer_bar` switches both (the layer bar below).
+  // Only the active layer is ever pickable: every other layer is locked while its eye switch
+  // is on, hidden while it is off (set_layers_from_active_layer_and_eyes). The active layer
+  // is shown whatever its eye says, and switching the active layer changes no eye: with
+  // every eye off, making another layer active hides the one left. The page's optional
+  // `#layer_panel` switches both (the layer panel below).
   // The picture view also leaves out the locked layers (layer_is_drawn): there they are
   // only something to draw over, like a reference.
   // Until the document has loaded, a page that lets the document decide draws on the first layer.
   let active_layer: Layer = ALL_LAYERS[0];
   if (setup.active_layer !== "first_layer_with_strokes") active_layer = setup.active_layer;
-  // A page that hides a layer starts with the other layers not shown.
-  let other_layers_are_shown = setup.hidden_layers.length === 0;
+  // The layers whose eye switch is on: at the start, all but the page's `hidden_layers`.
+  const layers_with_eye_on = new Set<Layer>(ALL_LAYERS.filter((layer) => !setup.hidden_layers.includes(layer)));
   const locked_layers = new Set<Layer>();
   const hidden_layers = new Set<Layer>();
-  function set_layers_from_active_layer(): void {
+  function set_layers_from_active_layer_and_eyes(): void {
     locked_layers.clear();
     hidden_layers.clear();
     for (const layer of ALL_LAYERS) {
       if (layer === active_layer) continue;
-      if (other_layers_are_shown) locked_layers.add(layer);
+      if (layers_with_eye_on.has(layer)) locked_layers.add(layer);
       else hidden_layers.add(layer);
     }
     load_reference_meshes_of_shown_layers();
@@ -288,7 +294,7 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       });
     }
   }
-  set_layers_from_active_layer();
+  set_layers_from_active_layer_and_eyes();
   function visible_layers(): Set<Layer> {
     return new Set(ALL_LAYERS.filter((layer) => !hidden_layers.has(layer)));
   }
@@ -1433,21 +1439,27 @@ export function start_sketchpad(setup: SketchpadSetup): void {
 
   // The meshes the reference shows now, in draw order.
   function visible_reference_meshes(): ReferenceMesh[] {
-    if (reference_mesh === null || !reference_visible) return [];
-    const meshes = [reference_mesh];
-    if (body_mesh !== null) meshes.push(body_mesh);
+    if (!reference_visible) return [];
+    const meshes: ReferenceMesh[] = [];
+    // The page's reference and body meshes (and the eyeballs) go with their layer
+    // (setup.reference_mesh_layer) when they have one; hiding it leaves the other layers' bones.
+    let page_meshes_are_shown = true;
+    if (setup.reference_mesh_layer !== null) page_meshes_are_shown = !hidden_layers.has(setup.reference_mesh_layer);
+    if (page_meshes_are_shown && reference_mesh !== null) meshes.push(reference_mesh);
+    if (page_meshes_are_shown && body_mesh !== null) meshes.push(body_mesh);
     // A layer's reference bones go with its lines: drawn while the layer is not hidden.
     for (const layer of ALL_LAYERS) {
       if (hidden_layers.has(layer)) continue;
       const layer_reference_mesh = layer_reference_meshes.get(layer);
       if (layer_reference_mesh !== undefined) meshes.push(layer_reference_mesh);
     }
-    if (eyeball_visible && eyeball_mesh !== null) meshes.push(eyeball_mesh);
+    const eyeballs_are_shown = page_meshes_are_shown && eyeball_visible;
+    if (eyeballs_are_shown && eyeball_mesh !== null) meshes.push(eyeball_mesh);
     return meshes;
   }
 
   // The reference's vertices go to the GPU only when the meshes shown change (a load, the
-  // ref or eyeball button, a layer switch); the headlight follows the camera in the shader
+  // ref or eyeball button, a layer switch or eye switch); the headlight follows the camera in the shader
   // (plan-body-reference-model.md step 2).
   function rebuild_reference_mesh(): void {
     const meshes = visible_reference_meshes();
@@ -4047,18 +4059,26 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     request_render();
   }
 
-  // Layer bar (plan-skin-over-skull-study.md): the page's optional `#layer_bar`, a
-  // "layer:" label, one button per layer (armed = the active layer; a tap makes it the
-  // active one) and the "others" toggle (armed = the other layers are shown, locked;
-  // off = hidden). Either drops the selection and the armed tool, since the selected item
-  // may just have become unpickable or invisible, and goes through request_render, which
-  // rebuilds the meshes in the colours of the new locked layers.
-  const layer_bar = document.getElementById("layer_bar");
-  const layer_buttons = new Map<Layer, HTMLButtonElement>();
-  const other_layers_button = document.createElement("button");
-  function refresh_layer_bar(): void {
-    for (const [layer, button] of layer_buttons) button.classList.toggle("armed", layer === active_layer);
-    other_layers_button.classList.toggle("armed", other_layers_are_shown);
+  // Layer panel (plan-skin-over-skull-study.md): the page's optional `#layer_panel`, a
+  // list floating over the canvas under the toolbar. Its header "layers" folds the list
+  // away and opens it again. One row per layer, in ALL_LAYERS order: the eye switch on the
+  // left (on = the layer is shown, locked; off = hidden; the active layer's eye is drawn
+  // on and a tap on it does nothing), the layer name on the right (a tap makes the layer
+  // the active one; the active row is highlighted). A tap that changes what is shown drops
+  // the selection and the armed tool, since the selected item may just have become
+  // unpickable or invisible, and goes through request_render, which rebuilds the meshes in
+  // the colours of the new locked layers.
+  // The panel is a sibling of the canvas, not inside it, and the canvas listens on itself
+  // (gestures.ts), so a press on the panel never reaches it: no stroke, no camera move.
+  const layer_panel = document.getElementById("layer_panel");
+  const layer_panel_name_buttons = new Map<Layer, HTMLButtonElement>();
+  const layer_panel_eye_buttons = new Map<Layer, HTMLButtonElement>();
+  function refresh_layer_panel(): void {
+    for (const [layer, button] of layer_panel_name_buttons) button.classList.toggle("active", layer === active_layer);
+    for (const [layer, button] of layer_panel_eye_buttons) {
+      const eye_is_drawn_on = layer === active_layer || layers_with_eye_on.has(layer);
+      button.classList.toggle("armed", eye_is_drawn_on);
+    }
   }
   function drop_selection_after_layer_change(): void {
     edit_state = null;
@@ -4067,37 +4087,68 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     extra_vertex = null;
     selected_patch = null;
     set_armed_tool(null);
-    refresh_layer_bar();
+    refresh_layer_panel();
     request_render();
   }
-  function switch_layers(new_active_layer: Layer, new_other_layers_are_shown: boolean): void {
+  function switch_active_layer(new_active_layer: Layer): void {
     active_layer = new_active_layer;
-    other_layers_are_shown = new_other_layers_are_shown;
-    set_layers_from_active_layer();
+    set_layers_from_active_layer_and_eyes();
     drop_selection_after_layer_change();
   }
-  if (layer_bar !== null) {
-    const layer_bar_label = document.createElement("span");
-    layer_bar_label.className = "layer_bar_label";
-    layer_bar_label.textContent = "layer:";
-    layer_bar.appendChild(layer_bar_label);
-    for (const layer of ALL_LAYERS) {
-      const button = document.createElement("button");
-      button.textContent = layer;
-      button.title = `edit the ${layer} layer`;
-      // A tap on the active layer's own button changes nothing and keeps the selection.
-      button.addEventListener("click", () => {
-        if (layer === active_layer) return;
-        switch_layers(layer, other_layers_are_shown);
-      });
-      layer_bar.appendChild(button);
-      layer_buttons.set(layer, button);
+  function toggle_layer_eye(layer: Layer): void {
+    if (layers_with_eye_on.has(layer)) {
+      layers_with_eye_on.delete(layer);
+    } else {
+      layers_with_eye_on.add(layer);
     }
-    other_layers_button.textContent = "others";
-    other_layers_button.title = "show the other layers (they cannot be edited)";
-    other_layers_button.addEventListener("click", () => switch_layers(active_layer, !other_layers_are_shown));
-    layer_bar.appendChild(other_layers_button);
-    refresh_layer_bar();
+    set_layers_from_active_layer_and_eyes();
+    drop_selection_after_layer_change();
+  }
+  if (layer_panel !== null) {
+    const layer_panel_header = document.createElement("button");
+    layer_panel_header.className = "layer_panel_header";
+    layer_panel_header.textContent = "layers";
+    layer_panel_header.title = "fold or open the layer list";
+    layer_panel_header.addEventListener("click", () => layer_panel.classList.toggle("folded"));
+    layer_panel.appendChild(layer_panel_header);
+    for (const layer of ALL_LAYERS) {
+      const row = document.createElement("div");
+      row.className = "layer_panel_row";
+      const eye_button = document.createElement("button");
+      eye_button.className = "layer_panel_eye";
+      eye_button.textContent = "\u{1F441}";
+      eye_button.title = `show or hide the ${layer} layer (shown layers other than the active one cannot be edited)`;
+      // The active layer is shown whatever its eye says: a tap on its eye changes nothing
+      // and keeps the selection.
+      eye_button.addEventListener("click", () => {
+        if (layer === active_layer) return;
+        toggle_layer_eye(layer);
+      });
+      const name_button = document.createElement("button");
+      name_button.className = "layer_panel_name";
+      name_button.textContent = layer;
+      name_button.title = `edit the ${layer} layer`;
+      // A tap on the active layer's own name changes nothing and keeps the selection.
+      name_button.addEventListener("click", () => {
+        if (layer === active_layer) return;
+        switch_active_layer(layer);
+      });
+      row.append(eye_button, name_button);
+      layer_panel.appendChild(row);
+      layer_panel_eye_buttons.set(layer, eye_button);
+      layer_panel_name_buttons.set(layer, name_button);
+    }
+    refresh_layer_panel();
+    // Under the toolbar, whose height changes as its rows wrap and its buttons show and hide.
+    const toolbar = document.getElementById("toolbar");
+    if (toolbar !== null) {
+      const place_layer_panel_under_toolbar = () => {
+        const toolbar_bottom = toolbar.getBoundingClientRect().bottom;
+        layer_panel.style.top = `${toolbar_bottom + 8}px`;
+      };
+      new ResizeObserver(place_layer_panel_under_toolbar).observe(toolbar);
+      window.addEventListener("resize", place_layer_panel_under_toolbar);
+    }
   }
 
   // Docs panel: lists server documents to switch between, plus "new…" (prompt
@@ -4323,8 +4374,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   void load_current_document_on_startup(persistence, tablet_document, camera).then(async () => {
     if (setup.active_layer === "first_layer_with_strokes") {
       active_layer = first_layer_with_strokes(tablet_document);
-      set_layers_from_active_layer();
-      refresh_layer_bar();
+      set_layers_from_active_layer_and_eyes();
+      refresh_layer_panel();
     }
     request_render();
     // The loaded document has no history step yet, so request_render reported nothing.

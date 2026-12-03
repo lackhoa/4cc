@@ -124,12 +124,13 @@ void load_landmarks_file();
 start_sketchpad({
   load_reference_mesh: () => load_skin_reference_mesh(PAGE_NAME),
   load_eyeball_mesh: () => load_skull_frame_mesh(load_eyeball),
+  reference_mesh_layer: null,
   default_document_name: "skull-zanatomy",
   storage_key_prefix: "autodraw_fit_hairline_to_loomis_girl",
   can_switch_documents: false,
   patches_shaded_at_start: false,
   active_layer: "skin",
-  hidden_layers: ["skull"],
+  hidden_layers: ["skull", "arm", "leg"], // the skin alone
   on_document_edited: (tablet_document) => {
     template_document = tablet_document;
     schedule_refit();

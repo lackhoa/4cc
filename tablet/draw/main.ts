@@ -71,6 +71,7 @@ function start_plain_sketchpad(view_pose: ViewPose): void {
   start_sketchpad({
     view_pose_from_link: view_pose,
     load_reference_mesh: () => fetch_reference_mesh("/reference/skull.obj"),
+    reference_mesh_layer: null,
     default_document_name: "untitled",
     storage_key_prefix: "autodraw_tablet",
     can_switch_documents: true,
@@ -105,6 +106,7 @@ function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_state_u
       if (load_reference_mesh === null) return null;
       return load_reference_mesh(page.page_name);
     },
+    reference_mesh_layer: page.reference_mesh_layer,
     load_body_mesh: load_body_mesh === null ? undefined : () => load_body_mesh(page.page_name),
     load_eyeball_mesh: load_eyeball_mesh === null ? undefined : () => load_eyeball_mesh(page.page_name),
     load_layer_reference_meshes,
@@ -126,6 +128,7 @@ function start_document_link(document_name: string, active_layer: Layer | "first
   start_sketchpad({
     view_pose_from_link: view_pose,
     load_reference_mesh: async () => null,
+    reference_mesh_layer: null,
     default_document_name: document_name,
     storage_key_prefix: `autodraw_document_${document_name}`,
     can_switch_documents: false,

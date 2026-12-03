@@ -873,7 +873,7 @@ export function vertex_is_on_layers(tablet_document: TabletDocument, vertex_id: 
 }
 
 // A patch is on the layer of its first boundary stroke (a patch across layers
-// is not expected; the layer bar's lock/hide act on whole patches).
+// is not expected; the layer panel's lock/hide act on whole patches).
 export function patch_layer(patch: Patch, tablet_document: TabletDocument): Layer {
   return stroke_by_id(tablet_document, patch.strokes[0]).layer;
 }

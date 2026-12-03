@@ -25,9 +25,26 @@
     #toolbar input[type=range] { width: 110px; align-self: center; }
     #toolbar .slider_label { display: flex; align-items: center; gap: 6px; font-size: 15px; color: #ccc; }
     #toolbar .slider_label[hidden] { display: none; }
-    /* The layer buttons stay together on one row, closer than the toolbar's own gap. */
-    #layer_bar { display: flex; align-items: center; gap: 4px; }
-    #layer_bar .layer_bar_label { font-size: 15px; color: #ccc; margin-right: 2px; }
+    /* The layer panel floats over the canvas at the right edge; sketchpad.ts moves its top
+       under the toolbar as the toolbar wraps. Folded = the "layers" header alone. */
+    #layer_panel { position: fixed; top: max(64px, calc(env(safe-area-inset-top) + 52px));
+                   right: max(12px, env(safe-area-inset-right)); display: flex;
+                   flex-direction: column; gap: 6px; padding: 8px;
+                   background: #222228; border: 1px solid #444; border-radius: 8px; }
+    #layer_panel button { padding: 10px 16px; font-size: 15px; color: #ccc;
+                          background: #2a2a30; border: 1px solid #444; border-radius: 8px; }
+    #layer_panel button:hover { color: #fff; border-color: #888; background: #3a3a42; }
+    #layer_panel .layer_panel_header { background: transparent; border-color: transparent; text-align: left; }
+    #layer_panel .layer_panel_header::before { content: "\25BE  "; }
+    #layer_panel.folded .layer_panel_header::before { content: "\25B8  "; }
+    #layer_panel.folded .layer_panel_row { display: none; }
+    #layer_panel .layer_panel_row { display: flex; gap: 6px; }
+    #layer_panel .layer_panel_name { flex: 1; min-width: 72px; text-align: left; }
+    #layer_panel .layer_panel_name.active { color: #fff; background: #3a5a8a; border-color: #6a9ad0; }
+    /* Eye off: dimmed and struck through; on: armed like a toolbar toggle. */
+    #layer_panel .layer_panel_eye { min-width: 48px; opacity: 0.45; text-decoration: line-through; }
+    #layer_panel .layer_panel_eye.armed { opacity: 1; text-decoration: none; color: #fff;
+                                          background: #3a5a8a; border-color: #6a9ad0; }
     #docs_panel { position: fixed; top: max(64px, calc(env(safe-area-inset-top) + 52px));
                   right: max(12px, env(safe-area-inset-right)); display: none;
                   flex-direction: column; gap: 6px; padding: 10px;
@@ -99,8 +116,6 @@
     <button id="redo_button">redo</button>
     <button id="history_button" title="edit history: tap a row to jump to it">hist</button>
     <button id="delete_button">del</button>
-    <!-- Filled by sketchpad.ts: a button per layer (the active one armed) and "others". -->
-    <div id="layer_bar"></div>
     <button id="view_button">view</button>
     <button id="reference_button" title="reference mesh on/off">ref (R)</button>
     <!-- Shown by main.ts only for a drawing page that has them (src/drawing_pages.ts: skin-draw). -->
@@ -127,6 +142,9 @@
     <button id="pages_button" title="back to the main menu">menu</button>
   </div>
   <div id="stroke_labels"></div>
+  <!-- Filled by sketchpad.ts: the "layers" header, then one row per layer: its eye switch
+       (on = shown, locked; off = hidden) and its name (a tap makes it the active layer). -->
+  <div id="layer_panel"></div>
   <div id="docs_panel"></div>
   <div id="history_panel"></div>
   <div id="style_panel"></div>
