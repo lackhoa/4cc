@@ -9,5 +9,7 @@ tours/*.review-actions-seen.json
 view_state/
 # Each page's saved view settings: layers, toggles, sliders (GET/POST /api/page-view-settings, vite.config.ts): per machine.
 page_view_settings/
+# The remarks sent from the test-bone-merge-rules page, one file per send (POST /api/bone-merge-remarks, vite.config.ts): per machine.
+bone_merge_remarks/
 # Scratch: one-off scripts, logs, backups. A script worth keeping does not live in tmp/.
 tmp/

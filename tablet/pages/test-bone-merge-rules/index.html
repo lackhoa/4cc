@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>test-bone-merge-rules</title>
+<style>
+  .merge_layout { display: flex; gap: 12px; align-items: flex-start; margin: 10px 0; flex-wrap: wrap; }
+  #merge_canvas { flex: 1; min-width: 280px; height: min(640px, 70vh); margin: 0; touch-action: none; }
+  .side_panel { width: 330px; flex-shrink: 0; max-height: min(640px, 70vh); overflow-y: auto; touch-action: pan-y; }
+  .side_panel h2 { font-size: 14px; color: var(--accent); margin: 4px 0 6px; }
+  .controls input[type="number"] { width: 4.5em; }
+  #bone_select { max-width: 60vw; }
+  #run_status { font-weight: bold; }
+  #run_status.is_running { color: var(--teal); }
+  #run_status.is_error { color: #ff7b7b; }
+  .readouts p { margin: 3px 0; font-size: 14px; }
+  #over_limit_line.is_over { color: #ff7b7b; font-weight: bold; }
+  #fill_kind_line { color: var(--muted); font-size: 13px; }
+  #reason_line { min-height: 1.4em; color: var(--ink); }
+  #reason_line strong { color: #ffd166; }
+  #selected_list { list-style: none; margin: 0; padding: 0; }
+  #selected_list li { margin: 0 0 8px; }
+  #selected_list .region_name { font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  #selected_list .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+  #selected_list textarea, #general_remark { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; }
+  #send_message.is_error { color: #ff7b7b; font-weight: bold; }
+  #send_message.is_saved { color: var(--teal); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Bone merge rules</h1>
+  <p class="sub">One bone of the body skeleton: its mesh triangles merged into regions, each region filled with a patch, under the rules set below. Each region's fill is drawn in its own colour; red ones are over the limit. Click a border to see why its two regions did not merge; select regions and send remarks on them. <a href="/">main menu</a></p>
+
+  <section>
+    <div class="controls">
+      <label>bone <select id="bone_select"></select></label>
+      <label>limit <input type="number" id="limit_mm" min="0.1" step="0.5" value="4"> mm</label>
+      <label><input type="checkbox" id="both_ways" checked> distance checked both ways</label>
+    </div>
+    <div class="controls">
+      <label>sharp lines stay borders
+        <select id="sharp_lines">
+          <option value="off">off</option>
+          <option value="all">all</option>
+          <option value="all_except_middle_of_surface" selected>all except middle-of-surface</option>
+        </select>
+      </label>
+      <label>sharp above <input type="number" id="sharp_degrees" min="1" max="179" step="5" value="30"> degrees</label>
+    </div>
+    <div class="controls">
+      <label><input type="checkbox" id="straight_sides"> shape rule A, straight sides</label>
+      <label>a side turns at most <input type="number" id="side_turn_degrees" min="1" max="360" step="5" value="60"> degrees</label>
+    </div>
+    <div class="controls">
+      <label><input type="checkbox" id="no_inward_bend" checked> shape rule D, no inward bend</label>
+      <label>the border bends inward at most <input type="number" id="inward_bend_degrees" min="1" max="360" step="5" value="60"> degrees</label>
+    </div>
+    <div class="controls">
+      <button id="run_button">Run</button>
+      <span id="run_status"></span>
+    </div>
+    <div class="controls">
+      <span>click:</span>
+      <label><input type="radio" name="click_mode" id="click_mode_select" value="select" checked> select region</label>
+      <label><input type="radio" name="click_mode" id="click_mode_border" value="border"> show border reason</label>
+      <button id="frame_button">frame the bone</button>
+    </div>
+    <div class="merge_layout">
+      <canvas id="merge_canvas"></canvas>
+      <div class="side_panel">
+        <div class="readouts">
+          <h2>Result</h2>
+          <p id="region_count_line"></p>
+          <p id="bone_to_patch_line"></p>
+          <p id="patch_to_bone_line"></p>
+          <p id="over_limit_line"></p>
+          <p id="fill_kind_line">The fills are built on each region's zigzag mesh border (smoothed), not on curve-fitted borders.</p>
+          <p id="reason_line"></p>
+        </div>
+        <h2>Selected regions</h2>
+        <ul id="selected_list"></ul>
+        <label>general remark<br><textarea id="general_remark" rows="3"></textarea></label>
+        <div class="controls">
+          <button id="send_button">Send remarks</button>
+        </div>
+        <p id="send_message"></p>
+      </div>
+    </div>
+    <p class="hint">Changing a setting does nothing until "Run". Drag to orbit, wheel or two fingers to zoom, alt or middle drag to pan. With "select region", a click (a press without a drag) on a region selects it or, when selected, deselects it; two selected regions that touch show why they did not merge. With "show border reason", a click picks the border nearest to where it lands and shows, in yellow, the border and why its two regions did not merge. "Send remarks" saves the bone, the settings of the shown result, the selected regions with their remarks, the general remark and the camera, as one file on the server.</p>
+  </section>
+</main>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>

@@ -17,6 +17,9 @@
 //   GET  /api/page-view-settings/<page> -> page_view_settings/<page>.json, {} when there is none
 //                                    (src/page_view_settings.ts)
 //   POST /api/page-view-settings/<page> -> write body to page_view_settings/<page>.json
+//   POST /api/bone-merge-remarks  -> write body (one send of the test-bone-merge-rules page) to
+//                                    bone_merge_remarks/<date and time>-<bone>.json; answers
+//                                    { file_name }
 // A document's `revision` is the SHA-256 of its file's bytes: computed here only, never
 // written to disk, and compared for equality only.
 
@@ -37,6 +40,9 @@ const reference_models_directory = path.join(path.dirname(fileURLToPath(import.m
 const view_state_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "view_state");
 // Not git-tracked (.gitignore): each page's saved view settings (layers, toggles, sliders).
 const page_view_settings_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "page_view_settings");
+// Not git-tracked (.gitignore): the remarks sent from the test-bone-merge-rules page, one
+// file per send.
+const bone_merge_remarks_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "bone_merge_remarks");
 
 // Document names come from URLs — restrict to a safe charset so they can never
 // escape the documents directory.
@@ -318,8 +324,66 @@ function handle_page_view_settings_save(page_name: string, request: IncomingMess
   });
 }
 
+// One send of the test-bone-merge-rules page: a JSON object with a string `bone`. Written as
+// bone_merge_remarks/<date and time>-<bone>.json, the time in UTC with milliseconds and no
+// colons, the bone with every character but letters, digits, `.`, `-` and `_` turned into `_`.
+// Never replaces a file: the name of a file that is there already gets `-2`, `-3`, ...
+function handle_bone_merge_remarks_save(request: IncomingMessage, response: ServerResponse): void {
+  const chunks: Buffer[] = [];
+  request.on("data", (chunk: Buffer) => chunks.push(chunk));
+  request.on("end", () => {
+    let remarks: unknown;
+    try {
+      remarks = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch (error) {
+      console.error("refused bone merge remarks: body is not valid JSON", error);
+      send_json(response, 400, { error: "body is not valid JSON" });
+      return;
+    }
+    const remarks_is_object = typeof remarks === "object" && remarks !== null && !Array.isArray(remarks);
+    if (!remarks_is_object) {
+      console.error("refused bone merge remarks: body is not a JSON object");
+      send_json(response, 400, { error: "body is not a JSON object" });
+      return;
+    }
+    const bone = (remarks as { bone?: unknown }).bone;
+    if (typeof bone !== "string" || bone === "") {
+      console.error("refused bone merge remarks: no bone name");
+      send_json(response, 400, { error: "the body has no bone name (field `bone`)" });
+      return;
+    }
+    const time_text = new Date().toISOString().replace(/:/g, "-").replace("Z", "");
+    const bone_text = bone.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64);
+    const base_name = `${time_text}-${bone_text}`;
+    let file_name = `${base_name}.json`;
+    let copy_number = 2;
+    while (fs.existsSync(path.join(bone_merge_remarks_directory, file_name))) {
+      file_name = `${base_name}-${copy_number}.json`;
+      copy_number++;
+    }
+    const file_path = path.join(bone_merge_remarks_directory, file_name);
+    // Temp file + rename: a reader never sees a half-written file.
+    const temporary_path = `${file_path}.tmp-${process.pid}`;
+    try {
+      if (!fs.existsSync(bone_merge_remarks_directory)) fs.mkdirSync(bone_merge_remarks_directory);
+      fs.writeFileSync(temporary_path, JSON.stringify(remarks, null, 2));
+      fs.renameSync(temporary_path, file_path);
+    } catch (error) {
+      console.error(`writing bone merge remarks ${file_name} failed`, error);
+      send_json(response, 500, { error: `writing bone merge remarks ${file_name} failed: ${error}` });
+      return;
+    }
+    console.log(`wrote bone merge remarks ${file_name}`);
+    send_json(response, 200, { file_name });
+  });
+}
+
 function tablet_api_middleware(request: IncomingMessage, response: ServerResponse, next: () => void): void {
   const url = request.url ?? "";
+  if (url === "/api/bone-merge-remarks" && request.method === "POST") {
+    handle_bone_merge_remarks_save(request, response);
+    return;
+  }
   if (url.startsWith("/api/page-view-settings/")) {
     const page_name = decodeURIComponent(url.slice("/api/page-view-settings/".length));
     if (!is_safe_document_name(page_name)) {
