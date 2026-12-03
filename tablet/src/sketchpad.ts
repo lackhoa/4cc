@@ -3093,6 +3093,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       // l = the line button, p = the patch button. Not while typing a name or a width.
       // With exactly one line and no vertex selected, where the patch button does nothing,
       // p = the pin button instead: the next tap on the line drops a pinned vertex.
+      // With one vertex and one line, or one vertex and one patch, selected and the pin
+      // allowed, p = the pin button too: it pins the vertex to that line / surface.
       case "l":
         if (modifier_held || event.repeat || typing) return;
         line_button.click();
@@ -3100,7 +3102,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
       case "p": {
         if (modifier_held || event.repeat || typing) return;
         const only_one_line_selected = edit_state !== null && extra_selection.length === 0 && selected_vertex === null && extra_vertex === null;
-        if (only_one_line_selected) {
+        const pins_selected_pair = selected_pin_to_line_pair() !== null || selected_pin_to_surface_pair() !== null;
+        if (only_one_line_selected || pins_selected_pair) {
           pin_button.click();
         } else {
           patch_button.click();
