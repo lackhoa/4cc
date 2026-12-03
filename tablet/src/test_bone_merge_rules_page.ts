@@ -779,16 +779,22 @@ function attach_camera_controls(): void {
 // The "Patches" / "Actual bone" checkboxes changed: log it and draw again.
 function show_view_choice(): void {
   console.log(`${PAGE_NAME}: view: patches ${show_patches_checkbox.checked}, actual bone ${show_bone_checkbox.checked}`);
+  // Drops a "the patches are hidden" message left by a click.
+  update_reason_line();
   draw();
 }
 
-// Key B toggles "Actual bone", unless the key is typed into a text field.
+// Key B toggles "Actual bone", unless the key is typed into a text field. A focused
+// checkbox or radio (it keeps focus after a click) takes no typing, so B still works there.
 function toggle_bone_on_key_b(event: KeyboardEvent): void {
   if (event.key !== "b" && event.key !== "B") return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   const target = event.target;
-  const is_typing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement
-    || (target instanceof HTMLElement && target.isContentEditable);
+  const is_checkbox_or_radio = target instanceof HTMLInputElement && (target.type === "checkbox" || target.type === "radio");
+  const is_text_input = target instanceof HTMLInputElement && !is_checkbox_or_radio;
+  const is_other_text_field = target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement;
+  const is_editable_element = target instanceof HTMLElement && target.isContentEditable;
+  const is_typing = is_text_input || is_other_text_field || is_editable_element;
   if (is_typing) return;
   show_bone_checkbox.checked = !show_bone_checkbox.checked;
   show_view_choice();
