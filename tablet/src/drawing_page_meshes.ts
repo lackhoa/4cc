@@ -46,7 +46,7 @@ const ARM_BONE_NAMES = new Set([
 
 // An arm bone: in ARM_BONE_NAMES, a metacarpal ("First metacarpal bone" ...), or a phalanx
 // "... finger of hand" (the foot's bones say "metatarsal" / "of foot").
-function is_arm_bone_name(object_name: string): boolean {
+export function is_arm_bone_name(object_name: string): boolean {
   const name_without_side = object_name.replace(/\.[lr]$/, "");
   if (ARM_BONE_NAMES.has(name_without_side)) return true;
   if (name_without_side.includes("metacarpal")) return true;
@@ -74,7 +74,7 @@ const LEG_BONE_NAMES = new Set([
 
 // A leg bone: in LEG_BONE_NAMES, a metatarsal ("First metatarsal bone" ...), or a phalanx
 // "... of foot".
-function is_leg_bone_name(object_name: string): boolean {
+export function is_leg_bone_name(object_name: string): boolean {
   const name_without_side = object_name.replace(/\.[lr]$/, "");
   if (LEG_BONE_NAMES.has(name_without_side)) return true;
   if (name_without_side.includes("metatarsal")) return true;
@@ -112,7 +112,7 @@ function reference_mesh_of_objects(obj_world: RawObjMesh, keeps_object_name: (ob
 // caller's page name labels its console messages.
 let body_skeleton_obj_world_promise: Promise<RawObjMesh | null> | null = null;
 
-function load_body_skeleton_obj_world(page_name: string): Promise<RawObjMesh | null> {
+export function load_body_skeleton_obj_world(page_name: string): Promise<RawObjMesh | null> {
   if (body_skeleton_obj_world_promise === null) body_skeleton_obj_world_promise = load_body_obj_in_skull_frame(page_name, BODY_SKELETON_NAME);
   return body_skeleton_obj_world_promise;
 }
@@ -134,7 +134,7 @@ export async function load_body_skeleton_trunk_mesh(page_name: string): Promise<
 // its mean x > 0, every `.r` one its mean x < 0; the stored side of `skull-zanatomy` is +x,
 // where its vertex `porion_r` is, so the bone file and the landmarks name the sides the other
 // way round). Stored side = `.l`, mirrored side = `.r`.
-const STORED_SIDE_OBJECT_SUFFIX = ".l";
+export const STORED_SIDE_OBJECT_SUFFIX = ".l";
 const MIRRORED_SIDE_OBJECT_SUFFIX = ".r";
 
 // The bones of one limb on one side: the objects that pass `is_limb_bone_name` and end in

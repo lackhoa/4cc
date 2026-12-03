@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>convert-bone-to-patches</title>
+<style>
+  #convert_canvas { height: min(640px, 70vh); touch-action: none; }
+  #ring_count_value { display: inline-block; min-width: 2ch; font-weight: bold; }
+  #write_message.is_error { color: #ff7b7b; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Reference bone to patches</h1>
+  <p class="sub">One bone of the stored side (or a block of bones), turned into rings of four points with patches between them, shown over the bone. "write" adds it to a drawing on layer arm or leg. <a href="/">main menu</a></p>
+
+  <section>
+    <div class="controls">
+      <label>bone <select id="bone_picker"></select></label>
+      <label>rings <input type="range" id="ring_count" min="2" max="12" step="1" value="4"> <span id="ring_count_value">4</span></label>
+      <span id="conversion_summary"></span>
+    </div>
+    <div class="controls">
+      <label><input type="checkbox" id="bone_visible" checked> bone</label>
+      <label><input type="checkbox" id="surfaces_visible" checked> surfaces</label>
+      <label><input type="checkbox" id="lines_visible" checked> lines</label>
+    </div>
+    <canvas id="convert_canvas"></canvas>
+    <div class="controls">
+      <label>drawing <input type="text" id="drawing_name" value="converted-bone-trial" spellcheck="false"></label>
+      <label id="start_empty_label"><input type="checkbox" id="start_empty"> start the drawing empty</label>
+      <button id="write_button">write</button>
+    </div>
+    <p id="write_message"></p>
+    <p class="hint">Drag to orbit, wheel or two fingers to zoom, alt or middle drag to pan. "write" only adds the bone to the drawing; "start the drawing empty" is offered for the drawing <code>converted-bone-trial</code> only.</p>
+  </section>
+</main>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>
