@@ -140,6 +140,12 @@ export type Stroke = {
   // stays in the file. delete_stroke and split_stroke of either stroke remove it; a layer
   // copy does not carry it.
   closes_onto_stroke?: StrokeId;
+  // The reference-model bone or block this stroke was made from by the convert-bone-to-patches
+  // page (its picker's name, e.g. `Femur.l`, `wrist_block`); a second write of that bone
+  // replaces every stroke and patch carrying it. Shown nowhere. Both halves of a split keep
+  // it; a duplicate or a layer copy does not carry it (a copy is hand-made). Absent = made
+  // by hand.
+  converted_from_reference_bone?: string;
 };
 
 export const ALWAYS_DRAWN_FACING_WITHIN_TURNS = 0.25;
@@ -430,6 +436,8 @@ export type Patch = {
   strokes: StrokeId[];
   fill_color?: Rgb; // sRGB, drawn flat (no shading, no contour); absent = the app's shaded surface
   is_one_sided?: boolean; // not drawn on the mirrored side of a document mirrored across the midline
+  // As Stroke.converted_from_reference_bone; a layer copy does not carry it.
+  converted_from_reference_bone?: string;
 };
 
 // A vertex permanently constrained to ride a host stroke's curve
@@ -1045,6 +1053,7 @@ export function split_stroke(
   }
   if (stroke.is_hidden === true) stroke_by_id(tablet_document, second_stroke).is_hidden = true;
   if (stroke.is_one_sided === true) stroke_by_id(tablet_document, second_stroke).is_one_sided = true;
+  if (stroke.converted_from_reference_bone !== undefined) stroke_by_id(tablet_document, second_stroke).converted_from_reference_bone = stroke.converted_from_reference_bone;
   if (stroke.drawn_whole_facing_within_turns !== undefined) stroke_by_id(tablet_document, second_stroke).drawn_whole_facing_within_turns = stroke.drawn_whole_facing_within_turns;
   if (stroke.line_color !== undefined) stroke_by_id(tablet_document, second_stroke).line_color = { ...stroke.line_color };
   // A patch bounded by the split stroke is now bounded by both halves.
@@ -1746,8 +1755,9 @@ function copy_stroke_look(source: Stroke, copy: Stroke): void {
 // the same layer, on new end vertices moved by `world_shift`. Two of the strokes sharing an
 // end vertex share its copy, and a smooth knot between two of them is copied. Not carried:
 // names, vertex pins (the copies' ends are free), closes_onto_stroke, on_surface (the
-// shifted copy is off the surface), patches, and the midline flags of strokes and vertices
-// (enforce_midline would pull a flagged copy back onto x = 0, undoing the shift).
+// shifted copy is off the surface), converted_from_reference_bone, patches, and the midline
+// flags of strokes and vertices (enforce_midline would pull a flagged copy back onto x = 0,
+// undoing the shift).
 // Returns old stroke id -> copied stroke id.
 export function duplicate_strokes(tablet_document: TabletDocument, stroke_ids: readonly StrokeId[], world_shift: V3): Map<StrokeId, StrokeId> {
   const copied_vertex = new Map<VertexId, VertexId>();
@@ -1783,7 +1793,8 @@ export function duplicate_strokes(tablet_document: TabletDocument, stroke_ids: r
 // Copy every stroke of `from_layer` onto `to_layer`, with the patches, pins and smooth
 // knots built on those strokes (plan-skin-from-skull-wrap.md Q4). The copies get fresh
 // vertex and stroke ids and share nothing with the originals; vertex and stroke names are
-// not copied (they name things on the source layer), the midline flags, the junction widths
+// not copied (they name things on the source layer), nor is converted_from_reference_bone
+// of strokes and patches (a copy is hand-made); the midline flags, the junction widths
 // and fade and the strokes' middle offsets are.
 // Returns old vertex id -> copied vertex id.
 export function copy_layer_strokes(tablet_document: TabletDocument, from_layer: Layer, to_layer: Layer): Map<VertexId, VertexId> {
