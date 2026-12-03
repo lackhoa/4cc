@@ -409,6 +409,32 @@ function tablet_api_middleware(request: IncomingMessage, response: ServerRespons
   next();
 }
 
+// Redirects (302) a page folder address without the final slash, `/draw` or
+// `/pages/<name>`, to the same address with the slash, keeping the query
+// string. Only GET and HEAD, and only when `<path>/index.html` exists in the
+// source tree; everything else goes on to `next()`.
+function redirect_page_address_without_final_slash_middleware(request: IncomingMessage, response: ServerResponse, next: () => void): void {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    next();
+    return;
+  }
+  const parsed_url = new URL(request.url ?? "", "http://localhost");
+  const page_path = parsed_url.pathname;
+  const is_page_path = page_path === "/draw" || /^\/pages\/[A-Za-z0-9_-]+$/.test(page_path);
+  if (!is_page_path) {
+    next();
+    return;
+  }
+  const index_file = path.join(tablet_directory, page_path, "index.html");
+  if (!fs.existsSync(index_file)) {
+    next();
+    return;
+  }
+  response.statusCode = 302;
+  response.setHeader("Location", `${page_path}/${parsed_url.search}`);
+  response.end();
+}
+
 // The same API on both servers: `vite` (dev, hot-reloading — the agent's
 // sandbox) and `vite preview` (serves the built dist/ to the iPad; only a
 // rebuild — "deploy" — changes what it serves).
@@ -416,9 +442,11 @@ function tablet_server_plugin(): Plugin {
   return {
     name: "tablet-server",
     configureServer(server) {
+      server.middlewares.use(redirect_page_address_without_final_slash_middleware);
       server.middlewares.use(tablet_api_middleware);
     },
     configurePreviewServer(server) {
+      server.middlewares.use(redirect_page_address_without_final_slash_middleware);
       server.middlewares.use(tablet_api_middleware);
     },
   };
