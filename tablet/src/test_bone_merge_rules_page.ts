@@ -596,6 +596,9 @@ function show_send_message(text: string, is_saved: boolean): void {
   send_message.textContent = text;
   send_message.classList.toggle("is_saved", is_saved);
   send_message.classList.toggle("is_error", !is_saved);
+  // The message is the last thing in the side panel, which scrolls: bring it into view, so a
+  // send is never answered out of sight.
+  send_message.scrollIntoView({ block: "nearest" });
 }
 
 // Posts the bone, the settings the shown result was run with (not the controls, which may
