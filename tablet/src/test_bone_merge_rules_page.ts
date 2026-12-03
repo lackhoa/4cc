@@ -7,12 +7,12 @@
 // POST /api/bone-merge-remarks (vite.config.ts), which writes one file per send.
 import { OrbitCamera, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_view_projection, default_camera } from "./camera";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
-import { V2, V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
+import { Mat4, V2, V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import {
   BoneMergeResult, BoneMergeRuleOptions, MergedRegion, MergedRegionNeighbourPair, MergedRegionRefusalReason, WeldedMesh, welded_bone_mesh,
 } from "./merge_bone_mesh_triangles_into_patches";
-import { RawObjMesh, fetch_reference_text, parse_obj_mesh_raw } from "./reference";
-import { WORLD_PER_MM, ray_triangle_distance } from "./reference_skull_view";
+import { FrankfurtFrame, RawObjMesh, fetch_reference_text, frankfurt_coordinates, frankfurt_to_mesh, parse_obj_mesh_raw } from "./reference";
+import { WORLD_PER_MM, load_skull, ray_triangle_distance } from "./reference_skull_view";
 import {
   FLOATS_PER_TRANSLUCENT_VERTEX, TranslucentMesh, create_translucent_mesh, draw_mesh_translucent, draw_mesh_translucent_on_top, draw_mesh_translucent_writing_depth,
   set_translucent_mesh,
@@ -32,6 +32,10 @@ const BORDER_LINE_WIDTH_PER_DISTANCE = 0.0025;
 const HIGHLIGHT_LINE_WIDTH_PER_DISTANCE = 0.005;
 // Headlight shading of the fills: ambient + (1 - ambient) * |dot(normal, camera forward)|.
 const FILL_AMBIENT = 0.35;
+// The actual bone overlay: one light grey, the same headlight; half see-through over the
+// patches, opaque when the patches are hidden.
+const BONE_COLOR = { r: 0.78, g: 0.78, b: 0.76 };
+const BONE_ALPHA_OVER_PATCHES = 0.5;
 const BACKGROUND = { r: 0.078, g: 0.086, b: 0.11 };
 const BORDER_LINE_COLOR = { r: 0.02, g: 0.02, b: 0.03 };
 const SELECTED_OUTLINE_COLOR = { r: 0.95, g: 0.95, b: 0.95 };
@@ -71,9 +75,12 @@ type ShownMerge = {
   region_index_by_id: Map<number, number>;
   // Every fill triangle in world units, for the draw and for picking.
   fill_triangles: FillTriangle[];
+  // The bone's own welded mesh triangles in world units, for the "actual bone" overlay.
+  bone_triangles: BoneTriangle[];
 };
 
 type FillTriangle = { a: V3; b: V3; c: V3; normal: V3; region_index: number };
+type BoneTriangle = { a: V3; b: V3; c: V3; normal: V3 };
 
 // A run posted to the worker and not answered yet.
 type PendingRun = { run_number: number; bone_name: string; mesh: WeldedMesh; started_ms: number };
@@ -92,6 +99,8 @@ const run_button = document.getElementById("run_button") as HTMLButtonElement;
 const run_status = document.getElementById("run_status") as HTMLSpanElement;
 const click_mode_select_radio = document.getElementById("click_mode_select") as HTMLInputElement;
 const frame_button = document.getElementById("frame_button") as HTMLButtonElement;
+const show_patches_checkbox = document.getElementById("show_patches") as HTMLInputElement;
+const show_bone_checkbox = document.getElementById("show_bone") as HTMLInputElement;
 const region_count_line = document.getElementById("region_count_line") as HTMLParagraphElement;
 const bone_to_patch_line = document.getElementById("bone_to_patch_line") as HTMLParagraphElement;
 const patch_to_bone_line = document.getElementById("patch_to_bone_line") as HTMLParagraphElement;
@@ -108,9 +117,14 @@ if (gl === null) console.error(`${PAGE_NAME}: no WebGL, the regions cannot be sh
 const fill_mesh: TranslucentMesh | null = gl === null ? null : create_translucent_mesh(gl);
 const border_line_mesh: TranslucentMesh | null = gl === null ? null : create_translucent_mesh(gl);
 const highlight_mesh: TranslucentMesh | null = gl === null ? null : create_translucent_mesh(gl);
+const bone_mesh: TranslucentMesh | null = gl === null ? null : create_translucent_mesh(gl);
 
 const worker = new Worker(new URL("./test_bone_merge_rules_worker.ts", import.meta.url), { type: "module" });
 let body_skeleton: RawObjMesh | null = null;
+// The skull's Frankfurt frame (x side, y up, z front), as the app puts the skeleton in: the
+// page DRAWS in it, so the bone stands upright. The worker and the merge get the file's own
+// mm positions. Loaded in start(), before the first run.
+let skull_frankfurt_frame: FrankfurtFrame | null = null;
 let run_count = 0;
 let pending_run: PendingRun | null = null;
 let shown: ShownMerge | null = null;
@@ -254,8 +268,19 @@ function region_color(region: MergedRegion, index: number, is_selected: boolean)
   return hsl_to_rgb(region_hue(index), REGION_SATURATION, lightness);
 }
 
+// A point of the .obj file (mm) -> world units in the skull's Frankfurt frame, the one
+// display transform of the page: every mm position drawn or picked goes through it (or
+// through mm_of_world, its inverse).
 function world_of_mm(point_mm: V3): V3 {
-  return v3_scale(point_mm, WORLD_PER_MM);
+  if (skull_frankfurt_frame === null) throw new Error(`${PAGE_NAME}: a point was drawn before the skull frame loaded`);
+  return v3_scale(frankfurt_coordinates(skull_frankfurt_frame, point_mm), WORLD_PER_MM);
+}
+
+// Inverse of world_of_mm: a world point -> the .obj file's mm, where the merge result lives.
+// The frame is rigid (unit, perpendicular axes), so distances in mm are kept.
+function mm_of_world(point_world: V3): V3 {
+  if (skull_frankfurt_frame === null) throw new Error(`${PAGE_NAME}: a point was picked before the skull frame loaded`);
+  return frankfurt_to_mesh(skull_frankfurt_frame, v3_scale(point_world, 1 / WORLD_PER_MM));
 }
 
 function fill_triangles_of(result: BoneMergeResult): FillTriangle[] {
@@ -280,11 +305,29 @@ function fill_triangles_of(result: BoneMergeResult): FillTriangle[] {
   return triangles;
 }
 
+function bone_triangles_of(mesh: WeldedMesh): BoneTriangle[] {
+  const vertices_world = mesh.vertices.map(world_of_mm);
+  const triangles: BoneTriangle[] = [];
+  for (const [first, second, third] of mesh.triangles) {
+    const a = vertices_world[first];
+    const b = vertices_world[second];
+    const c = vertices_world[third];
+    const cross = v3_cross(v3_sub(b, a), v3_sub(c, a));
+    if (v3_length(cross) < 1e-18) continue;
+    triangles.push({ a, b, c, normal: v3_normalize(cross) });
+  }
+  return triangles;
+}
+
 function show_merge(bone_name: string, mesh: WeldedMesh, result: BoneMergeResult, browser_milliseconds: number): void {
   const region_index_by_id = new Map<number, number>();
   result.regions.forEach((region, index) => region_index_by_id.set(region.merged_region_id, index));
   const region_colors = result.regions.map((region, index) => region_color(region, index, false));
-  shown = { bone_name, mesh, result, browser_milliseconds, region_colors, region_index_by_id, fill_triangles: fill_triangles_of(result) };
+  shown = {
+    bone_name, mesh, result, browser_milliseconds, region_colors, region_index_by_id,
+    fill_triangles: fill_triangles_of(result),
+    bone_triangles: bone_triangles_of(mesh),
+  };
   // A new result has new regions: the old selection and remarks no longer name them.
   selected_region_ids.length = 0;
   remark_by_region_id.clear();
@@ -439,7 +482,7 @@ function pick_border_at(screen: V2): void {
     return;
   }
   const merged_region_id = shown.result.regions[hit.region_index].merged_region_id;
-  const point_mm = v3_scale(hit.point, 1 / WORLD_PER_MM);
+  const point_mm = mm_of_world(hit.point);
   let nearest_distance_mm = Infinity;
   let nearest_pair: MergedRegionNeighbourPair | null = null;
   for (const pair of shown.result.neighbour_pairs) {
@@ -475,7 +518,14 @@ function select_region_at(screen: V2): void {
   toggle_region_selection(shown.result.regions[hit.region_index].merged_region_id);
 }
 
+// Clicks pick patch regions through their fills, with or without the bone drawn over them;
+// with the patches hidden nothing is picked, so no invisible region gets selected.
 function handle_click(screen: V2): void {
+  if (!show_patches_checkbox.checked) {
+    console.log(`${PAGE_NAME}: click ignored, the patches are hidden`);
+    reason_line.textContent = "the patches are hidden: a click selects nothing (turn \"Patches\" on)";
+    return;
+  }
   if (click_mode_select_radio.checked) {
     select_region_at(screen);
   } else {
@@ -555,8 +605,41 @@ function update_fill_mesh(): void {
   set_translucent_mesh(fill_mesh, vertices);
 }
 
+// The bone's own mesh in BONE_COLOR, shaded by the same headlight as the fills, with `alpha`.
+function update_bone_mesh(alpha: number): void {
+  if (bone_mesh === null || shown === null) return;
+  const camera_forward = camera_basis(camera).forward;
+  const vertices = new Float32Array(shown.bone_triangles.length * 3 * FLOATS_PER_TRANSLUCENT_VERTEX);
+  let offset = 0;
+  for (const triangle of shown.bone_triangles) {
+    const brightness = FILL_AMBIENT + (1 - FILL_AMBIENT) * Math.abs(v3_dot(triangle.normal, camera_forward));
+    for (const corner of [triangle.a, triangle.b, triangle.c]) {
+      vertices.set([corner.x, corner.y, corner.z, BONE_COLOR.r * brightness, BONE_COLOR.g * brightness, BONE_COLOR.b * brightness, alpha], offset);
+      offset += FLOATS_PER_TRANSLUCENT_VERTEX;
+    }
+  }
+  set_translucent_mesh(bone_mesh, vertices);
+}
+
+// The bone half see-through over the patches already drawn.
+// NOTE: the bone and the fills lie within about a millimetre of each other, so a depth test
+// of one against the other would cut the veil into a patchwork. Instead the fills' depth is
+// dropped once they and their border lines are in the colour buffer; a depth-only pass of the
+// bone keeps its nearest surface, and the colour pass (LEQUAL, same vertices, so the same
+// depths) draws only that surface: one even veil over the patches, the bone's far side hidden.
+function draw_bone_over_patches(gl: WebGLRenderingContext, bone: TranslucentMesh, view_projection: Mat4, eye: V3): void {
+  update_bone_mesh(BONE_ALPHA_OVER_PATCHES);
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.colorMask(false, false, false, false);
+  draw_mesh_translucent_writing_depth(bone, view_projection, eye, 0);
+  gl.colorMask(true, true, true, true);
+  gl.depthFunc(gl.LEQUAL);
+  draw_mesh_translucent(bone, view_projection, eye);
+  gl.depthFunc(gl.LESS);
+}
+
 function draw(): void {
-  if (gl === null || fill_mesh === null || border_line_mesh === null || highlight_mesh === null) return;
+  if (gl === null || fill_mesh === null || border_line_mesh === null || highlight_mesh === null || bone_mesh === null) return;
   const device_pixel_ratio = window.devicePixelRatio || 1;
   canvas.width = Math.round(canvas.clientWidth * device_pixel_ratio);
   canvas.height = Math.round(canvas.clientHeight * device_pixel_ratio);
@@ -567,12 +650,26 @@ function draw(): void {
   gl.enable(gl.DEPTH_TEST);
   const view_projection = camera_view_projection(camera, canvas.width / canvas.height);
   const eye = camera_eye(camera);
-  update_fill_mesh();
-  update_border_line_mesh();
-  update_highlight_mesh();
-  draw_mesh_translucent_writing_depth(fill_mesh, view_projection, eye, FILL_DEPTH_OFFSET);
-  draw_mesh_translucent(border_line_mesh, view_projection, eye);
-  draw_mesh_translucent_on_top(highlight_mesh, view_projection, eye);
+  const is_patches_shown = show_patches_checkbox.checked;
+  const is_bone_shown = show_bone_checkbox.checked;
+  if (is_patches_shown) {
+    update_fill_mesh();
+    update_border_line_mesh();
+    draw_mesh_translucent_writing_depth(fill_mesh, view_projection, eye, FILL_DEPTH_OFFSET);
+    draw_mesh_translucent(border_line_mesh, view_projection, eye);
+  }
+  if (is_bone_shown && is_patches_shown) {
+    draw_bone_over_patches(gl, bone_mesh, view_projection, eye);
+  } else if (is_bone_shown) {
+    // Alone, the bone is opaque: drawn back to front with depth writes, it hides its far side.
+    update_bone_mesh(1);
+    draw_mesh_translucent_writing_depth(bone_mesh, view_projection, eye, 0);
+  }
+  // The selected outlines and the picked border belong to the patches: hidden with them.
+  if (is_patches_shown) {
+    update_highlight_mesh();
+    draw_mesh_translucent_on_top(highlight_mesh, view_projection, eye);
+  }
 }
 
 // The camera looks at the middle of the bone from far enough to see all of it.
@@ -625,6 +722,8 @@ async function send_remarks(): Promise<void> {
     })),
     general_remark: general_remark_input.value,
     camera: { pivot: camera.pivot, yaw: camera.yaw, pitch: camera.pitch, distance: camera.distance },
+    // The camera is in the page's display frame: the skull's Frankfurt frame, world units.
+    camera_frame: "skull_frankfurt",
   };
   send_button.disabled = true;
   console.log(`${PAGE_NAME}: sending remarks on ${body.bone}: ${body.selected_regions.length} selected regions`);
@@ -677,6 +776,24 @@ function attach_camera_controls(): void {
   }, draw);
 }
 
+// The "Patches" / "Actual bone" checkboxes changed: log it and draw again.
+function show_view_choice(): void {
+  console.log(`${PAGE_NAME}: view: patches ${show_patches_checkbox.checked}, actual bone ${show_bone_checkbox.checked}`);
+  draw();
+}
+
+// Key B toggles "Actual bone", unless the key is typed into a text field.
+function toggle_bone_on_key_b(event: KeyboardEvent): void {
+  if (event.key !== "b" && event.key !== "B") return;
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const target = event.target;
+  const is_typing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement
+    || (target instanceof HTMLElement && target.isContentEditable);
+  if (is_typing) return;
+  show_bone_checkbox.checked = !show_bone_checkbox.checked;
+  show_view_choice();
+}
+
 function fill_bone_select(raw: RawObjMesh): void {
   const bone_names = [...new Set(raw.triangle_object_names)].sort((a, b) => a.localeCompare(b));
   for (const bone_name of bone_names) {
@@ -691,12 +808,18 @@ function fill_bone_select(raw: RawObjMesh): void {
 }
 
 async function start(): Promise<void> {
-  show_run_status("loading the body skeleton ...", true, false);
-  const obj_text = await fetch_reference_text(BODY_SKELETON_URL);
+  show_run_status("loading the body skeleton and the skull frame ...", true, false);
+  const [obj_text, skull] = await Promise.all([fetch_reference_text(BODY_SKELETON_URL), load_skull(PAGE_NAME)]);
   if (obj_text === null) {
     show_run_status(`FAILED: ${BODY_SKELETON_URL} did not load, see the console`, false, true);
     return;
   }
+  if (skull === null) {
+    show_run_status("FAILED: the skull or its Frankfurt landmarks did not load, so the bone cannot be shown upright, see the console", false, true);
+    return;
+  }
+  skull_frankfurt_frame = skull.frame;
+  console.log(`${PAGE_NAME}: skull Frankfurt frame loaded, the bone is drawn in it`, skull.frame);
   body_skeleton = parse_obj_mesh_raw(obj_text);
   if (body_skeleton === null) {
     show_run_status(`FAILED: ${BODY_SKELETON_URL} has no triangles`, false, true);
@@ -713,6 +836,9 @@ worker.addEventListener("error", receive_worker_error);
 run_button.disabled = true;
 run_button.addEventListener("click", run_merge);
 frame_button.addEventListener("click", frame_camera_on_bone);
+show_patches_checkbox.addEventListener("change", show_view_choice);
+show_bone_checkbox.addEventListener("change", show_view_choice);
+window.addEventListener("keydown", toggle_bone_on_key_b);
 send_button.addEventListener("click", () => void send_remarks());
 window.addEventListener("resize", draw);
 attach_camera_controls();

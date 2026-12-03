@@ -70,6 +70,11 @@
     <div class="merge_layout">
       <canvas id="merge_canvas"></canvas>
       <div class="side_panel">
+        <h2>View</h2>
+        <div class="controls">
+          <label><input type="checkbox" id="show_patches" checked> Patches</label>
+          <label><input type="checkbox" id="show_bone"> Actual bone (B)</label>
+        </div>
         <div class="readouts">
           <h2>Result</h2>
           <p id="region_count_line"></p>
@@ -88,7 +93,7 @@
         <p id="send_message"></p>
       </div>
     </div>
-    <p class="hint">Changing a setting does nothing until "Run". Drag to orbit, wheel or two fingers to zoom, alt or middle drag to pan. With "select region", a click (a press without a drag) on a region selects it or, when selected, deselects it; two selected regions that touch show why they did not merge. With "show border reason", a click picks the border nearest to where it lands and shows, in yellow, the border and why its two regions did not merge. "Send remarks" saves the bone, the settings of the shown result, the selected regions with their remarks, the general remark and the camera, as one file on the server.</p>
+    <p class="hint">Changing a setting does nothing until "Run". Drag to orbit, wheel or two fingers to zoom, alt or middle drag to pan. With "select region", a click (a press without a drag) on a region selects it or, when selected, deselects it; two selected regions that touch show why they did not merge. With "show border reason", a click picks the border nearest to where it lands and shows, in yellow, the border and why its two regions did not merge. "Actual bone" (key B) draws the bone's own mesh in grey: alone it hides the patches, with "Patches" on it is drawn half see-through over them; clicks always pick the patches, and pick nothing while "Patches" is off. The bone is shown upright, in the skull's Frankfurt frame, as in the app; the merge itself runs on the file's own coordinates. "Send remarks" saves the bone, the settings of the shown result, the selected regions with their remarks, the general remark and the camera, as one file on the server.</p>
   </section>
 </main>
 <script type="module" src="./main.ts"></script>
