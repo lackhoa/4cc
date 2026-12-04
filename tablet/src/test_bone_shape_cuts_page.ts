@@ -111,14 +111,17 @@ function layer_of_bone(bone_name: string): Layer {
 
 async function start_page(): Promise<void> {
   const picked_bone_name = new URLSearchParams(window.location.search).get(BONE_URL_PARAM);
-  console.log(`${PAGE_NAME}: bone from the link: ${picked_bone_name === null ? "none" : `"${picked_bone_name}"`}`);
+  const bone_from_link_text = picked_bone_name === null ? "none" : `"${picked_bone_name}"`;
+  console.log(`${PAGE_NAME}: bone from the link: ${bone_from_link_text}`);
   const obj_world = await load_body_skeleton_obj_world(PAGE_NAME);
   if (obj_world === null) {
     hide_editor_controls();
     show_message("the body skeleton did not load (see the console)", true);
     return;
   }
-  const bone_names = [...new Set(obj_world.triangle_object_names)].filter((name) => name !== "").sort((a, b) => a.localeCompare(b));
+  const unique_object_names = [...new Set(obj_world.triangle_object_names)];
+  const bone_names = unique_object_names.filter((name) => name !== "");
+  bone_names.sort((a, b) => a.localeCompare(b));
   console.log(`${PAGE_NAME}: the body skeleton has ${bone_names.length} bones`);
   fill_bone_list(bone_names, picked_bone_name);
   if (picked_bone_name === null) {
