@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>test-bone-shape-cuts</title>
+  <!-- The sketchpad of the draw page (src/sketchpad.ts) over the whole window, as on
+       draw/index.html: the same ids and the same style, plus the bone list at the bottom
+       left (#bone_panel). -->
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #111;
+                 touch-action: none; overscroll-behavior: none;
+                 -webkit-user-select: none; user-select: none; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #toolbar { position: fixed; top: max(12px, env(safe-area-inset-top));
+               right: max(12px, env(safe-area-inset-right)); display: flex; gap: 8px;
+               flex-wrap: wrap; justify-content: flex-end;
+               max-width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
+               pointer-events: none; } /* the wrapped rows span the window; only the buttons take the pen */
+    #toolbar > * { pointer-events: auto; }
+    #toolbar button { padding: 10px 16px; font-size: 15px; color: #ccc;
+                      background: #2a2a30; border: 1px solid #444; border-radius: 8px; }
+    #toolbar button:hover, #docs_panel button:hover { color: #fff; border-color: #888; background: #3a3a42; }
+    #toolbar button.armed { color: #fff; background: #3a5a8a; border-color: #6a9ad0; }
+    #toolbar input[type=range] { width: 110px; align-self: center; }
+    #toolbar .slider_label { display: flex; align-items: center; gap: 6px; font-size: 15px; color: #ccc; }
+    #toolbar .slider_label[hidden] { display: none; }
+    /* The layer panel floats over the canvas at the right edge; sketchpad.ts moves its top
+       under the toolbar as the toolbar wraps. Folded = the "layers" header alone. */
+    #layer_panel { position: fixed; top: max(64px, calc(env(safe-area-inset-top) + 52px));
+                   right: max(12px, env(safe-area-inset-right)); display: flex;
+                   flex-direction: column; gap: 6px; padding: 8px;
+                   background: #222228; border: 1px solid #444; border-radius: 8px; }
+    #layer_panel button { padding: 10px 16px; font-size: 15px; color: #ccc;
+                          background: #2a2a30; border: 1px solid #444; border-radius: 8px; }
+    #layer_panel button:hover { color: #fff; border-color: #888; background: #3a3a42; }
+    #layer_panel .layer_panel_header { background: transparent; border-color: transparent; text-align: left; }
+    #layer_panel .layer_panel_header::before { content: "\25BE  "; }
+    #layer_panel.folded .layer_panel_header::before { content: "\25B8  "; }
+    #layer_panel.folded .layer_panel_row { display: none; }
+    #layer_panel .layer_panel_row { display: flex; gap: 6px; }
+    #layer_panel .layer_panel_name { flex: 1; min-width: 72px; text-align: left; }
+    #layer_panel .layer_panel_name.active { color: #fff; background: #3a5a8a; border-color: #6a9ad0; }
+    /* Eye off: dimmed and struck through; on: armed like a toolbar toggle. */
+    #layer_panel .layer_panel_eye { min-width: 48px; opacity: 0.45; text-decoration: line-through; }
+    #layer_panel .layer_panel_eye.armed { opacity: 1; text-decoration: none; color: #fff;
+                                          background: #3a5a8a; border-color: #6a9ad0; }
+    #docs_panel { position: fixed; top: max(64px, calc(env(safe-area-inset-top) + 52px));
+                  right: max(12px, env(safe-area-inset-right)); display: none;
+                  flex-direction: column; gap: 6px; padding: 10px;
+                  background: #222228; border: 1px solid #444; border-radius: 8px; }
+    #docs_panel.open { display: flex; }
+    #docs_panel button { padding: 8px 14px; font-size: 15px; color: #ccc; text-align: left;
+                         background: #2a2a30; border: 1px solid #444; border-radius: 6px; }
+    #docs_panel button.current { color: #fff; background: #3a5a8a; border-color: #6a9ad0; }
+    #toolbar button:disabled { color: #666; border-color: #333; }
+    #save_status { align-self: center; font-size: 13px; color: #888; }
+    #save_status.pending { color: #c9a227; }
+    #save_status.saving { color: #6a9ad0; }
+    #save_status.saved { color: #6c9f5a; }
+    #save_status.failed, #save_status.off { color: #e05a5a; font-weight: bold; }
+    #history_panel { position: fixed; top: max(64px, calc(env(safe-area-inset-top) + 52px));
+                     left: max(12px, env(safe-area-inset-left)); display: none;
+                     flex-direction: column; gap: 2px; padding: 10px; max-height: 60vh; overflow-y: auto;
+                     background: #222228; border: 1px solid #444; border-radius: 8px;
+                     font-family: monospace; }
+    #history_panel.open { display: flex; }
+    #history_panel button { padding: 4px 10px; font-size: 14px; color: #ccc; text-align: left;
+                            white-space: pre; font-family: inherit;
+                            background: transparent; border: 1px solid transparent; border-radius: 4px; }
+    #history_panel button:hover { color: #fff; border-color: #888; background: #3a3a42; }
+    #history_panel button.current { color: #fff; background: #3a5a8a; }
+    #history_panel button.undone { color: #666; }
+    #history_panel .empty { color: #666; font-size: 14px; }
+    #style_panel { position: fixed; bottom: max(12px, env(safe-area-inset-bottom));
+                   right: max(12px, env(safe-area-inset-right)); display: none;
+                   flex-direction: column; gap: 8px; padding: 10px; color: #ccc; font-size: 14px;
+                   background: #222228; border: 1px solid #444; border-radius: 8px; }
+    #style_panel.open { display: flex; }
+    #style_panel .controls { display: flex; flex-direction: column; gap: 8px; }
+    #style_panel label { display: flex; align-items: center; gap: 8px; }
+    #style_panel input[type=range] { width: 180px; }
+    #style_panel .raw_number { width: 48px; padding: 2px 4px; text-align: right; font-family: monospace;
+                               border: 1px solid #444; border-radius: 4px;
+                               background: transparent; color: inherit; font-size: inherit; }
+    #style_panel .raw_number.picked { color: #ffff66; border-color: #ffff66; }
+    #style_panel .empty { color: #666; }
+    #stroke_labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+    #stroke_labels div { position: absolute; transform: translate(-50%, -50%);
+                         padding: 2px 6px; font-size: 13px; color: #eee; white-space: nowrap;
+                         background: rgba(20, 20, 26, 0.75); border-radius: 4px; }
+    /* The bone list: bottom left, clear of the history panel (top left) and the style panel
+       (bottom right); src/test_bone_shape_cuts_page.ts moves its bottom above the editor's
+       selection readout. It scrolls by itself (the body takes no touch scrolling). Its width
+       and the list's height are bounded, so a narrow or short window keeps room to draw. */
+    #bone_panel { position: fixed; bottom: max(12px, env(safe-area-inset-bottom));
+                  left: max(12px, env(safe-area-inset-left)); width: min(300px, 40vw);
+                  display: flex; flex-direction: column; gap: 6px; padding: 10px;
+                  color: #ccc; font: 14px/1.4 system-ui, sans-serif;
+                  background: #222228; border: 1px solid #444; border-radius: 8px;
+                  color-scheme: dark; }
+    #bone_panel_message { margin: 0; overflow-wrap: anywhere; }
+    #bone_panel_message.is_error { color: #e05a5a; }
+    #make_drawing_button { padding: 8px 14px; font-size: 15px; color: #fff; text-align: left;
+                           background: #3a5a8a; border: 1px solid #6a9ad0; border-radius: 6px; }
+    #make_drawing_button[hidden] { display: none; }
+    #make_drawing_button:disabled { color: #888; background: #2a2a30; border-color: #444; }
+    /* A dark, thin scroll bar: scrollbar-color where the browser has it, the -webkit-
+       pseudo-elements elsewhere (Safari). */
+    #bone_list { margin: 0; padding: 0; list-style: none; max-height: min(35vh, 280px); overflow-y: auto;
+                 touch-action: pan-y; scrollbar-width: thin; scrollbar-color: #555 #222228; }
+    #bone_list::-webkit-scrollbar { width: 8px; }
+    #bone_list::-webkit-scrollbar-track { background: #222228; }
+    #bone_list::-webkit-scrollbar-thumb { background: #555; border-radius: 4px; }
+    #bone_list a { overflow-wrap: anywhere; }
+    #bone_list a { display: block; padding: 3px 6px; color: #9ab8e0; text-decoration: none; border-radius: 4px; }
+    #bone_list a:hover { color: #fff; background: #3a3a42; }
+    #bone_list a.is_picked { color: #fff; background: #3a5a8a; }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+  <div id="toolbar">
+    <button id="line_button" title="no vertex selected: drag a straight line; one vertex: drag a straight line from it; two (tap one, ctrl-tap the other): straight line between them">line (L)</button>
+    <button id="on_surface_button" title="puts the selected lines on or off the surface: the line between its ends is drawn projected onto the nearest patch surface">on surface</button>
+    <button id="weld_button" hidden title="two vertices selected (tap A, ctrl-tap B): weld A into B, B stays where it is">weld</button>
+    <button id="patch_button">patch (P)</button>
+    <button id="join_button">join</button>
+    <button id="split_button">split</button>
+    <button id="split_here_button" hidden title="cut the selected line at the selected pinned vertex (smooth knot)">split here</button>
+    <button id="smooth_button">smooth</button>
+    <button id="straighten_button" title="make the selected line(s) straight between their endpoints">straight</button>
+    <button id="one_handle_button" title="switches the selected lines between one handle (like a parabola) and two">1 handle</button>
+    <button id="duplicate_button" title="copies the selected lines, shifted a little to the right on screen; the copies become the selection">duplicate</button>
+    <button id="always_drawn_button" title="marks the selected lines as always drawn (in the picture view too), or back to construction lines">always (K)</button>
+    <button id="pin_button" title="a line selected: tap the line to drop a pinned vertex (p does the same when only that one line is selected); a pinned vertex selected: unpin it; a vertex and a line or a surface selected (tap one, ctrl-tap the other): pin the vertex there, at the nearest point">pin (P)</button>
+    <button id="detach_end_button" hidden title="give this end of the selected line its own vertex, detaching it from the other lines welded at the selected vertex">detach end</button>
+    <button id="swing_button" title="sticky swing mode; or hold ctrl while dragging a handle">swing</button>
+    <button id="midline_button" title="hold the selected vertex / line on the midline (x = 0)">mid</button>
+    <button id="style_button" title="width, fade and taper of the selected line (w)">style</button>
+    <button id="name_button">name</button>
+    <button id="undo_button">undo</button>
+    <button id="redo_button">redo</button>
+    <button id="history_button" title="edit history: tap a row to jump to it">hist</button>
+    <button id="delete_button">del</button>
+    <button id="view_button">view</button>
+    <button id="reference_button" title="reference mesh on/off">ref (R)</button>
+    <!-- No eyeballs on this page: the button stays hidden (sketchpad.ts still wires it). -->
+    <button id="eyeball_button" hidden title="show the eyeballs with the reference">eyes</button>
+    <input type="range" id="reference_alpha" hidden min="0.05" max="1" step="0.05" value="1" title="reference opacity">
+    <input type="range" id="clip_offset" hidden min="-0.1" max="0.1" step="0.001" value="0.1" title="sagittal clip: cuts away the far side of the plane; all the way right = off">
+    <!-- Shown by the sketchpad only while the document has the eyeball bone. Turns, not saved. -->
+    <!-- The label is what sketchpad.ts shows and hides (refresh_eye_sliders). -->
+    <!-- The eye button shows and hides the three sliders after it; hiding them keeps the pose. -->
+    <button id="eye_button" hidden title="show or hide the eye sliders: left-right, up-down, blink (not saved)">eye</button>
+    <label class="slider_label" hidden title="eye left-right (not saved): right turns both eyes toward +x, the stored side; middle = at rest">eye &#8596;
+      <input type="range" id="eye_yaw_slider" min="-0.13" max="0.13" step="0.001" value="0"></label>
+    <label class="slider_label" hidden title="eye up-down (not saved): right turns both eyes up; middle = at rest">eye &#8597;
+      <input type="range" id="eye_pitch_slider" min="-0.13" max="0.13" step="0.001" value="0"></label>
+    <label class="slider_label" hidden title="blink (not saved): left = open, right = shut; starting an edit opens the eye">blink
+      <input type="range" id="blink_slider" min="0" max="1" step="0.001" value="0"></label>
+    <!-- Shown by the sketchpad only while the document has a loop (refresh_animation_playback). -->
+    <button id="animation_play_button" hidden title="play or stop the document's loop (not saved: a reload plays it); an edit pauses it, it plays again 2 s after the pen is lifted">stop</button>
+    <!-- Shown by the sketchpad only while the document is mirrored across the midline
+         (refresh_mirror_button). A view switch: the document stays mirrored. -->
+    <button id="mirror_button" hidden title="mirrored side on/off in the edit view: off = the mirror picture of the lines and the other side's arm and leg bones are neither drawn nor picked; the picture view always shows both sides">mirror (M)</button>
+    <button id="surface_button" title="surfaces on/off">surf (S)</button>
+    <button id="shade_button" title="patch shading on/off: off = a patch is filled in the background color, so it only hides what is behind it">shade</button>
+    <button id="picture_button" title="picture view on/off: only the computed contours and the always-drawn lines are drawn; any other line shows while hovered or selected">picture (V)</button>
+    <button id="docs_button">docs</button>
+    <span id="save_status" title="autosave status"></span>
+    <button id="pages_button" title="back to the main menu">menu</button>
+  </div>
+  <div id="stroke_labels"></div>
+  <!-- Filled by sketchpad.ts: the "layers" header, then one row per layer: its eye switch
+       (on = shown, locked; off = hidden) and its name (a tap makes it the active layer). -->
+  <div id="layer_panel"></div>
+  <div id="docs_panel"></div>
+  <div id="history_panel"></div>
+  <div id="style_panel"></div>
+  <!-- Filled by src/test_bone_shape_cuts_page.ts: the bone shown (or why none is), the
+       "make the drawing" button while the bone's drawing has no file, then every bone of the
+       body skeleton, each a link to this page with its `?bone=`. -->
+  <div id="bone_panel">
+    <p id="bone_panel_message">loading the body skeleton ...</p>
+    <button id="make_drawing_button" hidden title="create this bone's drawing, empty, the camera on the bone, and open it in the editor">make the drawing</button>
+    <ul id="bone_list"></ul>
+  </div>
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>

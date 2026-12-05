@@ -700,6 +700,7 @@ export async function fork_document_to_conflict_copy(state: PersistenceState, ta
 // unreachable, fall back to the buffer alone.
 export async function load_current_document_on_startup(
   state: PersistenceState, tablet_document: TabletDocument, camera: OrbitCamera,
+  missing_document_is_expected: boolean, // SketchpadSetup.missing_document_is_expected: log, no alert
 ): Promise<void> {
   const name = state.current_document_name;
   // NOTE(kv): 2026-09-28 a tab came up empty through a silent branch here, was marked
@@ -710,7 +711,8 @@ export async function load_current_document_on_startup(
   const known = await load_current_document_inner(state, tablet_document, camera, name);
   state.ready = known;
   if (known && !has_unsaved_edits(state)) show_save_status(state, "saved", "saved");
-  if (!known) window.alert(`Document '${name}' could not be loaded (missing on the server, or the server is down). Autosave is OFF for this tab; reload to try again.`);
+  if (!known && missing_document_is_expected) console.log(`document '${name}' not loaded, as the page expected (no file yet); autosave is OFF for this tab`);
+  if (!known && !missing_document_is_expected) window.alert(`Document '${name}' could not be loaded (missing on the server, or the server is down). Autosave is OFF for this tab; reload to try again.`);
 }
 
 // Returns whether the document's state is known (loaded, or confirmed new).
