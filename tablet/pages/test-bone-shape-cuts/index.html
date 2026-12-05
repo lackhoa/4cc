@@ -94,7 +94,7 @@
        selection readout. It scrolls by itself (the body takes no touch scrolling). Its width
        and the list's height are bounded, so a narrow or short window keeps room to draw. */
     #bone_panel { position: fixed; bottom: max(12px, env(safe-area-inset-bottom));
-                  left: max(12px, env(safe-area-inset-left)); width: min(300px, 40vw);
+                  left: max(12px, env(safe-area-inset-left)); width: min(360px, 45vw);
                   display: flex; flex-direction: column; gap: 6px; padding: 10px;
                   color: #ccc; font: 14px/1.4 system-ui, sans-serif;
                   background: #222228; border: 1px solid #444; border-radius: 8px;
@@ -105,6 +105,29 @@
                            background: #3a5a8a; border: 1px solid #6a9ad0; border-radius: 6px; }
     #make_drawing_button[hidden] { display: none; }
     #make_drawing_button:disabled { color: #888; background: #2a2a30; border-color: #444; }
+    /* The program's controls and the two rows of numbers (plan step 9). */
+    #program_controls { display: flex; flex-direction: column; gap: 6px;
+                        padding: 6px 0; border-top: 1px solid #444; border-bottom: 1px solid #444; }
+    #program_controls[hidden] { display: none; }
+    #program_controls .program_row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+    #program_controls label { display: flex; align-items: center; gap: 4px; }
+    #program_controls select { color: #ccc; background: #2a2a30; border: 1px solid #444; border-radius: 4px; }
+    #cuts_slider { flex: 1; min-width: 80px; }
+    #cuts_value { min-width: 2ch; text-align: right; font-family: monospace; }
+    #program_status { margin: 0; color: #c9a227; overflow-wrap: anywhere; }
+    #program_status.is_error { color: #e05a5a; }
+    #program_status.is_done { color: #888; }
+    #numbers_table { border-collapse: collapse; font-size: 12px; }
+    #numbers_table th, #numbers_table td { padding: 1px 4px; text-align: right; font-weight: normal; }
+    #numbers_table thead th { color: #888; vertical-align: bottom; }
+    #numbers_table tbody th { text-align: left; white-space: nowrap; }
+    #numbers_table td { font-family: monospace; white-space: nowrap; }
+    #program_row_name { color: #ff4dd9; } /* the color of the program's lines */
+    #start_from_tube_button { padding: 6px 12px; font-size: 14px; color: #ccc; text-align: left;
+                              background: #2a2a30; border: 1px solid #444; border-radius: 6px; }
+    #start_from_tube_button[hidden] { display: none; }
+    #start_from_tube_button:hover { color: #fff; border-color: #888; background: #3a3a42; }
+    #start_from_tube_button:disabled { color: #666; }
     /* A dark, thin scroll bar: scrollbar-color where the browser has it, the -webkit-
        pseudo-elements elsewhere (Safari). */
     #bone_list { margin: 0; padding: 0; list-style: none; max-height: min(35vh, 280px); overflow-y: auto;
@@ -179,11 +202,32 @@
   <div id="history_panel"></div>
   <div id="style_panel"></div>
   <!-- Filled by src/test_bone_shape_cuts_page.ts: the bone shown (or why none is), the
-       "make the drawing" button while the bone's drawing has no file, then every bone of the
-       body skeleton, each a link to this page with its `?bone=`. -->
+       "make the drawing" button while the bone's drawing has no file, the program's controls
+       and numbers, then every bone of the body skeleton, each a link to this page with its
+       `?bone=`. -->
   <div id="bone_panel">
     <p id="bone_panel_message">loading the body skeleton ...</p>
     <button id="make_drawing_button" hidden title="create this bone's drawing, empty, the camera on the bone, and open it in the editor">make the drawing</button>
+    <!-- The program's result over your model (plan step 9): shown once a bone is picked. -->
+    <div id="program_controls" hidden>
+      <div class="program_row">
+        <label title="show or hide the program's lines over your drawing (drawn on top, seen through the bone; never picked, never saved)"><input type="checkbox" id="program_switch"> program</label>
+        <label>rings <select id="ring_count_select"><option value="2">2</option><option value="4">4</option></select></label>
+        <label>points per ring <select id="points_per_ring_select"><option value="4">4</option><option value="6">6</option><option value="8">8</option></select></label>
+      </div>
+      <label class="program_row">Cuts <input type="range" id="cuts_slider" min="0" max="12" step="1" value="0"> <span id="cuts_value">0</span></label>
+      <p id="program_status"></p>
+      <table id="numbers_table">
+        <thead>
+          <tr><th></th><th>patches</th><th title="from the bone to the nearest filled patch">bone to patches, mm<br>mean / largest</th><th title="from the filled patches to the nearest bone triangle">patches to bone, mm<br>mean / largest</th></tr>
+        </thead>
+        <tbody>
+          <tr><th>your model</th><td id="user_patch_count"></td><td id="user_bone_to_patch"></td><td id="user_patch_to_bone"></td></tr>
+          <tr><th id="program_row_name">program</th><td id="program_patch_count"></td><td id="program_bone_to_patch"></td><td id="program_patch_to_bone"></td></tr>
+        </tbody>
+      </table>
+      <button id="start_from_tube_button" hidden title="writes the program's first shape (the rings and points per ring above) into your drawing; only while your drawing is empty">start from tube</button>
+    </div>
     <ul id="bone_list"></ul>
   </div>
   <script type="module" src="./main.ts"></script>

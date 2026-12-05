@@ -121,6 +121,13 @@ export type SketchpadSetup = {
   // change writes them again (unless `saves_are_on` is false). Undefined = the page saves
   // none: it opens on the defaults of the three fields above (default_page_view_settings).
   saved_page_view_settings?: SavedPageViewSettings;
+  // Lines and triangles the page draws over the drawing (test-bone-shape-cuts: the program's
+  // patches, plan-bone-patches-from-simple-shape-refined-by-cuts.md step 9), 6 numbers per
+  // point (x, y, z in world units, r, g, b), as the edit overlay takes them: on top of
+  // everything, never picked, never saved, not in the history. Asked for on every frame; the
+  // page asks for a frame when they change (the function start_sketchpad returns).
+  // Undefined = none.
+  comparison_overlay?: () => { line_vertices: number[]; triangle_vertices: number[] };
 };
 
 // Ported from the desktop app (driver.kc default_line_color = gray 0.03
@@ -191,7 +198,8 @@ const ANCHOR_SIZE_PIXELS = 12;
 const HANDLE_SIZE_PIXELS = 9;
 const HOT_SIZE_SCALE = 1.5; // hot markers grow by this much
 
-export function start_sketchpad(setup: SketchpadSetup): void {
+// Returns a function that asks for one frame, for a page whose comparison_overlay changed.
+export function start_sketchpad(setup: SketchpadSetup): () => void {
   const canvas = document.getElementById("canvas") as HTMLCanvasElement;
   // The stencil buffer is for the eyeball lines' depth pass (render.ts draw_eyeball_lines).
   const gl = canvas.getContext("webgl", { stencil: true });
@@ -1589,8 +1597,10 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     const units_per_pixel = camera_world_units_per_pixel(camera, canvas.clientHeight);
     const anchor_half = (ANCHOR_SIZE_PIXELS / 2) * units_per_pixel;
     const handle_half = (HANDLE_SIZE_PIXELS / 2) * units_per_pixel;
-    const line_vertices: number[] = [];
-    const triangle_vertices: number[] = [];
+    // The page's comparison overlay first, so the editor's own markers draw over it.
+    const comparison = setup.comparison_overlay?.();
+    const line_vertices: number[] = comparison === undefined ? [] : [...comparison.line_vertices];
+    const triangle_vertices: number[] = comparison === undefined ? [] : [...comparison.triangle_vertices];
 
     // Vertices have no marker of their own: only the hot vertex (grown) and the
     // selected vertex (anchor-sized, in the highlight colour) draw. The selected one
@@ -1623,7 +1633,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
     // Style mode draws no control points of the selected line: no handles, handle lines
     // or end markers (its own width tint on the line stays).
     if (edit_state === null || style_mode_is_on()) {
-      set_overlay_lines(renderer, new Float32Array(0));
+      // Empty unless the page has a comparison overlay (no editor line is added above).
+      set_overlay_lines(renderer, new Float32Array(line_vertices));
       set_overlay_triangles(renderer, new Float32Array(triangle_vertices));
       return;
     }
@@ -4753,4 +4764,5 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // Read by the page-reload script of the build (vite.config.ts reload_on_rebuild_plugin).
   (window as unknown as { tablet_has_unsaved_edits: unknown }).tablet_has_unsaved_edits = () => has_unsaved_edits(persistence);
   console.log("autodraw tablet: Sketchpad rework — line tool + vertex-connected single-cubic strokes");
+  return request_frame;
 }
