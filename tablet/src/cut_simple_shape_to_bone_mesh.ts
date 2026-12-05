@@ -19,12 +19,20 @@
 //   still on the bone; each such case is logged.
 // - A ring cut (Q11) is a plane square to the long axis through the cut's point. Every line it
 //   crosses gets one new point there, moved onto the bone's outline in the plane (the same ray
-//   rule, from the middle of the slice through the crossing), and each patch it crosses on two
-//   opposite sides of four is split in two by one new line between the two new points.
+//   rule: a ray from the middle of the slice), and each patch it crosses on two opposite sides
+//   of four is split in two by one new line between the two new points. The ray's direction is
+//   the crossing's direction from the mean of all the cut's crossings, not from the slice
+//   middle: where the lines run beside the bone (the femur's neck) the slice middle can lie
+//   outside the ring of crossings, and directions from it would not go round in ring order.
 // - The patch surface is the editor's fill (patch.ts patch_surface_grid), built in a
 //   throwaway document in world units and scaled back to mm, as merge_bone_mesh_triangles_into_patches.ts does.
 
-import { Layer, Patch, PatchId, SKULL_BONE_ID, SmoothKnot, Stroke, StrokeId, TabletDocument, Vertex, VertexId, VertexPin, add_patch, add_stroke, add_vertex, empty_document, patch_layer, stroke_control_points, stroke_world_handle_offsets, vertex_position } from "./document";
+import {
+  Layer, Patch, PatchId, SKULL_BONE_ID, SmoothKnot, Stroke, StrokeId, StrokeWidths, TabletDocument, Vertex, VertexId, VertexPin, add_patch, add_stroke, add_vertex,
+  average_stroke_handle_offsets, empty_document, patch_layer, set_vertex_junction_value, store_stroke_middle_values, stroke_control_points, stroke_fade_profile,
+  stroke_width_profile, stroke_world_handle_offsets, vertex_position,
+} from "./document";
+import { stroke_length_fraction_at } from "./ribbon";
 import { V3, v3_add, v3_cross, v3_dot, v3_lerp, v3_scale, v3_sub } from "./math";
 import { patch_surface_grid } from "./patch";
 import { WORLD_PER_MM } from "./reference_skull_view";
@@ -392,7 +400,8 @@ function scaled_2d(vector: V2, factor: number): V2 {
 }
 
 // A ring line from the outline point in `start_direction` to the one in `end_direction`
-// (unit directions from the slice middle), running the shorter way round. As in the
+// (unit directions of rays from the slice middle; a cut picks them from the mean of its
+// crossings, split_line_onto_bone), running the shorter way round. As in the
 // converter, the line leaves its start across `start_direction` and arrives across
 // `end_direction` (outline_direction_at, turned round when the line runs clockwise), so
 // two ring lines meeting at a point are on one tangent; the two handle lengths are fitted
@@ -608,13 +617,52 @@ function ring_cut_plan(scratch: TabletDocument, line_alongs: LineAlongs[], along
 }
 
 // One split line: its two halves (the original id keeps the half from its start), the new
-// point, and that point's direction from the slice middle.
+// point, and the direction of the ray from the slice middle that put it there.
 type SplitLine = { original_start_vertex: VertexId; first_half: StrokeId; second_half: StrokeId; new_vertex: VertexId; new_point: V2; direction: V2 };
 
+// The point of `stroke` at `t` (de Casteljau, as document.ts split_stroke).
+function line_point_at(scratch: TabletDocument, stroke: Stroke, t: number): V3 {
+  const { p0, p1, p2, p3 } = stroke_control_points(stroke, scratch);
+  const p01 = v3_lerp(p0, p1, t);
+  const p12 = v3_lerp(p1, p2, t);
+  const p23 = v3_lerp(p2, p3, t);
+  return v3_lerp(v3_lerp(p01, p12, t), v3_lerp(p12, p23, t), t);
+}
+
+// De Casteljau of a scalar profile at `t` (a copy of document.ts split_stroke_widths, which
+// is private): the two halves keep the profile the whole line had.
+function split_profile(values: StrokeWidths, t: number): { left: StrokeWidths; right: StrokeWidths } {
+  const lerp = (a: number, b: number): number => a + (b - a) * t;
+  const r01 = lerp(values[0], values[1]);
+  const r12 = lerp(values[1], values[2]);
+  const r23 = lerp(values[2], values[3]);
+  const r012 = lerp(r01, r12);
+  const r123 = lerp(r12, r23);
+  const knot = lerp(r012, r123);
+  return { left: [values[0], r01, r012, knot], right: [knot, r123, r23, values[3]] };
+}
+
 // Splits `stroke` at `t` (de Casteljau, as document.ts split_stroke) and moves the new point
-// onto the bone's outline in the plane; each half keeps its outer control points, and its
-// inner one moves with the point, so the two halves stay on one tangent there.
-function split_line_onto_bone(scratch: TabletDocument, stroke: Stroke, t: number, frame: BoneFrame, slice: BoneSlice): SplitLine {
+// onto the bone's outline in the plane: the farthest crossing of the outline by the ray from
+// the slice middle in the direction of the crossing seen from `ray_direction_centre` (the
+// mean of the cut's crossings, in the plane's (a, b)). Each half keeps its outer control
+// points, and its inner one moves with the point, so the two halves stay on one tangent
+// there. The second half carries what split_stroke gives it besides its ends and handles:
+// the width and fade profiles (the new point gets the line's width and fade at the cut, each
+// half the middle numbers of its half of the profile), and the flags midline, on_surface,
+// is_inhibited, is_hidden, is_one_sided, has_one_handle, converted_from_reference_bone,
+// drawn_whole_facing_within_turns and line_color. Like split_stroke, closes_onto_stroke
+// naming the line (and its own) is dropped. Pins are not handled: ring_cut_plan refuses a
+// line that hosts pins.
+function split_line_onto_bone(scratch: TabletDocument, stroke: Stroke, t: number, frame: BoneFrame, slice: BoneSlice, ray_direction_centre: V2): SplitLine {
+  for (const other of scratch.strokes) {
+    if (other.id === stroke.id || other.closes_onto_stroke === stroke.id) delete other.closes_onto_stroke;
+  }
+  // Read before anything changes, as split_stroke does; the profile is cut at the length
+  // fraction of the crossing on the line as it was (the new point then moves onto the bone).
+  const cut_length_fraction = stroke_length_fraction_at(stroke, scratch, t);
+  const width_halves = split_profile(stroke_width_profile(scratch, stroke), cut_length_fraction);
+  const fade_halves = split_profile(stroke_fade_profile(scratch, stroke), cut_length_fraction);
   const { p0, p1, p2, p3 } = stroke_control_points(stroke, scratch);
   const p01 = v3_lerp(p0, p1, t);
   const p12 = v3_lerp(p1, p2, t);
@@ -623,9 +671,9 @@ function split_line_onto_bone(scratch: TabletDocument, stroke: Stroke, t: number
   const p123 = v3_lerp(p12, p23, t);
   const crossing = v3_lerp(p012, p123, t);
   const crossing_in_plane = bone_frame_point(frame, crossing);
-  const away_from_middle = { x: crossing_in_plane.a - slice.middle.x, y: crossing_in_plane.b - slice.middle.y };
-  if (Math.hypot(away_from_middle.x, away_from_middle.y) === 0) throw new Error(`bone_shape_patches_with_cut: line ${stroke.id} crosses the plane at the middle of the bone's slice`);
-  const direction = unit_2d(away_from_middle);
+  const away_from_centre = { x: crossing_in_plane.a - ray_direction_centre.x, y: crossing_in_plane.b - ray_direction_centre.y };
+  if (Math.hypot(away_from_centre.x, away_from_centre.y) === 0) throw new Error(`bone_shape_patches_with_cut: line ${stroke.id} crosses the plane at the mean of the cut's crossings`);
+  const direction = unit_2d(away_from_centre);
   const outline = outline_point_in_direction(slice, direction);
   if (!outline.has_ray_hit) console.log(`bone_shape_patches_with_cut: at ${slice.along.toFixed(2)} mm along the axis the ray through line ${stroke.id} crosses no outline; its new point is the outline point outermost in that direction`);
   const new_position = world_point(frame, slice.along, outline.point.x, outline.point.y);
@@ -639,6 +687,35 @@ function split_line_onto_bone(scratch: TabletDocument, stroke: Stroke, t: number
   stroke.d0 = first_half_offsets.d0;
   stroke.d3 = first_half_offsets.d3;
   const second_half = add_stroke(scratch, new_vertex, far_vertex, second_half_offsets.d0, second_half_offsets.d3, stroke.layer);
+  const second = scratch.strokes.find((candidate) => candidate.id === second_half)!;
+  // What split_stroke carries over, in its order.
+  if (stroke.has_one_handle === true) {
+    // Both halves of a one-handle line are one-handle lines (d0 equal to d3).
+    second.has_one_handle = true;
+    average_stroke_handle_offsets(stroke);
+    average_stroke_handle_offsets(second);
+  }
+  if (stroke.midline === true) second.midline = true;
+  if (stroke.on_surface === true) second.on_surface = true;
+  // The new point gets the width and fade the line had at the cut, each half the middle
+  // numbers of its half of the profile (set the point's numbers first: the middles are
+  // stored relative to the ends).
+  set_vertex_junction_value(scratch, new_vertex, "width", width_halves.left[3]);
+  set_vertex_junction_value(scratch, new_vertex, "fade", fade_halves.left[3]);
+  store_stroke_middle_values(scratch, stroke, "fade", fade_halves.left[1], fade_halves.left[2]);
+  store_stroke_middle_values(scratch, second, "fade", fade_halves.right[1], fade_halves.right[2]);
+  if (stroke.is_inhibited === true) {
+    // As split_stroke: both halves inhibited, so their middle widths are 0.
+    second.is_inhibited = true;
+  } else {
+    store_stroke_middle_values(scratch, stroke, "width", width_halves.left[1], width_halves.left[2]);
+    store_stroke_middle_values(scratch, second, "width", width_halves.right[1], width_halves.right[2]);
+  }
+  if (stroke.is_hidden === true) second.is_hidden = true;
+  if (stroke.is_one_sided === true) second.is_one_sided = true;
+  if (stroke.converted_from_reference_bone !== undefined) second.converted_from_reference_bone = stroke.converted_from_reference_bone;
+  if (stroke.drawn_whole_facing_within_turns !== undefined) second.drawn_whole_facing_within_turns = stroke.drawn_whole_facing_within_turns;
+  if (stroke.line_color !== undefined) second.line_color = { ...stroke.line_color };
   // A knot at the far end now names the second half.
   for (const knot of scratch.smooth_knots) {
     if (knot.vertex !== far_vertex) continue;
@@ -667,10 +744,20 @@ export function bone_shape_patches_with_cut(shape: BoneShapePatches, cut: BoneSh
   if (plan.problem !== null) throw new Error(`bone_shape_patches_with_cut: no ring at ${along.toFixed(2)} mm along the axis: ${plan.problem}`);
   const slice = slice_of_bone(triangle_corners, along);
 
+  // The rays' directions are taken from the mean of all the crossings (read before any line is
+  // split), so they go round in ring order even when the slice middle is outside the ring.
+  let crossing_sum = { x: 0, y: 0 };
+  for (const [stroke_id, t] of plan.crossing_t_by_stroke) {
+    const stroke = scratch.strokes.find((candidate) => candidate.id === stroke_id)!;
+    const crossing_in_plane = bone_frame_point(frame, line_point_at(scratch, stroke, t));
+    crossing_sum = { x: crossing_sum.x + crossing_in_plane.a, y: crossing_sum.y + crossing_in_plane.b };
+  }
+  const ray_direction_centre = scaled_2d(crossing_sum, 1 / plan.crossing_t_by_stroke.size);
+
   const split_by_stroke = new Map<StrokeId, SplitLine>();
   for (const [stroke_id, t] of plan.crossing_t_by_stroke) {
     const stroke = scratch.strokes.find((candidate) => candidate.id === stroke_id)!;
-    split_by_stroke.set(stroke_id, split_line_onto_bone(scratch, stroke, t, frame, slice));
+    split_by_stroke.set(stroke_id, split_line_onto_bone(scratch, stroke, t, frame, slice, ray_direction_centre));
   }
 
   const new_ring_lines: NewRingLine[] = [];
