@@ -42,10 +42,12 @@ import { Layer, TabletDocument, bezier_point, empty_document, stroke_control_poi
 import { is_arm_bone_name, is_leg_bone_name, load_body_skeleton_obj_world } from "./drawing_page_meshes";
 import { V3, v3, v3_length, v3_scale, v3_sub } from "./math";
 import { default_page_view_settings, load_page_view_settings, page_view_settings_name } from "./page_view_settings";
+import { append_patch_geometry_mesh_with_normals, cached_patch_geometry, create_patch_geometry_cache } from "./patch";
 import { apply_document_state, serialize_document_state } from "./persistence";
 import { reference_mesh_from_positions } from "./reference";
 import { WORLD_PER_MM } from "./reference_skull_view";
 import { start_sketchpad } from "./sketchpad";
+import { create_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ViewPose, empty_view_pose } from "./view_link";
 
 const PAGE_NAME = "test-bone-shape-cuts";
@@ -79,6 +81,9 @@ const start_from_tube_button = document.getElementById("start_from_tube_button")
 // index.html names the row of numbers in it), each line drawn as this many straight pieces.
 const PROGRAM_LINE_COLOR = { r: 1.0, g: 0.3, b: 0.85 };
 const PROGRAM_LINE_PIECES = 16;
+// The program's fills: lit as the editor lights its patches, in a magenta tint, so they read
+// apart from the fills of the user's own patches (the editor's blue-grey).
+const PROGRAM_FILL_COLOR = { r: 0.8, g: 0.5, b: 0.75 };
 // The user's numbers are measured this long after the last edit.
 const USER_NUMBERS_DELAY_MS = 400;
 
@@ -234,8 +239,8 @@ function layer_of_bone(bone_name: string): Layer {
 // ---- step 9: the program's result over the user's model ------------------------------------
 
 type Distances = ReturnType<typeof distances_between_bone_mesh_and_patches>;
-// One state of the program: its shape (mm), its distances, and its lines for the overlay.
-type ProgramState = { shape: BoneShapePatches; distances: Distances; overlay_line_vertices: number[] };
+// One state of the program: its shape (mm), its distances, and its lines and fills for the overlay.
+type ProgramState = { shape: BoneShapePatches; distances: Distances; overlay_line_vertices: number[]; overlay_triangle_vertices: number[] };
 // One setting's states so far: states[n] has n cuts. `no_shape_after` is set once no further
 // state comes (the slider's end, or no cut found); `error_message` once the worker failed.
 type ProgramStates = { states: ProgramState[]; no_shape_after: number | null; error_message: string | null };
@@ -278,6 +283,22 @@ function overlay_line_vertices_of_shape(shape: BoneShapePatches, bone_name: stri
   return line_vertices;
 }
 
+// The shape's patches filled as the editor fills a drawing's patches (cached_patch_geometry,
+// append_patch_geometry_mesh_with_normals), in PROGRAM_FILL_COLOR, as the overlay takes its
+// triangles (9 numbers per corner). A patch the editor cannot fill is left open.
+function overlay_triangle_vertices_of_shape(shape: BoneShapePatches, bone_name: string): number[] {
+  const shape_document = empty_document();
+  add_shape_to_document(shape_document, shape, bone_name);
+  const geometry_cache = create_patch_geometry_cache();
+  const fill_vertices = create_vertex_sink(1024);
+  for (const patch of shape_document.patches) {
+    const geometry = cached_patch_geometry(geometry_cache, patch, shape_document);
+    if (geometry === null) continue;
+    append_patch_geometry_mesh_with_normals(geometry, PROGRAM_FILL_COLOR, fill_vertices);
+  }
+  return Array.from(vertex_sink_view(fill_vertices));
+}
+
 // "mean / largest" in mm; "-" when there is nothing to measure (no filled patch).
 function distance_pair_text(mean_mm: number, largest_mm: number): string {
   if (!Number.isFinite(mean_mm) || !Number.isFinite(largest_mm)) return "-";
@@ -318,6 +339,7 @@ function start_program_comparison(bone_name: string, bone_positions: V3[], layer
   const user_worker = new Worker(new URL("./test_bone_shape_cuts_worker.ts", import.meta.url), { type: "module" });
   let request_frame = (): void => {};
   let shown_overlay_line_vertices: number[] = [];
+  let shown_overlay_triangle_vertices: number[] = [];
   program_controls.hidden = false;
   start_from_tube_button.hidden = !drawing_exists;
 
@@ -373,6 +395,7 @@ function start_program_comparison(bone_name: string, bone_positions: V3[], layer
       program_row_name.textContent = "program";
       show_numbers(program_patch_count, program_bone_to_patch, program_patch_to_bone, ["...", "...", "..."]);
       shown_overlay_line_vertices = [];
+      shown_overlay_triangle_vertices = [];
     } else {
       const state = program_states.states[shown_cuts];
       const distances = state.distances;
@@ -383,8 +406,12 @@ function start_program_comparison(bone_name: string, bone_positions: V3[], layer
         distance_pair_text(distances.patch_to_bone_mean_mm, distances.patch_to_bone_largest_mm),
       ]);
       shown_overlay_line_vertices = state.overlay_line_vertices;
+      shown_overlay_triangle_vertices = state.overlay_triangle_vertices;
     }
-    if (!program_switch.checked) shown_overlay_line_vertices = [];
+    if (!program_switch.checked) {
+      shown_overlay_line_vertices = [];
+      shown_overlay_triangle_vertices = [];
+    }
     request_frame();
   }
 
@@ -395,7 +422,12 @@ function start_program_comparison(bone_name: string, bone_positions: V3[], layer
     if (answer.kind === "program") {
       const shape: BoneShapePatches = answer.shape;
       const distances: Distances = answer.distances;
-      program_states.states[answer.cuts] = { shape, distances, overlay_line_vertices: overlay_line_vertices_of_shape(shape, bone_name) };
+      program_states.states[answer.cuts] = {
+        shape,
+        distances,
+        overlay_line_vertices: overlay_line_vertices_of_shape(shape, bone_name),
+        overlay_triangle_vertices: overlay_triangle_vertices_of_shape(shape, bone_name),
+      };
       const cut_text = answer.cut === null ? "the first shape" : `cut ${answer.cuts} through a point ${answer.cut.distance_mm.toFixed(2)} mm off`;
       console.log(`${PAGE_NAME}: ${setting_text}: ${cut_text}, ${shape.patches.length} patches, bone to patches ${distances.bone_to_patch_mean_mm.toFixed(2)} / ${distances.bone_to_patch_largest_mm.toFixed(2)} mm`);
     } else if (answer.kind === "program_finished") {
@@ -547,7 +579,7 @@ function start_program_comparison(bone_name: string, bone_positions: V3[], layer
   }
 
   return {
-    comparison_overlay: () => ({ line_vertices: shown_overlay_line_vertices, triangle_vertices: [] }),
+    comparison_overlay: () => ({ line_vertices: shown_overlay_line_vertices, triangle_vertices: shown_overlay_triangle_vertices }),
     on_document_edited,
     start,
   };
