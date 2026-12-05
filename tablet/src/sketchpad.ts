@@ -39,7 +39,7 @@ import { V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_s
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
 import { WORLD_PER_MM } from "./reference_skull_view";
 import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_fractions, stroke_length_fraction_at } from "./ribbon";
-import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
+import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
@@ -122,10 +122,13 @@ export type SketchpadSetup = {
   // none: it opens on the defaults of the three fields above (default_page_view_settings).
   saved_page_view_settings?: SavedPageViewSettings;
   // Lines and triangles the page draws over the drawing (test-bone-shape-cuts: the program's
-  // patches, plan-bone-patches-from-simple-shape-refined-by-cuts.md step 9), 6 numbers per
-  // point (x, y, z in world units, r, g, b), as the edit overlay takes them: on top of
-  // everything, never picked, never saved, not in the history. Asked for on every frame; the
-  // page asks for a frame when they change (the function start_sketchpad returns).
+  // patches, plan-bone-patches-from-simple-shape-refined-by-cuts.md step 9), never picked,
+  // never saved, not in the history. The lines: 6 numbers per point (x, y, z in world units,
+  // r, g, b), as the edit overlay takes them, on top of everything. The triangles: 9 numbers
+  // per corner in the patches' fill layout (vertex_sink.ts FLOATS_PER_SHADED_VERTEX: position,
+  // base color, unit normal), drawn with the patches' fills: lit, and hidden behind what is in
+  // front of them. Asked for on every frame that builds the fills or the overlay; the page
+  // asks for a frame when they change (the function start_sketchpad returns).
   // Undefined = none.
   comparison_overlay?: () => { line_vertices: number[]; triangle_vertices: number[] };
 };
@@ -1474,6 +1477,18 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         if (bowl_vertex_count > 0) inside_only_ranges.push({ first: bowl_start / FLOATS_PER_SHADED_VERTEX, count: bowl_vertex_count });
       }
     }
+    // The page's comparison fills (SketchpadSetup.comparison_overlay's triangles) last, written
+    // every frame as the spheres are: not skin, no drawn-thing tag, not in the document.
+    const comparison = setup.comparison_overlay?.();
+    if (comparison !== undefined) {
+      const fill = comparison.triangle_vertices;
+      for (let at = 0; at + FLOATS_PER_SHADED_VERTEX <= fill.length; at += FLOATS_PER_SHADED_VERTEX) {
+        const position = v3(fill[at], fill[at + 1], fill[at + 2]);
+        const color = { r: fill[at + 3], g: fill[at + 4], b: fill[at + 5] };
+        const normal = v3(fill[at + 6], fill[at + 7], fill[at + 8]);
+        push_shaded_surface_vertex(vertices, position, color, normal);
+      }
+    }
     mark_changed(spheres_start, vertices.length);
     set_skin_surface_ranges(renderer, skin_ranges);
     set_inside_only_surface_ranges(renderer, inside_only_ranges);
@@ -1597,10 +1612,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const units_per_pixel = camera_world_units_per_pixel(camera, canvas.clientHeight);
     const anchor_half = (ANCHOR_SIZE_PIXELS / 2) * units_per_pixel;
     const handle_half = (HANDLE_SIZE_PIXELS / 2) * units_per_pixel;
-    // The page's comparison overlay first, so the editor's own markers draw over it.
+    // The page's comparison lines first, so the editor's own markers draw over them. Its
+    // triangles are fills, drawn with the patches' fills (rebuild_surface_mesh), not here.
     const comparison = setup.comparison_overlay?.();
     const line_vertices: number[] = comparison === undefined ? [] : [...comparison.line_vertices];
-    const triangle_vertices: number[] = comparison === undefined ? [] : [...comparison.triangle_vertices];
+    const triangle_vertices: number[] = [];
 
     // Vertices have no marker of their own: only the hot vertex (grown) and the
     // selected vertex (anchor-sized, in the highlight colour) draw. The selected one
@@ -4764,5 +4780,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // Read by the page-reload script of the build (vite.config.ts reload_on_rebuild_plugin).
   (window as unknown as { tablet_has_unsaved_edits: unknown }).tablet_has_unsaved_edits = () => has_unsaved_edits(persistence);
   console.log("autodraw tablet: Sketchpad rework — line tool + vertex-connected single-cubic strokes");
-  return request_frame;
+  // A full frame, not a camera-only one: a camera-only frame keeps the fills, and the
+  // comparison's fills are among them.
+  return () => {
+    next_frame_is_camera_only = false;
+    request_frame();
+  };
 }
