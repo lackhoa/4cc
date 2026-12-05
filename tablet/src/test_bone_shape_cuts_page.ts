@@ -312,9 +312,10 @@ function start_program_comparison(bone_name: string, bone_positions: V3[], layer
   const bone_positions_mm = bone_positions.map((position) => v3_scale(position, 1 / WORLD_PER_MM));
   const most_cuts = Number(cuts_slider.max);
   // Two workers: the program's shapes take seconds each, the user's numbers must not wait on them.
-  const worker_url = new URL("./test_bone_shape_cuts_worker.ts", import.meta.url);
-  const program_worker = new Worker(worker_url, { type: "module" });
-  const user_worker = new Worker(worker_url, { type: "module" });
+  // NOTE: `new URL(...)` stays inside each `new Worker(...)`: only in that form does the build
+  // compile the worker's file; from a variable it copies the .ts as it is, which no browser runs.
+  const program_worker = new Worker(new URL("./test_bone_shape_cuts_worker.ts", import.meta.url), { type: "module" });
+  const user_worker = new Worker(new URL("./test_bone_shape_cuts_worker.ts", import.meta.url), { type: "module" });
   let request_frame = (): void => {};
   let shown_overlay_line_vertices: number[] = [];
   program_controls.hidden = false;
