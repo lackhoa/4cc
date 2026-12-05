@@ -112,6 +112,27 @@ function fill_bone_list(bone_names: string[], picked_bone_name: string | null): 
   if (picked_link !== null) picked_link.scrollIntoView({ block: "center" });
 }
 
+// A text field right above the list: the list then shows only the bones whose name holds every
+// word typed (split at white space, upper and lower case alike, any order); empty = all bones.
+// The sketchpad's shortcut keys listen on window and not all of them skip a focused field
+// ("i", "o", "a", Ctrl+Z do not), so the field keeps its key presses to itself.
+function add_bone_search_field(): void {
+  const field = document.createElement("input");
+  field.type = "search";
+  field.placeholder = "search bones";
+  field.autocomplete = "off";
+  field.spellcheck = false;
+  field.addEventListener("keydown", (event) => event.stopPropagation());
+  field.addEventListener("input", () => {
+    const words = field.value.toLowerCase().split(/\s+/).filter((word) => word !== "");
+    for (const item of Array.from(bone_list.children) as HTMLLIElement[]) {
+      const bone_name = (item.textContent ?? "").toLowerCase();
+      item.hidden =!words.every((word) => bone_name.includes(word));
+    }
+  });
+  bone_list.before(field);
+}
+
 // The toolbar and the layer panel are only for a bone; without one the page is the list.
 function hide_editor_controls(): void {
   (document.getElementById("toolbar") as HTMLDivElement).style.display = "none";
@@ -548,6 +569,7 @@ async function start_page(): Promise<void> {
   bone_names.sort((a, b) => a.localeCompare(b));
   console.log(`${PAGE_NAME}: the body skeleton has ${bone_names.length} bones`);
   fill_bone_list(bone_names, picked_bone_name);
+  add_bone_search_field();
   if (picked_bone_name === null) {
     hide_editor_controls();
     show_message("pick a bone", false);
