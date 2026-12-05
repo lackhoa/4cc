@@ -536,15 +536,13 @@ function start_program_comparison(bone_name: string, bone_positions: V3[], layer
   function start(request_frame_of_editor: () => void): void {
     request_frame = request_frame_of_editor;
     refresh_program();
-    // After the first paint: the bone goes to the workers (a copy of every position), then
-    // the program starts on the settings now.
-    requestAnimationFrame(() => {
-      window.setTimeout(() => {
-        program_worker.postMessage({ kind: "bone", triangle_positions_mm: bone_positions_mm });
-        user_worker.postMessage({ kind: "bone", triangle_positions_mm: bone_positions_mm });
-        ask_for_setting_now();
-      }, 0);
-    });
+    // The bone goes to the workers now (a copy of every position): the first measurement of
+    // the user's model is asked for USER_NUMBERS_DELAY_MS after the drawing loads, and the
+    // worker must have the bone by then. The program starts on the settings now. Neither
+    // waits for a paint: a tab in the background gets no animation frame.
+    program_worker.postMessage({ kind: "bone", triangle_positions_mm: bone_positions_mm });
+    user_worker.postMessage({ kind: "bone", triangle_positions_mm: bone_positions_mm });
+    ask_for_setting_now();
   }
 
   return {
