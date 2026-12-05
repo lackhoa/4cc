@@ -33,7 +33,7 @@ import { V3, v3, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub } from
 
 // The two end rings sit this fraction of the bone's length in from its tips: at the very
 // tip the slice shrinks to a point.
-const END_RING_INSET_FRACTION_OF_LENGTH = 0.05;
+export const END_RING_INSET_FRACTION_OF_LENGTH = 0.05;
 // Mesh points this fraction of the bone's length from a ring's plane count to its slice,
 // beside the plane's cuts through the triangles.
 const SLICE_SLAB_HALF_THICKNESS_FRACTION_OF_LENGTH = 0.01;
@@ -58,13 +58,13 @@ export type ConvertedBone = {
   patches: Patch[];
 };
 
-type V2 = { x: number; y: number };
+export type V2 = { x: number; y: number };
 
 // The principal axes of the mesh points, unit length, right-handed.
-type BoneFrame = { centroid: V3; axis: V3; across_a: V3; across_b: V3 };
+export type BoneFrame = { centroid: V3; axis: V3; across_a: V3; across_b: V3 };
 
 // A point in the bone frame: along the axis, and across it in a and b.
-type BoneFramePoint = { along: number; a: number; b: number };
+export type BoneFramePoint ={ along: number; a: number; b: number };
 
 // How many points a ring has: the page's slider offers these.
 export type PointsPerRing = 4 | 6 | 8;
@@ -73,7 +73,7 @@ export type PointsPerRing = 4 | 6 | 8;
 // evenly spaced counterclockwise (a to the right and b up) from +a. Written out, so the
 // axis directions are exact (a cosine of a quarter turn is not 0).
 const HALF_SQUARE_ROOT_3 = Math.sqrt(3) / 2;
-const RING_DIRECTIONS_BY_POINTS_PER_RING: Record<PointsPerRing, V2[]> = {
+export const RING_DIRECTIONS_BY_POINTS_PER_RING: Record<PointsPerRing, V2[]> = {
   4: [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }],
   6: [{ x: 1, y: 0 }, { x: 0.5, y: HALF_SQUARE_ROOT_3 }, { x: -0.5, y: HALF_SQUARE_ROOT_3 }, { x: -1, y: 0 }, { x: -0.5, y: -HALF_SQUARE_ROOT_3 }, { x: 0.5, y: -HALF_SQUARE_ROOT_3 }],
   8: [
@@ -84,14 +84,14 @@ const RING_DIRECTIONS_BY_POINTS_PER_RING: Record<PointsPerRing, V2[]> = {
 
 // The direction the outline runs at a ring point outermost in `direction`: across it,
 // counterclockwise (a quarter turn on).
-function outline_direction_at(direction: V2): V2 {
+export function outline_direction_at(direction: V2): V2 {
   return { x: -direction.y, y: direction.x };
 }
 
 // The ring points that are corners of an end ring's cap: a quarter of the ring apart
 // (4: 0, 1, 2, 3; 6: 0, 1, 3, 4; 8: 0, 2, 4, 6). Opposite sides of the cap hold as many
 // ring lines.
-function cap_corner_indices(points_per_ring: PointsPerRing): number[] {
+export function cap_corner_indices(points_per_ring: PointsPerRing): number[] {
   return [0, 1, 2, 3].map((quarter) => Math.floor((quarter * points_per_ring) / 4));
 }
 
@@ -147,7 +147,7 @@ function with_largest_component_positive(direction: V3): V3 {
   return largest < 0 ? v3_scale(direction, -1) : direction;
 }
 
-function bone_frame_of_points(points: V3[]): BoneFrame {
+export function bone_frame_of_points(points: V3[]): BoneFrame {
   let centroid = v3(0, 0, 0);
   for (const point of points) centroid = v3_add(centroid, point);
   centroid = v3_scale(centroid, 1 / points.length);
@@ -166,16 +166,16 @@ function bone_frame_of_points(points: V3[]): BoneFrame {
   return { centroid, axis, across_a, across_b };
 }
 
-function bone_frame_point(frame: BoneFrame, point: V3): BoneFramePoint {
+export function bone_frame_point(frame: BoneFrame, point: V3): BoneFramePoint {
   const offset = v3_sub(point, frame.centroid);
   return { along: v3_dot(offset, frame.axis), a: v3_dot(offset, frame.across_a), b: v3_dot(offset, frame.across_b) };
 }
 
-function world_point(frame: BoneFrame, along: number, a: number, b: number): V3 {
+export function world_point(frame: BoneFrame, along: number, a: number, b: number): V3 {
   return v3_add(frame.centroid, v3_add(v3_scale(frame.axis, along), v3_add(v3_scale(frame.across_a, a), v3_scale(frame.across_b, b))));
 }
 
-function world_direction_across(frame: BoneFrame, direction: V2): V3 {
+export function world_direction_across(frame: BoneFrame, direction: V2): V3 {
   return v3_add(v3_scale(frame.across_a, direction.x), v3_scale(frame.across_b, direction.y));
 }
 
@@ -282,7 +282,7 @@ function bezier_2d(p0: V2, p1: V2, p2: V2, p3: V2, t: number): V2 {
 // each length has its own one-line solution). Each round moves every sample to the curve
 // parameter of its nearest curve point. A length that comes out below 0 is 0, and the other
 // is then fitted alone.
-function fit_ring_line_handles(start: V2, end: V2, start_tangent: V2, end_tangent: V2, outline_samples: V2[]): { start_length: number; end_length: number } {
+export function fit_ring_line_handles(start: V2, end: V2, start_tangent: V2, end_tangent: V2, outline_samples: V2[]): { start_length: number; end_length: number } {
   const chord_length = Math.hypot(end.x - start.x, end.y - start.y);
   // A quarter circle's handles, as the start: 0.5523 of the radius.
   let start_length = 0.39 * chord_length;
@@ -463,7 +463,7 @@ function ring_of_slice(along: number, slice: V2[], points_per_ring: PointsPerRin
 
 // The handles of a cubic from p0 to p3 with inner control points p1 and p2, as the
 // document stores them: offsets from the points at 1/3 and 2/3 of the chord, world space.
-function handle_offsets(p0: V3, p1: V3, p2: V3, p3: V3): { d0: V3; d3: V3 } {
+export function handle_offsets(p0: V3, p1: V3, p2: V3, p3: V3): { d0: V3; d3: V3 } {
   return {
     d0: v3_sub(p1, v3_scale(v3_add(v3_scale(p0, 2), p3), 1 / 3)),
     d3: v3_sub(p2, v3_scale(v3_add(p0, v3_scale(p3, 2)), 1 / 3)),
