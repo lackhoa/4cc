@@ -81,6 +81,11 @@ export type SketchpadSetup = {
   // True: the docs panel lists every server document plus "new…"/"rename…". False: the
   // page is tied to its one document, the panel only names it.
   can_switch_documents: boolean;
+  // True when the page knows `default_document_name` has no file yet and shows the page
+  // without it (test-bone-shape-cuts before its "make the drawing" button): the missing
+  // file is still not a new document and autosave stays OFF, but it is logged instead of
+  // alerted. Undefined = false: a document that does not load is alerted.
+  missing_document_is_expected?: boolean;
   // `patches_shaded_at_start`, `active_layer` and `hidden_layers` are what the page opens on
   // the first time: once it has saved view settings (`saved_page_view_settings`), the saved
   // values win.
@@ -4550,7 +4555,8 @@ export function start_sketchpad(setup: SketchpadSetup): void {
   // Asked for beside the document; null when the page has no saved view.
   let saved_view_state_entry_request: Promise<ViewStateEntry | null> = Promise.resolve(null);
   if (setup.view_state !== undefined) saved_view_state_entry_request = fetch_view_state_entry(setup.view_state.page_name, setup.view_state.user_name);
-  void load_current_document_on_startup(persistence, tablet_document, camera).then(async () => {
+  const missing_document_is_expected = setup.missing_document_is_expected === true;
+  void load_current_document_on_startup(persistence, tablet_document, camera, missing_document_is_expected).then(async () => {
     if (active_layer_waits_for_document) {
       active_layer = first_layer_with_strokes(tablet_document);
       active_layer_waits_for_document = false;

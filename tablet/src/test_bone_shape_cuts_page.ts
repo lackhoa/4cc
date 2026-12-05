@@ -5,12 +5,18 @@
 // the body (load_body_skeleton_obj_world, not turned upright).
 //
 // The drawing is `bone-by-hand-<slug>` (bone_drawing_name), one per bone, with its own
-// localStorage keys and view settings. The first opening of a bone creates the file on the
-// server, empty, with the camera framed on the bone; later openings keep the camera the user
-// left (localStorage `<prefix>_camera_meters` wins over the file's camera).
+// localStorage keys and view settings. Opening a bone writes nothing: while its drawing has
+// no file, the editor shows the bone alone, framed by the camera (a view pose, as a view link
+// gives one), with the toolbar hidden and autosave OFF (SketchpadSetup.missing_document_is_expected),
+// and a "make the drawing" button. That button creates the file, empty, with the camera
+// framed on the bone, and reloads the page into the editor. Later openings keep the camera
+// the user left (localStorage `<prefix>_camera_meters` wins over the file's camera).
 //
 // Without `?bone=`, or with a name the skeleton does not have, the page shows the list and
 // a line saying so, and starts no editor (it writes nothing).
+//
+// The bone panel sits above the editor's selection readout (bottom left), and moves up as
+// the readout grows (keep_bone_panel_above_selection_readout).
 
 import { default_camera, OrbitCamera } from "./camera";
 import { empty_document, Layer } from "./document";
@@ -20,6 +26,7 @@ import { default_page_view_settings, load_page_view_settings, page_view_settings
 import { serialize_document_state } from "./persistence";
 import { reference_mesh_from_positions } from "./reference";
 import { start_sketchpad } from "./sketchpad";
+import { ViewPose, empty_view_pose } from "./view_link";
 
 const PAGE_NAME = "test-bone-shape-cuts";
 const BONE_URL_PARAM = "bone";
@@ -27,6 +34,10 @@ const BONE_DRAWING_NAME_START = "bone-by-hand-";
 
 const bone_panel_message = document.getElementById("bone_panel_message") as HTMLParagraphElement;
 const bone_list = document.getElementById("bone_list") as HTMLUListElement;
+const bone_panel = document.getElementById("bone_panel") as HTMLDivElement;
+const make_drawing_button = document.getElementById("make_drawing_button") as HTMLButtonElement;
+// The gap between the selection readout's top and the bone panel's bottom, in CSS pixels.
+const BONE_PANEL_GAP_ABOVE_READOUT_PIXELS = 8;
 
 // The bone name lower-cased, each run of characters other than a-z and 0-9 turned into one
 // "-", no "-" at the ends: "Femur.l" -> "bone-by-hand-femur-l".
@@ -79,26 +90,73 @@ function camera_framed_on(positions: V3[]): OrbitCamera {
   return camera;
 }
 
-// The sketchpad treats a missing document at startup as an error (persistence.ts, autosave
-// stays off), so the bone's drawing is created here first: empty, with `camera` in it. No
-// base revision = a new file; a 409 means another tab created it meanwhile, which is fine.
-async function create_bone_drawing_if_missing(drawing_name: string, camera: OrbitCamera): Promise<void> {
-  const document_url = `/api/documents/${encodeURIComponent(drawing_name)}`;
-  const load_response = await fetch(document_url, { cache: "no-store" });
-  if (load_response.ok) {
-    console.log(`${PAGE_NAME}: "${drawing_name}" exists, opening it`);
-    return;
-  }
-  if (load_response.status !== 404) throw new Error(`loading "${drawing_name}" answered HTTP ${load_response.status}`);
-  console.log(`${PAGE_NAME}: "${drawing_name}" does not exist yet, creating it empty, the camera on the bone`);
+// The camera as a view pose (src/view_link.ts), which the sketchpad applies once the
+// document load has ended, also when the document has no file.
+function view_pose_of_camera(camera: OrbitCamera): ViewPose {
+  const view_pose = empty_view_pose();
+  view_pose.camera_pivot = { x: camera.pivot.x, y: camera.pivot.y, z: camera.pivot.z };
+  view_pose.camera_yaw = camera.yaw;
+  view_pose.camera_pitch = camera.pitch;
+  view_pose.camera_distance = camera.distance;
+  return view_pose;
+}
+
+function document_url_of(drawing_name: string): string {
+  return `/api/documents/${encodeURIComponent(drawing_name)}`;
+}
+
+// True when the server has the drawing's file, false on a 404; any other answer throws.
+async function drawing_file_exists(drawing_name: string): Promise<boolean> {
+  const load_response = await fetch(document_url_of(drawing_name), { cache: "no-store" });
+  if (load_response.ok) return true;
+  if (load_response.status === 404) return false;
+  throw new Error(`loading "${drawing_name}" answered HTTP ${load_response.status}`);
+}
+
+// The "make the drawing" button: the drawing's file, empty, with `camera` in it. No base
+// revision = a new file; a 409 means another tab created it meanwhile, which is fine.
+async function make_bone_drawing(drawing_name: string, camera: OrbitCamera): Promise<void> {
+  console.log(`${PAGE_NAME}: making "${drawing_name}", empty, the camera on the bone`);
   const headers = { "Content-Type": "application/json" };
-  const save_response = await fetch(document_url, { method: "POST", headers, body: serialize_document_state(empty_document(), camera) });
+  const save_response = await fetch(document_url_of(drawing_name), { method: "POST", headers, body: serialize_document_state(empty_document(), camera) });
   if (save_response.status === 409) {
     console.log(`${PAGE_NAME}: "${drawing_name}" was created meanwhile by someone else, opening that`);
     return;
   }
   if (!save_response.ok) throw new Error(`creating "${drawing_name}" answered HTTP ${save_response.status}`);
-  console.log(`${PAGE_NAME}: created "${drawing_name}"`);
+  console.log(`${PAGE_NAME}: made "${drawing_name}"`);
+}
+
+// Pressing "make the drawing": the file is made, then the page reloads into the editor on it.
+async function on_make_drawing_pressed(drawing_name: string, camera: OrbitCamera): Promise<void> {
+  make_drawing_button.disabled = true;
+  try {
+    await make_bone_drawing(drawing_name, camera);
+  } catch (error) {
+    console.error(`${PAGE_NAME}: could not make "${drawing_name}"`, error);
+    const error_text = error instanceof Error ? error.message : String(error);
+    show_message(`could not make "${drawing_name}": ${error_text}`, true);
+    make_drawing_button.disabled = false;
+    return;
+  }
+  window.location.reload();
+}
+
+// The editor's selection readout (bottom left, made by start_sketchpad) grows with the
+// selection; the bone panel's bottom stays above its top.
+function keep_bone_panel_above_selection_readout(): void {
+  const selection_readout = document.getElementById("selection_readout");
+  if (selection_readout === null) {
+    console.error(`${PAGE_NAME}: the editor made no selection readout; the bone panel stays where it is`);
+    return;
+  }
+  const place_bone_panel = (): void => {
+    const readout_top_from_bottom = window.innerHeight - selection_readout.getBoundingClientRect().top;
+    bone_panel.style.bottom = `${readout_top_from_bottom + BONE_PANEL_GAP_ABOVE_READOUT_PIXELS}px`;
+  };
+  new ResizeObserver(place_bone_panel).observe(selection_readout);
+  window.addEventListener("resize", place_bone_panel);
+  place_bone_panel();
 }
 
 // New strokes go to the bone's limb layer, as on the draw pages (arm, leg); every other bone
@@ -145,8 +203,9 @@ async function start_page(): Promise<void> {
   console.log(`${PAGE_NAME}: ${picked_bone_name}: ${bone_triangle_indices.length / 3} triangles, drawing "${drawing_name}"`);
   show_message(`${picked_bone_name} (drawing ${drawing_name})`, false);
 
+  let drawing_exists = false;
   try {
-    await create_bone_drawing_if_missing(drawing_name, camera_framed_on(bone_positions));
+    drawing_exists = await drawing_file_exists(drawing_name);
   } catch (error) {
     console.error(`${PAGE_NAME}: could not open "${drawing_name}"`, error);
     const error_text = error instanceof Error ? error.message : String(error);
@@ -154,28 +213,45 @@ async function start_page(): Promise<void> {
     show_message(`could not open "${drawing_name}": ${error_text}`, true);
     return;
   }
+  const camera_on_bone = camera_framed_on(bone_positions);
 
   const storage_key_prefix = `autodraw_${drawing_name.replace(/-/g, "_")}`;
   const active_layer = layer_of_bone(picked_bone_name);
   const hidden_layers: Layer[] = [];
   // Shaded patches, so a patch does not hide the bone behind it as background fill.
   const patches_shaded_at_start = true;
-  const saved_page_view_settings = await load_page_view_settings(
+  const loaded_page_view_settings = await load_page_view_settings(
     page_view_settings_name(storage_key_prefix),
     default_page_view_settings({ active_layer, hidden_layers, patches_shaded_at_start }),
   );
-  console.log(`${PAGE_NAME}: starting the editor on "${drawing_name}", layer ${active_layer}`);
+  // Without a drawing the page writes nothing, its view settings neither.
+  const saved_page_view_settings = { ...loaded_page_view_settings, saves_are_on: loaded_page_view_settings.saves_are_on && drawing_exists };
+  // Without a drawing the camera has no file to come from: it is framed on the bone.
+  let view_pose_from_link: ViewPose | undefined = undefined;
+  if (drawing_exists) {
+    console.log(`${PAGE_NAME}: "${drawing_name}" exists, starting the editor on it, layer ${active_layer}`);
+  } else {
+    console.log(`${PAGE_NAME}: "${drawing_name}" has no file yet: showing the bone alone, writing nothing, until "make the drawing"`);
+    view_pose_from_link = view_pose_of_camera(camera_on_bone);
+    hide_editor_controls();
+    show_message(`${picked_bone_name}: no drawing yet`, false);
+    make_drawing_button.hidden = false;
+    make_drawing_button.addEventListener("click", () => void on_make_drawing_pressed(drawing_name, camera_on_bone));
+  }
   start_sketchpad({
     load_reference_mesh: async () => reference_mesh_from_positions(obj_world.positions, bone_triangle_indices),
     reference_mesh_layer: null,
     default_document_name: drawing_name,
     storage_key_prefix,
     can_switch_documents: false,
+    missing_document_is_expected: !drawing_exists,
     patches_shaded_at_start,
     active_layer,
     hidden_layers,
+    view_pose_from_link,
     saved_page_view_settings,
   });
+  keep_bone_panel_above_selection_readout();
 }
 
 void start_page();

@@ -90,16 +90,29 @@
                          padding: 2px 6px; font-size: 13px; color: #eee; white-space: nowrap;
                          background: rgba(20, 20, 26, 0.75); border-radius: 4px; }
     /* The bone list: bottom left, clear of the history panel (top left) and the style panel
-       (bottom right). It scrolls by itself (the body takes no touch scrolling). */
+       (bottom right); src/test_bone_shape_cuts_page.ts moves its bottom above the editor's
+       selection readout. It scrolls by itself (the body takes no touch scrolling). Its width
+       and the list's height are bounded, so a narrow or short window keeps room to draw. */
     #bone_panel { position: fixed; bottom: max(12px, env(safe-area-inset-bottom));
-                  left: max(12px, env(safe-area-inset-left)); width: 300px;
+                  left: max(12px, env(safe-area-inset-left)); width: min(300px, 40vw);
                   display: flex; flex-direction: column; gap: 6px; padding: 10px;
                   color: #ccc; font: 14px/1.4 system-ui, sans-serif;
-                  background: #222228; border: 1px solid #444; border-radius: 8px; }
-    #bone_panel_message { margin: 0; }
+                  background: #222228; border: 1px solid #444; border-radius: 8px;
+                  color-scheme: dark; }
+    #bone_panel_message { margin: 0; overflow-wrap: anywhere; }
     #bone_panel_message.is_error { color: #e05a5a; }
-    #bone_list { margin: 0; padding: 0; list-style: none; max-height: 35vh; overflow-y: auto;
-                 touch-action: pan-y; }
+    #make_drawing_button { padding: 8px 14px; font-size: 15px; color: #fff; text-align: left;
+                           background: #3a5a8a; border: 1px solid #6a9ad0; border-radius: 6px; }
+    #make_drawing_button[hidden] { display: none; }
+    #make_drawing_button:disabled { color: #888; background: #2a2a30; border-color: #444; }
+    /* A dark, thin scroll bar: scrollbar-color where the browser has it, the -webkit-
+       pseudo-elements elsewhere (Safari). */
+    #bone_list { margin: 0; padding: 0; list-style: none; max-height: min(35vh, 280px); overflow-y: auto;
+                 touch-action: pan-y; scrollbar-width: thin; scrollbar-color: #555 #222228; }
+    #bone_list::-webkit-scrollbar { width: 8px; }
+    #bone_list::-webkit-scrollbar-track { background: #222228; }
+    #bone_list::-webkit-scrollbar-thumb { background: #555; border-radius: 4px; }
+    #bone_list a { overflow-wrap: anywhere; }
     #bone_list a { display: block; padding: 3px 6px; color: #9ab8e0; text-decoration: none; border-radius: 4px; }
     #bone_list a:hover { color: #fff; background: #3a3a42; }
     #bone_list a.is_picked { color: #fff; background: #3a5a8a; }
@@ -165,10 +178,12 @@
   <div id="docs_panel"></div>
   <div id="history_panel"></div>
   <div id="style_panel"></div>
-  <!-- Filled by src/test_bone_shape_cuts_page.ts: the bone shown (or why none is), then
-       every bone of the body skeleton, each a link to this page with its `?bone=`. -->
+  <!-- Filled by src/test_bone_shape_cuts_page.ts: the bone shown (or why none is), the
+       "make the drawing" button while the bone's drawing has no file, then every bone of the
+       body skeleton, each a link to this page with its `?bone=`. -->
   <div id="bone_panel">
     <p id="bone_panel_message">loading the body skeleton ...</p>
+    <button id="make_drawing_button" hidden title="create this bone's drawing, empty, the camera on the bone, and open it in the editor">make the drawing</button>
     <ul id="bone_list"></ul>
   </div>
   <script type="module" src="./main.ts"></script>
