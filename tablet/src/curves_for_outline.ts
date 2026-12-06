@@ -1,6 +1,7 @@
 // A closed 2D outline (outline_of_mesh.ts) as few cubic curves (plan-simple-patches-for-any-shape
-// step 2): the two outline points furthest apart are the start points; each of the two runs of
-// outline between them gets one curve. The handle directions come from the outline at each end;
+// step 2): the corners of the outline are the start points (step 2b; with fewer than two
+// corners, see start_indices_for_outline); each run of outline between two neighbouring start
+// points gets one curve. The handle directions come from the outline at each end;
 // only the two handle lengths are fitted. The method is the one of the figure
 // tasks/autodraw_draw_as_data/figure-few-curves-for-a-2d-outline.html.
 //
@@ -63,7 +64,11 @@ export type CurveJoin = {
 };
 
 export type CurvesForOutline = {
-  start_indices: [number, number];
+  // The corners found (corners_of_outline), in outline order; with two or more they are the
+  // start points.
+  corner_indices: number[];
+  // In outline order; curve k runs from start k to start k + 1, the last back to the first.
+  start_indices: number[];
   curves: OutlineCurve[];
   joins: CurveJoin[];
   // Over all curves; null only when no curve has points between its ends.
@@ -172,15 +177,55 @@ function direction_span_mm(points: V2[]): number {
   return OUTLINE_DIRECTION_SPAN_SHARE * outline_length(points);
 }
 
-// Whether the outline turns at `outline_index` by more than CORNER_ANGLE_DEGREES.
-export function join_at(points: V2[], outline_index: number): CurveJoin {
-  const span_mm = direction_span_mm(points);
+// How much the outline turns at `outline_index`, in degrees, from the direction it comes in
+// with to the one it leaves with, each measured over `span_mm`. 0 on a straight line.
+function turn_degrees_at(points: V2[], outline_index: number, span_mm: number): number {
   const forwards = outline_direction(points, outline_index, 1, span_mm);
   const backwards = outline_direction(points, outline_index, -1, span_mm);
   // Straight on: forwards = -backwards, a turn of 0.
   const cosine = -(forwards.x * backwards.x + forwards.y * backwards.y);
-  const turn_degrees = (Math.acos(Math.max(-1, Math.min(1, cosine))) * 180) / Math.PI;
+  return (Math.acos(Math.max(-1, Math.min(1, cosine))) * 180) / Math.PI;
+}
+
+// Whether the outline turns at `outline_index` by more than CORNER_ANGLE_DEGREES.
+export function join_at(points: V2[], outline_index: number): CurveJoin {
+  const turn_degrees = turn_degrees_at(points, outline_index, direction_span_mm(points));
   return { outline_index, is_corner: turn_degrees > CORNER_ANGLE_DEGREES, turn_degrees };
+}
+
+// The corners of a closed outline, in outline order: the points where the outline turns by more
+// than CORNER_ANGLE_DEGREES and by the most within one direction span along the outline on
+// either side.
+// Why one span: the turn at a point looks one span each way, so every point within one span of
+// a sharp corner sees that corner in its window and may pass the threshold too, while a point
+// further than one span away does not see it at all. Keeping only the largest turn within one
+// span therefore leaves one point per corner. The price: two real corners closer than one span
+// (1.1 mm on the test phalanx) count as one, but the turn measure cannot tell them apart anyway.
+// Equal turns (the staircase can give a run of the same value) keep the first one found.
+export function corners_of_outline(points: V2[]): number[] {
+  const count = points.length;
+  const span_mm = direction_span_mm(points);
+  // Length along the outline from point 0 to each point, to measure how far apart two points are.
+  const along_mm: number[] = [0];
+  for (let i = 1; i < count; i++) along_mm.push(along_mm[i - 1] + distance(points[i - 1], points[i]));
+  const total_mm = along_mm[count - 1] + distance(points[count - 1], points[0]);
+  const candidates: { outline_index: number; turn_degrees: number }[] = [];
+  for (let i = 0; i < count; i++) {
+    const turn_degrees = turn_degrees_at(points, i, span_mm);
+    if (turn_degrees > CORNER_ANGLE_DEGREES) candidates.push({ outline_index: i, turn_degrees });
+  }
+  // Largest turn first; each one kept takes away the candidates within one span of it. The cost
+  // is the candidates times the corners kept, both far fewer than the outline's points.
+  candidates.sort((first, second) => second.turn_degrees - first.turn_degrees || first.outline_index - second.outline_index);
+  const kept: number[] = [];
+  for (const candidate of candidates) {
+    const is_near_kept = kept.some((kept_index) => {
+      const apart_mm = Math.abs(along_mm[kept_index] - along_mm[candidate.outline_index]);
+      return Math.min(apart_mm, total_mm - apart_mm) <= span_mm;
+    });
+    if (!is_near_kept) kept.push(candidate.outline_index);
+  }
+  return kept.sort((first, second) => first - second);
 }
 
 // The direction of the handle of a curve that leaves the point `outline_index` towards `side`.
@@ -312,15 +357,48 @@ export function fitted_curve_for_run(points: V2[], first_join: CurveJoin, last_j
   return { control_points_mm: control, first_index, last_index, furthest_off };
 }
 
-// The first two curves for a closed outline (counterclockwise or not, last point not repeated).
-export function first_two_curves_for_outline(points_mm: V2[]): CurvesForOutline {
-  const start_indices = furthest_pair(points_mm);
+// The outline point furthest from the point `from_index` (straight line, not along the outline).
+function furthest_point_from(points: V2[], from_index: number): number {
+  let best_index = from_index, best_distance = -1;
+  points.forEach((point, index) => {
+    const point_distance = distance(point, points[from_index]);
+    if (point_distance > best_distance) {
+      best_distance = point_distance;
+      best_index = index;
+    }
+  });
+  return best_index;
+}
+
+// The start points of the first curves:
+// - two or more corners: all the corners;
+// - one corner: that corner and the outline point furthest from it, so the one real corner is
+//   kept as an end (the two points furthest apart could miss it, and a curve would round it off);
+// - no corner: the two outline points furthest apart.
+function start_indices_for_outline(points: V2[], corner_indices: number[]): number[] {
+  if (corner_indices.length >= 2) return corner_indices;
+  if (corner_indices.length === 1) {
+    const corner = corner_indices[0];
+    const other = furthest_point_from(points, corner);
+    return [Math.min(corner, other), Math.max(corner, other)];
+  }
+  return furthest_pair(points);
+}
+
+// The first curves for a closed outline (counterclockwise or not, last point not repeated),
+// before any split: one curve between each two neighbouring start points (see
+// start_indices_for_outline), going round.
+export function first_curves_for_outline(points_mm: V2[]): CurvesForOutline {
+  const corner_indices = corners_of_outline(points_mm);
+  const start_indices = start_indices_for_outline(points_mm, corner_indices);
+  // join_at tells a corner from a smooth join the same way the corner search does, so every
+  // found corner comes out as a corner here.
   const joins = start_indices.map((index) => join_at(points_mm, index));
-  const curves = [fitted_curve_for_run(points_mm, joins[0], joins[1]), fitted_curve_for_run(points_mm, joins[1], joins[0])];
+  const curves = joins.map((join, k) => fitted_curve_for_run(points_mm, join, joins[(k + 1) % joins.length]));
   let furthest_off: CurvesForOutline["furthest_off"] = null;
   curves.forEach((curve, curve_index) => {
     if (curve.furthest_off === null) return;
     if (furthest_off === null || curve.furthest_off.distance_mm > furthest_off.distance_mm) furthest_off = { ...curve.furthest_off, curve_index };
   });
-  return { start_indices, curves, joins, furthest_off };
+  return { corner_indices, start_indices, curves, joins, furthest_off };
 }

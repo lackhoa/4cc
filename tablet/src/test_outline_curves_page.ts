@@ -3,8 +3,9 @@
 // scale bar in mm (plan-simple-patches-for-any-shape step 1). Under the outline, the mesh
 // itself in the same projection (its triangles facing the eye, flat shaded, with their edges),
 // so the outline can be judged against it. Over it (step 2, curves_for_outline.ts), the first
-// two curves: their start points, smooth join or corner, and the outline point furthest off.
-import { CORNER_ANGLE_DEGREES, CurvesForOutline, first_two_curves_for_outline } from "./curves_for_outline";
+// curves (one between each two neighbouring corners, step 2b): their start points, smooth join
+// or corner, and the outline point furthest off.
+import { CORNER_ANGLE_DEGREES, CurvesForOutline, first_curves_for_outline } from "./curves_for_outline";
 import { load_body_skeleton_obj_world } from "./drawing_page_meshes";
 import { V2, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshTriangles, Outline, SideView, outline_of_mesh_seen_along, picture_point_mm, side_view_where_mesh_is_thinnest } from "./outline_of_mesh";
@@ -286,19 +287,22 @@ async function start_page(): Promise<void> {
       `${outline.left_out_line_count} other closed lines left out, ${compute_ms.toFixed(0)} ms`,
   );
   const curves_started_ms = performance.now();
-  const curves = first_two_curves_for_outline(outline.points_mm);
+  const curves = first_curves_for_outline(outline.points_mm);
   const curves_ms = performance.now() - curves_started_ms;
-  const join_texts = curves.joins.map((join) => `${join.is_corner ? "corner" : "smooth"} (turn ${join.turn_degrees.toFixed(0)}°)`);
+  const join_texts = curves.joins.map((join) => `${join.outline_index} ${join.is_corner ? "corner" : "smooth"} (turn ${join.turn_degrees.toFixed(0)}°)`);
   const furthest_off_text = curves.furthest_off === null ? "no point between the ends" : `${curves.furthest_off.distance_mm.toFixed(2)} mm`;
   console.log(
-    `${PAGE_NAME}: ${curves.curves.length} curves, start points at outline indices ${curves.start_indices.join(" and ")}, joins ${join_texts.join(", ")}, ` +
+    `${PAGE_NAME}: ${curves.corner_indices.length} corners, ${curves.curves.length} curves, start points ${join_texts.join(", ")}, ` +
       `furthest off ${furthest_off_text}${curves.furthest_off === null ? "" : ` on curve ${curves.furthest_off.curve_index}`}, ${curves_ms.toFixed(0)} ms`,
   );
 
   let status_text = `${TEST_MESH_NAME}: outline of ${outline.points_mm.length} points, ${width_mm.toFixed(1)} x ${height_mm.toFixed(1)} mm`;
   if (outline.left_out_line_count > 0) status_text += ` (${outline.left_out_line_count} inner or separate lines left out)`;
-  status_text += `; ${curves.curves.length} curves, furthest off ${furthest_off_text}; start points: ${join_texts.join(", ")}`;
-  status_text += ` (round dot: smooth join, square: corner, where the outline turns by more than ${CORNER_ANGLE_DEGREES}°)`;
+  // Only counts here: with many corners a list of every turn would not fit (it is in the console).
+  const smooth_join_count = curves.joins.filter((join) => !join.is_corner).length;
+  status_text += `; ${curves.corner_indices.length} corners found, ${curves.curves.length} curves, furthest off ${furthest_off_text}`;
+  if (smooth_join_count > 0) status_text += ` (fewer than two corners: ${smooth_join_count} smooth start points)`;
+  status_text += ` (square: corner, where the outline turns by more than ${CORNER_ANGLE_DEGREES}°; round dot: smooth join)`;
   show_status(status_text, false);
   shown_outline = outline;
   shown_curves = curves;
