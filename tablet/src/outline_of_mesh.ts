@@ -67,16 +67,19 @@ export function side_view_where_mesh_is_thinnest(mesh: MeshTriangles): SideView 
   return { view_direction, picture_x, picture_y, centre };
 }
 
+// Where `position` (mesh units) lands in the picture of `view`, in mm: the projection the
+// outline is made with, so whatever is drawn with it lines up with the outline.
+export function picture_point_mm(view: SideView, position: V3, millimetres_per_mesh_unit: number): V2 {
+  const offset = v3_sub(position, view.centre);
+  return { x: v3_dot(offset, view.picture_x) * millimetres_per_mesh_unit, y: v3_dot(offset, view.picture_y) * millimetres_per_mesh_unit };
+}
+
 // The outline of `mesh` seen along `view.view_direction` (orthographic). The mesh is in its
 // own units; `millimetres_per_mesh_unit` turns them into mm (1 for a mesh in mm). Only the
 // outer border is returned: a silhouette with a hole has more closed lines, counted in
 // `left_out_line_count` and not followed further here.
 export function outline_of_mesh_seen_along(mesh: MeshTriangles, view: SideView, millimetres_per_mesh_unit: number): Outline {
-  const picture_point_mm = (position: V3): V2 => {
-    const offset = v3_sub(position, view.centre);
-    return { x: v3_dot(offset, view.picture_x) * millimetres_per_mesh_unit, y: v3_dot(offset, view.picture_y) * millimetres_per_mesh_unit };
-  };
-  const projected_mm = mesh.positions.map(picture_point_mm);
+  const projected_mm = mesh.positions.map((position) => picture_point_mm(view, position, millimetres_per_mesh_unit));
 
   let min_x = Infinity, max_x = -Infinity, min_y = Infinity, max_y = -Infinity;
   for (const index of mesh.triangle_indices) {

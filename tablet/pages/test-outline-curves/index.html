@@ -12,12 +12,13 @@
 <body>
 <main>
   <h1>Outline curves</h1>
-  <p class="sub">The outline of one test mesh seen from one side: along the direction in which it is thinnest, its longest direction across. The program that turns it into few curves comes next. <a href="/">main menu</a></p>
+  <p class="sub">The outline (orange) of one test mesh seen from one side: along the direction in which it is thinnest, its longest direction across. The mesh is drawn under it in grey. The program that turns it into few curves comes next. <a href="/">main menu</a></p>
 
   <section>
     <!-- Filled by src/test_outline_curves_page.ts: loading, computing, then the mesh's name,
          the outline's point count and its width and height in mm. -->
     <p id="outline_status">loading the body skeleton ...</p>
+    <p><label title="the mesh's triangles facing the eye, shaded, with their edges, under the outline"><input type="checkbox" id="show_mesh_checkbox" checked> show mesh</label></p>
     <canvas id="outline_canvas"></canvas>
   </section>
 </main>
