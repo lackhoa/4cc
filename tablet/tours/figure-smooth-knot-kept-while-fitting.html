@@ -402,8 +402,8 @@ function draw(context, state) {
     draw_arrow(context, K, forwards, measure);
     draw_arrow(context, K, backwards, measure);
     if (dim === 1) {
-      draw_text(context, "forwards", forwards.x - 8, forwards.y + 22, measure, "left");
-      draw_text(context, "backwards", backwards.x + 8, backwards.y + 22, measure, "right");
+      draw_text(context, "forwards", forwards.x - 30, forwards.y + 48, measure, "left");
+      draw_text(context, "backwards", backwards.x + 8, backwards.y + 44, measure, "right");
     }
     context.globalAlpha = 1;
   }
