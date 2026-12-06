@@ -201,8 +201,8 @@ export function join_at(points: V2[], outline_index: number): CurveJoin {
 // further than one span away does not see it at all. Keeping only the largest turn within one
 // span therefore leaves one point per corner. Corners further apart than that are all kept here,
 // even when the curve does not need them (a rounded end whose turn hovers at the threshold gives
-// two on the test phalanx, 1.2 mm apart): curves_within_allowed_distance drops those, by the
-// allowed distance alone (Khoa's decision Q13).
+// two on the test phalanx, 1.2 mm apart): curves_within_allowed_distance drops those when they
+// are not worth their curve (curves_with_joins_dropped_by_loss).
 // Equal turns (the staircase can give a run of the same value) keep the first one found.
 export function corners_of_outline(points: V2[]): number[] {
   const count = points.length;
@@ -444,47 +444,86 @@ export function curves_after_one_split(points_mm: V2[], curves: CurvesForOutline
   };
 }
 
-// The corner joins of `curves` taken away when both hold (Khoa's decision Q13, narrowed
-// 2026-12-06): another corner join lies within `allowed_distance_mm` of it, straight across, and
-// one curve across it, from the join before to the join after, keeps every outline point within
-// `allowed_distance_mm`. The first condition is there because the curve test alone also dropped
-// a lone 57 degree corner of the test phalanx once splits had put joins next to it: a corner on
-// its own is a real corner, only one of a close pair can be a staircase echo of the other.
-// Smallest turn first, since a slight corner is the likeliest to be one the curve does not need;
-// each test uses the joins as they are after the earlier drops (a dropped corner no longer
-// counts as the close neighbour of another). Smooth joins are left alone. Never fewer than two
-// joins.
-export function curves_with_unneeded_corners_dropped(
+// The area between `curve` and its run of the outline, in mm²: over the run's outline points,
+// each point's distance to the curve times its share of the outline's length (half the length to
+// each of its two neighbours). The run's two end points lie on the curve and add nothing.
+export function area_between_curve_and_outline(points: V2[], curve: OutlineCurve): number {
+  const count = points.length;
+  const samples = curve_samples(curve.control_points_mm);
+  let area_mm2 = 0;
+  for (let i = curve.first_index; ; i = (i + 1) % count) {
+    const point = points[i];
+    const share_of_length = 0.5 * (distance(points[(i - 1 + count) % count], point) + distance(point, points[(i + 1) % count]));
+    area_mm2 += nearest_on_samples(samples, point).distance_mm * share_of_length;
+    if (i === curve.last_index) break;
+  }
+  return area_mm2;
+}
+
+// The joins of `curves` (corner or smooth, found or added by a split) taken away by the loss
+// (Khoa's choice, 2026-12-06): loss = area between the curves and the outline (mm²) + `price_mm2`
+// x number of curves. Dropping a join puts one curve, from the join before to the join after,
+// in place of its two: one curve less, and the area changes by the "area added". A join can go
+// when that one curve keeps every outline point within `allowed_distance_mm` (the hard limit)
+// and the area added is under the price, i.e. the drop lowers the loss. Of those, the join with
+// the smallest area added goes first; then all joins are measured again on the curves as they
+// are now, until none can go. Never fewer than two joins.
+// The area added can be below 0 (one curve fits closer than the two did: the fit is least
+// squares with handle directions fixed by the outline, not the smallest area), so such a join
+// goes at any price, 0 included.
+// Why one drop at a time, smallest first, rather than every join under the price at once: a drop
+// changes the curves on both sides, so the area its neighbours would add is no longer the one
+// measured.
+export function curves_with_joins_dropped_by_loss(
   points_mm: V2[],
   curves: CurvesForOutline,
   allowed_distance_mm: number,
-): { curves: CurvesForOutline; dropped_corner_indices: number[] } {
+  price_mm2: number,
+): { curves: CurvesForOutline; dropped_joins: CurveJoin[]; area_mm2: number } {
   const joins = [...curves.joins];
   const new_curves = [...curves.curves];
-  const dropped_corner_indices: number[] = [];
-  const corners_by_turn = curves.joins.filter((join) => join.is_corner).sort((first, second) => first.turn_degrees - second.turn_degrees);
-  for (const corner of corners_by_turn) {
-    if (joins.length <= 2) break;
-    const position = joins.findIndex((join) => join.outline_index === corner.outline_index);
-    const corner_point = points_mm[corner.outline_index];
-    const has_close_corner = joins.some((join, other_position) => {
-      if (other_position === position || !join.is_corner) return false;
-      const other_point = points_mm[join.outline_index];
-      return Math.hypot(other_point.x - corner_point.x, other_point.y - corner_point.y) <= allowed_distance_mm;
-    });
-    if (!has_close_corner) continue;
+  const areas_mm2 = new_curves.map((curve) => area_between_curve_and_outline(points_mm, curve));
+  const dropped_joins: CurveJoin[] = [];
+  // The curve across a run and its area depend only on the run's two end joins, and a join's kind
+  // depends only on its outline point (join_at); so each one is fitted once per call, not again
+  // in every round of measuring.
+  const across_by_ends = new Map<string, { curve: OutlineCurve; area_mm2: number }>();
+  const across_of = (first_join: CurveJoin, last_join: CurveJoin): { curve: OutlineCurve; area_mm2: number } => {
+    const key = `${first_join.outline_index} ${last_join.outline_index}`;
+    let across = across_by_ends.get(key);
+    if (across === undefined) {
+      const curve = fitted_curve_for_run(points_mm, first_join, last_join);
+      across = { curve, area_mm2: area_between_curve_and_outline(points_mm, curve) };
+      across_by_ends.set(key, across);
+    }
+    return across;
+  };
+  while (joins.length > 2) {
+    let best: { position: number; area_added_mm2: number; across: { curve: OutlineCurve; area_mm2: number } } | null = null;
+    for (let position = 0; position < joins.length; position++) {
+      // Curve k runs from join k to join k + 1: the curves meeting at this join are previous and
+      // position.
+      const previous = (position - 1 + joins.length) % joins.length;
+      const next = (position + 1) % joins.length;
+      const across = across_of(joins[previous], joins[next]);
+      if (across.curve.furthest_off !== null && across.curve.furthest_off.distance_mm > allowed_distance_mm) continue;
+      const area_added_mm2 = across.area_mm2 - areas_mm2[previous] - areas_mm2[position];
+      if (area_added_mm2 >= price_mm2) continue;
+      if (best === null || area_added_mm2 < best.area_added_mm2) best = { position, area_added_mm2, across };
+    }
+    if (best === null) break;
+    const position = best.position;
     const previous = (position - 1 + joins.length) % joins.length;
-    const next = (position + 1) % joins.length;
-    const across = fitted_curve_for_run(points_mm, joins[previous], joins[next]);
-    if (across.furthest_off !== null && across.furthest_off.distance_mm > allowed_distance_mm) continue;
-    dropped_corner_indices.push(corner.outline_index);
-    // Curve k runs from join k to join k + 1: the curves before and after the corner are
-    // previous and position; the one across takes the place of the first of them.
+    dropped_joins.push(joins[position]);
+    // The one across takes the place of the first of the two curves.
     if (position === 0) {
-      new_curves[previous] = across;
+      new_curves[previous] = best.across.curve;
+      areas_mm2[previous] = best.across.area_mm2;
       new_curves.splice(0, 1);
+      areas_mm2.splice(0, 1);
     } else {
-      new_curves.splice(previous, 2, across);
+      new_curves.splice(previous, 2, best.across.curve);
+      areas_mm2.splice(previous, 2, best.across.area_mm2);
     }
     joins.splice(position, 1);
   }
@@ -496,30 +535,32 @@ export function curves_with_unneeded_corners_dropped(
       joins,
       furthest_off: worst_furthest_off(new_curves),
     },
-    dropped_corner_indices: dropped_corner_indices.sort((first, second) => first - second),
+    dropped_joins: dropped_joins.sort((first, second) => first.outline_index - second.outline_index),
+    area_mm2: areas_mm2.reduce((sum, area_mm2) => sum + area_mm2, 0),
   };
 }
 
 export type CurvesWithinAllowedDistance = CurvesForOutline & {
-  // Corners found (in corner_indices) or added by a split, that the drop pass took away.
-  dropped_corner_indices: number[];
+  // Joins (corners found, or points added by a split) that the drop pass took away, in outline
+  // order.
+  dropped_joins: CurveJoin[];
+  // Between the curves and the outline, after the drop pass (area_between_curve_and_outline).
+  area_mm2: number;
   split_count: number;
   // True when the splits stopped at the cap with the distance still over the allowed one.
   is_split_cap_hit: boolean;
 };
 
 // The curves for the outline with every outline point within `allowed_distance_mm` of its
-// curve where the splits can reach that, the one steering number (Khoa's decision Q13):
-// the first curves, then split at the furthest-off point while that is further than allowed,
-// then the corners the curves do not need dropped (only one of two corners closer together than
-// the allowed distance, see curves_with_unneeded_corners_dropped).
+// curve where the splits can reach that (Khoa's decision Q13): the first curves, then split at
+// the furthest-off point while that is further than allowed, then the joins dropped that are not
+// worth their curve at `price_mm2` per curve (see curves_with_joins_dropped_by_loss).
 // Why the drop runs after the splits, not before: before any split the curve across a corner
 // runs to the far corners and is off by more than the allowed distance for reasons that have
 // nothing to do with that corner, so the test would say little about the corner itself. After
-// the splits the corner's neighbours are near it, and the test asks only whether this corner is
-// needed. On the test phalanx (2026-12-06) the two corners at the rounded end are 1.13 mm apart,
-// so below that allowed distance no corner is dropped; from it up, the slighter of the two is.
-export function curves_within_allowed_distance(points_mm: V2[], allowed_distance_mm: number): CurvesWithinAllowedDistance {
+// the splits the join's neighbours are near it, and the test asks only whether this join is
+// needed.
+export function curves_within_allowed_distance(points_mm: V2[], allowed_distance_mm: number, price_mm2: number): CurvesWithinAllowedDistance {
   let curves = first_curves_for_outline(points_mm);
   // Every split makes one outline point between a curve's ends into a start point, and a curve
   // with no point between its ends cannot be split; so after as many splits as there are outline
@@ -539,6 +580,6 @@ export function curves_within_allowed_distance(points_mm: V2[], allowed_distance
     curves = split;
     split_count += 1;
   }
-  const dropped = curves_with_unneeded_corners_dropped(points_mm, curves, allowed_distance_mm);
-  return { ...dropped.curves, dropped_corner_indices: dropped.dropped_corner_indices, split_count, is_split_cap_hit };
+  const dropped = curves_with_joins_dropped_by_loss(points_mm, curves, allowed_distance_mm, price_mm2);
+  return { ...dropped.curves, dropped_joins: dropped.dropped_joins, area_mm2: dropped.area_mm2, split_count, is_split_cap_hit };
 }

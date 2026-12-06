@@ -6,11 +6,14 @@
 // curves (one between each two neighbouring corners, step 2b): their start points, smooth join
 // or corner, and the outline point furthest off. Step 4: a slider sets the allowed distance in
 // mm, the one steering number; the curves are recomputed with curves_within_allowed_distance
-// (split at the furthest-off point until within it, then a corner dropped when another corner is
-// closer than the allowed distance and one curve across it stays within it). Dropped corners stay visible as hollow squares.
+// (split at the furthest-off point until within it, then joins dropped, see below). Dropped
+// joins stay visible: hollow squares (corners) and hollow circles (smooth joins).
 // Step 5: a choice of four test shapes, very different, to see whether the same method and
 // slider position suit all of them; the holes of the outline get curves too, each line on its
 // own.
+// Then the drop by loss (Khoa's choice after the area measurement, 2026-12-06): a second slider
+// sets the price of one curve, as a factor times the allowed distance squared; a join goes when
+// one curve across it stays within the allowed distance and adds less area than that price.
 import { CORNER_ANGLE_DEGREES, CurvesWithinAllowedDistance, curves_within_allowed_distance, first_curves_for_outline } from "./curves_for_outline";
 import { load_body_skeleton_obj_world } from "./drawing_page_meshes";
 import { V2, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub } from "./math";
@@ -62,6 +65,10 @@ const show_mesh_checkbox = document.getElementById("show_mesh_checkbox") as HTML
 const show_curves_checkbox = document.getElementById("show_curves_checkbox") as HTMLInputElement;
 const allowed_distance_slider = document.getElementById("allowed_distance_slider") as HTMLInputElement;
 const allowed_distance_value = document.getElementById("allowed_distance_value") as HTMLSpanElement;
+// Its range, step and start are in index.html; the price is this factor times the allowed
+// distance squared, so it scales with the shape as the allowed distance does.
+const price_factor_slider = document.getElementById("price_factor_slider") as HTMLInputElement;
+const price_value = document.getElementById("price_value") as HTMLSpanElement;
 const shape_select = document.getElementById("shape_select") as HTMLSelectElement;
 
 // One triangle of the mesh as drawn: its corners in picture mm and its grey (0..255).
@@ -189,9 +196,9 @@ function draw_mesh_triangles(context: CanvasRenderingContext2D, canvas_point: (p
 }
 
 // The curves, then the start points (round: smooth join, square: corner; white: a first start
-// point, smaller yellow: added by a split), the dropped corners (small hollow white squares),
-// then the outline point furthest off with a line to the nearest place on its curve and its
-// distance.
+// point, smaller yellow: added by a split), the dropped joins (small hollow white squares for
+// corners, circles for smooth joins), then the outline point furthest off with a line to the
+// nearest place on its curve and its distance.
 function draw_curves(
   context: CanvasRenderingContext2D,
   curves: CurvesWithinAllowedDistance,
@@ -223,15 +230,18 @@ function draw_curves(
     context.fill();
     context.stroke();
   }
-  // Dropped corners: outline only, white with a dark edge on each side so it reads on the mesh.
-  for (const index of curves.dropped_corner_indices) {
-    const point = canvas_point(outline_points_mm[index]);
+  // Dropped joins: outline only, white with a dark edge on each side so it reads on the mesh.
+  for (const join of curves.dropped_joins) {
+    const point = canvas_point(outline_points_mm[join.outline_index]);
+    context.beginPath();
+    if (join.is_corner) context.rect(point.x - 4, point.y - 4, 8, 8);
+    else context.arc(point.x, point.y, 4.5, 0, 2 * Math.PI);
     context.strokeStyle = "#000000";
     context.lineWidth = 3;
-    context.strokeRect(point.x - 4, point.y - 4, 8, 8);
+    context.stroke();
     context.strokeStyle = START_POINT_COLOR;
     context.lineWidth = 1.5;
-    context.strokeRect(point.x - 4, point.y - 4, 8, 8);
+    context.stroke();
   }
 
   const furthest_off = curves.furthest_off;
@@ -433,18 +443,22 @@ function fill_shape_select(): void {
   }
 }
 
-// The curves for the slider's allowed distance, then the status line and the picture.
-// Every line on its own (Khoa's plan: one at a time), all with the same allowed distance. A hole
+// The curves for the sliders' allowed distance and price, then the status line and the picture.
+// Every line on its own (Khoa's plan: one at a time), all with the same allowed distance and
+// price. A hole
 // smaller than the allowed distance gets no curves: a curve straight across it would already be
 // within the distance of all its points, so it cannot change the curves that matter.
 function recompute_curves(): void {
   if (shown_lines.length === 0) return;
   const allowed_distance_mm = Number(allowed_distance_slider.value);
   allowed_distance_value.textContent = `${allowed_distance_mm.toFixed(2)} mm (${((100 * allowed_distance_mm) / larger_size_mm).toFixed(1)} % of ${larger_size_mm.toFixed(1)} mm, the larger of the outline's width and height)`;
+  const price_factor = Number(price_factor_slider.value);
+  const price_mm2 = price_factor * allowed_distance_mm * allowed_distance_mm;
+  price_value.textContent = `${price_factor.toFixed(1)} × allowed distance² = ${price_mm2.toFixed(2)} mm²`;
   const started_ms = performance.now();
   shown_lines.forEach((line, position) => {
     const is_too_small_hole = position > 0 && line.larger_size_mm < allowed_distance_mm;
-    line.curves = is_too_small_hole ? null : curves_within_allowed_distance(line.points_mm, allowed_distance_mm);
+    line.curves = is_too_small_hole ? null : curves_within_allowed_distance(line.points_mm, allowed_distance_mm, price_mm2);
   });
   const compute_ms = performance.now() - started_ms;
   const all_curves = shown_lines.flatMap((line) => (line.curves === null ? [] : [line.curves]));
@@ -458,16 +472,18 @@ function recompute_curves(): void {
       return;
     }
     console.log(
-      `${PAGE_NAME}: allowed ${allowed_distance_mm.toFixed(3)} mm: line ${position}: ${curves.split_count} splits, dropped corners [${curves.dropped_corner_indices.join(", ")}], ` +
-        `${curves.curves.length} curves, furthest off ${curves.furthest_off === null ? "-" : curves.furthest_off.distance_mm.toFixed(2)} mm`,
+      `${PAGE_NAME}: allowed ${allowed_distance_mm.toFixed(3)} mm, price ${price_mm2.toFixed(3)} mm²: line ${position}: ${curves.split_count} splits, ` +
+        `dropped joins [${curves.dropped_joins.map((join) => `${join.outline_index} ${join.is_corner ? "corner" : "smooth"}`).join(", ")}], ` +
+        `${curves.curves.length} curves, area ${curves.area_mm2.toFixed(2)} mm², furthest off ${curves.furthest_off === null ? "-" : curves.furthest_off.distance_mm.toFixed(2)} mm`,
     );
   });
-  console.log(`${PAGE_NAME}: allowed ${allowed_distance_mm.toFixed(3)} mm: all lines ${compute_ms.toFixed(0)} ms`);
+  console.log(`${PAGE_NAME}: allowed ${allowed_distance_mm.toFixed(3)} mm, price ${price_mm2.toFixed(3)} mm²: all lines ${compute_ms.toFixed(0)} ms`);
   // Only counts here, summed over the lines: with many corners a list of every turn would not
   // fit (it is in the console).
   let status_text =
-    `${outline_status_text}; ${total((curves) => curves.corner_indices.length)} corners found, ${total((curves) => curves.dropped_corner_indices.length)} dropped, ` +
-    `${total((curves) => curves.split_count)} splits, ${total((curves) => curves.curves.length)} curves, furthest off ${furthest_off_text}`;
+    `${outline_status_text}; ${total((curves) => curves.corner_indices.length)} corners found, ${total((curves) => curves.dropped_joins.length)} joins dropped, ` +
+    `${total((curves) => curves.split_count)} splits, ${total((curves) => curves.curves.length)} curves, ` +
+    `area ${total((curves) => curves.area_mm2).toFixed(1)} mm², furthest off ${furthest_off_text}`;
   const without_curves_count = shown_lines.length - all_curves.length;
   if (without_curves_count > 0) status_text += ` (${without_curves_count} holes smaller than the allowed distance, without curves)`;
   if (all_curves.some((curves) => curves.is_split_cap_hit)) status_text += ` (the splits stopped at their cap before reaching the allowed distance)`;
@@ -475,7 +491,7 @@ function recompute_curves(): void {
   if (few_corner_count > 0) status_text += ` (${few_corner_count} lines with fewer than two corners: their first curves start from the two points furthest apart)`;
   status_text +=
     ` (square: corner, where the outline turns by more than ${CORNER_ANGLE_DEGREES}°; round dot: smooth join; ` +
-    `yellow: added by a split; hollow square: a dropped corner)`;
+    `yellow: added by a split; hollow square or circle: a dropped corner or smooth join)`;
   show_status(status_text, false);
   draw();
 }
@@ -484,6 +500,7 @@ window.addEventListener("resize", draw);
 show_mesh_checkbox.addEventListener("change", draw);
 show_curves_checkbox.addEventListener("change", draw);
 allowed_distance_slider.addEventListener("input", recompute_curves);
+price_factor_slider.addEventListener("input", recompute_curves);
 
 function show_shape_of_hash_reporting_failure(): void {
   show_shape_of_hash().catch((error) => {
