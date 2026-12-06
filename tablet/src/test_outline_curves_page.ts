@@ -14,6 +14,9 @@
 // Then the drop by loss (Khoa's choice after the area measurement, 2026-12-06): a second slider
 // sets the price of one curve, as a factor times the allowed distance squared; a join goes when
 // one curve across it stays within the allowed distance and adds less area than that price.
+// Then the turn limit (Khoa, 2026-12-06: a curve that turns about 90° or more is no good): a third
+// slider sets the largest turn of one curve; a join goes only if the curve across turns no more.
+// It does not split curves that already turn more. Holes use the same limit.
 import { CORNER_ANGLE_DEGREES, CurvesWithinAllowedDistance, curves_within_allowed_distance, first_curves_for_outline } from "./curves_for_outline";
 import { load_body_skeleton_obj_world } from "./drawing_page_meshes";
 import { V2, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub } from "./math";
@@ -69,6 +72,9 @@ const allowed_distance_value = document.getElementById("allowed_distance_value")
 // distance squared, so it scales with the shape as the allowed distance does.
 const price_factor_slider = document.getElementById("price_factor_slider") as HTMLInputElement;
 const price_value = document.getElementById("price_value") as HTMLSpanElement;
+// In degrees; its range, step and start are in index.html.
+const largest_turn_slider = document.getElementById("largest_turn_slider") as HTMLInputElement;
+const largest_turn_value = document.getElementById("largest_turn_value") as HTMLSpanElement;
 const shape_select = document.getElementById("shape_select") as HTMLSelectElement;
 
 // One triangle of the mesh as drawn: its corners in picture mm and its grey (0..255).
@@ -443,9 +449,9 @@ function fill_shape_select(): void {
   }
 }
 
-// The curves for the sliders' allowed distance and price, then the status line and the picture.
-// Every line on its own (Khoa's plan: one at a time), all with the same allowed distance and
-// price. A hole
+// The curves for the sliders' allowed distance, price and largest turn, then the status line and
+// the picture. Every line on its own (Khoa's plan: one at a time), all with the same allowed
+// distance, price and largest turn. A hole
 // smaller than the allowed distance gets no curves: a curve straight across it would already be
 // within the distance of all its points, so it cannot change the curves that matter.
 function recompute_curves(): void {
@@ -455,10 +461,12 @@ function recompute_curves(): void {
   const price_factor = Number(price_factor_slider.value);
   const price_mm2 = price_factor * allowed_distance_mm * allowed_distance_mm;
   price_value.textContent = `${price_factor.toFixed(1)} × allowed distance² = ${price_mm2.toFixed(2)} mm²`;
+  const largest_turn_degrees = Number(largest_turn_slider.value);
+  largest_turn_value.textContent = `${largest_turn_degrees.toFixed(0)}°`;
   const started_ms = performance.now();
   shown_lines.forEach((line, position) => {
     const is_too_small_hole = position > 0 && line.larger_size_mm < allowed_distance_mm;
-    line.curves = is_too_small_hole ? null : curves_within_allowed_distance(line.points_mm, allowed_distance_mm, price_mm2);
+    line.curves = is_too_small_hole ? null : curves_within_allowed_distance(line.points_mm, allowed_distance_mm, price_mm2, largest_turn_degrees);
   });
   const compute_ms = performance.now() - started_ms;
   const all_curves = shown_lines.flatMap((line) => (line.curves === null ? [] : [line.curves]));
@@ -477,7 +485,7 @@ function recompute_curves(): void {
         `${curves.curves.length} curves, area ${curves.area_mm2.toFixed(2)} mm², furthest off ${curves.furthest_off === null ? "-" : curves.furthest_off.distance_mm.toFixed(2)} mm`,
     );
   });
-  console.log(`${PAGE_NAME}: allowed ${allowed_distance_mm.toFixed(3)} mm, price ${price_mm2.toFixed(3)} mm²: all lines ${compute_ms.toFixed(0)} ms`);
+  console.log(`${PAGE_NAME}: allowed ${allowed_distance_mm.toFixed(3)} mm, price ${price_mm2.toFixed(3)} mm², largest turn ${largest_turn_degrees}°: all lines ${compute_ms.toFixed(0)} ms`);
   // Only counts here, summed over the lines: with many corners a list of every turn would not
   // fit (it is in the console).
   let status_text =
@@ -501,6 +509,7 @@ show_mesh_checkbox.addEventListener("change", draw);
 show_curves_checkbox.addEventListener("change", draw);
 allowed_distance_slider.addEventListener("input", recompute_curves);
 price_factor_slider.addEventListener("input", recompute_curves);
+largest_turn_slider.addEventListener("input", recompute_curves);
 
 function show_shape_of_hash_reporting_failure(): void {
   show_shape_of_hash().catch((error) => {

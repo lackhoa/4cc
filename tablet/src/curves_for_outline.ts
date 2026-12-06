@@ -36,6 +36,10 @@ const CURVE_PIECES_FOR_NEAREST = 200;
 // answer breaks the bound, the best answer lies on it, so that length is held at the floor and
 // the other fitted again.
 const SMALLEST_HANDLE_SHARE_OF_CHORD = 0.02;
+// The curve is looked at as this many steps when adding up how far it turns. Enough for the
+// drop pass's turn limit, which is a coarse rule in steps of 5 degrees, and cheap: the drop pass
+// measures the turn of every curve across a join in every round.
+const CURVE_STEPS_FOR_TURN = 32;
 
 // The outline point of a run that is furthest from the run's curve.
 export type FurthestOffPoint = {
@@ -277,6 +281,33 @@ function curve_samples(control: [V2, V2, V2, V2]): V2[] {
   return samples;
 }
 
+// How far the curve turns, in degrees: the change of its direction added up along the curve,
+// each change counted as positive. Why not the angle between the two end directions: an S shape
+// turns one way and back, and its ends can point the same way.
+// A place where the curve has no direction (zero speed, a cusp) is skipped.
+export function curve_turn_degrees(control: [V2, V2, V2, V2]): number {
+  const [p0, p1, p2, p3] = control;
+  let turn_radians = 0;
+  let previous_angle: number | null = null;
+  for (let j = 0; j <= CURVE_STEPS_FOR_TURN; j++) {
+    const t = j / CURVE_STEPS_FOR_TURN, u = 1 - t;
+    // The cubic's derivative: its direction at t.
+    const dx = 3 * u * u * (p1.x - p0.x) + 6 * u * t * (p2.x - p1.x) + 3 * t * t * (p3.x - p2.x);
+    const dy = 3 * u * u * (p1.y - p0.y) + 6 * u * t * (p2.y - p1.y) + 3 * t * t * (p3.y - p2.y);
+    if (dx === 0 && dy === 0) continue;
+    const angle = Math.atan2(dy, dx);
+    if (previous_angle !== null) {
+      // The change taken the short way round, between -180 and 180 degrees.
+      let change = angle - previous_angle;
+      if (change > Math.PI) change -= 2 * Math.PI;
+      else if (change < -Math.PI) change += 2 * Math.PI;
+      turn_radians += Math.abs(change);
+    }
+    previous_angle = angle;
+  }
+  return (turn_radians * 180) / Math.PI;
+}
+
 // One curve for the outline from first_index forwards to last_index (going round). The ends are
 // those outline points; the handle directions come from the joins there; the two handle
 // lengths are the ones that bring the curve closest to the points between (least squares),
@@ -457,8 +488,9 @@ export function curves_after_one_split(points_mm: V2[], curves: CurvesForOutline
 // (Khoa's choice, 2026-12-06): loss = area between the curves and the outline (mm²) + `price_mm2`
 // x number of curves. Dropping a join puts one curve, from the join before to the join after,
 // in place of its two: one curve less, and the area changes by the "area added". A join can go
-// when that one curve keeps every outline point within `allowed_distance_mm` (the hard limit)
-// and the area added is under the price, i.e. the drop lowers the loss. Of those, the join with
+// when that one curve keeps every outline point within `allowed_distance_mm` and turns by no more
+// than `largest_turn_degrees` (curve_turn_degrees), the two hard limits, and the area added is
+// under the price, i.e. the drop lowers the loss. Of those, the join with
 // the smallest area added goes first; then all joins are measured again on the curves as they
 // are now, until none can go. Never fewer than two joins.
 // The area added can be below 0 (one curve fits closer than the two did: the fit is least
@@ -467,11 +499,15 @@ export function curves_after_one_split(points_mm: V2[], curves: CurvesForOutline
 // Why one drop at a time, smallest first, rather than every join under the price at once: a drop
 // changes the curves on both sides, so the area its neighbours would add is no longer the one
 // measured.
+// Why a turn limit (Khoa, 2026-12-06): a curve that turns about 90 degrees or more is no good
+// (the mandible's back ends, where the curve across a dropped 76 degree corner turned 130). The
+// limit only stops a join from going; curves that already turn more after the splits stay.
 export function curves_with_joins_dropped_by_loss(
   points_mm: V2[],
   curves: CurvesForOutline,
   allowed_distance_mm: number,
   price_mm2: number,
+  largest_turn_degrees: number,
 ): { curves: CurvesForOutline; dropped_joins: CurveJoin[]; area_mm2: number } {
   const joins = [...curves.joins];
   const new_curves = [...curves.curves];
@@ -498,6 +534,7 @@ export function curves_with_joins_dropped_by_loss(
       const next = (position + 1) % joins.length;
       const across = across_of(joins[previous], joins[next]);
       if (across.furthest_off !== null && across.furthest_off.distance_mm > allowed_distance_mm) continue;
+      if (curve_turn_degrees(across.control_points_mm) > largest_turn_degrees) continue;
       const area_added_mm2 = across.area_mm2 - new_curves[previous].area_mm2 - new_curves[position].area_mm2;
       if (area_added_mm2 >= price_mm2) continue;
       if (best === null || area_added_mm2 < best.area_added_mm2) best = { position, area_added_mm2, across };
@@ -547,14 +584,20 @@ export type CurvesWithinAllowedDistance = CurvesForOutline & {
 // The curves for the outline with every outline point within `allowed_distance_mm` of its
 // curve where the splits can reach that (Khoa's decision Q13): the first curves, then split at
 // the furthest-off point while that is further than allowed, then the joins dropped that are not
-// worth their curve at `price_mm2` per curve (see curves_with_joins_dropped_by_loss); at price 0
-// no join is dropped.
+// worth their curve at `price_mm2` per curve, where the curve across turns by no more than
+// `largest_turn_degrees` (see curves_with_joins_dropped_by_loss); at price 0 no join is dropped.
+// The turn limit does not split: it only stops a join from being dropped.
 // Why the drop runs after the splits, not before: before any split the curve across a corner
 // runs to the far corners and is off by more than the allowed distance for reasons that have
 // nothing to do with that corner, so the test would say little about the corner itself. After
 // the splits the join's neighbours are near it, and the test asks only whether this join is
 // needed.
-export function curves_within_allowed_distance(points_mm: V2[], allowed_distance_mm: number, price_mm2: number): CurvesWithinAllowedDistance {
+export function curves_within_allowed_distance(
+  points_mm: V2[],
+  allowed_distance_mm: number,
+  price_mm2: number,
+  largest_turn_degrees: number,
+): CurvesWithinAllowedDistance {
   let curves = first_curves_for_outline(points_mm);
   // Every split makes one outline point between a curve's ends into a start point, and a curve
   // with no point between its ends cannot be split; so after as many splits as there are outline
@@ -580,6 +623,6 @@ export function curves_within_allowed_distance(points_mm: V2[], allowed_distance
   if (price_mm2 <= 0) {
     return { ...curves, dropped_joins: [], area_mm2: total_area_mm2(curves.curves), split_count, is_split_cap_hit };
   }
-  const dropped = curves_with_joins_dropped_by_loss(points_mm, curves, allowed_distance_mm, price_mm2);
+  const dropped = curves_with_joins_dropped_by_loss(points_mm, curves, allowed_distance_mm, price_mm2, largest_turn_degrees);
   return { ...dropped.curves, dropped_joins: dropped.dropped_joins, area_mm2: dropped.area_mm2, split_count, is_split_cap_hit };
 }
