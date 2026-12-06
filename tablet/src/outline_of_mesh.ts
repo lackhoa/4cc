@@ -74,7 +74,6 @@ function used_positions(mesh: MeshTriangles): V3[] {
   return used_indices.map((index) => mesh.positions[index]);
 }
 
-// TOUR mesh-outline-to-curves/side-shown-first
 // The view in which the mesh looks broadest: along the direction in which its vertices spread
 // least (the smallest principal axis), the picture's x along the direction in which they
 // spread most. Asks nothing about the shape. The signs are fixed by

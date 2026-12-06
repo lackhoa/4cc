@@ -3,18 +3,18 @@
 // scale bar in mm (plan-simple-patches-for-any-shape step 1). Under the outline, the mesh
 // itself in the same projection (its triangles facing the eye, flat shaded, with their edges),
 // so the outline can be judged against it. Over it (step 2, curves_for_outline.ts), the first
-// curves (one between each two neighbouring corners, step 2b): their start points, smooth join
+// curves (one between each two neighbouring corners, step 2b): their start points, smooth knot
 // or corner, and the outline point furthest off. Step 4: a slider sets the allowed distance in
 // mm, the one steering number; the curves are recomputed with curves_within_allowed_distance
-// (split at the furthest-off point until within it, then joins dropped, see below). Dropped
-// joins stay visible: hollow squares (corners) and hollow circles (smooth joins).
+// (split at the furthest-off point until within it, then knots dropped, see below). Dropped
+// knots stay visible: hollow squares (corners) and hollow circles (smooth knots).
 // Step 5: a choice of four test shapes, very different, to see whether the same method and
 // slider position suit all of them; the holes of the outline get curves too, each line on its
 // own.
 // Then the drop by loss (Khoa's choice after the area measurement, 2026-12-06): the price of one
-// curve, as a factor times the allowed distance squared; a join goes when one curve across it
+// curve, as a factor times the allowed distance squared; a knotgoes when one curve across it
 // stays within the allowed distance and adds less area than that price.
-// Then the turn limit (Khoa, 2026-12-06: a curve that turns about 90° or more is no good): a join
+// Then the turn limit (Khoa, 2026-12-06: a curve that turns about 90° or more is no good): a knot
 // goes only if the curve across turns no more than the largest turn. It does not split curves
 // that already turn more. Holes use the same limit.
 // Step 6c: price and turn had sliders; Khoa found their start values (2 and 60°) suit all four
@@ -63,7 +63,6 @@ const START_POINT_COLOR = "#ffffff";
 // first start points stay the ones that stand out.
 const SPLIT_POINT_COLOR = "#ffd84d";
 const FURTHEST_OFF_COLOR = "#ff5c8a";
-// TOUR mesh-outline-to-curves/the-page
 // The allowed-distance slider, in mask cells and shares of the outline's larger size (width or
 // height). Lowest: 3 cells; below that the curves would follow the outline's staircase (steps
 // of one cell). Highest: 5 % of the larger size, where the phalanx is down to its first curves.
@@ -73,9 +72,7 @@ const FURTHEST_OFF_COLOR = "#ff5c8a";
 // - The range and start are set from the first side and stay while the mesh is turned, so the
 //   allowed distance is one number for the shape.
 const SLIDER_LOWEST_CELLS = 3;
-// TOUR mesh-outline-to-curves/the-page
 const SLIDER_HIGHEST_SHARE = 0.05;
-// TOUR mesh-outline-to-curves/the-page
 const SLIDER_START_SHARE = 0.015;
 // Steps across the slider's range: fine enough that one step moves the distance by well under
 // the staircase cell on the phalanx (about 0.004 mm).
@@ -220,9 +217,9 @@ function draw_mesh_triangles(context: CanvasRenderingContext2D, canvas_point: (p
   context.stroke();
 }
 
-// The curves, then the start points (round: smooth join, square: corner; white: a first start
-// point, smaller yellow: added by a split), the dropped joins (small hollow white squares for
-// corners, circles for smooth joins), then the outline point furthest off with a line to the
+// The curves, then the start points (round: smooth knot, square: corner; white: a first start
+// point, smaller yellow: added by a split), the dropped knots (small hollow white squares for
+// corners, circles for smooth knots), then the outline point furthest off with a line to the
 // nearest place on its curve and its distance.
 function draw_curves(
   context: CanvasRenderingContext2D,
@@ -244,22 +241,22 @@ function draw_curves(
 
   context.strokeStyle = "#000000";
   context.lineWidth = 1;
-  for (const join of curves.joins) {
-    const point = canvas_point(outline_points_mm[join.outline_index]);
-    const is_added_by_split = !first_start_indices.includes(join.outline_index);
+  for (const knot of curves.knots) {
+    const point = canvas_point(outline_points_mm[knot.outline_index]);
+    const is_added_by_split = !first_start_indices.includes(knot.outline_index);
     const half_size = is_added_by_split ? 3.5 : 5;
     context.fillStyle = is_added_by_split ? SPLIT_POINT_COLOR : START_POINT_COLOR;
     context.beginPath();
-    if (join.is_corner) context.rect(point.x - half_size, point.y - half_size, 2 * half_size, 2 * half_size);
+    if (knot.is_corner) context.rect(point.x - half_size, point.y - half_size, 2 * half_size, 2 * half_size);
     else context.arc(point.x, point.y, half_size + 0.5, 0, 2 * Math.PI);
     context.fill();
     context.stroke();
   }
-  // Dropped joins: outline only, white with a dark edge on each side so it reads on the mesh.
-  for (const join of curves.dropped_joins) {
-    const point = canvas_point(outline_points_mm[join.outline_index]);
+  // Dropped knots: outline only, white with a dark edge on each side so it reads on the mesh.
+  for (const knot of curves.dropped_knots) {
+    const point = canvas_point(outline_points_mm[knot.outline_index]);
     context.beginPath();
-    if (join.is_corner) context.rect(point.x - 4, point.y - 4, 8, 8);
+    if (knot.is_corner) context.rect(point.x - 4, point.y - 4, 8, 8);
     else context.arc(point.x, point.y, 4.5, 0, 2 * Math.PI);
     context.strokeStyle = "#000000";
     context.lineWidth = 3;
@@ -468,8 +465,8 @@ function show_outline_and_curves(outline: Outline): void {
   // start points added by a split apart.
   shown_lines = [outline.points_mm, ...outline.hole_lines_mm].map((points_mm, line) => {
     const curves = first_curves_for_outline(points_mm);
-    const join_texts = curves.joins.map((join) => `${join.outline_index} ${join.is_corner ? "corner" : "smooth"} (turn ${join.turn_degrees.toFixed(0)}°)`);
-    console.log(`${PAGE_NAME}: line ${line}: first curves: ${curves.corner_indices.length} corners, ${curves.curves.length} curves, start points ${join_texts.join(", ")}`);
+    const knot_texts = curves.knots.map((knot) => `${knot.outline_index} ${knot.is_corner ? "corner" : "smooth"} (turn ${knot.turn_degrees.toFixed(0)}°)`);
+    console.log(`${PAGE_NAME}: line ${line}: first curves: ${curves.corner_indices.length} corners, ${curves.curves.length} curves, start points ${knot_texts.join(", ")}`);
     return { points_mm, first_start_indices: curves.start_indices, larger_size_mm: larger_size_of_points(points_mm), curves: null };
   });
 
@@ -491,7 +488,6 @@ let drag_last: V2 | null = null;
 // Counts the turns, so the outline of a side that a later turn overtook does not show.
 let turn_count = 0;
 
-// TOUR mesh-outline-to-curves/the-page
 // Turning (step 7), chosen by Claude: a trackball (each turn about the picture's own axes),
 // half a turn per canvas width. Only the mesh moves while dragging; the outline and curves are
 // made when the pointer is let go, because together they take 100 to 350 ms.
@@ -581,7 +577,6 @@ function recompute_curves(): void {
     `${allowed_distance_mm.toFixed(2)} mm (${((100 * allowed_distance_mm) / larger_size_mm).toFixed(1)} % of ${larger_size_mm.toFixed(1)} mm, the larger of the outline's width and height seen from the first side); ` +
     `price of one curve ${CURVE_PRICE_FACTOR} × allowed distance² = ${price_mm2.toFixed(2)} mm²; largest turn of one curve ${LARGEST_TURN_DEGREES}°`;
   const started_ms = performance.now();
-  // TOUR mesh-outline-to-curves/the-page
   // Each line on its own: the outer line and every hole get their own curves, all with the
   // same allowed distance (Khoa's plan). A hole smaller than the allowed distance gets none,
   // because a curve straight across it is already within the distance (chosen by Claude).
@@ -602,7 +597,7 @@ function recompute_curves(): void {
     }
     console.log(
       `${PAGE_NAME}: allowed ${allowed_distance_mm.toFixed(3)} mm, price ${price_mm2.toFixed(3)} mm²: line ${position}: ${curves.split_count} splits, ` +
-        `dropped joins [${curves.dropped_joins.map((join) => `${join.outline_index} ${join.is_corner ? "corner" : "smooth"}`).join(", ")}], ` +
+        `dropped knots [${curves.dropped_knots.map((knot) => `${knot.outline_index} ${knot.is_corner ? "corner" : "smooth"}`).join(", ")}], ` +
         `${curves.curves.length} curves, area ${curves.area_mm2.toFixed(2)} mm², furthest off ${curves.furthest_off === null ? "-" : curves.furthest_off.distance_mm.toFixed(2)} mm`,
     );
   });
@@ -610,7 +605,7 @@ function recompute_curves(): void {
   // Only counts here, summed over the lines: with many corners a list of every turn would not
   // fit (it is in the console).
   let status_text =
-    `${outline_status_text}; ${total((curves) => curves.corner_indices.length)} corners found, ${total((curves) => curves.dropped_joins.length)} joins dropped, ` +
+    `${outline_status_text}; ${total((curves) => curves.corner_indices.length)} corners found, ${total((curves) => curves.dropped_knots.length)} knots dropped, ` +
     `${total((curves) => curves.split_count)} splits, ${total((curves) => curves.curves.length)} curves, ` +
     `area ${total((curves) => curves.area_mm2).toFixed(1)} mm², furthest off ${furthest_off_text}`;
   const without_curves_count = shown_lines.length - all_curves.length;
@@ -619,8 +614,8 @@ function recompute_curves(): void {
   const few_corner_count = all_curves.filter((curves) => curves.corner_indices.length < 2).length;
   if (few_corner_count > 0) status_text += ` (${few_corner_count} lines with fewer than two corners: their first curves start from the two points furthest apart)`;
   status_text +=
-    ` (square: corner, where the outline turns by more than ${CORNER_ANGLE_DEGREES}°; round dot: smooth join; ` +
-    `yellow: added by a split; hollow square or circle: a dropped corner or smooth join)`;
+    ` (square: corner, where the outline turns by more than ${CORNER_ANGLE_DEGREES}°; round dot: smooth knot; ` +
+    `yellow: added by a split; hollow square or circle: a dropped corner or smooth knot)`;
   show_status(status_text, false);
   draw();
 }

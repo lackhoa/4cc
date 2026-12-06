@@ -11,8 +11,9 @@ factor 2 and the turn limit 60°, by eye on the phalanx, mandible, scapula and p
 were chosen by Claude and not tested on their own.
 
 The stops are in the order the program runs: the mesh to the outline (`outline_of_mesh.ts`),
-the outline to curves (`curves_for_outline.ts`), then what the page adds. Within a stop, the
-code blocks are in file order.
+then the outline to curves (`curves_for_outline.ts`). Which side is shown first and what the
+page adds are left out: they are not part of the algorithm. Within a stop, the code blocks are
+in file order.
 
 What is weakest, in Claude's view:
 
@@ -21,9 +22,6 @@ What is weakest, in Claude's view:
 2. Greedy splitting: within the allowed distance, but not with the fewest curves.
 3. The turn limit only stops drops. A curve that turns far by itself after the splits stays.
 4. Separate pieces get nothing. From some sides a real part of the shape gets no curves.
-
-## The side shown first
-`side-shown-first` d44f8468
 
 ## The outline is traced on a grid of cells
 `grid-of-cells` f693a9bd
@@ -34,7 +32,7 @@ What is weakest, in Claude's view:
 Weakest point 4.
 
 ## The whole program, and its one steering number
-`whole-program` 2d1e1914
+`whole-program` 543126f8
 
 ## Measuring a direction over 1 % of the length
 `measuring-a-direction` 417a92f4
@@ -45,29 +43,26 @@ Weakest point 1, with the next stop.
 `what-a-corner-is` 777eda30
 
 ## The start points
-`start-points` 2aa25399
+`start-points` db1dc497
 
-## Corner or smooth join
-`corner-or-smooth-join` 0e822ba1
+## Corner or smooth knot
+`corner-or-smooth-knot` d63e8d1e
 
 ## Fitting one curve
-`fitting-one-curve` c5d51de3
+`fitting-one-curve` c65ac90a
 
 ## How distance and area are measured
 `distance-and-area` 41c2b331
 
 ## Splitting at the furthest-off point
-`splitting` d978393e
+`splitting` a598d0ac
 
 Weakest point 2.
 
-## Dropping joins by loss
-`dropping-joins` 3f332b88
+## Dropping knots by loss
+`dropping-knots` 344ca728
 
 ## The turn of a curve and the 60° limit
 `turn-limit` 2d287ed0
 
 Weakest point 3.
-
-## What the page adds
-`the-page` a80b7386

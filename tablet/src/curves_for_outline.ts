@@ -6,7 +6,7 @@
 // tasks/autodraw_draw_as_data/figure-few-curves-for-a-2d-outline.html.
 //
 // Shaped for the steps after this one: splitting a curve at its furthest-off point is
-// fitted_curve_for_run on the two halves plus join_at on the new point, so both are exported
+// fitted_curve_for_run on the two halves plus knot_at on the new point, so both are exported
 // and take any run of the outline, not only the first two.
 //
 // Pure: works on points in mm, names no bone and imports nothing from a page.
@@ -23,16 +23,16 @@ import { V2 } from "./math";
 //
 // - Chosen by Claude, not tested on its own.
 // - Everything later that speaks of a direction or a turn of the outline uses this span: the
-//   corner test, corner or smooth at each join, and the handle directions.
+//   corner test, corner or smooth at each knot, and the handle directions.
 // - Weakness: it is a share of the whole length. On a long outline with small real details
 //   (the teeth of the mandible) the span is longer than the detail, which is smoothed away.
 const OUTLINE_DIRECTION_SPAN_SHARE = 0.01;
 // TOUR mesh-outline-to-curves/what-a-corner-is
 // A start point where the outline turns by more than this, measured over the span above, is a
-// corner: each curve meeting there keeps its own handle direction. Below it, a smooth join.
+// corner: each curve meeting there keeps its own handle direction. Below it, a smooth knot.
 //
 // - Chosen by Claude. Khoa has never moved it on its own.
-// - The whole result hangs on it: the corners are the first start points, and every join (the
+// - The whole result hangs on it: the corners are the first start points, and every knot (the
 //   first ones and those added by splits) is a corner or smooth by this same number.
 // - Weakness: it is measured over the 1 % span. A sharp corner smaller than the span reads as a
 //   gentle bend, and a round end that turns fast can read as a corner.
@@ -56,9 +56,9 @@ const SMALLEST_HANDLE_SHARE_OF_CHORD = 0.02;
 // TOUR mesh-outline-to-curves/turn-limit
 // The curve is looked at as this many steps when adding up how far it turns. Enough for the
 // drop pass's turn limit, which is a coarse rule (a round 60 degrees), and cheap: the drop pass
-// measures the turn of every curve across a join in every round. Chosen by Claude.
+// measures the turn of every curve across a knot in every round. Chosen by Claude.
 const CURVE_STEPS_FOR_TURN = 32;
-// TOUR mesh-outline-to-curves/dropping-joins
+// TOUR mesh-outline-to-curves/dropping-knots
 // The price of one curve in the drop pass, as this factor times the allowed distance squared
 // (mm²), so it scales with the shape as the allowed distance does. 2 was the start value of the
 // page's price slider; Khoa looked at the phalanx, mandible, scapula and pelvis with it on
@@ -67,7 +67,7 @@ const CURVE_STEPS_FOR_TURN = 32;
 // - Weakness: found by eye on four shapes only.
 export const CURVE_PRICE_FACTOR = 2;
 // TOUR mesh-outline-to-curves/turn-limit
-// The most one curve across a dropped join may turn (curve_turn_degrees), in degrees. Khoa finds
+// The most one curve across a dropped knot may turn (curve_turn_degrees), in degrees. Khoa finds
 // curves that turn about 90 degrees or more no good; 60 was the start value of the page's slider,
 // and his look at the same four shapes on 2026-12-06 found it suits all of them, so it became fixed.
 export const LARGEST_TURN_DEGREES = 60;
@@ -94,7 +94,7 @@ export type OutlineCurve = {
 };
 
 // Where two curves meet, at an outline point.
-export type CurveJoin = {
+export type CurveKnot = {
   outline_index: number;
   is_corner: boolean;
   // How much the outline turns there, measured over the direction span: 0 on a straight line.
@@ -108,7 +108,7 @@ export type CurvesForOutline = {
   // In outline order; curve k runs from start k to start k + 1, the last back to the first.
   start_indices: number[];
   curves: OutlineCurve[];
-  joins: CurveJoin[];
+  knots: CurveKnot[];
   // Over all curves; null only when no curve has points between its ends.
   furthest_off: (FurthestOffPoint & { curve_index: number }) | null;
 };
@@ -228,14 +228,14 @@ function turn_degrees_at(points: V2[], outline_index: number, span_mm: number): 
   return (Math.acos(Math.max(-1, Math.min(1, cosine))) * 180) / Math.PI;
 }
 
-// TOUR mesh-outline-to-curves/corner-or-smooth-join
+// TOUR mesh-outline-to-curves/corner-or-smooth-knot
 // Whether the outline turns at `outline_index` by more than CORNER_ANGLE_DEGREES.
 //
 // - Chosen by Claude, not tested on its own: one test, the same 35° as the corner search, for
-//   every join, so every corner found comes out as a corner.
-// - Weakness: a join is either a full corner or fully smooth, nothing between. A bend that
+//   every knot, so every corner found comes out as a corner.
+// - Weakness: a knot is either a full corner or fully smooth, nothing between. A bend that
 //   turns just under 35° gets one straight line through both handles, so the curves round it.
-export function join_at(points: V2[], outline_index: number): CurveJoin {
+export function knot_at(points: V2[], outline_index: number): CurveKnot {
   const turn_degrees = turn_degrees_at(points, outline_index, direction_span_mm(points));
   return { outline_index, is_corner: turn_degrees > CORNER_ANGLE_DEGREES, turn_degrees };
 }
@@ -250,7 +250,7 @@ export function join_at(points: V2[], outline_index: number): CurveJoin {
 // span therefore leaves one point per corner. Corners further apart than that are all kept here,
 // even when the curve does not need them (a rounded end whose turn hovers at the threshold gives
 // two on the test phalanx, 1.2 mm apart): curves_within_allowed_distance drops those when they
-// are not worth their curve (curves_with_joins_dropped_by_loss).
+// are not worth their curve (curves_with_knots_dropped_by_loss).
 // Equal turns (the staircase can give a run of the same value) keep the first one found.
 export function corners_of_outline(points: V2[]): number[] {
   const count = points.length;
@@ -278,16 +278,16 @@ export function corners_of_outline(points: V2[]): number[] {
   return kept.sort((first, second) => first - second);
 }
 
-// TOUR mesh-outline-to-curves/corner-or-smooth-join
+// TOUR mesh-outline-to-curves/corner-or-smooth-knot
 // The direction of the handle of a curve that leaves the point `outline_index` towards `side`.
-// At a smooth join the handles of both curves lie on one straight line (the mean of the two
+// At a smooth knot the handles of both curves lie on one straight line (the mean of the two
 // sides' directions), so the curves join without a kink. At a corner each side follows its own
 // flank of the outline.
-function handle_direction(points: V2[], join: CurveJoin, side: 1 | -1): V2 {
+function handle_direction(points: V2[], knot: CurveKnot, side: 1 | -1): V2 {
   const span_mm = direction_span_mm(points);
-  const own = outline_direction(points, join.outline_index, side, span_mm);
-  if (join.is_corner) return own;
-  const other = outline_direction(points, join.outline_index, side === 1 ? -1 : 1, span_mm);
+  const own = outline_direction(points, knot.outline_index, side, span_mm);
+  if (knot.is_corner) return own;
+  const other = outline_direction(points, knot.outline_index, side === 1 ? -1 : 1, span_mm);
   return unit(own.x - other.x, own.y - other.y);
 }
 
@@ -330,7 +330,7 @@ function curve_samples(control: [V2, V2, V2, V2]): V2[] {
 // A place where the curve has no direction (zero speed, a cusp) is skipped.
 //
 // - Adding up every change as positive was chosen by Claude.
-// - Weakness: the 60° limit only stops a join from being dropped. Nothing splits a curve that
+// - Weakness: the 60° limit only stops a knot from being dropped. Nothing splits a curve that
 //   turns more than 60° after the splits, so such curves stay.
 export function curve_turn_degrees(control: [V2, V2, V2, V2]): number {
   const [p0, p1, p2, p3] = control;
@@ -357,22 +357,22 @@ export function curve_turn_degrees(control: [V2, V2, V2, V2]): number {
 
 // TOUR mesh-outline-to-curves/fitting-one-curve
 // One curve for the outline from first_index forwards to last_index (going round). The ends are
-// those outline points; the handle directions come from the joins there; the two handle
+// those outline points; the handle directions come from the knots there; the two handle
 // lengths are the ones that bring the curve closest to the points between (least squares),
 // with each point matched to the nearest place on the curve again between rounds.
 //
 // - Chosen by Claude, none tested on its own: ends and handle directions fixed, only the two
 //   lengths fitted, 4 rounds, the 2 % floor.
 // - Why fix the directions: two numbers instead of four, a problem with one answer, and a
-//   smooth join stays smooth.
+//   smooth knot stays smooth.
 // - Weakness: the curve is not the closest cubic. A handle direction measured badly (over a
 //   noisy span) cannot be repaired by the fit.
 // - The fit makes the squared distances small, not the area the drop pass measures. So one
-//   curve across a join can fit closer than its two did.
+//   curve across a knot can fit closer than its two did.
 // - A run with fewer than 4 points (ends included) is not fitted: both handles get the floor.
-export function fitted_curve_for_run(points: V2[], first_join: CurveJoin, last_join: CurveJoin): OutlineCurve {
+export function fitted_curve_for_run(points: V2[], first_knot: CurveKnot, last_knot: CurveKnot): OutlineCurve {
   const count = points.length;
-  const first_index = first_join.outline_index, last_index = last_join.outline_index;
+  const first_index = first_knot.outline_index, last_index = last_knot.outline_index;
   const run_indices: number[] = [];
   for (let i = first_index; ; i = (i + 1) % count) {
     run_indices.push(i);
@@ -380,8 +380,8 @@ export function fitted_curve_for_run(points: V2[], first_join: CurveJoin, last_j
   }
   const run = run_indices.map((i) => points[i]);
   const first = run[0], last = run[run.length - 1];
-  const direction_1 = handle_direction(points, first_join, 1);
-  const direction_2 = handle_direction(points, last_join, -1);
+  const direction_1 = handle_direction(points, first_knot, 1);
+  const direction_2 = handle_direction(points, last_knot, -1);
   const directions_dot = direction_1.x * direction_2.x + direction_1.y * direction_2.y;
   const chord = distance(first, last);
 
@@ -503,11 +503,11 @@ function start_indices_for_outline(points: V2[], corner_indices: number[]): numb
 export function first_curves_for_outline(points_mm: V2[]): CurvesForOutline {
   const corner_indices = corners_of_outline(points_mm);
   const start_indices = start_indices_for_outline(points_mm, corner_indices);
-  // join_at tells a corner from a smooth join the same way the corner search does, so every
+  // knot_at tells a corner from a smooth knot the same way the corner search does, so every
   // found corner comes out as a corner here.
-  const joins = start_indices.map((index) => join_at(points_mm, index));
-  const curves = joins.map((join, k) => fitted_curve_for_run(points_mm, join, joins[(k + 1) % joins.length]));
-  return { corner_indices, start_indices, curves, joins, furthest_off: worst_furthest_off(curves) };
+  const knots = start_indices.map((index) => knot_at(points_mm, index));
+  const curves = knots.map((knot, k) => fitted_curve_for_run(points_mm, knot, knots[(k + 1) % knots.length]));
+  return { corner_indices, start_indices, curves, knots, furthest_off: worst_furthest_off(curves) };
 }
 
 function worst_furthest_off(curves: OutlineCurve[]): CurvesForOutline["furthest_off"] {
@@ -521,9 +521,9 @@ function worst_furthest_off(curves: OutlineCurve[]): CurvesForOutline["furthest_
 
 // TOUR mesh-outline-to-curves/splitting
 // One split (plan step 3): the curve holding the overall furthest-off point is cut there. The new
-// start point's join comes from join_at (smooth or corner, by the same test as the corners), and
+// start point's knot comes from knot_at (smooth or corner, by the same test as the corners), and
 // the two halves are fitted again with fitted_curve_for_run. Every other curve is kept as it
-// is: a curve depends only on its own run and its two joins, and those did not change. Returns
+// is: a curve depends only on its own run and its two knots, and those did not change. Returns
 // `curves` itself when there is nothing to split (no curve has points between its ends).
 //
 // - Cutting at the furthest-off point was Claude's proposal; Khoa chose that every point must
@@ -540,17 +540,17 @@ function worst_furthest_off(curves: OutlineCurve[]): CurvesForOutline["furthest_
 export function curves_after_one_split(points_mm: V2[], curves: CurvesForOutline): CurvesForOutline {
   if (curves.furthest_off === null) return curves;
   const split_curve = curves.furthest_off.curve_index;
-  const next = (split_curve + 1) % curves.joins.length;
-  const new_join = join_at(points_mm, curves.furthest_off.outline_index);
-  const first_half = fitted_curve_for_run(points_mm, curves.joins[split_curve], new_join);
-  const second_half = fitted_curve_for_run(points_mm, new_join, curves.joins[next]);
+  const next = (split_curve + 1) % curves.knots.length;
+  const new_knot = knot_at(points_mm, curves.furthest_off.outline_index);
+  const first_half = fitted_curve_for_run(points_mm, curves.knots[split_curve], new_knot);
+  const second_half = fitted_curve_for_run(points_mm, new_knot, curves.knots[next]);
   // The new start goes right after the split curve's start, so curve k still runs from start k
   // to start k + 1.
   const start_indices = [...curves.start_indices];
-  const joins = [...curves.joins];
+  const knots = [...curves.knots];
   const new_curves = [...curves.curves];
-  start_indices.splice(split_curve + 1, 0, new_join.outline_index);
-  joins.splice(split_curve + 1, 0, new_join);
+  start_indices.splice(split_curve + 1, 0, new_knot.outline_index);
+  knots.splice(split_curve + 1, 0, new_knot);
   new_curves.splice(split_curve, 1, first_half, second_half);
   // When the last curve (the one going round past the outline's point 0) is split beyond point
   // 0, the new start has the smallest index but sits last: turn the lists so the smallest index
@@ -562,70 +562,70 @@ export function curves_after_one_split(points_mm: V2[], curves: CurvesForOutline
     corner_indices: curves.corner_indices,
     start_indices: turned(start_indices),
     curves: turned_curves,
-    joins: turned(joins),
+    knots: turned(knots),
     furthest_off: worst_furthest_off(turned_curves),
   };
 }
 
-// TOUR mesh-outline-to-curves/dropping-joins
-// The joins of `curves` (corner or smooth, found or added by a split) taken away by the loss
+// TOUR mesh-outline-to-curves/dropping-knots
+// The knots of `curves` (corner or smooth, found or added by a split) taken away by the loss
 // (Khoa's choice, 2026-12-06): loss = area between the curves and the outline (mm²) + `price_mm2`
-// x number of curves. Dropping a join puts one curve, from the join before to the join after,
-// in place of its two: one curve less, and the area changes by the "area added". A join can go
+// x number of curves. Dropping a knot puts one curve, from the knot before to the knot after,
+// in place of its two: one curve less, and the area changes by the "area added". A knot can go
 // when that one curve keeps every outline point within `allowed_distance_mm` and turns by no more
 // than `largest_turn_degrees` (curve_turn_degrees), the two hard limits, and the area added is
-// under the price, i.e. the drop lowers the loss. Of those, the join with
-// the smallest area added goes first; then all joins are measured again on the curves as they
-// are now, until none can go. Never fewer than two joins.
+// under the price, i.e. the drop lowers the loss. Of those, the knot with
+// the smallest area added goes first; then all knots are measured again on the curves as they
+// are now, until none can go. Never fewer than two knots.
 // The area added can be below 0 (one curve fits closer than the two did: the fit is least
-// squares with handle directions fixed by the outline, not the smallest area), so such a join
+// squares with handle directions fixed by the outline, not the smallest area), so such a knot
 // goes at any price above 0.
 // Price 0 (Khoa's choice, 2026-12-06): no drop at all, the curves as they come in, even where one
-// curve across a join would fit closer than its two; the area is still reported, so a price of
+// curve across a knot would fit closer than its two; the area is still reported, so a price of
 // 0 shows the area the drop pass starts from. (The page's price is fixed above 0 now; checks in
 // tablet/tmp still use 0.)
-// Why one drop at a time, smallest first, rather than every join under the price at once: a drop
+// Why one drop at a time, smallest first, rather than every knot under the price at once: a drop
 // changes the curves on both sides, so the area its neighbours would add is no longer the one
 // measured.
 // Why a turn limit (Khoa, 2026-12-06): a curve that turns about 90 degrees or more is no good
 // (the mandible's back ends, where the curve across a dropped 76 degree corner turned 130). The
-// limit only stops a join from going; curves that already turn more after the splits stay.
+// limit only stops a knot from going; curves that already turn more after the splits stay.
 //
 // - The loss and both limits are Khoa's. The order (one at a time, smallest area added first)
 //   was chosen by Claude, not tested on its own.
-// - Weakness: greedy again. Dropping another join first could end with fewer curves.
-export function curves_with_joins_dropped_by_loss(
+// - Weakness: greedy again. Dropping another knot first could end with fewer curves.
+export function curves_with_knots_dropped_by_loss(
   points_mm: V2[],
   curves: CurvesForOutline,
   allowed_distance_mm: number,
   price_mm2: number,
   largest_turn_degrees: number,
-): { curves: CurvesForOutline; dropped_joins: CurveJoin[]; area_mm2: number } {
-  if (price_mm2 <= 0) return { curves, dropped_joins: [], area_mm2: total_area_mm2(curves.curves) };
-  const joins = [...curves.joins];
+): { curves: CurvesForOutline; dropped_knots: CurveKnot[]; area_mm2: number } {
+  if (price_mm2 <= 0) return { curves, dropped_knots: [], area_mm2: total_area_mm2(curves.curves) };
+  const knots = [...curves.knots];
   const new_curves = [...curves.curves];
-  const dropped_joins: CurveJoin[] = [];
-  // The curve across a run (and its area) depends only on the run's two end joins, and a join's
-  // kind depends only on its outline point (join_at); so each one is fitted once per call, not
+  const dropped_knots: CurveKnot[] = [];
+  // The curve across a run (and its area) depends only on the run's two end knots, and a knot's
+  // kind depends only on its outline point (knot_at); so each one is fitted once per call, not
   // again in every round of measuring.
   const across_by_ends = new Map<string, OutlineCurve>();
-  const across_of = (first_join: CurveJoin, last_join: CurveJoin): OutlineCurve => {
-    const key = `${first_join.outline_index} ${last_join.outline_index}`;
+  const across_of = (first_knot: CurveKnot, last_knot: CurveKnot): OutlineCurve => {
+    const key = `${first_knot.outline_index} ${last_knot.outline_index}`;
     let across = across_by_ends.get(key);
     if (across === undefined) {
-      across = fitted_curve_for_run(points_mm, first_join, last_join);
+      across = fitted_curve_for_run(points_mm, first_knot, last_knot);
       across_by_ends.set(key, across);
     }
     return across;
   };
-  while (joins.length > 2) {
+  while (knots.length > 2) {
     let best: { position: number; area_added_mm2: number; across: OutlineCurve } | null = null;
-    for (let position = 0; position < joins.length; position++) {
-      // Curve k runs from join k to join k + 1: the curves meeting at this join are previous and
+    for (let position = 0; position < knots.length; position++) {
+      // Curve k runs from knot k to knot k + 1: the curves meeting at this knot are previous and
       // position.
-      const previous = (position - 1 + joins.length) % joins.length;
-      const next = (position + 1) % joins.length;
-      const across = across_of(joins[previous], joins[next]);
+      const previous = (position - 1 + knots.length) % knots.length;
+      const next = (position + 1) % knots.length;
+      const across = across_of(knots[previous], knots[next]);
       if (across.furthest_off !== null && across.furthest_off.distance_mm > allowed_distance_mm) continue;
       if (curve_turn_degrees(across.control_points_mm) > largest_turn_degrees) continue;
       const area_added_mm2 = across.area_mm2 - new_curves[previous].area_mm2 - new_curves[position].area_mm2;
@@ -634,8 +634,8 @@ export function curves_with_joins_dropped_by_loss(
     }
     if (best === null) break;
     const position = best.position;
-    const previous = (position - 1 + joins.length) % joins.length;
-    dropped_joins.push(joins[position]);
+    const previous = (position - 1 + knots.length) % knots.length;
+    dropped_knots.push(knots[position]);
     // The one across takes the place of the first of the two curves.
     if (position === 0) {
       new_curves[previous] = best.across;
@@ -643,17 +643,17 @@ export function curves_with_joins_dropped_by_loss(
     } else {
       new_curves.splice(previous, 2, best.across);
     }
-    joins.splice(position, 1);
+    knots.splice(position, 1);
   }
   return {
     curves: {
       corner_indices: curves.corner_indices,
-      start_indices: joins.map((join) => join.outline_index),
+      start_indices: knots.map((knot) => knot.outline_index),
       curves: new_curves,
-      joins,
+      knots,
       furthest_off: worst_furthest_off(new_curves),
     },
-    dropped_joins: dropped_joins.sort((first, second) => first.outline_index - second.outline_index),
+    dropped_knots: dropped_knots.sort((first, second) => first.outline_index - second.outline_index),
     area_mm2: total_area_mm2(new_curves),
   };
 }
@@ -664,9 +664,9 @@ function total_area_mm2(curves: OutlineCurve[]): number {
 }
 
 export type CurvesWithinAllowedDistance = CurvesForOutline & {
-  // Joins (corners found, or points added by a split) that the drop pass took away, in outline
+  // Knots (corners found, or points added by a split) that the drop pass took away, in outline
   // order.
-  dropped_joins: CurveJoin[];
+  dropped_knots: CurveKnot[];
   // Between the curves and the outline, after the drop pass (the sum of OutlineCurve.area_mm2).
   area_mm2: number;
   split_count: number;
@@ -677,14 +677,16 @@ export type CurvesWithinAllowedDistance = CurvesForOutline & {
 // TOUR mesh-outline-to-curves/whole-program
 // The curves for the outline with every outline point within `allowed_distance_mm` of its
 // curve where the splits can reach that (Khoa's decision Q13): the first curves, then split at
-// the furthest-off point while that is further than allowed, then the joins dropped that are not
+// the furthest-off point while that is further than allowed, then the knots dropped that are not
 // worth their curve at CURVE_PRICE_FACTOR x allowed distance² per curve, where the curve across
-// turns by no more than LARGEST_TURN_DEGREES (see curves_with_joins_dropped_by_loss).
-// The turn limit does not split: it only stops a join from being dropped.
+// turns by no more than LARGEST_TURN_DEGREES (see curves_with_knots_dropped_by_loss).
+// A knot is a point of the outline where two neighbouring curves meet, a corner or a smooth knot;
+// drawing programs call it an anchor point.
+// The turn limit does not split: it only stops a knot from being dropped.
 // Why the drop runs after the splits, not before: before any split the curve across a corner
 // runs to the far corners and is off by more than the allowed distance for reasons that have
 // nothing to do with that corner, so the test would say little about the corner itself. After
-// the splits the join's neighbours are near it, and the test asks only whether this join is
+// the splits the knot's neighbours are near it, and the test asks only whether this knot is
 // needed.
 //
 // - The allowed distance is the one steering number: Khoa sets it with the page's slider.
@@ -696,8 +698,8 @@ export type CurvesWithinAllowedDistance = CurvesForOutline & {
 export function curves_within_allowed_distance(points_mm: V2[], allowed_distance_mm: number): CurvesWithinAllowedDistance {
   const split = curves_split_to_allowed_distance(points_mm, allowed_distance_mm);
   const price_mm2 = CURVE_PRICE_FACTOR * allowed_distance_mm * allowed_distance_mm;
-  const dropped = curves_with_joins_dropped_by_loss(points_mm, split.curves, allowed_distance_mm, price_mm2, LARGEST_TURN_DEGREES);
-  return { ...dropped.curves, dropped_joins: dropped.dropped_joins, area_mm2: dropped.area_mm2, split_count: split.split_count, is_split_cap_hit: split.is_split_cap_hit };
+  const dropped = curves_with_knots_dropped_by_loss(points_mm, split.curves, allowed_distance_mm, price_mm2, LARGEST_TURN_DEGREES);
+  return { ...dropped.curves, dropped_knots: dropped.dropped_knots, area_mm2: dropped.area_mm2, split_count: split.split_count, is_split_cap_hit: split.is_split_cap_hit };
 }
 
 // TOUR mesh-outline-to-curves/splitting
