@@ -40,6 +40,15 @@ const SMALLEST_HANDLE_SHARE_OF_CHORD = 0.02;
 // drop pass's turn limit, which is a coarse rule in steps of 5 degrees, and cheap: the drop pass
 // measures the turn of every curve across a join in every round.
 const CURVE_STEPS_FOR_TURN = 32;
+// The price of one curve in the drop pass, as this factor times the allowed distance squared
+// (mm²), so it scales with the shape as the allowed distance does. 2 was the start value of the
+// page's price slider; Khoa looked at the phalanx, mandible, scapula and pelvis with it on
+// 2026-12-06 and found it suits all four, so it became fixed and the slider went away.
+export const CURVE_PRICE_FACTOR = 2;
+// The most one curve across a dropped join may turn (curve_turn_degrees), in degrees. Khoa finds
+// curves that turn about 90 degrees or more no good; 60 was the start value of the page's slider,
+// and his look at the same four shapes on 2026-12-06 found it suits all of them, so it became fixed.
+export const LARGEST_TURN_DEGREES = 60;
 
 // The outline point of a run that is furthest from the run's curve.
 export type FurthestOffPoint = {
@@ -495,7 +504,11 @@ export function curves_after_one_split(points_mm: V2[], curves: CurvesForOutline
 // are now, until none can go. Never fewer than two joins.
 // The area added can be below 0 (one curve fits closer than the two did: the fit is least
 // squares with handle directions fixed by the outline, not the smallest area), so such a join
-// goes at any price above 0. (curves_within_allowed_distance does not call this at price 0.)
+// goes at any price above 0.
+// Price 0 (Khoa's choice, 2026-12-06): no drop at all, the curves as they come in, even where one
+// curve across a join would fit closer than its two; the area is still reported, so a price of
+// 0 shows the area the drop pass starts from. (The page's price is fixed above 0 now; checks in
+// tablet/tmp still use 0.)
 // Why one drop at a time, smallest first, rather than every join under the price at once: a drop
 // changes the curves on both sides, so the area its neighbours would add is no longer the one
 // measured.
@@ -509,6 +522,7 @@ export function curves_with_joins_dropped_by_loss(
   price_mm2: number,
   largest_turn_degrees: number,
 ): { curves: CurvesForOutline; dropped_joins: CurveJoin[]; area_mm2: number } {
+  if (price_mm2 <= 0) return { curves, dropped_joins: [], area_mm2: total_area_mm2(curves.curves) };
   const joins = [...curves.joins];
   const new_curves = [...curves.curves];
   const dropped_joins: CurveJoin[] = [];
@@ -584,20 +598,28 @@ export type CurvesWithinAllowedDistance = CurvesForOutline & {
 // The curves for the outline with every outline point within `allowed_distance_mm` of its
 // curve where the splits can reach that (Khoa's decision Q13): the first curves, then split at
 // the furthest-off point while that is further than allowed, then the joins dropped that are not
-// worth their curve at `price_mm2` per curve, where the curve across turns by no more than
-// `largest_turn_degrees` (see curves_with_joins_dropped_by_loss); at price 0 no join is dropped.
+// worth their curve at CURVE_PRICE_FACTOR x allowed distance² per curve, where the curve across
+// turns by no more than LARGEST_TURN_DEGREES (see curves_with_joins_dropped_by_loss).
 // The turn limit does not split: it only stops a join from being dropped.
 // Why the drop runs after the splits, not before: before any split the curve across a corner
 // runs to the far corners and is off by more than the allowed distance for reasons that have
 // nothing to do with that corner, so the test would say little about the corner itself. After
 // the splits the join's neighbours are near it, and the test asks only whether this join is
 // needed.
-export function curves_within_allowed_distance(
+export function curves_within_allowed_distance(points_mm: V2[], allowed_distance_mm: number): CurvesWithinAllowedDistance {
+  const split = curves_split_to_allowed_distance(points_mm, allowed_distance_mm);
+  const price_mm2 = CURVE_PRICE_FACTOR * allowed_distance_mm * allowed_distance_mm;
+  const dropped = curves_with_joins_dropped_by_loss(points_mm, split.curves, allowed_distance_mm, price_mm2, LARGEST_TURN_DEGREES);
+  return { ...dropped.curves, dropped_joins: dropped.dropped_joins, area_mm2: dropped.area_mm2, split_count: split.split_count, is_split_cap_hit: split.is_split_cap_hit };
+}
+
+// The first curves, split at the furthest-off point while that is further than
+// `allowed_distance_mm`: the curves the drop pass starts from. Exported so a check can run the
+// drop pass on them with other prices and turn limits than the fixed ones.
+export function curves_split_to_allowed_distance(
   points_mm: V2[],
   allowed_distance_mm: number,
-  price_mm2: number,
-  largest_turn_degrees: number,
-): CurvesWithinAllowedDistance {
+): { curves: CurvesForOutline; split_count: number; is_split_cap_hit: boolean } {
   let curves = first_curves_for_outline(points_mm);
   // Every split makes one outline point between a curve's ends into a start point, and a curve
   // with no point between its ends cannot be split; so after as many splits as there are outline
@@ -617,12 +639,5 @@ export function curves_within_allowed_distance(
     curves = split;
     split_count += 1;
   }
-  // Price 0 (Khoa's choice, 2026-12-06): no drop pass at all, the curves after the splits as they
-  // are, even where one curve across a join would fit closer than its two; the area is still
-  // reported, so the slider's 0 shows the area the drop pass starts from.
-  if (price_mm2 <= 0) {
-    return { ...curves, dropped_joins: [], area_mm2: total_area_mm2(curves.curves), split_count, is_split_cap_hit };
-  }
-  const dropped = curves_with_joins_dropped_by_loss(points_mm, curves, allowed_distance_mm, price_mm2, largest_turn_degrees);
-  return { ...dropped.curves, dropped_joins: dropped.dropped_joins, area_mm2: dropped.area_mm2, split_count, is_split_cap_hit };
+  return { curves, split_count, is_split_cap_hit };
 }

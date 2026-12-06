@@ -11,16 +11,28 @@
 // Step 5: a choice of four test shapes, very different, to see whether the same method and
 // slider position suit all of them; the holes of the outline get curves too, each line on its
 // own.
-// Then the drop by loss (Khoa's choice after the area measurement, 2026-12-06): a second slider
-// sets the price of one curve, as a factor times the allowed distance squared; a join goes when
-// one curve across it stays within the allowed distance and adds less area than that price.
-// Then the turn limit (Khoa, 2026-12-06: a curve that turns about 90° or more is no good): a third
-// slider sets the largest turn of one curve; a join goes only if the curve across turns no more.
-// It does not split curves that already turn more. Holes use the same limit.
-import { CORNER_ANGLE_DEGREES, CurvesWithinAllowedDistance, curves_within_allowed_distance, first_curves_for_outline } from "./curves_for_outline";
+// Then the drop by loss (Khoa's choice after the area measurement, 2026-12-06): the price of one
+// curve, as a factor times the allowed distance squared; a join goes when one curve across it
+// stays within the allowed distance and adds less area than that price.
+// Then the turn limit (Khoa, 2026-12-06: a curve that turns about 90° or more is no good): a join
+// goes only if the curve across turns no more than the largest turn. It does not split curves
+// that already turn more. Holes use the same limit.
+// Step 6c: price and turn had sliders; Khoa found their start values (2 and 60°) suit all four
+// shapes, so they are fixed in curves_for_outline.ts and the allowed distance is the one slider.
+// Step 7: a drag on the canvas turns the mesh (side_view_turned); when the pointer is let go the
+// outline and curves are made for the new side. "reset view" and a new shape go back to the
+// first side.
+import {
+  CORNER_ANGLE_DEGREES,
+  CURVE_PRICE_FACTOR,
+  CurvesWithinAllowedDistance,
+  LARGEST_TURN_DEGREES,
+  curves_within_allowed_distance,
+  first_curves_for_outline,
+} from "./curves_for_outline";
 import { load_body_skeleton_obj_world } from "./drawing_page_meshes";
 import { V2, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub } from "./math";
-import { MeshTriangles, SideView, outline_of_mesh_seen_along, picture_point_mm, side_view_where_mesh_is_thinnest } from "./outline_of_mesh";
+import { MeshTriangles, Outline, SideView, outline_of_mesh_seen_along, picture_point_mm, side_view_turned, side_view_where_mesh_is_thinnest } from "./outline_of_mesh";
 import { WORLD_PER_MM, load_mandible, load_skull } from "./reference_skull_view";
 
 const PAGE_NAME = "test-outline-curves";
@@ -68,14 +80,8 @@ const show_mesh_checkbox = document.getElementById("show_mesh_checkbox") as HTML
 const show_curves_checkbox = document.getElementById("show_curves_checkbox") as HTMLInputElement;
 const allowed_distance_slider = document.getElementById("allowed_distance_slider") as HTMLInputElement;
 const allowed_distance_value = document.getElementById("allowed_distance_value") as HTMLSpanElement;
-// Its range, step and start are in index.html; the price is this factor times the allowed
-// distance squared, so it scales with the shape as the allowed distance does.
-const price_factor_slider = document.getElementById("price_factor_slider") as HTMLInputElement;
-const price_value = document.getElementById("price_value") as HTMLSpanElement;
-// In degrees; its range, step and start are in index.html.
-const largest_turn_slider = document.getElementById("largest_turn_slider") as HTMLInputElement;
-const largest_turn_value = document.getElementById("largest_turn_value") as HTMLSpanElement;
 const shape_select = document.getElementById("shape_select") as HTMLSelectElement;
+const reset_view_button = document.getElementById("reset_view_button") as HTMLButtonElement;
 
 // One triangle of the mesh as drawn: its corners in picture mm and its grey (0..255).
 type MeshPictureTriangle = { corners_mm: V2[]; grey: number };
@@ -94,8 +100,14 @@ type ShownLine = {
 };
 
 let shown_lines: ShownLine[] = [];
-// The outer line's larger size (width or height) in mm, for the slider's share.
+// The outer line's larger size (width or height) in mm, seen from the first side, for the
+// slider's share; it stays while the mesh is turned.
 let larger_size_mm = 0;
+// The shape shown, with the side it is first seen from (where it is thinnest); null until the
+// first one has loaded.
+let shown_shape: { label: string; mesh: MeshTriangles; first_view: SideView } | null = null;
+// The side it is seen from now: the first side, or turned from it by dragging (step 7).
+let shown_view: SideView | null = null;
 // Counts the shape choices, so a computation that a later choice overtook does not show.
 let shape_choice_count = 0;
 // The status line's first part, about the mesh and its outline; the part about the curves
@@ -290,10 +302,13 @@ function draw(): void {
   // Drawn in CSS pixels; the canvas has device pixels, so lines stay crisp on high-dpi screens.
   context.setTransform(device_pixel_ratio, 0, 0, device_pixel_ratio, 0, 0);
   context.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
-  if (shown_lines.length === 0) return;
+  if (shown_lines.length === 0 && shown_mesh_triangles.length === 0) return;
 
-  // The outer line holds every other, so its bounds are the picture's.
-  const bounds = bounds_of_points(shown_lines[0].points_mm);
+  // The outer line holds every other, so its bounds are the picture's. While the mesh is being
+  // turned there are no lines: the triangles facing the eye have the same bounds (their
+  // silhouette is the mesh's), so the picture does not jump when the lines come back.
+  const bounds =
+    shown_lines.length > 0 ? bounds_of_points(shown_lines[0].points_mm) : bounds_of_points(shown_mesh_triangles.flatMap((triangle) => triangle.corners_mm));
   const width_mm = bounds.max_x - bounds.min_x;
   const height_mm = bounds.max_y - bounds.min_y;
   const room_width = canvas.clientWidth - 2 * MARGIN_PIXELS;
@@ -307,7 +322,8 @@ function draw(): void {
   const canvas_y = (y_mm: number): number => top + (bounds.max_y - y_mm) * pixels_per_mm;
 
   const canvas_point = (point_mm: V2): V2 => ({ x: canvas_x(point_mm.x), y: canvas_y(point_mm.y) });
-  if (show_mesh_checkbox.checked) draw_mesh_triangles(context, canvas_point);
+  // While turning, the mesh is all there is to see, so it is drawn even with "show mesh" off.
+  if (show_mesh_checkbox.checked || shown_lines.length === 0) draw_mesh_triangles(context, canvas_point);
 
   context.beginPath();
   for (const line of shown_lines) {
@@ -401,21 +417,46 @@ async function show_shape_of_hash(): Promise<void> {
   show_status(`computing the outline of ${shape.label} ...`, false);
   await after_next_paint();
   if (this_choice !== shape_choice_count) return;
-  const started_ms = performance.now();
-  const view = side_view_where_mesh_is_thinnest(mesh);
-  // The loaders give world units; the outline is in mm.
-  const outline = outline_of_mesh_seen_along(mesh, view, 1 / WORLD_PER_MM);
-  const compute_ms = performance.now() - started_ms;
+  shown_shape = { label: shape.label, mesh, first_view: side_view_where_mesh_is_thinnest(mesh) };
+  shown_view = shown_shape.first_view;
+  const outline = outline_for_shown_view();
+  // The slider is set for the first side only and stays while the mesh is turned (step 7): the
+  // allowed distance is one number for the shape, and a slider whose range and value moved with
+  // every turn would make the curves of two sides hard to compare.
+  const first_bounds = bounds_of_points(outline.points_mm);
+  larger_size_mm = Math.max(first_bounds.max_x - first_bounds.min_x, first_bounds.max_y - first_bounds.min_y);
+  allowed_distance_slider.min = String(SLIDER_LOWEST_CELLS * outline.cell_size_mm);
+  allowed_distance_slider.max = String(SLIDER_HIGHEST_SHARE * larger_size_mm);
+  allowed_distance_slider.step = String((SLIDER_HIGHEST_SHARE * larger_size_mm - SLIDER_LOWEST_CELLS * outline.cell_size_mm) / SLIDER_STEP_COUNT);
+  allowed_distance_slider.value = String(SLIDER_START_SHARE * larger_size_mm);
+  allowed_distance_slider.disabled = false;
+  show_outline_and_curves(outline);
+}
 
+// The outline of the shown shape seen along `shown_view`, logged with its time.
+function outline_for_shown_view(): Outline {
+  const { label, mesh } = shown_shape!;
+  const started_ms = performance.now();
+  // The loaders give world units; the outline is in mm.
+  const outline = outline_of_mesh_seen_along(mesh, shown_view!, 1 / WORLD_PER_MM);
+  const compute_ms = performance.now() - started_ms;
   const bounds = bounds_of_points(outline.points_mm);
-  const width_mm = bounds.max_x - bounds.min_x;
-  const height_mm = bounds.max_y - bounds.min_y;
   console.log(
-    `${PAGE_NAME}: ${shape.label}: ${mesh.triangle_indices.length / 3} triangles, outline of ${outline.points_mm.length} points, ` +
-      `${width_mm.toFixed(1)} x ${height_mm.toFixed(1)} mm, cell ${outline.cell_size_mm.toFixed(3)} mm, ` +
+    `${PAGE_NAME}: ${label}: ${mesh.triangle_indices.length / 3} triangles, outline of ${outline.points_mm.length} points, ` +
+      `${(bounds.max_x - bounds.min_x).toFixed(1)} x ${(bounds.max_y - bounds.min_y).toFixed(1)} mm, cell ${outline.cell_size_mm.toFixed(3)} mm, ` +
       `${outline.hole_lines_mm.length} holes of ${outline.hole_lines_mm.map((hole) => hole.length).join(", ")} points, ` +
       `${outline.left_out_line_count} other closed lines left out, ${compute_ms.toFixed(0)} ms`,
   );
+  return outline;
+}
+
+// `outline` (of the shown shape along `shown_view`) as the shown lines, the mesh drawn from the
+// same side, then the curves for the slider's allowed distance.
+function show_outline_and_curves(outline: Outline): void {
+  const { label, mesh } = shown_shape!;
+  const bounds = bounds_of_points(outline.points_mm);
+  const width_mm = bounds.max_x - bounds.min_x;
+  const height_mm = bounds.max_y - bounds.min_y;
   // The first curves of each line (before any split or drop), for the console and to tell the
   // start points added by a split apart.
   shown_lines = [outline.points_mm, ...outline.hole_lines_mm].map((points_mm, line) => {
@@ -426,19 +467,84 @@ async function show_shape_of_hash(): Promise<void> {
   });
 
   outline_status_text =
-    `${shape.label}: ${width_mm.toFixed(1)} x ${height_mm.toFixed(1)} mm, ${shown_lines.length} lines ` +
+    `${label}${shown_view === shown_shape!.first_view ? "" : " (turned)"}: ${width_mm.toFixed(1)} x ${height_mm.toFixed(1)} mm, ${shown_lines.length} lines ` +
     `(the outer one of ${outline.points_mm.length} points + ${outline.hole_lines_mm.length} ${outline.hole_lines_mm.length === 1 ? "hole" : "holes"})`;
   if (outline.left_out_line_count > 0) outline_status_text += ` (${outline.left_out_line_count} separate or tiny lines left out)`;
-  larger_size_mm = Math.max(width_mm, height_mm);
-  allowed_distance_slider.min = String(SLIDER_LOWEST_CELLS * outline.cell_size_mm);
-  allowed_distance_slider.max = String(SLIDER_HIGHEST_SHARE * larger_size_mm);
-  allowed_distance_slider.step = String((SLIDER_HIGHEST_SHARE * larger_size_mm - SLIDER_LOWEST_CELLS * outline.cell_size_mm) / SLIDER_STEP_COUNT);
-  allowed_distance_slider.value = String(SLIDER_START_SHARE * larger_size_mm);
-  allowed_distance_slider.disabled = false;
-  shown_mesh_triangles = mesh_picture_triangles(mesh, view, 1 / WORLD_PER_MM);
+  shown_mesh_triangles = mesh_picture_triangles(mesh, shown_view!, 1 / WORLD_PER_MM);
   console.log(`${PAGE_NAME}: ${shown_mesh_triangles.length} of ${mesh.triangle_indices.length / 3} triangles face the eye`);
   recompute_curves();
 }
+
+// Turning the mesh by dragging on the canvas (step 7). While the pointer is down only the mesh
+// follows: the outline and curves together take 100 to 350 ms on the test shapes (the mandible
+// is the slow one, 2026-12-06), too slow to feel direct, while the mesh picture takes under
+// 10 ms. They are computed for the new side when the pointer is let go.
+// A drag across the whole canvas width turns the mesh by half a turn.
+let drag_last: V2 | null = null;
+// Counts the turns, so the outline of a side that a later turn overtook does not show.
+let turn_count = 0;
+
+function turn_shown_view(across_pixels: number, up_down_pixels: number): void {
+  const radians_per_pixel = Math.PI / Math.max(1, canvas.clientWidth);
+  shown_view = side_view_turned(shown_view!, across_pixels * radians_per_pixel, up_down_pixels * radians_per_pixel);
+  turn_count += 1;
+  // The old side's lines and curves would be drawn over the new side's mesh: gone until the
+  // pointer is let go.
+  shown_lines = [];
+  shown_mesh_triangles = mesh_picture_triangles(shown_shape!.mesh, shown_view, 1 / WORLD_PER_MM);
+  draw();
+}
+
+// The outline and curves for `shown_view`, after a paint so the "computing" line shows first.
+async function show_outline_and_curves_of_shown_view(): Promise<void> {
+  const this_turn = turn_count;
+  const this_choice = shape_choice_count;
+  show_status(`computing the outline and curves of ${shown_shape!.label} from this side ...`, false);
+  await after_next_paint();
+  if (this_turn !== turn_count || this_choice !== shape_choice_count) return;
+  show_outline_and_curves(outline_for_shown_view());
+}
+
+function reset_view(): void {
+  if (shown_shape === null || drag_last !== null) return;
+  shown_view = shown_shape.first_view;
+  turn_count += 1;
+  shown_lines = [];
+  shown_mesh_triangles = mesh_picture_triangles(shown_shape.mesh, shown_view, 1 / WORLD_PER_MM);
+  draw();
+  show_outline_and_curves_of_shown_view_reporting_failure();
+}
+
+function show_outline_and_curves_of_shown_view_reporting_failure(): void {
+  show_outline_and_curves_of_shown_view().catch((error) => {
+    console.error(`${PAGE_NAME}: failed`, error);
+    show_status(`failed: ${error instanceof Error ? error.message : String(error)}`, true);
+  });
+}
+
+canvas.addEventListener("pointerdown", (event) => {
+  // Not before the shape and its first outline are there (the slider is enabled with them).
+  if (shown_shape === null || allowed_distance_slider.disabled) return;
+  canvas.setPointerCapture(event.pointerId);
+  drag_last = { x: event.clientX, y: event.clientY };
+});
+canvas.addEventListener("pointermove", (event) => {
+  if (drag_last === null) return;
+  const across = event.clientX - drag_last.x, up_down = event.clientY - drag_last.y;
+  if (across === 0 && up_down === 0) return;
+  drag_last = { x: event.clientX, y: event.clientY };
+  if (shown_lines.length > 0) show_status(`turning ${shown_shape!.label}: let go to compute the outline and curves from the new side`, false);
+  turn_shown_view(across, up_down);
+});
+function end_drag(): void {
+  if (drag_last === null) return;
+  drag_last = null;
+  // A click without a move turned nothing: the lines are still there.
+  if (shown_lines.length === 0) show_outline_and_curves_of_shown_view_reporting_failure();
+}
+canvas.addEventListener("pointerup", end_drag);
+canvas.addEventListener("pointercancel", end_drag);
+reset_view_button.addEventListener("click", reset_view);
 
 function fill_shape_select(): void {
   for (const shape of TEST_SHAPES) {
@@ -449,24 +555,24 @@ function fill_shape_select(): void {
   }
 }
 
-// The curves for the sliders' allowed distance, price and largest turn, then the status line and
-// the picture. Every line on its own (Khoa's plan: one at a time), all with the same allowed
+// The curves for the slider's allowed distance (price and largest turn fixed), then the status
+// line and the picture. Every line on its own (Khoa's plan: one at a time), all with the same allowed
 // distance, price and largest turn. A hole
 // smaller than the allowed distance gets no curves: a curve straight across it would already be
 // within the distance of all its points, so it cannot change the curves that matter.
 function recompute_curves(): void {
   if (shown_lines.length === 0) return;
   const allowed_distance_mm = Number(allowed_distance_slider.value);
-  allowed_distance_value.textContent = `${allowed_distance_mm.toFixed(2)} mm (${((100 * allowed_distance_mm) / larger_size_mm).toFixed(1)} % of ${larger_size_mm.toFixed(1)} mm, the larger of the outline's width and height)`;
-  const price_factor = Number(price_factor_slider.value);
-  const price_mm2 = price_factor * allowed_distance_mm * allowed_distance_mm;
-  price_value.textContent = `${price_factor.toFixed(1)} × allowed distance² = ${price_mm2.toFixed(2)} mm²`;
-  const largest_turn_degrees = Number(largest_turn_slider.value);
-  largest_turn_value.textContent = `${largest_turn_degrees.toFixed(0)}°`;
+  // The price is fixed as a factor of the allowed distance squared, so its mm² follow the slider:
+  // shown beside it, with the fixed largest turn.
+  const price_mm2 = CURVE_PRICE_FACTOR * allowed_distance_mm * allowed_distance_mm;
+  allowed_distance_value.textContent =
+    `${allowed_distance_mm.toFixed(2)} mm (${((100 * allowed_distance_mm) / larger_size_mm).toFixed(1)} % of ${larger_size_mm.toFixed(1)} mm, the larger of the outline's width and height seen from the first side); ` +
+    `price of one curve ${CURVE_PRICE_FACTOR} × allowed distance² = ${price_mm2.toFixed(2)} mm²; largest turn of one curve ${LARGEST_TURN_DEGREES}°`;
   const started_ms = performance.now();
   shown_lines.forEach((line, position) => {
     const is_too_small_hole = position > 0 && line.larger_size_mm < allowed_distance_mm;
-    line.curves = is_too_small_hole ? null : curves_within_allowed_distance(line.points_mm, allowed_distance_mm, price_mm2, largest_turn_degrees);
+    line.curves = is_too_small_hole ? null : curves_within_allowed_distance(line.points_mm, allowed_distance_mm);
   });
   const compute_ms = performance.now() - started_ms;
   const all_curves = shown_lines.flatMap((line) => (line.curves === null ? [] : [line.curves]));
@@ -485,7 +591,7 @@ function recompute_curves(): void {
         `${curves.curves.length} curves, area ${curves.area_mm2.toFixed(2)} mm², furthest off ${curves.furthest_off === null ? "-" : curves.furthest_off.distance_mm.toFixed(2)} mm`,
     );
   });
-  console.log(`${PAGE_NAME}: allowed ${allowed_distance_mm.toFixed(3)} mm, price ${price_mm2.toFixed(3)} mm², largest turn ${largest_turn_degrees}°: all lines ${compute_ms.toFixed(0)} ms`);
+  console.log(`${PAGE_NAME}: allowed ${allowed_distance_mm.toFixed(3)} mm, price ${price_mm2.toFixed(3)} mm², largest turn ${LARGEST_TURN_DEGREES}°: all lines ${compute_ms.toFixed(0)} ms`);
   // Only counts here, summed over the lines: with many corners a list of every turn would not
   // fit (it is in the console).
   let status_text =
@@ -508,8 +614,6 @@ window.addEventListener("resize", draw);
 show_mesh_checkbox.addEventListener("change", draw);
 show_curves_checkbox.addEventListener("change", draw);
 allowed_distance_slider.addEventListener("input", recompute_curves);
-price_factor_slider.addEventListener("input", recompute_curves);
-largest_turn_slider.addEventListener("input", recompute_curves);
 
 function show_shape_of_hash_reporting_failure(): void {
   show_shape_of_hash().catch((error) => {

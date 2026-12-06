@@ -6,7 +6,7 @@
 // fine mask, a cell being 1/CELLS_ALONG_LARGER_SIDE of the silhouette's larger size; a cell is
 // filled when its centre lies in some projected triangle. Marching squares then follow the
 // border between filled and empty cells, from edge midpoint to edge midpoint.
-import { V2, V3, symmetric_eigen_decomposition, v3, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub, with_largest_component_positive } from "./math";
+import { V2, V3, symmetric_eigen_decomposition, v3, v3_add, v3_cross, v3_dot, v3_normalize, v3_rotate_about_axis, v3_scale, v3_sub, with_largest_component_positive } from "./math";
 
 // Triangles as the mesh loaders give them: corner positions, three indices per triangle.
 // Positions not named by any index are ignored, so a part of a larger mesh can be passed as
@@ -77,6 +77,26 @@ export function side_view_where_mesh_is_thinnest(mesh: MeshTriangles): SideView 
   // and y up as the eye sees them.
   const picture_y = v3_normalize(v3_cross(picture_x, view_direction));
   return { view_direction, picture_x, picture_y, centre };
+}
+
+// `view` with the mesh turned about its centre: by `across_radians` about the picture's y (up)
+// axis, then by `up_down_radians` about the picture's x axis, both as the eye sees them; positive
+// moves the mesh's near side right and down, so a drag right and down on the picture turns
+// the mesh that way. Done by turning the eye the other way: the axes turn, the mesh stays.
+// Each turn is about the current picture's own axes (a trackball, not a turntable with a fixed
+// up), so a turn feels the same from any side and no direction is a dead end.
+export function side_view_turned(view: SideView, across_radians: number, up_down_radians: number): SideView {
+  const turn = (direction: V3, axis: V3, radians: number): V3 => v3_rotate_about_axis(direction, axis, -radians);
+  // About picture y: x and the view direction turn, y stays.
+  const across_x = turn(view.picture_x, view.picture_y, across_radians);
+  const across_view = turn(view.view_direction, view.picture_y, across_radians);
+  // About the new picture x: y and the view direction turn, x stays.
+  const picture_y = turn(view.picture_y, across_x, up_down_radians);
+  const view_direction = v3_normalize(turn(across_view, across_x, up_down_radians));
+  // Made square again from the turned axes, so rounding does not add up over a long drag; the
+  // same handedness as side_view_where_mesh_is_thinnest (y = x × view, so x = view × y).
+  const picture_x = v3_normalize(v3_cross(view_direction, picture_y));
+  return { view_direction, picture_x, picture_y: v3_normalize(v3_cross(picture_x, view_direction)), centre: view.centre };
 }
 
 // Where `position` (mesh units) lands in the picture of `view`, in mm: the projection the

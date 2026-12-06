@@ -5,14 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>test-outline-curves</title>
 <style>
-  #outline_canvas { display: block; width: 100%; height: min(640px, 70vh); background: var(--bg); border-radius: 8px; }
+  /* touch-action none: a drag on the canvas turns the mesh instead of scrolling the page. */
+  #outline_canvas { display: block; width: 100%; height: min(640px, 70vh); background: var(--bg); border-radius: 8px; cursor: grab; touch-action: none; }
   #outline_status.is_error { color: #ff7b7b; font-weight: bold; }
 </style>
 </head>
 <body>
 <main>
   <h1>Outline curves</h1>
-  <p class="sub">The outline (orange) of one test shape, chosen below, seen from one side: along the direction in which it is thinnest, its longest direction across. The outline is the outer line plus the line round each hole; each line gets its own curves, all with the same allowed distance, and a hole smaller than the allowed distance gets none. The mesh is drawn under it in grey. Over it, in blue, the first curves for the outline: one between each two neighbouring corners of the outline (white squares); with fewer than two corners, two curves from the two points furthest apart (a round dot is a smooth join). The first slider sets the allowed distance: the curve with the outline point furthest off is cut at that point until every point is within it; the points added by splits are smaller and yellow (round: smooth, square: corner). The second slider sets the price of one curve, in area (mm²). Then joins are dropped, one at a time: a join can go when one curve across it, in place of its two, keeps the outline within the allowed distance and adds less area between the curves and the outline than the price; the one that adds the least goes first, until none can go. So a curve stays only when it is worth its price in closeness. The third slider sets the largest turn of one curve: how far its direction may change, added up along it. A join can go only if the one curve across it turns no more than that. This limit only stops a join from being dropped. It does not split curves that already turn more. Holes use the same limit. A dropped corner stays as a small hollow square, a dropped smooth join as a small hollow circle. The red ring is the outline point furthest from its curve, with its distance. <a href="/">main menu</a></p>
+  <p class="sub">The outline (orange) of one test shape, chosen below, seen from one side: along the direction in which it is thinnest, its longest direction across. The outline is the outer line plus the line round each hole; each line gets its own curves, all with the same allowed distance, and a hole smaller than the allowed distance gets none. The mesh is drawn under it in grey. Over it, in blue, the first curves for the outline: one between each two neighbouring corners of the outline (white squares); with fewer than two corners, two curves from the two points furthest apart (a round dot is a smooth join). The slider sets the allowed distance: the curve with the outline point furthest off is cut at that point until every point is within it; the points added by splits are smaller and yellow (round: smooth, square: corner). One curve has a price, in area (mm²): 2 times the allowed distance squared. Then joins are dropped, one at a time: a join can go when one curve across it, in place of its two, keeps the outline within the allowed distance and adds less area between the curves and the outline than the price; the one that adds the least goes first, until none can go. So a curve stays only when it is worth its price in closeness. One curve may also turn by at most 60°: how far its direction changes, added up along it. A join can go only if the one curve across it turns no more than that. This limit only stops a join from being dropped. It does not split curves that already turn more. Holes use the same price and limit. Drag on the picture to turn the mesh. While you drag, only the mesh moves. When you let go, the outline and its curves are made again for the new side, with the same allowed distance. "reset view" goes back to the first side; a new shape starts there too. A dropped corner stays as a small hollow square, a dropped smooth join as a small hollow circle. The red ring is the outline point furthest from its curve, with its distance. <a href="/">main menu</a></p>
 
   <section>
     <!-- Filled by src/test_outline_curves_page.ts: loading, computing, then the shape's name,
@@ -25,18 +26,13 @@
         <select id="shape_select"></select></label>
       <label title="the mesh's triangles facing the eye, shaded, with their edges, under the outline" style="margin-left: 1.5em"><input type="checkbox" id="show_mesh_checkbox" checked> show mesh</label>
       <label title="the curves, their start points and the outline point furthest off" style="margin-left: 1.5em"><input type="checkbox" id="show_curves_checkbox" checked> show curves</label>
-      <label title="how far any outline point may be from its curve: the curves are split until every point is within it, and a join is dropped only if one curve across it stays within it" style="margin-left: 1.5em">allowed distance
+      <button type="button" id="reset_view_button" title="back to the first side, where the shape is thinnest" style="margin-left: 1.5em">reset view</button>
+      <label title="how far any outline point may be from its curve: the curves are split until every point is within it, and a join is dropped only if one curve across it stays within it, turns no more than 60° and adds less area than the price (2 times this distance squared)" style="margin-left: 1.5em">allowed distance
         <input type="range" id="allowed_distance_slider" disabled style="vertical-align: middle; width: 16em"></label>
-      <span id="allowed_distance_value"></span>
-      <!-- 0 to 10 times the allowed distance squared, start 2 (Khoa's choice, 2026-12-06). -->
-      <label title="how much area (between the curves and the outline) one curve must save to stay: a join is dropped when one curve across it adds less area than this; at 0 no join is dropped" style="margin-left: 1.5em">price of one curve
-        <input type="range" id="price_factor_slider" min="0" max="10" step="0.1" value="2" style="vertical-align: middle; width: 10em"></label>
-      <span id="price_value"></span>
-      <!-- 30 to 360 degrees, start 60 (2026-12-06): Khoa finds curves that
-           turn about 90 degrees or more no good. No curve across a join on the four test shapes turns more than 192, so the right end is as good as no limit. -->
-      <label title="how far one curve may turn, its change of direction added up along it: a join is dropped only if the one curve across it turns no more than this. It does not split curves that already turn more." style="margin-left: 1.5em">largest turn of one curve
-        <input type="range" id="largest_turn_slider" min="30" max="360" step="5" value="60" style="vertical-align: middle; width: 10em"></label>
-      <span id="largest_turn_value"></span></p>
+      <!-- Also shows the fixed price of one curve (2 x allowed distance², in mm²) and the fixed
+           largest turn (60°): their sliders went away in step 6c, when Khoa found these start
+           values suit all four shapes (2026-12-06). -->
+      <span id="allowed_distance_value"></span></p>
     <canvas id="outline_canvas"></canvas>
   </section>
 </main>
