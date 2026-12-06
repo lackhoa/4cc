@@ -48,6 +48,8 @@ Weakest point 1, with the next stop.
 ## Corner or smooth knot
 `corner-or-smooth-knot` d63e8d1e
 
+[How a smooth knot stays smooth while the curves on both sides are fitted (explainer, 11 steps)](figure-smooth-knot-kept-while-fitting.html)
+
 ## Fitting one curve
 `fitting-one-curve` c65ac90a
 

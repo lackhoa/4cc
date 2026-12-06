@@ -1,0 +1,670 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  Explainer figure for the tour mesh-outline-to-curves, stop corner-or-smooth-knot: how a smooth
+  knot stays smooth while the curves on both sides of it are fitted (src/curves_for_outline.ts:
+  handle_direction, fitted_curve_for_run, curves_after_one_split).
+  Made from ~/notes/claude/skills/khoa-plan/figure-explainer-template.html; the player is unchanged.
+  The fit in the picture is computed, a port of fitted_curve_for_run; the outline is drawn, not mesh data.
+
+  Looking at it, from the browser console: explainer_show(step_number, progress)
+-->
+<title>How a smooth knot stays smooth while the curves are fitted</title>
+<style>
+  /* One colour scheme, always dark (Khoa, 2026-12-04): never add a light one. */
+  :root {
+    color-scheme: dark;
+    --page: #1b1b1d; --ink: #ececec; --soft: #a3a3a3; --rule: #3a3a3d; --button: #2c2c30;
+    --panel: #26262a; --accent: #6aa5ff; --second: #f0a35a; --good: #5fca83; --alarm: #ff5b68;
+    --measure: #e8d96a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 12px; background: var(--page); color: var(--ink);
+         font: 15px/1.45 system-ui, "Segoe UI", sans-serif; }
+  .stage { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+  canvas { width: 600px; max-width: 100%; aspect-ratio: 600 / 380; border: 1px solid var(--rule);
+           border-radius: 6px; flex: 0 1 600px; background: var(--panel); }
+  .words { flex: 1 1 240px; min-width: 220px; max-width: 460px; }
+  .words h2 { margin: 0 0 8px; font-size: 18px; }
+  .words p { margin: 0 0 8px; }
+  .words .note { color: var(--soft); font-size: 13px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  button { font: inherit; color: var(--ink); background: var(--button); border: 1px solid var(--rule);
+           border-radius: 5px; padding: 5px 12px; cursor: pointer; }
+  button:disabled { color: var(--soft); cursor: default; }
+  input[type=range] { accent-color: var(--accent); }
+  #scrub { flex: 1 1 160px; min-width: 120px; }
+  #count { color: var(--soft); min-width: 56px; }
+  #free { display: none; margin-top: 10px; }
+  #free label { display: block; margin-bottom: 6px; }
+  #free input[type=range] { width: 100%; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <canvas id="picture"></canvas>
+  <div class="words">
+    <h2 id="title"></h2>
+    <div id="caption"></div>
+    <div id="free">
+      <label>How sharply the outline bends at K: <span data-shows="corner"></span>
+        <input type="range" data-state="corner" min="0" max="1" step="0.01" value="0"></label>
+      <label>Length of the blue handle at K, times the fitted length: <span data-shows="scale"></span>
+        <input type="range" data-state="scale" min="0.3" max="2.5" step="0.01" value="1"></label>
+      <label><input type="checkbox" data-state="free"> fit the handle directions too (not what the program does)</label>
+    </div>
+  </div>
+</div>
+<div class="controls">
+  <button id="back">Back</button>
+  <button id="play">Play</button>
+  <button id="next">Next</button>
+  <input type="range" id="scrub" min="1" max="1" step="1" value="1" aria-label="step">
+  <span id="count"></span>
+</div>
+
+<script>
+"use strict";
+// Logical size of the picture; draw() works in these units whatever the screen's pixel ratio is.
+const PICTURE_WIDTH = 600, PICTURE_HEIGHT = 380;
+
+// Play waits this long on a finished step before the next one, so the caption can be read.
+// One place for all figures: if Play feels too fast or too slow, change it in the template.
+const READING_BASE_MILLISECONDS = 2500;
+const READING_MILLISECONDS_PER_CHARACTER = 45;
+const STEP_ANIMATION_MILLISECONDS = 1800; // a step may set its own `duration`
+
+// ---- the steps -----------------------------------------------------------------------
+// State values:
+//   directions  0..1  how visible the two measured directions at K are
+//   line        0..1  how visible the handle lines through the knots are
+//   left, right 0..1  how far the fit of the curves left / right of K has gone (handle lengths
+//                     from the floor to the fitted ones); 0 hides the curve
+//   scale             the blue handle at K, times its fitted length
+//   shows_kink        the line of text with the difference of the two curves' directions at K
+//   free        0..1  from the program's fit (directions fixed) to one that fits the directions too
+//   shows_cost        the furthest-off point and its distance
+//   split       0..1  the curve with the furthest-off point, cut there
+//   corner      0..1  how sharply the outline is bent at K
+const STEPS = [
+  { title: "A knot on a gentle bend",
+    caption: ["The orange line is the outline. K is a knot: an outline point where two curves will meet.",
+              "The outline turns by less than 35° at K (the number at the top left). So K is a smooth knot: the curves must pass it without a kink."],
+    note: "A simplified drawing, not mesh data. Lengths are in pixels of this drawing. The curves are fitted the way the program does it.",
+    set: { directions: 0, line: 0, left: 0, right: 0, scale: 1, shows_kink: false, free: 0, shows_cost: false, split: 0, corner: 0 } },
+  { title: "Two directions at K",
+    caption: ["The program looks which way the outline leaves K: forwards and backwards (yellow arrows).",
+              "Each arrow is the straight line from K to the outline a short way along: 1 % of the outline's length in the program, drawn longer here."],
+    set: { directions: 1 } },
+  { title: "One line through K",
+    caption: ["From the two arrows it makes one line through K (dashed): the mean of the two directions.",
+              "The handles of both curves at K must lie on this line, one on each side. This is fixed before any curve is fitted."],
+    set: { line: 1 } },
+  { title: "The left curve: only two lengths are fitted",
+    caption: ["The blue curve runs from A to K. Its ends are fixed, and so are the lines its two handles lie on.",
+              "The fit only chooses how long each handle is: the two lengths that bring the curve closest to the outline points between A and K."],
+    set: { left: 1 }, duration: 2600 },
+  { title: "The right curve, fitted on its own",
+    caption: ["The green curve from K to B is fitted the same way, separately.",
+              "The two fits share nothing but the point K and the dashed line."],
+    set: { right: 1 }, duration: 2600 },
+  { title: "No kink, whatever the lengths",
+    caption: ["A curve leaves its end point along its handle. Both handles at K lie on the one line, so both curves pass K in the same direction: the difference at the top left is 0°.",
+              "Watch the blue handle at K grow and shrink: the curve changes, its direction at K does not.",
+              "A handle is never shorter than 2 % of the distance between its curve's ends, so it cannot flip to the other side of K."],
+    set: { shows_kink: true }, duration: 5000,
+    path: function (t, state) { state.scale = 1 + 0.7 * Math.sin(2 * Math.PI * t); } },
+  { title: "For contrast: fitting the directions too",
+    caption: ["Not what the program does. Here each curve also chooses the directions of its handles.",
+              "Each curve gets closer to the outline, but the two reach K in different directions: a kink (red number at the top left)."],
+    set: { free: 1 }, duration: 2600 },
+  { title: "What the fixed line costs",
+    caption: ["Back to the program's way. The red ring is the outline point furthest from its curve.",
+              "It is further off than with fitted directions (numbers at the top left). And when the line through K is measured badly, the fit cannot repair it."],
+    set: { free: 0, shows_cost: true }, duration: 2600 },
+  { title: "A split adds a knot the same way",
+    caption: ["When that point is too far off, the curve is not bent harder: it is split there. The new knot S gets its own line, measured the same way.",
+              "Both halves are fitted again, each with its two lengths. K and its line are untouched, so the blue curve stays as it was."],
+    set: { split: 1 }, duration: 2600 },
+  { title: "A corner keeps two directions",
+    caption: ["Now the outline is bent sharply at K. It turns by more than 35° there, so K is a corner (white square).",
+              "At a corner each curve takes the direction of its own side of the outline. The kink is wanted there."],
+    set: { corner: 1 }, duration: 3200 },
+  { title: "Try it yourself",
+    caption: ["Bend the outline at K, change the length of the blue handle, or let the curves fit their directions too."],
+    set: {}, free_play: true },
+];
+
+// ---- the geometry: a port of src/curves_for_outline.ts ---------------------------------
+// The numbers of the program, except the span: there it is 1 % of the outline's length.
+const DIRECTION_SPAN = 40;            // pixels along the outline
+const CORNER_ANGLE_DEGREES = 35;
+const SMALLEST_HANDLE_SHARE_OF_CHORD = 0.02;
+const FITTING_ROUNDS = 4;
+const CURVE_PIECES_FOR_NEAREST = 50;
+
+// The drawn outline: point i is at x = 20 + 4 i. An open piece of an outline, left to right.
+const OUTLINE_POINT_COUNT = 141;
+const A_INDEX = 12, K_INDEX = 75, B_INDEX = 128;
+
+function outline_points(corner) {
+  const points = [];
+  const knot_x = 20 + 4 * K_INDEX;
+  for (let i = 0; i < OUTLINE_POINT_COUNT; i++) {
+    const x = 20 + 4 * i;
+    // A bump that is wider on its left side than on its right.
+    const width = x < 320 ? 220 : 120;
+    const bump = Math.exp(-(((x - 320) / width) ** 2));
+    // The small unevenness an outline traced on a grid has.
+    const unevenness = 0.8 * Math.sin(i * 12.9898) * Math.cos(i * 4.1414 + 1);
+    // Bends the outline at K only: a slope that jumps at K and dies out away from it.
+    const bend = corner * 0.5 * 100 * (1 - Math.exp(-Math.abs(x - knot_x) / 100));
+    points.push({ x: x, y: 315 - 160 * bump + unevenness + bend });
+  }
+  return points;
+}
+
+function distance(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+function unit(dx, dy) { const length = Math.hypot(dx, dy); return length === 0 ? { x: 0, y: 0 } : { x: dx / length, y: dy / length }; }
+
+function curve_point(control, t) {
+  const s = 1 - t;
+  const b0 = s * s * s, b1 = 3 * s * s * t, b2 = 3 * s * t * t, b3 = t * t * t;
+  return { x: b0 * control[0].x + b1 * control[1].x + b2 * control[2].x + b3 * control[3].x,
+           y: b0 * control[0].y + b1 * control[1].y + b2 * control[2].y + b3 * control[3].y };
+}
+
+// The place `span` further along the outline from the point `index`, forwards (side 1) or
+// backwards (side -1). The outline here is open: the walk stops at its end.
+function place_along_outline(points, index, side, span) {
+  let walked = 0, i = index;
+  while (i + side >= 0 && i + side < points.length) {
+    const next = i + side;
+    const piece = distance(points[i], points[next]);
+    if (walked + piece >= span) {
+      const share = piece === 0 ? 0 : (span - walked) / piece;
+      return { x: points[i].x + share * (points[next].x - points[i].x), y: points[i].y + share * (points[next].y - points[i].y) };
+    }
+    walked += piece;
+    i = next;
+  }
+  return points[i];
+}
+
+function outline_direction(points, index, side) {
+  const end = place_along_outline(points, index, side, DIRECTION_SPAN);
+  return unit(end.x - points[index].x, end.y - points[index].y);
+}
+
+function knot_at(points, index) {
+  const forwards = outline_direction(points, index, 1), backwards = outline_direction(points, index, -1);
+  const cosine = -(forwards.x * backwards.x + forwards.y * backwards.y);
+  const turn_degrees = Math.acos(Math.max(-1, Math.min(1, cosine))) * 180 / Math.PI;
+  return { index: index, is_corner: turn_degrees > CORNER_ANGLE_DEGREES, turn_degrees: turn_degrees };
+}
+
+// At a smooth knot: the mean of the two sides' directions, so the handle towards `side` and
+// the one towards the other side are exactly opposite. At a corner: the own side's direction.
+function handle_direction(points, knot, side) {
+  const own = outline_direction(points, knot.index, side);
+  if (knot.is_corner) return own;
+  const other = outline_direction(points, knot.index, -side);
+  return unit(own.x - other.x, own.y - other.y);
+}
+
+function nearest_on_curve(control, point) {
+  let best = { t: 0, place: control[0], distance: Infinity };
+  let a = curve_point(control, 0);
+  for (let j = 0; j < CURVE_PIECES_FOR_NEAREST; j++) {
+    const b = curve_point(control, (j + 1) / CURVE_PIECES_FOR_NEAREST);
+    const dx = b.x - a.x, dy = b.y - a.y, length_squared = dx * dx + dy * dy;
+    let u = length_squared === 0 ? 0 : ((point.x - a.x) * dx + (point.y - a.y) * dy) / length_squared;
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    const place = { x: a.x + u * dx, y: a.y + u * dy };
+    const off = distance(place, point);
+    if (off < best.distance) best = { t: (j + u) / CURVE_PIECES_FOR_NEAREST, place: place, distance: off };
+    a = b;
+  }
+  return best;
+}
+
+function first_parameters(run) {
+  const along = [0];
+  for (let i = 1; i < run.length; i++) along.push(along[i - 1] + distance(run[i - 1], run[i]));
+  const total = along[along.length - 1];
+  return along.map(function (a) { return total === 0 ? 0 : a / total; });
+}
+
+// The program's fit: ends and handle directions fixed, the two handle lengths by least squares.
+function fit_with_fixed_directions(points, first_knot, last_knot) {
+  const run = points.slice(first_knot.index, last_knot.index + 1);
+  const first = run[0], last = run[run.length - 1];
+  const direction_1 = handle_direction(points, first_knot, 1);
+  const direction_2 = handle_direction(points, last_knot, -1);
+  const directions_dot = direction_1.x * direction_2.x + direction_1.y * direction_2.y;
+  const floor = SMALLEST_HANDLE_SHARE_OF_CHORD * distance(first, last);
+  let parameters = first_parameters(run);
+  let length_1 = floor, length_2 = floor;
+  for (let round = 0; round < FITTING_ROUNDS; round++) {
+    let a11 = 0, a12 = 0, a22 = 0, r1 = 0, r2 = 0;
+    for (let i = 0; i < run.length; i++) {
+      const t = parameters[i], s = 1 - t;
+      const b0 = s * s * s, b1 = 3 * s * s * t, b2 = 3 * s * t * t, b3 = t * t * t;
+      const cx = run[i].x - (b0 + b1) * first.x - (b2 + b3) * last.x;
+      const cy = run[i].y - (b0 + b1) * first.y - (b2 + b3) * last.y;
+      a11 += b1 * b1; a12 += b1 * b2 * directions_dot; a22 += b2 * b2;
+      r1 += b1 * (cx * direction_1.x + cy * direction_1.y);
+      r2 += b2 * (cx * direction_2.x + cy * direction_2.y);
+    }
+    length_1 = floor; length_2 = floor;
+    const determinant = a11 * a22 - a12 * a12;
+    if (run.length >= 4 && Math.abs(determinant) > 1e-12) {
+      const free_1 = (a22 * r1 - a12 * r2) / determinant;
+      const free_2 = (a11 * r2 - a12 * r1) / determinant;
+      if (free_1 >= floor && free_2 >= floor) { length_1 = free_1; length_2 = free_2; }
+      else if (free_1 < floor && free_2 >= floor) { const refitted_2 = (r2 - a12 * floor) / a22; if (refitted_2 >= floor) length_2 = refitted_2; }
+      else if (free_2 < floor && free_1 >= floor) { const refitted_1 = (r1 - a12 * floor) / a11; if (refitted_1 >= floor) length_1 = refitted_1; }
+    }
+    const control = control_from_lengths({ first: first, last: last, direction_1: direction_1, direction_2: direction_2 }, length_1, length_2);
+    parameters = run.map(function (point, i) { return i === 0 ? 0 : i === run.length - 1 ? 1 : nearest_on_curve(control, point).t; });
+  }
+  return { first: first, last: last, direction_1: direction_1, direction_2: direction_2, length_1: length_1, length_2: length_2, floor: floor };
+}
+
+function control_from_lengths(fit, length_1, length_2) {
+  return [fit.first,
+          { x: fit.first.x + length_1 * fit.direction_1.x, y: fit.first.y + length_1 * fit.direction_1.y },
+          { x: fit.last.x + length_2 * fit.direction_2.x, y: fit.last.y + length_2 * fit.direction_2.y },
+          fit.last];
+}
+
+// The contrast, not in the program: ends fixed, both inner control points free (least squares).
+function fit_with_free_directions(points, first_index, last_index) {
+  const run = points.slice(first_index, last_index + 1);
+  const first = run[0], last = run[run.length - 1];
+  let parameters = first_parameters(run);
+  let control = [first, first, last, last];
+  for (let round = 0; round < FITTING_ROUNDS; round++) {
+    let a11 = 0, a12 = 0, a22 = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < run.length; i++) {
+      const t = parameters[i], s = 1 - t;
+      const b0 = s * s * s, b1 = 3 * s * s * t, b2 = 3 * s * t * t, b3 = t * t * t;
+      const cx = run[i].x - b0 * first.x - b3 * last.x, cy = run[i].y - b0 * first.y - b3 * last.y;
+      a11 += b1 * b1; a12 += b1 * b2; a22 += b2 * b2;
+      x1 += b1 * cx; x2 += b2 * cx; y1 += b1 * cy; y2 += b2 * cy;
+    }
+    const determinant = a11 * a22 - a12 * a12;
+    if (Math.abs(determinant) < 1e-12) break;
+    control = [first,
+               { x: (a22 * x1 - a12 * x2) / determinant, y: (a22 * y1 - a12 * y2) / determinant },
+               { x: (a11 * x2 - a12 * x1) / determinant, y: (a11 * y2 - a12 * y1) / determinant },
+               last];
+    const fitted = control;
+    parameters = run.map(function (point, i) { return i === 0 ? 0 : i === run.length - 1 ? 1 : nearest_on_curve(fitted, point).t; });
+  }
+  return control;
+}
+
+function furthest_off(points, first_index, last_index, control) {
+  let worst = null;
+  for (let i = first_index + 1; i < last_index; i++) {
+    const nearest = nearest_on_curve(control, points[i]);
+    if (worst === null || nearest.distance > worst.distance) worst = { index: i, distance: nearest.distance, place: nearest.place };
+  }
+  return worst;
+}
+
+// Where the split of step 9 falls: the furthest-off point of the two first curves on the outline
+// as first drawn. Kept at that outline point while the outline is bent, so the picture does not jump.
+const SPLIT_INDEX = (function () {
+  const points = outline_points(0);
+  const a = knot_at(points, A_INDEX), k = knot_at(points, K_INDEX), b = knot_at(points, B_INDEX);
+  const left_fit = fit_with_fixed_directions(points, a, k), right_fit = fit_with_fixed_directions(points, k, b);
+  const left_worst = furthest_off(points, A_INDEX, K_INDEX, control_from_lengths(left_fit, left_fit.length_1, left_fit.length_2));
+  const right_worst = furthest_off(points, K_INDEX, B_INDEX, control_from_lengths(right_fit, right_fit.length_1, right_fit.length_2));
+  return left_worst.distance > right_worst.distance ? left_worst.index : right_worst.index;
+})();
+
+// One curve as shown: the program's fit taken `progress` of the way from the smallest handles
+// to the fitted ones, its last handle scaled, then blended towards the fit with free directions.
+function shown_curve(points, first_knot, last_knot, progress, scale_of_last_handle, free) {
+  const fit = fit_with_fixed_directions(points, first_knot, last_knot);
+  const length_1 = lerp(fit.floor, fit.length_1, progress);
+  const length_2 = lerp(fit.floor, fit.length_2, progress) * scale_of_last_handle;
+  let control = control_from_lengths(fit, length_1, length_2);
+  if (free > 0) {
+    const free_control = fit_with_free_directions(points, first_knot.index, last_knot.index);
+    control = control.map(function (point, i) { return { x: lerp(point.x, free_control[i].x, free), y: lerp(point.y, free_control[i].y, free) }; });
+  }
+  return { control: control, first_index: first_knot.index, last_index: last_knot.index };
+}
+
+// ---- the picture -----------------------------------------------------------------------
+function draw(context, state) {
+  const free = Number(state.free);
+  const points = outline_points(state.corner);
+  const knot_a = knot_at(points, A_INDEX), knot_k = knot_at(points, K_INDEX), knot_b = knot_at(points, B_INDEX);
+  const knot_s = knot_at(points, SPLIT_INDEX);
+  const is_split_on_left = SPLIT_INDEX < K_INDEX;
+  const K = points[K_INDEX];
+  const blue = color("--accent"), green = color("--good"), measure = color("--measure");
+  context.lineCap = "round"; context.lineJoin = "round";
+
+  // The curves. Each entry: the curve, its colour, how visible it is.
+  const whole_left = shown_curve(points, knot_a, knot_k, state.left, state.scale, free);
+  const whole_right = shown_curve(points, knot_k, knot_b, state.right, 1, free);
+  const shown = [];
+  let before_k = whole_left, after_k = whole_right;
+  if (is_split_on_left) {
+    const half_1 = shown_curve(points, knot_a, knot_s, 1, 1, free), half_2 = shown_curve(points, knot_s, knot_k, 1, state.scale, free);
+    shown.push({ curve: whole_left, stroke: blue, alpha: Math.min(1, state.left * 4) * (1 - state.split) });
+    shown.push({ curve: half_1, stroke: blue, alpha: state.split }, { curve: half_2, stroke: blue, alpha: state.split });
+    shown.push({ curve: whole_right, stroke: green, alpha: Math.min(1, state.right * 4) });
+    if (state.split >= 0.5) before_k = half_2;
+  } else {
+    const half_1 = shown_curve(points, knot_k, knot_s, 1, 1, free), half_2 = shown_curve(points, knot_s, knot_b, 1, 1, free);
+    shown.push({ curve: whole_left, stroke: blue, alpha: Math.min(1, state.left * 4) });
+    shown.push({ curve: whole_right, stroke: green, alpha: Math.min(1, state.right * 4) * (1 - state.split) });
+    shown.push({ curve: half_1, stroke: green, alpha: state.split }, { curve: half_2, stroke: green, alpha: state.split });
+    if (state.split >= 0.5) after_k = half_1;
+  }
+
+  // The outline.
+  context.beginPath();
+  for (let i = 0; i < points.length; i++) { if (i === 0) context.moveTo(points[i].x, points[i].y); else context.lineTo(points[i].x, points[i].y); }
+  context.strokeStyle = color("--second"); context.lineWidth = 2; context.stroke();
+
+  // The handle lines through the knots: one straight line at a smooth knot, two at a corner.
+  if (state.line > 0) {
+    context.globalAlpha = state.line;
+    draw_handle_line(context, points, knot_k, 120);
+    if (!knot_k.is_corner) {
+      const direction = handle_direction(points, knot_k, 1);
+      // Along the line, above it, so a handle lying on the line does not cover the words.
+      context.save();
+      context.translate(K.x, K.y); context.rotate(Math.atan2(direction.y, direction.x));
+      draw_text(context, "the line both handles at K lie on", 118, -9, color("--soft"), "right");
+      context.restore();
+    }
+    context.globalAlpha = state.line * state.split;
+    if (state.split > 0) draw_handle_line(context, points, knot_s, 70);
+    context.globalAlpha = 1;
+  }
+
+  // The two measured directions at K. Dimmer once the curves are there.
+  if (state.directions > 0) {
+    const dim = Math.max(state.left, state.right) > 0 ? 0.35 : 1;
+    context.globalAlpha = state.directions * dim;
+    const forwards = place_along_outline(points, K_INDEX, 1, DIRECTION_SPAN), backwards = place_along_outline(points, K_INDEX, -1, DIRECTION_SPAN);
+    draw_arrow(context, K, forwards, measure);
+    draw_arrow(context, K, backwards, measure);
+    if (dim === 1) {
+      draw_text(context, "forwards", forwards.x - 8, forwards.y + 22, measure, "left");
+      draw_text(context, "backwards", backwards.x + 8, backwards.y + 22, measure, "right");
+    }
+    context.globalAlpha = 1;
+  }
+
+  // The curves and their handles. The handles at K are drawn thicker: they are what this is about.
+  for (const entry of shown) {
+    if (entry.alpha <= 0) continue;
+    const control = entry.curve.control;
+    context.globalAlpha = entry.alpha;
+    context.beginPath(); context.moveTo(control[0].x, control[0].y);
+    context.bezierCurveTo(control[1].x, control[1].y, control[2].x, control[2].y, control[3].x, control[3].y);
+    context.strokeStyle = entry.stroke; context.lineWidth = 2.5; context.stroke();
+    draw_handle(context, control[0], control[1], entry.stroke, entry.curve.first_index === K_INDEX);
+    draw_handle(context, control[3], control[2], entry.stroke, entry.curve.last_index === K_INDEX);
+    context.globalAlpha = 1;
+  }
+
+  // The furthest-off point of the curves shown.
+  let worst = null, worst_free = null;
+  if (state.shows_cost) {
+    for (const entry of shown) {
+      if (entry.alpha < 0.5) continue;
+      const curve = entry.curve;
+      const off = furthest_off(points, curve.first_index, curve.last_index, curve.control);
+      if (off !== null && (worst === null || off.distance > worst.distance)) worst = off;
+      const off_free = furthest_off(points, curve.first_index, curve.last_index, fit_with_free_directions(points, curve.first_index, curve.last_index));
+      if (off_free !== null && (worst_free === null || off_free.distance > worst_free.distance)) worst_free = off_free;
+    }
+    if (worst !== null) {
+      const at = points[worst.index];
+      context.beginPath(); context.moveTo(at.x, at.y); context.lineTo(worst.place.x, worst.place.y);
+      context.strokeStyle = color("--alarm"); context.lineWidth = 1.5; context.stroke();
+      context.beginPath(); context.arc(at.x, at.y, 8, 0, 2 * Math.PI);
+      context.strokeStyle = color("--alarm"); context.lineWidth = 2; context.stroke();
+    }
+  }
+
+  // The knots, with their names under them (inside the shape, off the lines).
+  draw_knot(context, points[A_INDEX], false, color("--ink"), 4); draw_text(context, "A", points[A_INDEX].x - 12, points[A_INDEX].y - 8, color("--ink"), "center");
+  draw_knot(context, points[B_INDEX], false, color("--ink"), 4); draw_text(context, "B", points[B_INDEX].x + 12, points[B_INDEX].y - 8, color("--ink"), "center");
+  if (state.split > 0) {
+    context.globalAlpha = state.split;
+    const S = points[SPLIT_INDEX];
+    draw_knot(context, S, knot_s.is_corner, measure, 4.5); draw_text(context, "S", S.x - 14, S.y + 20, measure, "center");
+    context.globalAlpha = 1;
+  }
+  draw_knot(context, K, knot_k.is_corner, color("--ink"), 5.5);
+  draw_text(context, "K", K.x + 4, K.y + 28, color("--ink"), "center", "bold 15px system-ui, 'Segoe UI', sans-serif");
+
+  // The numbers, at the top left.
+  const turn = knot_k.turn_degrees.toFixed(0);
+  draw_text(context, "the outline turns at K by " + turn + "°: " + (knot_k.is_corner ? "over 35°, a corner" : "under 35°, a smooth knot"), 12, 22, color("--ink"), "left");
+  if (state.shows_kink) {
+    const incoming = unit(before_k.control[3].x - before_k.control[2].x, before_k.control[3].y - before_k.control[2].y);
+    const outgoing = unit(after_k.control[1].x - after_k.control[0].x, after_k.control[1].y - after_k.control[0].y);
+    const cosine = incoming.x * outgoing.x + incoming.y * outgoing.y;
+    const kink_degrees = Math.acos(Math.max(-1, Math.min(1, cosine))) * 180 / Math.PI;
+    const is_unwanted_kink = kink_degrees >= 0.5 && !knot_k.is_corner;
+    draw_text(context, "the two curves' directions at K differ by " + (kink_degrees < 0.05 ? "0" : kink_degrees.toFixed(1)) + "°", 12, 40, is_unwanted_kink ? color("--alarm") : color("--ink"), "left");
+  }
+  if (state.shows_cost && worst !== null && worst_free !== null) {
+    draw_text(context, "furthest point: " + worst.distance.toFixed(1) + " px (with fitted directions: " + worst_free.distance.toFixed(1) + " px)", 12, 58, color("--ink"), "left");
+  }
+}
+
+function draw_text(context, text, x, y, fill, align, font) {
+  context.font = font || "13px system-ui, 'Segoe UI', sans-serif";
+  context.fillStyle = fill; context.textAlign = align;
+  context.fillText(text, x, y);
+}
+
+function draw_knot(context, at, is_corner, fill, radius) {
+  context.beginPath();
+  if (is_corner) context.rect(at.x - radius, at.y - radius, 2 * radius, 2 * radius);
+  else context.arc(at.x, at.y, radius, 0, 2 * Math.PI);
+  context.fillStyle = fill; context.fill();
+  context.strokeStyle = color("--panel"); context.lineWidth = 1.5; context.stroke();
+}
+
+function draw_handle(context, knot, end, stroke, is_at_k) {
+  context.beginPath(); context.moveTo(knot.x, knot.y); context.lineTo(end.x, end.y);
+  context.strokeStyle = stroke; context.lineWidth = is_at_k ? 3 : 1.2; context.stroke();
+  context.beginPath(); context.arc(end.x, end.y, is_at_k ? 5 : 3.5, 0, 2 * Math.PI);
+  context.fillStyle = stroke; context.fill();
+}
+
+function draw_handle_line(context, points, knot, half_length) {
+  const at = points[knot.index];
+  context.setLineDash([6, 6]);
+  context.strokeStyle = color("--soft"); context.lineWidth = 1.2;
+  for (const side of [1, -1]) {
+    const direction = handle_direction(points, knot, side);
+    context.beginPath(); context.moveTo(at.x, at.y); context.lineTo(at.x + half_length * direction.x, at.y + half_length * direction.y);
+    context.stroke();
+  }
+  context.setLineDash([]);
+}
+
+function draw_arrow(context, from, to, stroke) {
+  const direction = unit(to.x - from.x, to.y - from.y);
+  context.beginPath(); context.moveTo(from.x, from.y); context.lineTo(to.x, to.y);
+  context.strokeStyle = stroke; context.lineWidth = 2.5; context.stroke();
+  context.beginPath(); context.moveTo(to.x, to.y);
+  context.lineTo(to.x - 9 * direction.x + 5 * direction.y, to.y - 9 * direction.y - 5 * direction.x);
+  context.lineTo(to.x - 9 * direction.x - 5 * direction.y, to.y - 9 * direction.y + 5 * direction.x);
+  context.closePath(); context.fillStyle = stroke; context.fill();
+}
+
+// ---- helpers for draw() --------------------------------------------------------------
+function ease(t) { return t * t * (3 - 2 * t); }
+function lerp(a, b, t) { return a + (b - a) * t; }
+function color(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+// ---- the player (same in every figure; do not edit in a copy) --------------------------
+const canvas = document.getElementById("picture");
+const context = canvas.getContext("2d");
+const title_element = document.getElementById("title");
+const caption_element = document.getElementById("caption");
+const free_element = document.getElementById("free");
+const scrub = document.getElementById("scrub");
+const count_element = document.getElementById("count");
+const back_button = document.getElementById("back");
+const play_button = document.getElementById("play");
+const next_button = document.getElementById("next");
+const free_inputs = free_element ? Array.from(free_element.querySelectorAll("[data-state]")) : [];
+
+let step_index = 0;       // index into STEPS
+let progress = 1;         // 0..1 inside the step's animation
+let is_animating = false;
+let is_playing = false;   // Play: go on to the next step after the reading time
+let step_started_at = 0;
+let hold_until = 0;
+
+// The state the picture has when the step has finished: every `set` up to it, merged.
+function state_after_step(index) {
+  const state = {};
+  for (let i = 0; i <= index; i++) Object.assign(state, STEPS[i].set);
+  return state;
+}
+
+function state_at(index, t) {
+  const to = state_after_step(index);
+  const from = index === 0 ? to : state_after_step(index - 1);
+  const state = Object.assign({}, to);
+  const k = ease(t);
+  for (const name of Object.keys(to)) {
+    if (typeof to[name] === "number" && typeof from[name] === "number") state[name] = lerp(from[name], to[name], k);
+  }
+  if (STEPS[index].path) STEPS[index].path(t, state);
+  if (STEPS[index].free_play) {
+    for (const input of free_inputs) {
+      state[input.dataset.state] = input.type === "checkbox" ? input.checked : Number(input.value);
+    }
+  }
+  return state;
+}
+
+function paint() {
+  const pixel_ratio = Math.min(2, window.devicePixelRatio || 1);
+  if (canvas.width !== PICTURE_WIDTH * pixel_ratio) {
+    canvas.width = PICTURE_WIDTH * pixel_ratio; canvas.height = PICTURE_HEIGHT * pixel_ratio;
+  }
+  context.setTransform(pixel_ratio, 0, 0, pixel_ratio, 0, 0);
+  context.clearRect(0, 0, PICTURE_WIDTH, PICTURE_HEIGHT);
+  draw(context, state_at(step_index, progress));
+}
+
+function step_label(index) { return (index + 1) + ". " + STEPS[index].title; }
+function step_duration(index) { return STEPS[index].duration || STEP_ANIMATION_MILLISECONDS; }
+function reading_time(index) {
+  return READING_BASE_MILLISECONDS + READING_MILLISECONDS_PER_CHARACTER * STEPS[index].caption.join(" ").length;
+}
+
+function show_words() {
+  const entry = STEPS[step_index];
+  title_element.textContent = step_label(step_index);
+  caption_element.textContent = "";
+  for (const sentence of entry.caption) {
+    const paragraph = document.createElement("p"); paragraph.textContent = sentence; caption_element.appendChild(paragraph);
+  }
+  if (entry.note) {
+    const paragraph = document.createElement("p"); paragraph.className = "note"; paragraph.textContent = entry.note;
+    caption_element.appendChild(paragraph);
+  }
+  if (free_element) {
+    free_element.style.display = entry.free_play ? "block" : "none";
+    for (const shown of free_element.querySelectorAll("[data-shows]")) {
+      const input = free_element.querySelector('[data-state="' + shown.dataset.shows + '"]');
+      if (input) shown.textContent = input.value;
+    }
+  }
+  scrub.value = String(step_index + 1);
+  count_element.textContent = (step_index + 1) + " / " + STEPS.length;
+  play_button.textContent = is_playing ? "Pause" : "Play";
+  back_button.disabled = step_index === 0;
+  next_button.disabled = step_index === STEPS.length - 1;
+}
+
+function go_to_step(index, animate) {
+  step_index = Math.max(0, Math.min(STEPS.length - 1, index));
+  progress = animate && step_index > 0 ? 0 : 1;
+  is_animating = progress < 1;
+  step_started_at = performance.now();
+  hold_until = 0;
+  show_words();
+  paint();
+  if (is_animating || is_playing) requestAnimationFrame(tick);
+}
+
+function tick(now) {
+  if (is_animating) {
+    progress = Math.min(1, (now - step_started_at) / step_duration(step_index));
+    paint();
+    if (progress >= 1) { is_animating = false; hold_until = now + reading_time(step_index); }
+  }
+  if (is_playing && !is_animating) {
+    if (hold_until === 0) hold_until = now + reading_time(step_index);
+    if (now >= hold_until) {
+      if (step_index === STEPS.length - 1) { is_playing = false; show_words(); return; }
+      go_to_step(step_index + 1, true);
+      return;
+    }
+  }
+  if (is_animating || is_playing) requestAnimationFrame(tick);
+}
+
+function toggle_play() {
+  is_playing = !is_playing;
+  if (is_playing && step_index === STEPS.length - 1) go_to_step(0, false);
+  show_words();
+  if (is_playing) { hold_until = 0; requestAnimationFrame(tick); }
+}
+
+// For looking at the figure from the browser console; see the comment at the top of the file.
+window.explainer_show = function (step_number, progress_in_step) {
+  is_playing = false;
+  step_index = Math.max(0, Math.min(STEPS.length - 1, Math.round(step_number) - 1));
+  progress = progress_in_step === undefined ? 1 : Math.max(0, Math.min(1, progress_in_step));
+  is_animating = false;
+  show_words();
+  paint();
+  return step_label(step_index);
+};
+
+back_button.addEventListener("click", function () { is_playing = false; go_to_step(step_index - 1, false); });
+next_button.addEventListener("click", function () { is_playing = false; go_to_step(step_index + 1, true); });
+play_button.addEventListener("click", toggle_play);
+scrub.addEventListener("input", function () { is_playing = false; go_to_step(Number(scrub.value) - 1, false); });
+document.addEventListener("keydown", function (event) {
+  if (event.target instanceof HTMLInputElement && event.target !== scrub) return;
+  if (event.key === "ArrowRight") { is_playing = false; go_to_step(step_index + 1, true); event.preventDefault(); }
+  if (event.key === "ArrowLeft") { is_playing = false; go_to_step(step_index - 1, false); event.preventDefault(); }
+  if (event.key === " " && !(event.target instanceof HTMLButtonElement)) { toggle_play(); event.preventDefault(); }
+});
+for (const input of free_inputs) {
+  input.addEventListener("input", function () { show_words(); paint(); });
+}
+window.addEventListener("resize", paint);
+
+scrub.max = String(STEPS.length);
+go_to_step(0, false); // starts paused on step 1
+</script>
+</body>
+</html>
