@@ -25,14 +25,26 @@ export type SideView = { view_direction: V3; picture_x: V3; picture_y: V3; centr
 // 0, 45 or 90 degrees between neighbouring points, which are 1 cell apart along a straight
 // step and about 0.71 cell along a diagonal one. A test for corners must
 // measure the turn over a span many cells long, or it finds a corner at every step.
-// `left_out_line_count` counts the other closed lines of the silhouette, which are not in
-// the outline: the border of each hole (a shape with a hole through it, seen through the
-// hole) and of each separate piece.
-export type Outline = { points_mm: V2[]; cell_size_mm: number; left_out_line_count: number };
+// `hole_lines_mm` are the borders of the holes (a shape with a hole through it, seen through
+// the hole), each closed the same way and with the same staircase, running clockwise (the
+// filled side on the left). `left_out_line_count` counts the other closed lines of the
+// silhouette, which are in neither: the border of each separate piece (and of its holes), and
+// holes too short for the corner test (SHORTEST_KEPT_LINE_CELLS).
+export type Outline = { points_mm: V2[]; hole_lines_mm: V2[][]; cell_size_mm: number; left_out_line_count: number };
 
 // About 1/1000 of the outline's larger size: the staircase stays far below anything a curve
 // should follow, and the mask (1000 by fewer cells) is filled in a few milliseconds.
 const CELLS_ALONG_LARGER_SIDE = 1000;
+// The shortest hole kept, as its length in mask cells. The corner test of curves_for_outline.ts
+// measures the line's direction over 1 % of the line's own length, so on a short line that span
+// is only a few cells and the staircase alone tilts it: a chord over s cells is off by up to
+// atan(1 / s), the turn between two such chords by twice that, which stays under the corner
+// angle (35 degrees) only from s = 3.2 cells. A span of at least 4 cells needs a line of at
+// least 400 cells. Shorter lines would be all staircase corners, so they are left out (and
+// counted); which holes are too small to matter for the curves is the curve side's question.
+// On the four test meshes of the page test-outline-curves (2026-12-06) this leaves out one
+// 4-point speck and keeps the one real hole, 502 cells long.
+const SHORTEST_KEPT_LINE_CELLS = 400;
 
 // The positions named by the mesh's triangles, each once.
 function used_positions(mesh: MeshTriangles): V3[] {
@@ -75,9 +87,8 @@ export function picture_point_mm(view: SideView, position: V3, millimetres_per_m
 }
 
 // The outline of `mesh` seen along `view.view_direction` (orthographic). The mesh is in its
-// own units; `millimetres_per_mesh_unit` turns them into mm (1 for a mesh in mm). Only the
-// outer border is returned: a silhouette with a hole has more closed lines, counted in
-// `left_out_line_count` and not followed further here.
+// own units; `millimetres_per_mesh_unit` turns them into mm (1 for a mesh in mm). The outer
+// border and the border of each hole are returned; separate pieces are only counted.
 export function outline_of_mesh_seen_along(mesh: MeshTriangles, view: SideView, millimetres_per_mesh_unit: number): Outline {
   const projected_mm = mesh.positions.map((position) => picture_point_mm(view, position, millimetres_per_mesh_unit));
 
@@ -166,9 +177,7 @@ export function outline_of_mesh_seen_along(mesh: MeshTriangles, view: SideView, 
 
   // Every closed border line; the outline is the one enclosing the largest area.
   const is_visited = new Uint8Array(next_edge_id.length);
-  let outline_points: V2[] = [];
-  let outline_area = -Infinity;
-  let line_count = 0;
+  const lines: { points: V2[]; area: number }[] = [];
   for (let start = 0; start < next_edge_id.length; start++) {
     if (next_edge_id[start] === -1 || is_visited[start] === 1) continue;
     const line_points: V2[] = [];
@@ -178,14 +187,46 @@ export function outline_of_mesh_seen_along(mesh: MeshTriangles, view: SideView, 
       line_points.push(edge_midpoint_mm(edge_id));
       edge_id = next_edge_id[edge_id];
     }
-    line_count++;
-    const area = signed_area_of_closed_line(line_points);
-    if (area > outline_area) {
-      outline_area = area;
-      outline_points = line_points;
-    }
+    lines.push({ points: line_points, area: signed_area_of_closed_line(line_points) });
   }
-  return { points_mm: outline_points, cell_size_mm, left_out_line_count: line_count - 1 };
+  let outline_position = 0;
+  lines.forEach((line, position) => {
+    if (line.area > lines[outline_position].area) outline_position = position;
+  });
+  const outline_points = lines.length === 0 ? [] : lines[outline_position].points;
+  // The holes of the outline: lines running clockwise (negative area) with a point inside the
+  // outer line. A clockwise line outside it is the hole of a separate piece, left out with
+  // that piece. Lines too short for the corner test are left out too (SHORTEST_KEPT_LINE_CELLS).
+  const shortest_kept_mm = SHORTEST_KEPT_LINE_CELLS * cell_size_mm;
+  const hole_lines_mm: V2[][] = [];
+  lines.forEach((line, position) => {
+    if (position === outline_position || line.area >= 0) return;
+    if (!is_point_inside_closed_line(line.points[0], outline_points)) return;
+    if (length_of_closed_line(line.points) < shortest_kept_mm) return;
+    hole_lines_mm.push(line.points);
+  });
+  return { points_mm: outline_points, hole_lines_mm, cell_size_mm, left_out_line_count: Math.max(0, lines.length - 1 - hole_lines_mm.length) };
+}
+
+function length_of_closed_line(points: V2[]): number {
+  let length = 0;
+  for (let i = 0; i < points.length; i++) {
+    const next = points[(i + 1) % points.length];
+    length += Math.hypot(next.x - points[i].x, next.y - points[i].y);
+  }
+  return length;
+}
+
+// Even-odd rule: a ray from `point` towards +x crosses the line an odd number of times when the
+// point is inside. Border points sit on mask edge midpoints, so a hole's point is never on the
+// outer line itself.
+function is_point_inside_closed_line(point: V2, line: V2[]): boolean {
+  let is_inside = false;
+  for (let i = 0, previous = line.length - 1; i < line.length; previous = i++) {
+    const a = line[i], b = line[previous];
+    if (a.y > point.y !== b.y > point.y && point.x < a.x + ((point.y - a.y) * (b.x - a.x)) / (b.y - a.y)) is_inside = !is_inside;
+  }
+  return is_inside;
 }
 
 // Shoelace formula: positive for a line running counterclockwise (x right, y up).

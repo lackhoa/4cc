@@ -8,16 +8,28 @@
 // mm, the one steering number; the curves are recomputed with curves_within_allowed_distance
 // (split at the furthest-off point until within it, then a corner dropped when another corner is
 // closer than the allowed distance and one curve across it stays within it). Dropped corners stay visible as hollow squares.
+// Step 5: a choice of four test shapes, very different, to see whether the same method and
+// slider position suit all of them; the holes of the outline get curves too, each line on its
+// own.
 import { CORNER_ANGLE_DEGREES, CurvesWithinAllowedDistance, curves_within_allowed_distance, first_curves_for_outline } from "./curves_for_outline";
 import { load_body_skeleton_obj_world } from "./drawing_page_meshes";
 import { V2, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub } from "./math";
-import { MeshTriangles, Outline, SideView, outline_of_mesh_seen_along, picture_point_mm, side_view_where_mesh_is_thinnest } from "./outline_of_mesh";
-import { WORLD_PER_MM } from "./reference_skull_view";
+import { MeshTriangles, SideView, outline_of_mesh_seen_along, picture_point_mm, side_view_where_mesh_is_thinnest } from "./outline_of_mesh";
+import { WORLD_PER_MM, load_mandible, load_skull } from "./reference_skull_view";
 
 const PAGE_NAME = "test-outline-curves";
-// The test case: one object of the body skeleton, picked by its exact name. The only place a
-// mesh is named; the outline code reads triangles only.
-const TEST_MESH_NAME = "Proximal phalanx of second finger of hand.l";
+// The test cases, the only place a mesh is named; the outline and curve code read triangles and
+// points only. `object_name`: an object of the body skeleton, by its exact name (the left one of
+// a pair); null: the mandible, which is not in the body skeleton but a mesh of its own. The body
+// skeleton has no single pelvis object ("Hip bone.l", "Hip bone.r" and "Sacrum" are separate):
+// the left hip bone stands for it, with the hole that matters (the obturator foramen). `key` is
+// what the URL hash keeps, so a reload shows the same shape.
+const TEST_SHAPES: { key: string; label: string; object_name: string | null }[] = [
+  { key: "phalanx", label: "proximal phalanx (finger)", object_name: "Proximal phalanx of second finger of hand.l" },
+  { key: "mandible", label: "mandible", object_name: null },
+  { key: "scapula", label: "scapula", object_name: "Scapula.l" },
+  { key: "pelvis", label: "pelvis (left hip bone)", object_name: "Hip bone.l" },
+];
 // Free space round the outline, in CSS pixels.
 const MARGIN_PIXELS = 40;
 // Warm, so it stands apart from the grey mesh under it. Dimmed (and thin) since step 2: the
@@ -50,17 +62,29 @@ const show_mesh_checkbox = document.getElementById("show_mesh_checkbox") as HTML
 const show_curves_checkbox = document.getElementById("show_curves_checkbox") as HTMLInputElement;
 const allowed_distance_slider = document.getElementById("allowed_distance_slider") as HTMLInputElement;
 const allowed_distance_value = document.getElementById("allowed_distance_value") as HTMLSpanElement;
+const shape_select = document.getElementById("shape_select") as HTMLSelectElement;
 
 // One triangle of the mesh as drawn: its corners in picture mm and its grey (0..255).
 type MeshPictureTriangle = { corners_mm: V2[]; grey: number };
 
-let shown_outline: Outline | null = null;
-let shown_curves: CurvesWithinAllowedDistance | null = null;
-// The start points of the curves before any split, so the ones added by a split can be told
-// apart (with fewer than two corners these are not corners).
-let first_start_indices: number[] = [];
-// The outline's larger size (width or height) in mm, for the slider's share.
+// One closed line of the outline (the outer one first, then each hole) and its curves.
+type ShownLine = {
+  points_mm: V2[];
+  // The start points of the curves before any split, so the ones added by a split can be told
+  // apart (with fewer than two corners these are not corners).
+  first_start_indices: number[];
+  // The larger of the line's own width and height, in mm: a hole smaller than the allowed
+  // distance gets no curves.
+  larger_size_mm: number;
+  // null while the line is smaller than the allowed distance.
+  curves: CurvesWithinAllowedDistance | null;
+};
+
+let shown_lines: ShownLine[] = [];
+// The outer line's larger size (width or height) in mm, for the slider's share.
 let larger_size_mm = 0;
+// Counts the shape choices, so a computation that a later choice overtook does not show.
+let shape_choice_count = 0;
 // The status line's first part, about the mesh and its outline; the part about the curves
 // changes with the slider.
 let outline_status_text = "";
@@ -250,10 +274,10 @@ function draw(): void {
   // Drawn in CSS pixels; the canvas has device pixels, so lines stay crisp on high-dpi screens.
   context.setTransform(device_pixel_ratio, 0, 0, device_pixel_ratio, 0, 0);
   context.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
-  if (shown_outline === null) return;
+  if (shown_lines.length === 0) return;
 
-  const points = shown_outline.points_mm;
-  const bounds = bounds_of_points(points);
+  // The outer line holds every other, so its bounds are the picture's.
+  const bounds = bounds_of_points(shown_lines[0].points_mm);
   const width_mm = bounds.max_x - bounds.min_x;
   const height_mm = bounds.max_y - bounds.min_y;
   const room_width = canvas.clientWidth - 2 * MARGIN_PIXELS;
@@ -270,15 +294,22 @@ function draw(): void {
   if (show_mesh_checkbox.checked) draw_mesh_triangles(context, canvas_point);
 
   context.beginPath();
-  context.moveTo(canvas_x(points[0].x), canvas_y(points[0].y));
-  for (const point of points) context.lineTo(canvas_x(point.x), canvas_y(point.y));
-  context.closePath();
+  for (const line of shown_lines) {
+    const points = line.points_mm;
+    context.moveTo(canvas_x(points[0].x), canvas_y(points[0].y));
+    for (const point of points) context.lineTo(canvas_x(point.x), canvas_y(point.y));
+    context.closePath();
+  }
   context.strokeStyle = OUTLINE_COLOR;
   context.lineWidth = 1;
   context.lineJoin = "round";
   context.stroke();
 
-  if (show_curves_checkbox.checked && shown_curves !== null) draw_curves(context, shown_curves, first_start_indices, points, canvas_point);
+  if (show_curves_checkbox.checked) {
+    for (const line of shown_lines) {
+      if (line.curves !== null) draw_curves(context, line.curves, line.first_start_indices, line.points_mm, canvas_point);
+    }
+  }
 
   // Scale bar at the bottom left, at most a quarter of the canvas wide.
   const scale_bar_mm = round_scale_bar_length_mm(canvas.clientWidth / 4 / pixels_per_mm);
@@ -298,27 +329,63 @@ function draw(): void {
   context.fillText(`${scale_bar_mm} mm`, bar_left + scale_bar_pixels + 8, bar_y);
 }
 
-async function start_page(): Promise<void> {
-  const obj_world = await load_body_skeleton_obj_world(PAGE_NAME);
-  if (obj_world === null) {
-    show_status("the body skeleton did not load (see the console)", true);
-    return;
+// The mandible in world units (the mesh in the skull's frame, as the other loaders give theirs),
+// fetched once; the skull is loaded for its frame only.
+let mandible_mesh_promise: Promise<MeshTriangles | null> | null = null;
+
+function load_mandible_mesh(): Promise<MeshTriangles | null> {
+  if (mandible_mesh_promise === null) {
+    mandible_mesh_promise = (async () => {
+      const skull = await load_skull(PAGE_NAME);
+      if (skull === null) return null;
+      const mandible = await load_mandible(PAGE_NAME, skull.frame);
+      if (mandible === null) return null;
+      return { positions: mandible.positions.map((position) => v3_scale(position, WORLD_PER_MM)), triangle_indices: mandible.triangle_indices };
+    })();
   }
-  const mesh_triangle_indices: number[] = [];
+  return mandible_mesh_promise;
+}
+
+// The mesh of one test shape in world units, or a text saying why there is none.
+async function test_shape_mesh(shape: (typeof TEST_SHAPES)[number]): Promise<MeshTriangles | string> {
+  if (shape.object_name === null) return (await load_mandible_mesh()) ?? "the mandible did not load (see the console)";
+  const obj_world = await load_body_skeleton_obj_world(PAGE_NAME);
+  if (obj_world === null) return "the body skeleton did not load (see the console)";
+  const triangle_indices: number[] = [];
   obj_world.triangle_object_names.forEach((object_name, triangle) => {
-    if (object_name !== TEST_MESH_NAME) return;
-    mesh_triangle_indices.push(obj_world.triangle_indices[3 * triangle], obj_world.triangle_indices[3 * triangle + 1], obj_world.triangle_indices[3 * triangle + 2]);
+    if (object_name !== shape.object_name) return;
+    triangle_indices.push(obj_world.triangle_indices[3 * triangle], obj_world.triangle_indices[3 * triangle + 1], obj_world.triangle_indices[3 * triangle + 2]);
   });
-  if (mesh_triangle_indices.length === 0) {
-    console.error(`${PAGE_NAME}: the body skeleton has no object named "${TEST_MESH_NAME}"`);
-    show_status(`the body skeleton has no object named "${TEST_MESH_NAME}"`, true);
+  if (triangle_indices.length === 0) return `the body skeleton has no object named "${shape.object_name}"`;
+  return { positions: obj_world.positions, triangle_indices };
+}
+
+function larger_size_of_points(points: V2[]): number {
+  const bounds = bounds_of_points(points);
+  return Math.max(bounds.max_x - bounds.min_x, bounds.max_y - bounds.min_y);
+}
+
+// The test shape named by the URL hash (the first one when the hash names none): its outline,
+// the slider set for it, then the curves.
+async function show_shape_of_hash(): Promise<void> {
+  const shape = TEST_SHAPES.find((each) => each.key === location.hash.slice(1)) ?? TEST_SHAPES[0];
+  shape_select.value = shape.key;
+  shape_choice_count += 1;
+  const this_choice = shape_choice_count;
+  allowed_distance_slider.disabled = true;
+  show_status(`loading ${shape.label} ...`, false);
+  const mesh = await test_shape_mesh(shape);
+  if (this_choice !== shape_choice_count) return;
+  if (typeof mesh === "string") {
+    console.error(`${PAGE_NAME}: ${mesh}`);
+    show_status(mesh, true);
     return;
   }
 
-  show_status(`computing the outline of ${TEST_MESH_NAME} ...`, false);
+  show_status(`computing the outline of ${shape.label} ...`, false);
   await after_next_paint();
+  if (this_choice !== shape_choice_count) return;
   const started_ms = performance.now();
-  const mesh = { positions: obj_world.positions, triangle_indices: mesh_triangle_indices };
   const view = side_view_where_mesh_is_thinnest(mesh);
   // The loaders give world units; the outline is in mm.
   const outline = outline_of_mesh_seen_along(mesh, view, 1 / WORLD_PER_MM);
@@ -328,26 +395,24 @@ async function start_page(): Promise<void> {
   const width_mm = bounds.max_x - bounds.min_x;
   const height_mm = bounds.max_y - bounds.min_y;
   console.log(
-    `${PAGE_NAME}: ${TEST_MESH_NAME}: ${mesh_triangle_indices.length / 3} triangles, outline of ${outline.points_mm.length} points, ` +
+    `${PAGE_NAME}: ${shape.label}: ${mesh.triangle_indices.length / 3} triangles, outline of ${outline.points_mm.length} points, ` +
       `${width_mm.toFixed(1)} x ${height_mm.toFixed(1)} mm, cell ${outline.cell_size_mm.toFixed(3)} mm, ` +
+      `${outline.hole_lines_mm.length} holes of ${outline.hole_lines_mm.map((hole) => hole.length).join(", ")} points, ` +
       `${outline.left_out_line_count} other closed lines left out, ${compute_ms.toFixed(0)} ms`,
   );
-  const curves_started_ms = performance.now();
-  const curves = first_curves_for_outline(outline.points_mm);
-  const curves_ms = performance.now() - curves_started_ms;
-  // The first curves (before any split or drop), for the console and to tell the start points
-  // added by a split apart.
-  const join_texts = curves.joins.map((join) => `${join.outline_index} ${join.is_corner ? "corner" : "smooth"} (turn ${join.turn_degrees.toFixed(0)}°)`);
-  const furthest_off_text = curves.furthest_off === null ? "no point between the ends" : `${curves.furthest_off.distance_mm.toFixed(2)} mm`;
-  console.log(
-    `${PAGE_NAME}: ${curves.corner_indices.length} corners, ${curves.curves.length} curves, start points ${join_texts.join(", ")}, ` +
-      `furthest off ${furthest_off_text}${curves.furthest_off === null ? "" : ` on curve ${curves.furthest_off.curve_index}`}, ${curves_ms.toFixed(0)} ms`,
-  );
+  // The first curves of each line (before any split or drop), for the console and to tell the
+  // start points added by a split apart.
+  shown_lines = [outline.points_mm, ...outline.hole_lines_mm].map((points_mm, line) => {
+    const curves = first_curves_for_outline(points_mm);
+    const join_texts = curves.joins.map((join) => `${join.outline_index} ${join.is_corner ? "corner" : "smooth"} (turn ${join.turn_degrees.toFixed(0)}°)`);
+    console.log(`${PAGE_NAME}: line ${line}: first curves: ${curves.corner_indices.length} corners, ${curves.curves.length} curves, start points ${join_texts.join(", ")}`);
+    return { points_mm, first_start_indices: curves.start_indices, larger_size_mm: larger_size_of_points(points_mm), curves: null };
+  });
 
-  outline_status_text = `${TEST_MESH_NAME}: outline of ${outline.points_mm.length} points, ${width_mm.toFixed(1)} x ${height_mm.toFixed(1)} mm`;
-  if (outline.left_out_line_count > 0) outline_status_text += ` (${outline.left_out_line_count} inner or separate lines left out)`;
-  shown_outline = outline;
-  first_start_indices = curves.start_indices;
+  outline_status_text =
+    `${shape.label}: ${width_mm.toFixed(1)} x ${height_mm.toFixed(1)} mm, ${shown_lines.length} lines ` +
+    `(the outer one of ${outline.points_mm.length} points + ${outline.hole_lines_mm.length} ${outline.hole_lines_mm.length === 1 ? "hole" : "holes"})`;
+  if (outline.left_out_line_count > 0) outline_status_text += ` (${outline.left_out_line_count} separate or tiny lines left out)`;
   larger_size_mm = Math.max(width_mm, height_mm);
   allowed_distance_slider.min = String(SLIDER_LOWEST_CELLS * outline.cell_size_mm);
   allowed_distance_slider.max = String(SLIDER_HIGHEST_SHARE * larger_size_mm);
@@ -355,30 +420,59 @@ async function start_page(): Promise<void> {
   allowed_distance_slider.value = String(SLIDER_START_SHARE * larger_size_mm);
   allowed_distance_slider.disabled = false;
   shown_mesh_triangles = mesh_picture_triangles(mesh, view, 1 / WORLD_PER_MM);
-  console.log(`${PAGE_NAME}: ${shown_mesh_triangles.length} of ${mesh_triangle_indices.length / 3} triangles face the eye`);
+  console.log(`${PAGE_NAME}: ${shown_mesh_triangles.length} of ${mesh.triangle_indices.length / 3} triangles face the eye`);
   recompute_curves();
 }
 
+function fill_shape_select(): void {
+  for (const shape of TEST_SHAPES) {
+    const option = document.createElement("option");
+    option.value = shape.key;
+    option.textContent = shape.label;
+    shape_select.appendChild(option);
+  }
+}
+
 // The curves for the slider's allowed distance, then the status line and the picture.
+// Every line on its own (Khoa's plan: one at a time), all with the same allowed distance. A hole
+// smaller than the allowed distance gets no curves: a curve straight across it would already be
+// within the distance of all its points, so it cannot change the curves that matter.
 function recompute_curves(): void {
-  if (shown_outline === null) return;
+  if (shown_lines.length === 0) return;
   const allowed_distance_mm = Number(allowed_distance_slider.value);
   allowed_distance_value.textContent = `${allowed_distance_mm.toFixed(2)} mm (${((100 * allowed_distance_mm) / larger_size_mm).toFixed(1)} % of ${larger_size_mm.toFixed(1)} mm, the larger of the outline's width and height)`;
   const started_ms = performance.now();
-  const curves = curves_within_allowed_distance(shown_outline.points_mm, allowed_distance_mm);
+  shown_lines.forEach((line, position) => {
+    const is_too_small_hole = position > 0 && line.larger_size_mm < allowed_distance_mm;
+    line.curves = is_too_small_hole ? null : curves_within_allowed_distance(line.points_mm, allowed_distance_mm);
+  });
   const compute_ms = performance.now() - started_ms;
-  shown_curves = curves;
-  const furthest_off_text = curves.furthest_off === null ? "no point between the ends" : `${curves.furthest_off.distance_mm.toFixed(2)} mm`;
-  console.log(
-    `${PAGE_NAME}: allowed ${allowed_distance_mm.toFixed(3)} mm: ${curves.split_count} splits, dropped corners [${curves.dropped_corner_indices.join(", ")}], ` +
-      `${curves.curves.length} curves, furthest off ${furthest_off_text}, ${compute_ms.toFixed(0)} ms`,
-  );
-  // Only counts here: with many corners a list of every turn would not fit (it is in the console).
+  const all_curves = shown_lines.flatMap((line) => (line.curves === null ? [] : [line.curves]));
+  const total = (count_of: (curves: CurvesWithinAllowedDistance) => number): number => all_curves.reduce((sum, curves) => sum + count_of(curves), 0);
+  const furthest_offs = all_curves.flatMap((curves) => (curves.furthest_off === null ? [] : [curves.furthest_off.distance_mm]));
+  const furthest_off_text = furthest_offs.length === 0 ? "no point between the ends" : `${Math.max(...furthest_offs).toFixed(2)} mm`;
+  shown_lines.forEach((line, position) => {
+    const curves = line.curves;
+    if (curves === null) {
+      console.log(`${PAGE_NAME}: allowed ${allowed_distance_mm.toFixed(3)} mm: line ${position}: smaller than the allowed distance, no curves`);
+      return;
+    }
+    console.log(
+      `${PAGE_NAME}: allowed ${allowed_distance_mm.toFixed(3)} mm: line ${position}: ${curves.split_count} splits, dropped corners [${curves.dropped_corner_indices.join(", ")}], ` +
+        `${curves.curves.length} curves, furthest off ${curves.furthest_off === null ? "-" : curves.furthest_off.distance_mm.toFixed(2)} mm`,
+    );
+  });
+  console.log(`${PAGE_NAME}: allowed ${allowed_distance_mm.toFixed(3)} mm: all lines ${compute_ms.toFixed(0)} ms`);
+  // Only counts here, summed over the lines: with many corners a list of every turn would not
+  // fit (it is in the console).
   let status_text =
-    `${outline_status_text}; ${curves.corner_indices.length} corners found, ${curves.dropped_corner_indices.length} dropped, ` +
-    `${curves.split_count} splits, ${curves.curves.length} curves, furthest off ${furthest_off_text}`;
-  if (curves.is_split_cap_hit) status_text += ` (the splits stopped at their cap before reaching the allowed distance)`;
-  if (curves.corner_indices.length < 2) status_text += ` (fewer than two corners: the first curves start from the two points furthest apart)`;
+    `${outline_status_text}; ${total((curves) => curves.corner_indices.length)} corners found, ${total((curves) => curves.dropped_corner_indices.length)} dropped, ` +
+    `${total((curves) => curves.split_count)} splits, ${total((curves) => curves.curves.length)} curves, furthest off ${furthest_off_text}`;
+  const without_curves_count = shown_lines.length - all_curves.length;
+  if (without_curves_count > 0) status_text += ` (${without_curves_count} holes smaller than the allowed distance, without curves)`;
+  if (all_curves.some((curves) => curves.is_split_cap_hit)) status_text += ` (the splits stopped at their cap before reaching the allowed distance)`;
+  const few_corner_count = all_curves.filter((curves) => curves.corner_indices.length < 2).length;
+  if (few_corner_count > 0) status_text += ` (${few_corner_count} lines with fewer than two corners: their first curves start from the two points furthest apart)`;
   status_text +=
     ` (square: corner, where the outline turns by more than ${CORNER_ANGLE_DEGREES}°; round dot: smooth join; ` +
     `yellow: added by a split; hollow square: a dropped corner)`;
@@ -390,8 +484,21 @@ window.addEventListener("resize", draw);
 show_mesh_checkbox.addEventListener("change", draw);
 show_curves_checkbox.addEventListener("change", draw);
 allowed_distance_slider.addEventListener("input", recompute_curves);
-start_page().catch((error) => {
-  console.error(`${PAGE_NAME}: failed`, error);
-  const error_text = error instanceof Error ? error.message : String(error);
-  show_status(`failed: ${error_text}`, true);
+
+function show_shape_of_hash_reporting_failure(): void {
+  show_shape_of_hash().catch((error) => {
+    console.error(`${PAGE_NAME}: failed`, error);
+    const error_text = error instanceof Error ? error.message : String(error);
+    show_status(`failed: ${error_text}`, true);
+  });
+}
+
+// The choice goes into the hash (replacing, not adding a history entry); the hash change shows
+// the shape, so typing a hash by hand works too.
+shape_select.addEventListener("change", () => {
+  history.replaceState(null, "", `#${shape_select.value}`);
+  show_shape_of_hash_reporting_failure();
 });
+window.addEventListener("hashchange", show_shape_of_hash_reporting_failure);
+fill_shape_select();
+show_shape_of_hash_reporting_failure();
