@@ -363,7 +363,7 @@ async function start_page(): Promise<void> {
 function recompute_curves(): void {
   if (shown_outline === null) return;
   const allowed_distance_mm = Number(allowed_distance_slider.value);
-  allowed_distance_value.textContent = `${allowed_distance_mm.toFixed(2)} mm (${((100 * allowed_distance_mm) / larger_size_mm).toFixed(1)} % of the larger size)`;
+  allowed_distance_value.textContent = `${allowed_distance_mm.toFixed(2)} mm (${((100 * allowed_distance_mm) / larger_size_mm).toFixed(1)} % of ${larger_size_mm.toFixed(1)} mm, the larger of the outline's width and height)`;
   const started_ms = performance.now();
   const curves = curves_within_allowed_distance(shown_outline.points_mm, allowed_distance_mm);
   const compute_ms = performance.now() - started_ms;
