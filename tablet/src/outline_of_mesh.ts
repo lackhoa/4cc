@@ -32,9 +32,28 @@ export type SideView = { view_direction: V3; picture_x: V3; picture_y: V3; centr
 // holes too short for the corner test (SHORTEST_KEPT_LINE_CELLS).
 export type Outline = { points_mm: V2[]; hole_lines_mm: V2[][]; cell_size_mm: number; left_out_line_count: number };
 
+// TOUR mesh-outline-to-curves/grid-of-cells
 // About 1/1000 of the outline's larger size: the staircase stays far below anything a curve
 // should follow, and the mask (1000 by fewer cells) is filled in a few milliseconds.
+//
+// - Chosen by Claude, not tested on its own.
+// - The size is taken over all triangles, separate pieces included, not over the outer line
+//   alone.
+// - A cell is filled when its centre lies in some triangle. Why: it is the simplest test and
+//   neighbouring triangles leave no gap.
+// - Weakness: a part thinner than one cell can drop out, or break into separate pieces.
+// - Weakness: the outline is a staircase of one cell. Everything after this that measures a
+//   direction must look over many cells (the 1 % span), or it sees a corner at every step.
+// - The marching squares that follow the border hold no chosen number.
 const CELLS_ALONG_LARGER_SIDE = 1000;
+// The shortest hole kept, as its length in mask cells. The corner test of curves_for_outline.ts
+// measures the line's direction over 1 % of the line's own length, so on a short line that span
+// is only a few cells and the staircase alone tilts it: a chord over s cells is off by up to
+// atan(1 / s), the turn between two such chords by twice that, which stays under the corner
+// angle (35 degrees) only from s = 3.2 cells. A span of at least 4 cells needs a line of at
+// least 400 cells. Shorter lines would be all staircase corners, so they are left out (and
+// counted); which holes are too small to matter for the curves is the curve side's question.
+// TOUR mesh-outline-to-curves/kept-lines
 // The shortest hole kept, as its length in mask cells. The corner test of curves_for_outline.ts
 // measures the line's direction over 1 % of the line's own length, so on a short line that span
 // is only a few cells and the staircase alone tilts it: a chord over s cells is off by up to
@@ -44,6 +63,9 @@ const CELLS_ALONG_LARGER_SIDE = 1000;
 // counted); which holes are too small to matter for the curves is the curve side's question.
 // On the four test meshes of the page test-outline-curves (2026-12-06) this leaves out one
 // 4-point speck and keeps the one real hole, 502 cells long.
+//
+// - Chosen by Claude, not tested on its own. 4 cells is a round number just above 3.2.
+// - Weakness: it hangs on the 1 % span and the 35°. If either changes, this number should too.
 const SHORTEST_KEPT_LINE_CELLS = 400;
 
 // The positions named by the mesh's triangles, each once.
@@ -52,11 +74,20 @@ function used_positions(mesh: MeshTriangles): V3[] {
   return used_indices.map((index) => mesh.positions[index]);
 }
 
+// TOUR mesh-outline-to-curves/side-shown-first
 // The view in which the mesh looks broadest: along the direction in which its vertices spread
 // least (the smallest principal axis), the picture's x along the direction in which they
 // spread most. Asks nothing about the shape. The signs are fixed by
 // with_largest_component_positive, so the same mesh gives the same picture every run; the
 // same mesh turned in space can come out seen from the other side (its mirror picture).
+//
+// - Chosen by Claude, not tested on its own.
+// - Why: a flat bone (scapula, pelvis) shows the most of itself from this side.
+// - Weakness: it weighs vertices, not surface. A part with many small triangles pulls the
+//   view towards itself.
+// - Weakness: a shape about as thick one way as the other (the phalanx) has no clear
+//   thinnest direction, so a small change to the mesh can change the side.
+// - Since step 7 the page can turn the mesh, so this is only the side shown first.
 export function side_view_where_mesh_is_thinnest(mesh: MeshTriangles): SideView {
   const points = used_positions(mesh);
   let centre = v3(0, 0, 0);
@@ -120,6 +151,7 @@ export function outline_of_mesh_seen_along(mesh: MeshTriangles, view: SideView, 
     min_y = Math.min(min_y, point.y);
     max_y = Math.max(max_y, point.y);
   }
+  // TOUR mesh-outline-to-curves/grid-of-cells
   const cell_size_mm = Math.max(max_x - min_x, max_y - min_y) / CELLS_ALONG_LARGER_SIDE;
 
   // Sample (column, row) is the centre of a mask cell, at
@@ -131,6 +163,7 @@ export function outline_of_mesh_seen_along(mesh: MeshTriangles, view: SideView, 
   const sample_x = (column: number): number => min_x + (column - 0.5) * cell_size_mm;
   const sample_y = (row: number): number => min_y + (row - 0.5) * cell_size_mm;
 
+  // TOUR mesh-outline-to-curves/grid-of-cells
   for (let corner = 0; corner < mesh.triangle_indices.length; corner += 3) {
     const a = projected_mm[mesh.triangle_indices[corner]];
     const b = projected_mm[mesh.triangle_indices[corner + 1]];
@@ -210,6 +243,9 @@ export function outline_of_mesh_seen_along(mesh: MeshTriangles, view: SideView, 
     lines.push({ points: line_points, area: signed_area_of_closed_line(line_points) });
   }
   let outline_position = 0;
+  // TOUR mesh-outline-to-curves/kept-lines
+  // The outline is the closed line with the largest area. Chosen by Claude: the outer border
+  // of the main piece encloses the most.
   lines.forEach((line, position) => {
     if (line.area > lines[outline_position].area) outline_position = position;
   });
@@ -219,6 +255,13 @@ export function outline_of_mesh_seen_along(mesh: MeshTriangles, view: SideView, 
   // that piece. Lines too short for the corner test are left out too (SHORTEST_KEPT_LINE_CELLS).
   const shortest_kept_mm = SHORTEST_KEPT_LINE_CELLS * cell_size_mm;
   const hole_lines_mm: V2[][] = [];
+  // TOUR mesh-outline-to-curves/kept-lines
+  // A hole is a clockwise line with a point inside the outline, at least 400 cells long.
+  // Separate pieces, and their holes, get no curves at all: they are only counted ("left out"
+  // on the page). Chosen by Claude, not tested on its own.
+  //
+  // - Weakness: from some sides a real part of the shape comes out as a separate piece (the
+  //   mandible shows 1 to 10 lines left out at some angles) and gets no curves.
   lines.forEach((line, position) => {
     if (position === outline_position || line.area >= 0) return;
     if (!is_point_inside_closed_line(line.points[0], outline_points)) return;

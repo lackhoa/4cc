@@ -63,12 +63,19 @@ const START_POINT_COLOR = "#ffffff";
 // first start points stay the ones that stand out.
 const SPLIT_POINT_COLOR = "#ffd84d";
 const FURTHEST_OFF_COLOR = "#ff5c8a";
+// TOUR mesh-outline-to-curves/the-page
 // The allowed-distance slider, in mask cells and shares of the outline's larger size (width or
 // height). Lowest: 3 cells; below that the curves would follow the outline's staircase (steps
 // of one cell). Highest: 5 % of the larger size, where the phalanx is down to its first curves.
 // Start: 1.5 %, 0.62 mm on the phalanx, where Khoa stopped splitting by hand in step 3.
+//
+// - The range was chosen by Claude; the start comes from Khoa's own splitting.
+// - The range and start are set from the first side and stay while the mesh is turned, so the
+//   allowed distance is one number for the shape.
 const SLIDER_LOWEST_CELLS = 3;
+// TOUR mesh-outline-to-curves/the-page
 const SLIDER_HIGHEST_SHARE = 0.05;
+// TOUR mesh-outline-to-curves/the-page
 const SLIDER_START_SHARE = 0.015;
 // Steps across the slider's range: fine enough that one step moves the distance by well under
 // the staircase cell on the phalanx (about 0.004 mm).
@@ -484,6 +491,10 @@ let drag_last: V2 | null = null;
 // Counts the turns, so the outline of a side that a later turn overtook does not show.
 let turn_count = 0;
 
+// TOUR mesh-outline-to-curves/the-page
+// Turning (step 7), chosen by Claude: a trackball (each turn about the picture's own axes),
+// half a turn per canvas width. Only the mesh moves while dragging; the outline and curves are
+// made when the pointer is let go, because together they take 100 to 350 ms.
 function turn_shown_view(across_pixels: number, up_down_pixels: number): void {
   const radians_per_pixel = Math.PI / Math.max(1, canvas.clientWidth);
   shown_view = side_view_turned(shown_view!, across_pixels * radians_per_pixel, up_down_pixels * radians_per_pixel);
@@ -570,6 +581,10 @@ function recompute_curves(): void {
     `${allowed_distance_mm.toFixed(2)} mm (${((100 * allowed_distance_mm) / larger_size_mm).toFixed(1)} % of ${larger_size_mm.toFixed(1)} mm, the larger of the outline's width and height seen from the first side); ` +
     `price of one curve ${CURVE_PRICE_FACTOR} × allowed distance² = ${price_mm2.toFixed(2)} mm²; largest turn of one curve ${LARGEST_TURN_DEGREES}°`;
   const started_ms = performance.now();
+  // TOUR mesh-outline-to-curves/the-page
+  // Each line on its own: the outer line and every hole get their own curves, all with the
+  // same allowed distance (Khoa's plan). A hole smaller than the allowed distance gets none,
+  // because a curve straight across it is already within the distance (chosen by Claude).
   shown_lines.forEach((line, position) => {
     const is_too_small_hole = position > 0 && line.larger_size_mm < allowed_distance_mm;
     line.curves = is_too_small_hole ? null : curves_within_allowed_distance(line.points_mm, allowed_distance_mm);

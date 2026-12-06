@@ -12,6 +12,7 @@
 // Pure: works on points in mm, names no bone and imports nothing from a page.
 import { V2 } from "./math";
 
+// TOUR mesh-outline-to-curves/measuring-a-direction
 // How far along the outline its direction at a point is measured, as a share of the outline's
 // length. A chord over this span: long enough that the 0/45/90 degree staircase of the
 // outline (steps of one mask cell, 1/1000 of the shape's larger size) tilts it by a few degrees
@@ -19,32 +20,53 @@ import { V2 } from "./math";
 // to follow the outline's own bends. A share rather than fixed mm because the staircase scales
 // with the shape (the cell is a share of its size), so the same share means the same staircase
 // error at any size. The corner test uses the same span.
+//
+// - Chosen by Claude, not tested on its own.
+// - Everything later that speaks of a direction or a turn of the outline uses this span: the
+//   corner test, corner or smooth at each join, and the handle directions.
+// - Weakness: it is a share of the whole length. On a long outline with small real details
+//   (the teeth of the mandible) the span is longer than the detail, which is smoothed away.
 const OUTLINE_DIRECTION_SPAN_SHARE = 0.01;
+// TOUR mesh-outline-to-curves/what-a-corner-is
 // A start point where the outline turns by more than this, measured over the span above, is a
 // corner: each curve meeting there keeps its own handle direction. Below it, a smooth join.
+//
+// - Chosen by Claude. Khoa has never moved it on its own.
+// - The whole result hangs on it: the corners are the first start points, and every join (the
+//   first ones and those added by splits) is a corner or smooth by this same number.
+// - Weakness: it is measured over the 1 % span. A sharp corner smaller than the span reads as a
+//   gentle bend, and a round end that turns fast can read as a corner.
 export const CORNER_ANGLE_DEGREES = 35;
+// TOUR mesh-outline-to-curves/fitting-one-curve
 // Rounds of: fit the two handle lengths, then match each outline point again to the nearest
 // place on the new curve. As in the figure.
 const FITTING_ROUNDS = 4;
+// TOUR mesh-outline-to-curves/distance-and-area
 // The curve is looked at as this many straight pieces when finding the place on it nearest to
 // an outline point. On a curve as long as half the test phalanx (about 45 mm) one piece is
-// 0.2 mm, which strays from the curve by far less than the staircase.
+// 0.2 mm, which strays from the curve by far less than the staircase. Chosen by Claude.
 const CURVE_PIECES_FOR_NEAREST = 200;
+// TOUR mesh-outline-to-curves/fitting-one-curve
 // The shortest a handle may be, as a share of the chord. A floor exists because a zero or
 // negative handle length turns the curve back on itself at that end (the handle points against
 // the outline's direction). The least squares is solved with length >= floor: where the free
 // answer breaks the bound, the best answer lies on it, so that length is held at the floor and
 // the other fitted again.
 const SMALLEST_HANDLE_SHARE_OF_CHORD = 0.02;
+// TOUR mesh-outline-to-curves/turn-limit
 // The curve is looked at as this many steps when adding up how far it turns. Enough for the
-// drop pass's turn limit, which is a coarse rule in steps of 5 degrees, and cheap: the drop pass
-// measures the turn of every curve across a join in every round.
+// drop pass's turn limit, which is a coarse rule (a round 60 degrees), and cheap: the drop pass
+// measures the turn of every curve across a join in every round. Chosen by Claude.
 const CURVE_STEPS_FOR_TURN = 32;
+// TOUR mesh-outline-to-curves/dropping-joins
 // The price of one curve in the drop pass, as this factor times the allowed distance squared
 // (mm²), so it scales with the shape as the allowed distance does. 2 was the start value of the
 // page's price slider; Khoa looked at the phalanx, mandible, scapula and pelvis with it on
 // 2026-12-06 and found it suits all four, so it became fixed and the slider went away.
+//
+// - Weakness: found by eye on four shapes only.
 export const CURVE_PRICE_FACTOR = 2;
+// TOUR mesh-outline-to-curves/turn-limit
 // The most one curve across a dropped join may turn (curve_turn_degrees), in degrees. Khoa finds
 // curves that turn about 90 degrees or more no good; 60 was the start value of the page's slider,
 // and his look at the same four shapes on 2026-12-06 found it suits all of them, so it became fixed.
@@ -167,6 +189,7 @@ function furthest_pair(points: V2[]): [number, number] {
   return best;
 }
 
+// TOUR mesh-outline-to-curves/measuring-a-direction
 // Which way the outline leaves the point `index`: forwards (side +1) or backwards (side -1), as
 // the unit chord from the point to the place `span_mm` further along the outline.
 function outline_direction(points: V2[], index: number, side: 1 | -1, span_mm: number): V2 {
@@ -189,10 +212,12 @@ function outline_direction(points: V2[], index: number, side: 1 | -1, span_mm: n
   return unit(points[i].x - points[index].x, points[i].y - points[index].y);
 }
 
+// TOUR mesh-outline-to-curves/measuring-a-direction
 function direction_span_mm(points: V2[]): number {
   return OUTLINE_DIRECTION_SPAN_SHARE * outline_length(points);
 }
 
+// TOUR mesh-outline-to-curves/measuring-a-direction
 // How much the outline turns at `outline_index`, in degrees, from the direction it comes in
 // with to the one it leaves with, each measured over `span_mm`. 0 on a straight line.
 function turn_degrees_at(points: V2[], outline_index: number, span_mm: number): number {
@@ -203,12 +228,19 @@ function turn_degrees_at(points: V2[], outline_index: number, span_mm: number): 
   return (Math.acos(Math.max(-1, Math.min(1, cosine))) * 180) / Math.PI;
 }
 
+// TOUR mesh-outline-to-curves/corner-or-smooth-join
 // Whether the outline turns at `outline_index` by more than CORNER_ANGLE_DEGREES.
+//
+// - Chosen by Claude, not tested on its own: one test, the same 35° as the corner search, for
+//   every join, so every corner found comes out as a corner.
+// - Weakness: a join is either a full corner or fully smooth, nothing between. A bend that
+//   turns just under 35° gets one straight line through both handles, so the curves round it.
 export function join_at(points: V2[], outline_index: number): CurveJoin {
   const turn_degrees = turn_degrees_at(points, outline_index, direction_span_mm(points));
   return { outline_index, is_corner: turn_degrees > CORNER_ANGLE_DEGREES, turn_degrees };
 }
 
+// TOUR mesh-outline-to-curves/what-a-corner-is
 // The corners of a closed outline, in outline order: the points where the outline turns by more
 // than CORNER_ANGLE_DEGREES and by the most within one direction span along the outline on
 // either side.
@@ -246,6 +278,7 @@ export function corners_of_outline(points: V2[]): number[] {
   return kept.sort((first, second) => first - second);
 }
 
+// TOUR mesh-outline-to-curves/corner-or-smooth-join
 // The direction of the handle of a curve that leaves the point `outline_index` towards `side`.
 // At a smooth join the handles of both curves lie on one straight line (the mean of the two
 // sides' directions), so the curves join without a kink. At a corner each side follows its own
@@ -290,10 +323,15 @@ function curve_samples(control: [V2, V2, V2, V2]): V2[] {
   return samples;
 }
 
+// TOUR mesh-outline-to-curves/turn-limit
 // How far the curve turns, in degrees: the change of its direction added up along the curve,
 // each change counted as positive. Why not the angle between the two end directions: an S shape
 // turns one way and back, and its ends can point the same way.
 // A place where the curve has no direction (zero speed, a cusp) is skipped.
+//
+// - Adding up every change as positive was chosen by Claude.
+// - Weakness: the 60° limit only stops a join from being dropped. Nothing splits a curve that
+//   turns more than 60° after the splits, so such curves stay.
 export function curve_turn_degrees(control: [V2, V2, V2, V2]): number {
   const [p0, p1, p2, p3] = control;
   let turn_radians = 0;
@@ -317,10 +355,21 @@ export function curve_turn_degrees(control: [V2, V2, V2, V2]): number {
   return (turn_radians * 180) / Math.PI;
 }
 
+// TOUR mesh-outline-to-curves/fitting-one-curve
 // One curve for the outline from first_index forwards to last_index (going round). The ends are
 // those outline points; the handle directions come from the joins there; the two handle
 // lengths are the ones that bring the curve closest to the points between (least squares),
 // with each point matched to the nearest place on the curve again between rounds.
+//
+// - Chosen by Claude, none tested on its own: ends and handle directions fixed, only the two
+//   lengths fitted, 4 rounds, the 2 % floor.
+// - Why fix the directions: two numbers instead of four, a problem with one answer, and a
+//   smooth join stays smooth.
+// - Weakness: the curve is not the closest cubic. A handle direction measured badly (over a
+//   noisy span) cannot be repaired by the fit.
+// - The fit makes the squared distances small, not the area the drop pass measures. So one
+//   curve across a join can fit closer than its two did.
+// - A run with fewer than 4 points (ends included) is not fitted: both handles get the floor.
 export function fitted_curve_for_run(points: V2[], first_join: CurveJoin, last_join: CurveJoin): OutlineCurve {
   const count = points.length;
   const first_index = first_join.outline_index, last_index = last_join.outline_index;
@@ -398,6 +447,13 @@ export function fitted_curve_for_run(points: V2[], first_join: CurveJoin, last_j
   // run's two end points lie on the curve and add nothing, so they are skipped.
   let furthest_off: FurthestOffPoint | null = null;
   let area_mm2 = 0;
+  // TOUR mesh-outline-to-curves/distance-and-area
+  // The area between a curve and its run of the outline: each point's distance to the curve
+  // times its share of the outline's length, added up. Chosen by Claude.
+  //
+  // - Why: it comes from the same distances as the furthest-off point, in the same pass.
+  // - Weakness: it is an estimate, not the exact area. Every distance counts as positive, so
+  //   where the curve crosses the outline the two sides add up and never cancel.
   for (let k = 1; k < run.length - 1; k++) {
     const nearest = nearest_on_samples(samples, run[k]);
     if (furthest_off === null || nearest.distance_mm > furthest_off.distance_mm) {
@@ -421,11 +477,15 @@ function furthest_point_from(points: V2[], from_index: number): number {
   return best_index;
 }
 
+// TOUR mesh-outline-to-curves/start-points
 // The start points of the first curves:
 // - two or more corners: all the corners;
 // - one corner: that corner and the outline point furthest from it, so the one real corner is
 //   kept as an end (the two points furthest apart could miss it, and a curve would round it off);
 // - no corner: the two outline points furthest apart.
+//
+// Chosen by Claude. Weakness: with fewer than two corners the second start point is only far
+// away, not at a place where the shape bends; the splits must then find the shape.
 function start_indices_for_outline(points: V2[], corner_indices: number[]): number[] {
   if (corner_indices.length >= 2) return corner_indices;
   if (corner_indices.length === 1) {
@@ -436,6 +496,7 @@ function start_indices_for_outline(points: V2[], corner_indices: number[]): numb
   return furthest_pair(points);
 }
 
+// TOUR mesh-outline-to-curves/start-points
 // The first curves for a closed outline (counterclockwise or not, last point not repeated),
 // before any split: one curve between each two neighbouring start points (see
 // start_indices_for_outline), going round.
@@ -458,11 +519,19 @@ function worst_furthest_off(curves: OutlineCurve[]): CurvesForOutline["furthest_
   return furthest_off;
 }
 
+// TOUR mesh-outline-to-curves/splitting
 // One split (plan step 3): the curve holding the overall furthest-off point is cut there. The new
 // start point's join comes from join_at (smooth or corner, by the same test as the corners), and
 // the two halves are fitted again with fitted_curve_for_run. Every other curve is kept as it
 // is: a curve depends only on its own run and its two joins, and those did not change. Returns
 // `curves` itself when there is nothing to split (no curve has points between its ends).
+//
+// - Cutting at the furthest-off point was Claude's proposal; Khoa chose that every point must
+//   end within the allowed distance (Q13).
+// - Why there: it is the place where the curve fails, and it lies on the outline. Not in the
+//   middle, not at the sharpest bend.
+// - One cut at a time, always the worst one (greedy). Weakness: no look ahead, so the result is
+//   within the allowed distance but not with the fewest curves. The drop pass takes some back.
 export function curves_after_one_split(points_mm: V2[], curves: CurvesForOutline): CurvesForOutline {
   if (curves.furthest_off === null) return curves;
   const split_curve = curves.furthest_off.curve_index;
@@ -493,6 +562,7 @@ export function curves_after_one_split(points_mm: V2[], curves: CurvesForOutline
   };
 }
 
+// TOUR mesh-outline-to-curves/dropping-joins
 // The joins of `curves` (corner or smooth, found or added by a split) taken away by the loss
 // (Khoa's choice, 2026-12-06): loss = area between the curves and the outline (mm²) + `price_mm2`
 // x number of curves. Dropping a join puts one curve, from the join before to the join after,
@@ -515,6 +585,10 @@ export function curves_after_one_split(points_mm: V2[], curves: CurvesForOutline
 // Why a turn limit (Khoa, 2026-12-06): a curve that turns about 90 degrees or more is no good
 // (the mandible's back ends, where the curve across a dropped 76 degree corner turned 130). The
 // limit only stops a join from going; curves that already turn more after the splits stay.
+//
+// - The loss and both limits are Khoa's. The order (one at a time, smallest area added first)
+//   was chosen by Claude, not tested on its own.
+// - Weakness: greedy again. Dropping another join first could end with fewer curves.
 export function curves_with_joins_dropped_by_loss(
   points_mm: V2[],
   curves: CurvesForOutline,
@@ -595,6 +669,7 @@ export type CurvesWithinAllowedDistance = CurvesForOutline & {
   is_split_cap_hit: boolean;
 };
 
+// TOUR mesh-outline-to-curves/whole-program
 // The curves for the outline with every outline point within `allowed_distance_mm` of its
 // curve where the splits can reach that (Khoa's decision Q13): the first curves, then split at
 // the furthest-off point while that is further than allowed, then the joins dropped that are not
@@ -606,6 +681,13 @@ export type CurvesWithinAllowedDistance = CurvesForOutline & {
 // nothing to do with that corner, so the test would say little about the corner itself. After
 // the splits the join's neighbours are near it, and the test asks only whether this join is
 // needed.
+//
+// - The allowed distance is the one steering number: Khoa sets it with the page's slider.
+//   Every other number in this tour is fixed in the program.
+// - Khoa chose, by eye on the phalanx, mandible, scapula and pelvis (2026-12-06): the allowed
+//   distance, the price factor 2 and the turn limit 60°. The rest were chosen by Claude and
+//   not tested on their own.
+// - Splitting before dropping was chosen by Claude, for the reason above.
 export function curves_within_allowed_distance(points_mm: V2[], allowed_distance_mm: number): CurvesWithinAllowedDistance {
   const split = curves_split_to_allowed_distance(points_mm, allowed_distance_mm);
   const price_mm2 = CURVE_PRICE_FACTOR * allowed_distance_mm * allowed_distance_mm;
@@ -613,6 +695,7 @@ export function curves_within_allowed_distance(points_mm: V2[], allowed_distance
   return { ...dropped.curves, dropped_joins: dropped.dropped_joins, area_mm2: dropped.area_mm2, split_count: split.split_count, is_split_cap_hit: split.is_split_cap_hit };
 }
 
+// TOUR mesh-outline-to-curves/splitting
 // The first curves, split at the furthest-off point while that is further than
 // `allowed_distance_mm`: the curves the drop pass starts from. Exported so a check can run the
 // drop pass on them with other prices and turn limits than the fixed ones.
