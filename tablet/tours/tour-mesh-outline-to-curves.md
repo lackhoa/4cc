@@ -1,6 +1,6 @@
 # Tour: every heuristic of the outline curves program
 
-A mesh goes in. A few cubic curves come out that stay within the allowed distance of the mesh's outline, seen from one side. The test page is `pages/test-outline-curves`.
+A mesh goes in. A few cubic curves come out that stay within the allowed distance of the mesh's outline, seen from one side. The test page is `pages/test-outline-curves`. Its "split by area" checkbox (step 8) swaps the split by distance for a split by area, to compare the two; then the distance is only reported, not kept.
 
 A heuristic here means a rule or a number that was chosen, not derived. Each one could be
 different, and the result would change. Each stop says the rule, its value, who chose it, why,
@@ -34,7 +34,7 @@ What is weakest, in Claude's view:
 Weakest point 4.
 
 ## The whole program, and its one steering number
-`whole-program` 2d1e1914
+`whole-program` e79b51cc
 
 ## Measuring a direction over 1 % of the length
 `measuring-a-direction` 417a92f4
@@ -57,9 +57,12 @@ Weakest point 1, with the next stop.
 `distance-and-area` 41c2b331
 
 ## Splitting at the furthest-off point
-`splitting` d978393e
+`splitting` ed8215a6
 
 Weakest point 2.
+
+## Splitting by area (the page's "split by area")
+`splitting-by-area` 924252af
 
 ## Dropping joins by loss
 `dropping-joins` 3f332b88
@@ -70,4 +73,4 @@ Weakest point 2.
 Weakest point 3.
 
 ## What the page adds
-`the-page` a80b7386
+`the-page` f8faa0ac
