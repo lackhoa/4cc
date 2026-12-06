@@ -12,17 +12,18 @@
 <body>
 <main>
   <h1>Outline curves</h1>
-  <p class="sub">The outline (orange) of one test mesh seen from one side: along the direction in which it is thinnest, its longest direction across. The mesh is drawn under it in grey. Over it, in blue, the first curves for the outline: one between each two neighbouring corners of the outline (white squares); with fewer than two corners, two curves from the two points furthest apart (a round dot is a smooth join). "split once" cuts the curve with the furthest-off point at that point and fits both halves again; the points added by splits are smaller and yellow (round: smooth, square: corner). The red ring is the outline point furthest from its curve, with its distance. <a href="/">main menu</a></p>
+  <p class="sub">The outline (orange) of one test mesh seen from one side: along the direction in which it is thinnest, its longest direction across. The mesh is drawn under it in grey. Over it, in blue, the first curves for the outline: one between each two neighbouring corners of the outline (white squares); with fewer than two corners, two curves from the two points furthest apart (a round dot is a smooth join). The slider sets the allowed distance: the curve with the outline point furthest off is cut at that point until every point is within it; the points added by splits are smaller and yellow (round: smooth, square: corner). Then every corner that one curve across it would keep within the allowed distance is dropped; a dropped corner stays as a small hollow square. The red ring is the outline point furthest from its curve, with its distance. <a href="/">main menu</a></p>
 
   <section>
     <!-- Filled by src/test_outline_curves_page.ts: loading, computing, then the mesh's name,
-         the outline's point count, its width and height in mm, the number of curves, the
-         largest distance in mm, and whether each start point is a smooth join or a corner. -->
+         the outline's point count, its width and height in mm, the corners found and dropped,
+         the splits, the number of curves, the largest distance in mm, and the time taken. -->
     <p id="outline_status">loading the body skeleton ...</p>
     <p><label title="the mesh's triangles facing the eye, shaded, with their edges, under the outline"><input type="checkbox" id="show_mesh_checkbox" checked> show mesh</label>
       <label title="the curves, their start points and the outline point furthest off" style="margin-left: 1.5em"><input type="checkbox" id="show_curves_checkbox" checked> show curves</label>
-      <button id="split_once_button" type="button" style="margin-left: 1.5em" title="cut the curve with the furthest-off point there and fit both halves again" disabled>split once</button>
-      <button id="reset_button" type="button" title="back to the first curves, before any split" disabled>reset</button></p>
+      <label title="how far any outline point may be from its curve: the curves are split until every point is within it, then the corners they do not need are dropped" style="margin-left: 1.5em">allowed distance
+        <input type="range" id="allowed_distance_slider" disabled style="vertical-align: middle; width: 16em"></label>
+      <span id="allowed_distance_value"></span></p>
     <canvas id="outline_canvas"></canvas>
   </section>
 </main>

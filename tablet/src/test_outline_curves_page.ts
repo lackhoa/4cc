@@ -4,9 +4,11 @@
 // itself in the same projection (its triangles facing the eye, flat shaded, with their edges),
 // so the outline can be judged against it. Over it (step 2, curves_for_outline.ts), the first
 // curves (one between each two neighbouring corners, step 2b): their start points, smooth join
-// or corner, and the outline point furthest off. Step 3: "split once" cuts the curve with the
-// furthest-off point there (curves_after_one_split); "reset" goes back to the first curves.
-import { CORNER_ANGLE_DEGREES, CurvesForOutline, curves_after_one_split, first_curves_for_outline } from "./curves_for_outline";
+// or corner, and the outline point furthest off. Step 4: a slider sets the allowed distance in
+// mm, the one steering number; the curves are recomputed with curves_within_allowed_distance
+// (split at the furthest-off point until within it, then the corners the curves do not need
+// dropped). Dropped corners stay visible as hollow squares.
+import { CORNER_ANGLE_DEGREES, CurvesWithinAllowedDistance, curves_within_allowed_distance, first_curves_for_outline } from "./curves_for_outline";
 import { load_body_skeleton_obj_world } from "./drawing_page_meshes";
 import { V2, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshTriangles, Outline, SideView, outline_of_mesh_seen_along, picture_point_mm, side_view_where_mesh_is_thinnest } from "./outline_of_mesh";
@@ -31,25 +33,36 @@ const START_POINT_COLOR = "#ffffff";
 // first start points stay the ones that stand out.
 const SPLIT_POINT_COLOR = "#ffd84d";
 const FURTHEST_OFF_COLOR = "#ff5c8a";
+// The allowed-distance slider, in mask cells and shares of the outline's larger size (width or
+// height). Lowest: 3 cells; below that the curves would follow the outline's staircase (steps
+// of one cell). Highest: 5 % of the larger size, where the phalanx is down to its first curves.
+// Start: 1.5 %, 0.62 mm on the phalanx, where Khoa stopped splitting by hand in step 3.
+const SLIDER_LOWEST_CELLS = 3;
+const SLIDER_HIGHEST_SHARE = 0.05;
+const SLIDER_START_SHARE = 0.015;
+// Steps across the slider's range: fine enough that one step moves the distance by well under
+// the staircase cell on the phalanx (about 0.004 mm).
+const SLIDER_STEP_COUNT = 500;
 
 const canvas = document.getElementById("outline_canvas") as HTMLCanvasElement;
 const status_line = document.getElementById("outline_status") as HTMLParagraphElement;
 const show_mesh_checkbox = document.getElementById("show_mesh_checkbox") as HTMLInputElement;
 const show_curves_checkbox = document.getElementById("show_curves_checkbox") as HTMLInputElement;
-const split_once_button = document.getElementById("split_once_button") as HTMLButtonElement;
-const reset_button = document.getElementById("reset_button") as HTMLButtonElement;
+const allowed_distance_slider = document.getElementById("allowed_distance_slider") as HTMLInputElement;
+const allowed_distance_value = document.getElementById("allowed_distance_value") as HTMLSpanElement;
 
 // One triangle of the mesh as drawn: its corners in picture mm and its grey (0..255).
 type MeshPictureTriangle = { corners_mm: V2[]; grey: number };
 
 let shown_outline: Outline | null = null;
-let shown_curves: CurvesForOutline | null = null;
-// The curves before any split: what "reset" goes back to, and which start points are not added
-// by a split.
-let first_curves: CurvesForOutline | null = null;
-let split_count = 0;
+let shown_curves: CurvesWithinAllowedDistance | null = null;
+// The start points of the curves before any split, so the ones added by a split can be told
+// apart (with fewer than two corners these are not corners).
+let first_start_indices: number[] = [];
+// The outline's larger size (width or height) in mm, for the slider's share.
+let larger_size_mm = 0;
 // The status line's first part, about the mesh and its outline; the part about the curves
-// changes with each split.
+// changes with the slider.
 let outline_status_text = "";
 // Far to near, so drawn in this order the nearer ones cover the farther ones.
 let shown_mesh_triangles: MeshPictureTriangle[] = [];
@@ -152,11 +165,12 @@ function draw_mesh_triangles(context: CanvasRenderingContext2D, canvas_point: (p
 }
 
 // The curves, then the start points (round: smooth join, square: corner; white: a first start
-// point, smaller yellow: added by a split), then the outline point furthest off with a line to
-// the nearest place on its curve and its distance.
+// point, smaller yellow: added by a split), the dropped corners (small hollow white squares),
+// then the outline point furthest off with a line to the nearest place on its curve and its
+// distance.
 function draw_curves(
   context: CanvasRenderingContext2D,
-  curves: CurvesForOutline,
+  curves: CurvesWithinAllowedDistance,
   first_start_indices: number[],
   outline_points_mm: V2[],
   canvas_point: (point_mm: V2) => V2,
@@ -184,6 +198,16 @@ function draw_curves(
     else context.arc(point.x, point.y, half_size + 0.5, 0, 2 * Math.PI);
     context.fill();
     context.stroke();
+  }
+  // Dropped corners: outline only, white with a dark edge on each side so it reads on the mesh.
+  for (const index of curves.dropped_corner_indices) {
+    const point = canvas_point(outline_points_mm[index]);
+    context.strokeStyle = "#000000";
+    context.lineWidth = 3;
+    context.strokeRect(point.x - 4, point.y - 4, 8, 8);
+    context.strokeStyle = START_POINT_COLOR;
+    context.lineWidth = 1.5;
+    context.strokeRect(point.x - 4, point.y - 4, 8, 8);
   }
 
   const furthest_off = curves.furthest_off;
@@ -254,9 +278,7 @@ function draw(): void {
   context.lineJoin = "round";
   context.stroke();
 
-  if (show_curves_checkbox.checked && shown_curves !== null && first_curves !== null) {
-    draw_curves(context, shown_curves, first_curves.start_indices, points, canvas_point);
-  }
+  if (show_curves_checkbox.checked && shown_curves !== null) draw_curves(context, shown_curves, first_start_indices, points, canvas_point);
 
   // Scale bar at the bottom left, at most a quarter of the canvas wide.
   const scale_bar_mm = round_scale_bar_length_mm(canvas.clientWidth / 4 / pixels_per_mm);
@@ -313,6 +335,8 @@ async function start_page(): Promise<void> {
   const curves_started_ms = performance.now();
   const curves = first_curves_for_outline(outline.points_mm);
   const curves_ms = performance.now() - curves_started_ms;
+  // The first curves (before any split or drop), for the console and to tell the start points
+  // added by a split apart.
   const join_texts = curves.joins.map((join) => `${join.outline_index} ${join.is_corner ? "corner" : "smooth"} (turn ${join.turn_degrees.toFixed(0)}°)`);
   const furthest_off_text = curves.furthest_off === null ? "no point between the ends" : `${curves.furthest_off.distance_mm.toFixed(2)} mm`;
   console.log(
@@ -323,62 +347,49 @@ async function start_page(): Promise<void> {
   outline_status_text = `${TEST_MESH_NAME}: outline of ${outline.points_mm.length} points, ${width_mm.toFixed(1)} x ${height_mm.toFixed(1)} mm`;
   if (outline.left_out_line_count > 0) outline_status_text += ` (${outline.left_out_line_count} inner or separate lines left out)`;
   shown_outline = outline;
-  first_curves = curves;
-  shown_curves = curves;
-  split_count = 0;
-  show_curves_status("");
+  first_start_indices = curves.start_indices;
+  larger_size_mm = Math.max(width_mm, height_mm);
+  allowed_distance_slider.min = String(SLIDER_LOWEST_CELLS * outline.cell_size_mm);
+  allowed_distance_slider.max = String(SLIDER_HIGHEST_SHARE * larger_size_mm);
+  allowed_distance_slider.step = String((SLIDER_HIGHEST_SHARE * larger_size_mm - SLIDER_LOWEST_CELLS * outline.cell_size_mm) / SLIDER_STEP_COUNT);
+  allowed_distance_slider.value = String(SLIDER_START_SHARE * larger_size_mm);
+  allowed_distance_slider.disabled = false;
   shown_mesh_triangles = mesh_picture_triangles(mesh, view, 1 / WORLD_PER_MM);
   console.log(`${PAGE_NAME}: ${shown_mesh_triangles.length} of ${mesh_triangle_indices.length / 3} triangles face the eye`);
-  split_once_button.disabled = false;
-  reset_button.disabled = false;
-  draw();
+  recompute_curves();
 }
 
-// The status line for the curves shown now; `note` is added at the end (empty for none).
-function show_curves_status(note: string): void {
-  if (shown_curves === null) return;
-  const curves = shown_curves;
+// The curves for the slider's allowed distance, then the status line and the picture.
+function recompute_curves(): void {
+  if (shown_outline === null) return;
+  const allowed_distance_mm = Number(allowed_distance_slider.value);
+  allowed_distance_value.textContent = `${allowed_distance_mm.toFixed(2)} mm (${((100 * allowed_distance_mm) / larger_size_mm).toFixed(1)} % of the larger size)`;
+  const started_ms = performance.now();
+  const curves = curves_within_allowed_distance(shown_outline.points_mm, allowed_distance_mm);
+  const compute_ms = performance.now() - started_ms;
+  shown_curves = curves;
   const furthest_off_text = curves.furthest_off === null ? "no point between the ends" : `${curves.furthest_off.distance_mm.toFixed(2)} mm`;
-  // Only counts here: with many corners a list of every turn would not fit (it is in the console).
-  let status_text = `${outline_status_text}; ${curves.corner_indices.length} corners found, ${split_count} splits, ${curves.curves.length} curves, furthest off ${furthest_off_text}`;
-  const first_smooth_count = first_curves === null ? 0 : first_curves.joins.filter((join) => !join.is_corner).length;
-  if (first_smooth_count > 0) status_text += ` (fewer than two corners: ${first_smooth_count} smooth start points)`;
-  status_text += ` (square: corner, where the outline turns by more than ${CORNER_ANGLE_DEGREES}°; round dot: smooth join)`;
-  if (note !== "") status_text += `; ${note}`;
-  show_status(status_text, false);
-}
-
-function split_once(): void {
-  if (shown_outline === null || shown_curves === null) return;
-  const split = curves_after_one_split(shown_outline.points_mm, shown_curves);
-  if (split === shown_curves) {
-    show_curves_status("nothing left to split: no curve has outline points between its ends");
-    return;
-  }
-  // The new start point is the one not among the old ones.
-  const new_join = split.joins.find((join) => !shown_curves!.start_indices.includes(join.outline_index));
-  shown_curves = split;
-  split_count += 1;
   console.log(
-    `${PAGE_NAME}: split ${split_count} at ${new_join === undefined ? "?" : `${new_join.outline_index} ${new_join.is_corner ? "corner" : "smooth"} (turn ${new_join.turn_degrees.toFixed(0)}°)`}, ` +
-      `${split.curves.length} curves, furthest off ${split.furthest_off === null ? "none" : `${split.furthest_off.distance_mm.toFixed(2)} mm`}`,
+    `${PAGE_NAME}: allowed ${allowed_distance_mm.toFixed(3)} mm: ${curves.split_count} splits, dropped corners [${curves.dropped_corner_indices.join(", ")}], ` +
+      `${curves.curves.length} curves, furthest off ${furthest_off_text}, ${compute_ms.toFixed(0)} ms`,
   );
-  show_curves_status("");
-  draw();
-}
-
-function reset_splits(): void {
-  shown_curves = first_curves;
-  split_count = 0;
-  show_curves_status("");
+  // Only counts here: with many corners a list of every turn would not fit (it is in the console).
+  let status_text =
+    `${outline_status_text}; ${curves.corner_indices.length} corners found, ${curves.dropped_corner_indices.length} dropped, ` +
+    `${curves.split_count} splits, ${curves.curves.length} curves, furthest off ${furthest_off_text}`;
+  if (curves.is_split_cap_hit) status_text += ` (the splits stopped at their cap before reaching the allowed distance)`;
+  if (curves.corner_indices.length < 2) status_text += ` (fewer than two corners: the first curves start from the two points furthest apart)`;
+  status_text +=
+    ` (square: corner, where the outline turns by more than ${CORNER_ANGLE_DEGREES}°; round dot: smooth join; ` +
+    `yellow: added by a split; hollow square: a dropped corner)`;
+  show_status(status_text, false);
   draw();
 }
 
 window.addEventListener("resize", draw);
 show_mesh_checkbox.addEventListener("change", draw);
 show_curves_checkbox.addEventListener("change", draw);
-split_once_button.addEventListener("click", split_once);
-reset_button.addEventListener("click", reset_splits);
+allowed_distance_slider.addEventListener("input", recompute_curves);
 start_page().catch((error) => {
   console.error(`${PAGE_NAME}: failed`, error);
   const error_text = error instanceof Error ? error.message : String(error);

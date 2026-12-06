@@ -23,14 +23,6 @@ const OUTLINE_DIRECTION_SPAN_SHARE = 0.01;
 // A start point where the outline turns by more than this, measured over the span above, is a
 // corner: each curve meeting there keeps its own handle direction. Below it, a smooth join.
 export const CORNER_ANGLE_DEGREES = 35;
-// Points over the corner angle closer than this along the outline, as a share of its length
-// (3.3 mm on the test phalanx), are one corner: only the largest turn among them is kept.
-// Khoa's decision Q13: corners this close are one corner, for a simple result (on the phalanx a
-// rounded end whose turn hovers at the threshold for about 1.2 mm otherwise gave two corners and
-// a 1.1 mm curve between them). The lower bound is one direction span: the turn at a point looks
-// one span each way, so every point within one span of a sharp corner sees that corner and may
-// pass the threshold too; a neighbourhood smaller than the span would keep those echoes.
-const CORNER_NEIGHBOURHOOD_SHARE = 0.03;
 // Rounds of: fit the two handle lengths, then match each outline point again to the nearest
 // place on the new curve. As in the figure.
 const FITTING_ROUNDS = 4;
@@ -202,8 +194,15 @@ export function join_at(points: V2[], outline_index: number): CurveJoin {
 }
 
 // The corners of a closed outline, in outline order: the points where the outline turns by more
-// than CORNER_ANGLE_DEGREES and by the most within CORNER_NEIGHBOURHOOD_SHARE of the outline's
-// length on either side (why that much: at the constant).
+// than CORNER_ANGLE_DEGREES and by the most within one direction span along the outline on
+// either side.
+// Why one span: the turn at a point looks one span each way, so every point within one span of
+// a sharp corner sees that corner in its window and may pass the threshold too, while a point
+// further than one span away does not see it at all. Keeping only the largest turn within one
+// span therefore leaves one point per corner. Corners further apart than that are all kept here,
+// even when the curve does not need them (a rounded end whose turn hovers at the threshold gives
+// two on the test phalanx, 1.2 mm apart): curves_within_allowed_distance drops those, by the
+// allowed distance alone (Khoa's decision Q13).
 // Equal turns (the staircase can give a run of the same value) keep the first one found.
 export function corners_of_outline(points: V2[]): number[] {
   const count = points.length;
@@ -212,20 +211,19 @@ export function corners_of_outline(points: V2[]): number[] {
   const along_mm: number[] = [0];
   for (let i = 1; i < count; i++) along_mm.push(along_mm[i - 1] + distance(points[i - 1], points[i]));
   const total_mm = along_mm[count - 1] + distance(points[count - 1], points[0]);
-  const neighbourhood_mm = CORNER_NEIGHBOURHOOD_SHARE * total_mm;
   const candidates: { outline_index: number; turn_degrees: number }[] = [];
   for (let i = 0; i < count; i++) {
     const turn_degrees = turn_degrees_at(points, i, span_mm);
     if (turn_degrees > CORNER_ANGLE_DEGREES) candidates.push({ outline_index: i, turn_degrees });
   }
-  // Largest turn first; each one kept takes away the candidates within the neighbourhood. The cost
+  // Largest turn first; each one kept takes away the candidates within one span of it. The cost
   // is the candidates times the corners kept, both far fewer than the outline's points.
   candidates.sort((first, second) => second.turn_degrees - first.turn_degrees || first.outline_index - second.outline_index);
   const kept: number[] = [];
   for (const candidate of candidates) {
     const is_near_kept = kept.some((kept_index) => {
       const apart_mm = Math.abs(along_mm[kept_index] - along_mm[candidate.outline_index]);
-      return Math.min(apart_mm, total_mm - apart_mm) <= neighbourhood_mm;
+      return Math.min(apart_mm, total_mm - apart_mm) <= span_mm;
     });
     if (!is_near_kept) kept.push(candidate.outline_index);
   }
@@ -444,4 +442,91 @@ export function curves_after_one_split(points_mm: V2[], curves: CurvesForOutline
     joins: turned(joins),
     furthest_off: worst_furthest_off(turned_curves),
   };
+}
+
+// The corner joins of `curves` that one curve across them, from the join before to the join
+// after, keeps within `allowed_distance_mm`, taken away (Khoa's decision Q13: a corner the curve
+// does not need is dropped). Smallest turn first, since a slight corner is the likeliest to be
+// one the curve does not need; each test uses the neighbours as they are after the earlier
+// drops. Smooth joins are left alone. Never fewer than two joins.
+export function curves_with_unneeded_corners_dropped(
+  points_mm: V2[],
+  curves: CurvesForOutline,
+  allowed_distance_mm: number,
+): { curves: CurvesForOutline; dropped_corner_indices: number[] } {
+  const joins = [...curves.joins];
+  const new_curves = [...curves.curves];
+  const dropped_corner_indices: number[] = [];
+  const corners_by_turn = curves.joins.filter((join) => join.is_corner).sort((first, second) => first.turn_degrees - second.turn_degrees);
+  for (const corner of corners_by_turn) {
+    if (joins.length <= 2) break;
+    const position = joins.findIndex((join) => join.outline_index === corner.outline_index);
+    const previous = (position - 1 + joins.length) % joins.length;
+    const next = (position + 1) % joins.length;
+    const across = fitted_curve_for_run(points_mm, joins[previous], joins[next]);
+    if (across.furthest_off !== null && across.furthest_off.distance_mm > allowed_distance_mm) continue;
+    dropped_corner_indices.push(corner.outline_index);
+    // Curve k runs from join k to join k + 1: the curves before and after the corner are
+    // previous and position; the one across takes the place of the first of them.
+    if (position === 0) {
+      new_curves[previous] = across;
+      new_curves.splice(0, 1);
+    } else {
+      new_curves.splice(previous, 2, across);
+    }
+    joins.splice(position, 1);
+  }
+  return {
+    curves: {
+      corner_indices: curves.corner_indices,
+      start_indices: joins.map((join) => join.outline_index),
+      curves: new_curves,
+      joins,
+      furthest_off: worst_furthest_off(new_curves),
+    },
+    dropped_corner_indices: dropped_corner_indices.sort((first, second) => first - second),
+  };
+}
+
+export type CurvesWithinAllowedDistance = CurvesForOutline & {
+  // Corners found (in corner_indices) or added by a split, that the drop pass took away.
+  dropped_corner_indices: number[];
+  split_count: number;
+  // True when the splits stopped at the cap with the distance still over the allowed one.
+  is_split_cap_hit: boolean;
+};
+
+// The curves for the outline with every outline point within `allowed_distance_mm` of its
+// curve where the splits can reach that, the one steering number (Khoa's decision Q13):
+// the first curves, then split at the furthest-off point while that is further than allowed,
+// then the corners the curves do not need dropped.
+// Why the drop runs after the splits, not before: before any split the curve across a corner
+// runs to the far corners and is off by more than the allowed distance for reasons that have
+// nothing to do with that corner, so the test would say little about the corner itself. After
+// the splits the corner's neighbours are near it, and the test asks only whether this corner is
+// needed. On the test phalanx at 0.62 mm (2026-12-06) both orders drop the close corner of the
+// pair at the rounded end (its neighbours are near it from the start); only after the splits is
+// a second corner (turn 57 degrees) dropped too.
+export function curves_within_allowed_distance(points_mm: V2[], allowed_distance_mm: number): CurvesWithinAllowedDistance {
+  let curves = first_curves_for_outline(points_mm);
+  // Every split makes one outline point between a curve's ends into a start point, and a curve
+  // with no point between its ends cannot be split; so after as many splits as there are outline
+  // points nothing could be split anyway. The cap is that bound, so the loop ends whatever the
+  // distances do (a split can make the furthest-off distance larger); hitting it would mean the
+  // allowed distance cannot be reached, and the result says so.
+  const split_cap = points_mm.length;
+  let split_count = 0;
+  let is_split_cap_hit = false;
+  while (curves.furthest_off !== null && curves.furthest_off.distance_mm > allowed_distance_mm) {
+    if (split_count >= split_cap) {
+      is_split_cap_hit = true;
+      break;
+    }
+    const split = curves_after_one_split(points_mm, curves);
+    if (split === curves) break;
+    curves = split;
+    split_count += 1;
+  }
+  const dropped = curves_with_unneeded_corners_dropped(points_mm, curves, allowed_distance_mm);
+  return { ...dropped.curves, dropped_corner_indices: dropped.dropped_corner_indices, split_count, is_split_cap_hit };
 }
