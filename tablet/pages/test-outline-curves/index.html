@@ -29,7 +29,7 @@
         <input type="range" id="allowed_distance_slider" disabled style="vertical-align: middle; width: 16em"></label>
       <span id="allowed_distance_value"></span>
       <!-- 0 to 10 times the allowed distance squared, start 2 (Khoa's choice, 2026-12-06). -->
-      <label title="how much area (between the curves and the outline) one curve must save to stay: a join is dropped when one curve across it adds less area than this; at 0 only drops that make the area smaller" style="margin-left: 1.5em">price of one curve
+      <label title="how much area (between the curves and the outline) one curve must save to stay: a join is dropped when one curve across it adds less area than this; at 0 no join is dropped" style="margin-left: 1.5em">price of one curve
         <input type="range" id="price_factor_slider" min="0" max="10" step="0.1" value="2" style="vertical-align: middle; width: 10em"></label>
       <span id="price_value"></span></p>
     <canvas id="outline_canvas"></canvas>

@@ -53,6 +53,9 @@ export type OutlineCurve = {
   last_index: number;
   // null when the run has no points between its ends.
   furthest_off: FurthestOffPoint | null;
+  // The area between the curve and its run of the outline, in mm² (see fitted_curve_for_run):
+  // the closeness part of the drop pass's loss.
+  area_mm2: number;
 };
 
 // Where two curves meet, at an outline point.
@@ -349,14 +352,20 @@ export function fitted_curve_for_run(points: V2[], first_join: CurveJoin, last_j
     parameters = run.map((point, i) => (i === 0 ? 0 : i === run.length - 1 ? 1 : nearest_on_samples(samples, point).t));
   }
 
+  // The furthest-off point and the area from the same distances, one pass over the samples.
+  // Area: each point's distance to the curve times its share of the outline's length (half the
+  // length to each of its two neighbours, the neighbours taken on the whole closed outline). The
+  // run's two end points lie on the curve and add nothing, so they are skipped.
   let furthest_off: FurthestOffPoint | null = null;
+  let area_mm2 = 0;
   for (let k = 1; k < run.length - 1; k++) {
     const nearest = nearest_on_samples(samples, run[k]);
     if (furthest_off === null || nearest.distance_mm > furthest_off.distance_mm) {
       furthest_off = { outline_index: run_indices[k], distance_mm: nearest.distance_mm, nearest_on_curve_mm: nearest.place };
     }
+    area_mm2 += nearest.distance_mm * 0.5 * (distance(run[k - 1], run[k]) + distance(run[k], run[k + 1]));
   }
-  return { control_points_mm: control, first_index, last_index, furthest_off };
+  return { control_points_mm: control, first_index, last_index, furthest_off, area_mm2 };
 }
 
 // The outline point furthest from the point `from_index` (straight line, not along the outline).
@@ -444,22 +453,6 @@ export function curves_after_one_split(points_mm: V2[], curves: CurvesForOutline
   };
 }
 
-// The area between `curve` and its run of the outline, in mm²: over the run's outline points,
-// each point's distance to the curve times its share of the outline's length (half the length to
-// each of its two neighbours). The run's two end points lie on the curve and add nothing.
-export function area_between_curve_and_outline(points: V2[], curve: OutlineCurve): number {
-  const count = points.length;
-  const samples = curve_samples(curve.control_points_mm);
-  let area_mm2 = 0;
-  for (let i = curve.first_index; ; i = (i + 1) % count) {
-    const point = points[i];
-    const share_of_length = 0.5 * (distance(points[(i - 1 + count) % count], point) + distance(point, points[(i + 1) % count]));
-    area_mm2 += nearest_on_samples(samples, point).distance_mm * share_of_length;
-    if (i === curve.last_index) break;
-  }
-  return area_mm2;
-}
-
 // The joins of `curves` (corner or smooth, found or added by a split) taken away by the loss
 // (Khoa's choice, 2026-12-06): loss = area between the curves and the outline (mm²) + `price_mm2`
 // x number of curves. Dropping a join puts one curve, from the join before to the join after,
@@ -470,7 +463,7 @@ export function area_between_curve_and_outline(points: V2[], curve: OutlineCurve
 // are now, until none can go. Never fewer than two joins.
 // The area added can be below 0 (one curve fits closer than the two did: the fit is least
 // squares with handle directions fixed by the outline, not the smallest area), so such a join
-// goes at any price, 0 included.
+// goes at any price above 0. (curves_within_allowed_distance does not call this at price 0.)
 // Why one drop at a time, smallest first, rather than every join under the price at once: a drop
 // changes the curves on both sides, so the area its neighbours would add is no longer the one
 // measured.
@@ -482,32 +475,30 @@ export function curves_with_joins_dropped_by_loss(
 ): { curves: CurvesForOutline; dropped_joins: CurveJoin[]; area_mm2: number } {
   const joins = [...curves.joins];
   const new_curves = [...curves.curves];
-  const areas_mm2 = new_curves.map((curve) => area_between_curve_and_outline(points_mm, curve));
   const dropped_joins: CurveJoin[] = [];
-  // The curve across a run and its area depend only on the run's two end joins, and a join's kind
-  // depends only on its outline point (join_at); so each one is fitted once per call, not again
-  // in every round of measuring.
-  const across_by_ends = new Map<string, { curve: OutlineCurve; area_mm2: number }>();
-  const across_of = (first_join: CurveJoin, last_join: CurveJoin): { curve: OutlineCurve; area_mm2: number } => {
+  // The curve across a run (and its area) depends only on the run's two end joins, and a join's
+  // kind depends only on its outline point (join_at); so each one is fitted once per call, not
+  // again in every round of measuring.
+  const across_by_ends = new Map<string, OutlineCurve>();
+  const across_of = (first_join: CurveJoin, last_join: CurveJoin): OutlineCurve => {
     const key = `${first_join.outline_index} ${last_join.outline_index}`;
     let across = across_by_ends.get(key);
     if (across === undefined) {
-      const curve = fitted_curve_for_run(points_mm, first_join, last_join);
-      across = { curve, area_mm2: area_between_curve_and_outline(points_mm, curve) };
+      across = fitted_curve_for_run(points_mm, first_join, last_join);
       across_by_ends.set(key, across);
     }
     return across;
   };
   while (joins.length > 2) {
-    let best: { position: number; area_added_mm2: number; across: { curve: OutlineCurve; area_mm2: number } } | null = null;
+    let best: { position: number; area_added_mm2: number; across: OutlineCurve } | null = null;
     for (let position = 0; position < joins.length; position++) {
       // Curve k runs from join k to join k + 1: the curves meeting at this join are previous and
       // position.
       const previous = (position - 1 + joins.length) % joins.length;
       const next = (position + 1) % joins.length;
       const across = across_of(joins[previous], joins[next]);
-      if (across.curve.furthest_off !== null && across.curve.furthest_off.distance_mm > allowed_distance_mm) continue;
-      const area_added_mm2 = across.area_mm2 - areas_mm2[previous] - areas_mm2[position];
+      if (across.furthest_off !== null && across.furthest_off.distance_mm > allowed_distance_mm) continue;
+      const area_added_mm2 = across.area_mm2 - new_curves[previous].area_mm2 - new_curves[position].area_mm2;
       if (area_added_mm2 >= price_mm2) continue;
       if (best === null || area_added_mm2 < best.area_added_mm2) best = { position, area_added_mm2, across };
     }
@@ -517,13 +508,10 @@ export function curves_with_joins_dropped_by_loss(
     dropped_joins.push(joins[position]);
     // The one across takes the place of the first of the two curves.
     if (position === 0) {
-      new_curves[previous] = best.across.curve;
-      areas_mm2[previous] = best.across.area_mm2;
+      new_curves[previous] = best.across;
       new_curves.splice(0, 1);
-      areas_mm2.splice(0, 1);
     } else {
-      new_curves.splice(previous, 2, best.across.curve);
-      areas_mm2.splice(previous, 2, best.across.area_mm2);
+      new_curves.splice(previous, 2, best.across);
     }
     joins.splice(position, 1);
   }
@@ -536,15 +524,20 @@ export function curves_with_joins_dropped_by_loss(
       furthest_off: worst_furthest_off(new_curves),
     },
     dropped_joins: dropped_joins.sort((first, second) => first.outline_index - second.outline_index),
-    area_mm2: areas_mm2.reduce((sum, area_mm2) => sum + area_mm2, 0),
+    area_mm2: total_area_mm2(new_curves),
   };
+}
+
+// The area between all `curves` and the outline, in mm²: the sum of each curve's own area.
+function total_area_mm2(curves: OutlineCurve[]): number {
+  return curves.reduce((sum, curve) => sum + curve.area_mm2, 0);
 }
 
 export type CurvesWithinAllowedDistance = CurvesForOutline & {
   // Joins (corners found, or points added by a split) that the drop pass took away, in outline
   // order.
   dropped_joins: CurveJoin[];
-  // Between the curves and the outline, after the drop pass (area_between_curve_and_outline).
+  // Between the curves and the outline, after the drop pass (the sum of OutlineCurve.area_mm2).
   area_mm2: number;
   split_count: number;
   // True when the splits stopped at the cap with the distance still over the allowed one.
@@ -554,7 +547,8 @@ export type CurvesWithinAllowedDistance = CurvesForOutline & {
 // The curves for the outline with every outline point within `allowed_distance_mm` of its
 // curve where the splits can reach that (Khoa's decision Q13): the first curves, then split at
 // the furthest-off point while that is further than allowed, then the joins dropped that are not
-// worth their curve at `price_mm2` per curve (see curves_with_joins_dropped_by_loss).
+// worth their curve at `price_mm2` per curve (see curves_with_joins_dropped_by_loss); at price 0
+// no join is dropped.
 // Why the drop runs after the splits, not before: before any split the curve across a corner
 // runs to the far corners and is off by more than the allowed distance for reasons that have
 // nothing to do with that corner, so the test would say little about the corner itself. After
@@ -579,6 +573,12 @@ export function curves_within_allowed_distance(points_mm: V2[], allowed_distance
     if (split === curves) break;
     curves = split;
     split_count += 1;
+  }
+  // Price 0 (Khoa's choice, 2026-12-06): no drop pass at all, the curves after the splits as they
+  // are, even where one curve across a join would fit closer than its two; the area is still
+  // reported, so the slider's 0 shows the area the drop pass starts from.
+  if (price_mm2 <= 0) {
+    return { ...curves, dropped_joins: [], area_mm2: total_area_mm2(curves.curves), split_count, is_split_cap_hit };
   }
   const dropped = curves_with_joins_dropped_by_loss(points_mm, curves, allowed_distance_mm, price_mm2);
   return { ...dropped.curves, dropped_joins: dropped.dropped_joins, area_mm2: dropped.area_mm2, split_count, is_split_cap_hit };
