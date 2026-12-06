@@ -1,0 +1,326 @@
+// A closed 2D outline (outline_of_mesh.ts) as few cubic curves (plan-simple-patches-for-any-shape
+// step 2): the two outline points furthest apart are the start points; each of the two runs of
+// outline between them gets one curve. The handle directions come from the outline at each end;
+// only the two handle lengths are fitted. The method is the one of the figure
+// tasks/autodraw_draw_as_data/figure-few-curves-for-a-2d-outline.html.
+//
+// Shaped for the steps after this one: splitting a curve at its furthest-off point is
+// fitted_curve_for_run on the two halves plus join_at on the new point, so both are exported
+// and take any run of the outline, not only the first two.
+//
+// Pure: works on points in mm, names no bone and imports nothing from a page.
+import { V2 } from "./math";
+
+// How far along the outline its direction at a point is measured, as a share of the outline's
+// length. A chord over this span: long enough that the 0/45/90 degree staircase of the
+// outline (steps of one mask cell, 1/1000 of the shape's larger size) tilts it by a few degrees
+// at most (one cell over about 26 cells, about 2.2 degrees, on the test phalanx), short enough
+// to follow the outline's own bends. A share rather than fixed mm because the staircase scales
+// with the shape (the cell is a share of its size), so the same share means the same staircase
+// error at any size. The corner test uses the same span.
+const OUTLINE_DIRECTION_SPAN_SHARE = 0.01;
+// A start point where the outline turns by more than this, measured over the span above, is a
+// corner: each curve meeting there keeps its own handle direction. Below it, a smooth join.
+export const CORNER_ANGLE_DEGREES = 35;
+// Rounds of: fit the two handle lengths, then match each outline point again to the nearest
+// place on the new curve. As in the figure.
+const FITTING_ROUNDS = 4;
+// The curve is looked at as this many straight pieces when finding the place on it nearest to
+// an outline point. On a curve as long as half the test phalanx (about 45 mm) one piece is
+// 0.2 mm, which strays from the curve by far less than the staircase.
+const CURVE_PIECES_FOR_NEAREST = 200;
+// The shortest a handle may be, as a share of the chord. A floor exists because a zero or
+// negative handle length turns the curve back on itself at that end (the handle points against
+// the outline's direction). The least squares is solved with length >= floor: where the free
+// answer breaks the bound, the best answer lies on it, so that length is held at the floor and
+// the other fitted again.
+const SMALLEST_HANDLE_SHARE_OF_CHORD = 0.02;
+
+// The outline point of a run that is furthest from the run's curve.
+export type FurthestOffPoint = {
+  outline_index: number;
+  distance_mm: number;
+  // The place on the curve nearest to that outline point.
+  nearest_on_curve_mm: V2;
+};
+
+// One cubic curve standing for the outline from first_index forwards (in the outline's order,
+// going round past the last point) to last_index.
+export type OutlineCurve = {
+  control_points_mm: [V2, V2, V2, V2];
+  first_index: number;
+  last_index: number;
+  // null when the run has no points between its ends.
+  furthest_off: FurthestOffPoint | null;
+};
+
+// Where two curves meet, at an outline point.
+export type CurveJoin = {
+  outline_index: number;
+  is_corner: boolean;
+  // How much the outline turns there, measured over the direction span: 0 on a straight line.
+  turn_degrees: number;
+};
+
+export type CurvesForOutline = {
+  start_indices: [number, number];
+  curves: OutlineCurve[];
+  joins: CurveJoin[];
+  // Over all curves; null only when no curve has points between its ends.
+  furthest_off: (FurthestOffPoint & { curve_index: number }) | null;
+};
+
+function distance(a: V2, b: V2): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function unit(dx: number, dy: number): V2 {
+  const length = Math.hypot(dx, dy);
+  return { x: dx / length, y: dy / length };
+}
+
+function curve_point(control: [V2, V2, V2, V2], t: number): V2 {
+  const s = 1 - t;
+  const b0 = s * s * s, b1 = 3 * s * s * t, b2 = 3 * s * t * t, b3 = t * t * t;
+  return {
+    x: b0 * control[0].x + b1 * control[1].x + b2 * control[2].x + b3 * control[3].x,
+    y: b0 * control[0].y + b1 * control[1].y + b2 * control[2].y + b3 * control[3].y,
+  };
+}
+
+function outline_length(points: V2[]): number {
+  let length = 0;
+  for (let i = 0; i < points.length; i++) length += distance(points[i], points[(i + 1) % points.length]);
+  return length;
+}
+
+// The two points furthest from each other, as indices with the smaller first. Only points on
+// the convex hull can be such a pair; the hull is walked with rotating calipers (for each hull
+// edge, the hull point furthest from its line), so the whole is n log n for the sort, not
+// quadratic (a smooth outline can have all its points on the hull).
+function furthest_pair(points: V2[]): [number, number] {
+  const order = points.map((_, index) => index);
+  order.sort((first, second) => points[first].x - points[second].x || points[first].y - points[second].y);
+  // Whether going from `origin` to `middle` and on to `last` turns left (counterclockwise).
+  const turns_left = (origin: number, middle: number, last: number): boolean =>
+    (points[middle].x - points[origin].x) * (points[last].y - points[origin].y) - (points[middle].y - points[origin].y) * (points[last].x - points[origin].x) > 0;
+  // Andrew's monotone chain: lower then upper half.
+  const hull: number[] = [];
+  for (const index of order) {
+    while (hull.length >= 2 && !turns_left(hull[hull.length - 2], hull[hull.length - 1], index)) hull.pop();
+    hull.push(index);
+  }
+  const lower_size = hull.length;
+  for (let k = order.length - 2; k >= 0; k--) {
+    const index = order[k];
+    while (hull.length > lower_size && !turns_left(hull[hull.length - 2], hull[hull.length - 1], index)) hull.pop();
+    hull.push(index);
+  }
+  hull.pop(); // the first point again; the hull now runs counterclockwise
+  const hull_count = hull.length;
+  if (hull_count < 2) return [0, Math.min(1, points.length - 1)];
+  // Twice the area of the triangle of three hull points (positions in `hull`): for a fixed edge
+  // from edge_start to edge_end, how far `other` is from its line.
+  const twice_area = (edge_start: number, edge_end: number, other: number): number => {
+    const start = points[hull[edge_start]], end = points[hull[edge_end]], other_point = points[hull[other]];
+    return Math.abs((end.x - start.x) * (other_point.y - start.y) - (end.y - start.y) * (other_point.x - start.x));
+  };
+  let best: [number, number] = [0, 0];
+  let best_distance = -1;
+  const try_pair = (first_hull_position: number, second_hull_position: number): void => {
+    const first_index = hull[first_hull_position], second_index = hull[second_hull_position];
+    const pair_distance = distance(points[first_index], points[second_index]);
+    if (pair_distance > best_distance) {
+      best_distance = pair_distance;
+      best = [Math.min(first_index, second_index), Math.max(first_index, second_index)];
+    }
+  };
+  let far = 1;
+  for (let edge = 0; edge < hull_count; edge++) {
+    const next = (edge + 1) % hull_count;
+    // The far point only moves forwards as the edge goes round, so this loop is linear in all.
+    while (twice_area(edge, next, (far + 1) % hull_count) > twice_area(edge, next, far)) far = (far + 1) % hull_count;
+    try_pair(edge, far);
+    try_pair(next, far);
+  }
+  return best;
+}
+
+// Which way the outline leaves the point `index`: forwards (side +1) or backwards (side -1), as
+// the unit chord from the point to the place `span_mm` further along the outline.
+function outline_direction(points: V2[], index: number, side: 1 | -1, span_mm: number): V2 {
+  const count = points.length;
+  let walked = 0;
+  let i = index;
+  for (let step = 0; step < count; step++) {
+    const next = (i + side + count) % count;
+    const piece = distance(points[i], points[next]);
+    if (walked + piece >= span_mm) {
+      // Stop exactly at the span, between i and next.
+      const share = piece === 0 ? 0 : (span_mm - walked) / piece;
+      const end = { x: points[i].x + share * (points[next].x - points[i].x), y: points[i].y + share * (points[next].y - points[i].y) };
+      return unit(end.x - points[index].x, end.y - points[index].y);
+    }
+    walked += piece;
+    i = next;
+  }
+  // The span is longer than the outline: only with a degenerate outline.
+  return unit(points[i].x - points[index].x, points[i].y - points[index].y);
+}
+
+function direction_span_mm(points: V2[]): number {
+  return OUTLINE_DIRECTION_SPAN_SHARE * outline_length(points);
+}
+
+// Whether the outline turns at `outline_index` by more than CORNER_ANGLE_DEGREES.
+export function join_at(points: V2[], outline_index: number): CurveJoin {
+  const span_mm = direction_span_mm(points);
+  const forwards = outline_direction(points, outline_index, 1, span_mm);
+  const backwards = outline_direction(points, outline_index, -1, span_mm);
+  // Straight on: forwards = -backwards, a turn of 0.
+  const cosine = -(forwards.x * backwards.x + forwards.y * backwards.y);
+  const turn_degrees = (Math.acos(Math.max(-1, Math.min(1, cosine))) * 180) / Math.PI;
+  return { outline_index, is_corner: turn_degrees > CORNER_ANGLE_DEGREES, turn_degrees };
+}
+
+// The direction of the handle of a curve that leaves the point `outline_index` towards `side`.
+// At a smooth join the handles of both curves lie on one straight line (the mean of the two
+// sides' directions), so the curves join without a kink. At a corner each side follows its own
+// flank of the outline.
+function handle_direction(points: V2[], join: CurveJoin, side: 1 | -1): V2 {
+  const span_mm = direction_span_mm(points);
+  const own = outline_direction(points, join.outline_index, side, span_mm);
+  if (join.is_corner) return own;
+  const other = outline_direction(points, join.outline_index, side === 1 ? -1 : 1, span_mm);
+  return unit(own.x - other.x, own.y - other.y);
+}
+
+// The parameter (0..1) and place on the polyline `samples` (CURVE_PIECES_FOR_NEAREST pieces of
+// a curve) nearest to `point`.
+function nearest_on_samples(samples: V2[], point: V2): { t: number; place: V2; distance_mm: number } {
+  // Plain numbers in the loop, no record per piece: this runs for every outline point in
+  // every round.
+  let best_distance_squared = Infinity, best_piece = 0, best_u = 0;
+  const pieces = samples.length - 1;
+  for (let j = 0; j < pieces; j++) {
+    const a = samples[j], b = samples[j + 1];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const length_squared = dx * dx + dy * dy;
+    let u = length_squared === 0 ? 0 : ((point.x - a.x) * dx + (point.y - a.y) * dy) / length_squared;
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    const off_x = point.x - a.x - u * dx, off_y = point.y - a.y - u * dy;
+    const distance_squared = off_x * off_x + off_y * off_y;
+    if (distance_squared < best_distance_squared) {
+      best_distance_squared = distance_squared;
+      best_piece = j;
+      best_u = u;
+    }
+  }
+  const a = samples[best_piece], b = samples[best_piece + 1];
+  const place = { x: a.x + best_u * (b.x - a.x), y: a.y + best_u * (b.y - a.y) };
+  return { t: (best_piece + best_u) / pieces, place, distance_mm: Math.sqrt(best_distance_squared) };
+}
+
+function curve_samples(control: [V2, V2, V2, V2]): V2[] {
+  const samples: V2[] = [];
+  for (let j = 0; j <= CURVE_PIECES_FOR_NEAREST; j++) samples.push(curve_point(control, j / CURVE_PIECES_FOR_NEAREST));
+  return samples;
+}
+
+// One curve for the outline from first_index forwards to last_index (going round). The ends are
+// those outline points; the handle directions come from the joins there; the two handle
+// lengths are the ones that bring the curve closest to the points between (least squares),
+// with each point matched to the nearest place on the curve again between rounds.
+export function fitted_curve_for_run(points: V2[], first_join: CurveJoin, last_join: CurveJoin): OutlineCurve {
+  const count = points.length;
+  const first_index = first_join.outline_index, last_index = last_join.outline_index;
+  const run_indices: number[] = [];
+  for (let i = first_index; ; i = (i + 1) % count) {
+    run_indices.push(i);
+    if (i === last_index) break;
+  }
+  const run = run_indices.map((i) => points[i]);
+  const first = run[0], last = run[run.length - 1];
+  const direction_1 = handle_direction(points, first_join, 1);
+  const direction_2 = handle_direction(points, last_join, -1);
+  const directions_dot = direction_1.x * direction_2.x + direction_1.y * direction_2.y;
+  const chord = distance(first, last);
+
+  // First match: by length along the run.
+  const along = [0];
+  for (let i = 1; i < run.length; i++) along.push(along[i - 1] + distance(run[i - 1], run[i]));
+  const total = along[along.length - 1];
+  let parameters = along.map((a) => (total === 0 ? 0 : a / total));
+
+  let control: [V2, V2, V2, V2] = [first, first, last, last];
+  let samples: V2[] = [];
+  for (let round = 0; round < FITTING_ROUNDS; round++) {
+    // Normal equations for the two lengths: the curve is
+    // (b0 + b1) first + (b2 + b3) last + b1 length_1 direction_1 + b2 length_2 direction_2.
+    let a11 = 0, a12 = 0, a22 = 0, r1 = 0, r2 = 0;
+    for (let i = 0; i < run.length; i++) {
+      const t = parameters[i], s = 1 - t;
+      const b0 = s * s * s, b1 = 3 * s * s * t, b2 = 3 * s * t * t, b3 = t * t * t;
+      const cx = run[i].x - (b0 + b1) * first.x - (b2 + b3) * last.x;
+      const cy = run[i].y - (b0 + b1) * first.y - (b2 + b3) * last.y;
+      a11 += b1 * b1;
+      a12 += b1 * b2 * directions_dot;
+      a22 += b2 * b2;
+      r1 += b1 * (cx * direction_1.x + cy * direction_1.y);
+      r2 += b2 * (cx * direction_2.x + cy * direction_2.y);
+    }
+    // Least squares with both lengths at least the floor. Free answer first; where one length
+    // breaks the floor, it is held there and the other is the best for that (the 1x1 problem:
+    // a22 length_2 = r2 - a12 length_1, and the same the other way). With too few points or a
+    // singular system there is nothing to fit, and both stay at the floor.
+    const floor = SMALLEST_HANDLE_SHARE_OF_CHORD * chord;
+    let length_1 = floor, length_2 = floor;
+    const determinant = a11 * a22 - a12 * a12;
+    if (run.length >= 4 && Math.abs(determinant) > 1e-12) {
+      const free_1 = (a22 * r1 - a12 * r2) / determinant;
+      const free_2 = (a11 * r2 - a12 * r1) / determinant;
+      if (free_1 >= floor && free_2 >= floor) {
+        length_1 = free_1;
+        length_2 = free_2;
+      } else if (free_1 < floor && free_2 >= floor) {
+        const refitted_2 = (r2 - a12 * floor) / a22;
+        if (refitted_2 >= floor) length_2 = refitted_2;
+      } else if (free_2 < floor && free_1 >= floor) {
+        const refitted_1 = (r1 - a12 * floor) / a11;
+        if (refitted_1 >= floor) length_1 = refitted_1;
+      }
+    }
+    control = [
+      first,
+      { x: first.x + length_1 * direction_1.x, y: first.y + length_1 * direction_1.y },
+      { x: last.x + length_2 * direction_2.x, y: last.y + length_2 * direction_2.y },
+      last,
+    ];
+    samples = curve_samples(control);
+    // Each outline point matched again to the place on the curve nearest to it, for the next
+    // round; the ends stay at the curve's ends.
+    parameters = run.map((point, i) => (i === 0 ? 0 : i === run.length - 1 ? 1 : nearest_on_samples(samples, point).t));
+  }
+
+  let furthest_off: FurthestOffPoint | null = null;
+  for (let k = 1; k < run.length - 1; k++) {
+    const nearest = nearest_on_samples(samples, run[k]);
+    if (furthest_off === null || nearest.distance_mm > furthest_off.distance_mm) {
+      furthest_off = { outline_index: run_indices[k], distance_mm: nearest.distance_mm, nearest_on_curve_mm: nearest.place };
+    }
+  }
+  return { control_points_mm: control, first_index, last_index, furthest_off };
+}
+
+// The first two curves for a closed outline (counterclockwise or not, last point not repeated).
+export function first_two_curves_for_outline(points_mm: V2[]): CurvesForOutline {
+  const start_indices = furthest_pair(points_mm);
+  const joins = start_indices.map((index) => join_at(points_mm, index));
+  const curves = [fitted_curve_for_run(points_mm, joins[0], joins[1]), fitted_curve_for_run(points_mm, joins[1], joins[0])];
+  let furthest_off: CurvesForOutline["furthest_off"] = null;
+  curves.forEach((curve, curve_index) => {
+    if (curve.furthest_off === null) return;
+    if (furthest_off === null || curve.furthest_off.distance_mm > furthest_off.distance_mm) furthest_off = { ...curve.furthest_off, curve_index };
+  });
+  return { start_indices, curves, joins, furthest_off };
+}

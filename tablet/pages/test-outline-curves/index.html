@@ -12,13 +12,15 @@
 <body>
 <main>
   <h1>Outline curves</h1>
-  <p class="sub">The outline (orange) of one test mesh seen from one side: along the direction in which it is thinnest, its longest direction across. The mesh is drawn under it in grey. The program that turns it into few curves comes next. <a href="/">main menu</a></p>
+  <p class="sub">The outline (orange) of one test mesh seen from one side: along the direction in which it is thinnest, its longest direction across. The mesh is drawn under it in grey. Over it, in blue, the first two curves for the outline: they start at the two outline points furthest apart (white: a round dot is a smooth join, a square a corner); the red ring is the outline point furthest from its curve, with its distance. <a href="/">main menu</a></p>
 
   <section>
     <!-- Filled by src/test_outline_curves_page.ts: loading, computing, then the mesh's name,
-         the outline's point count and its width and height in mm. -->
+         the outline's point count, its width and height in mm, the number of curves, the
+         largest distance in mm, and whether each start point is a smooth join or a corner. -->
     <p id="outline_status">loading the body skeleton ...</p>
-    <p><label title="the mesh's triangles facing the eye, shaded, with their edges, under the outline"><input type="checkbox" id="show_mesh_checkbox" checked> show mesh</label></p>
+    <p><label title="the mesh's triangles facing the eye, shaded, with their edges, under the outline"><input type="checkbox" id="show_mesh_checkbox" checked> show mesh</label>
+      <label title="the curves, their start points and the outline point furthest off" style="margin-left: 1.5em"><input type="checkbox" id="show_curves_checkbox" checked> show curves</label></p>
     <canvas id="outline_canvas"></canvas>
   </section>
 </main>

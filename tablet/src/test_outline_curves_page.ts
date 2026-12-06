@@ -1,8 +1,10 @@
 // Page `test-outline-curves` (pages/test-outline-curves/): the outline (outline_of_mesh.ts) of
 // one test mesh seen from the side where it is thinnest, drawn on a plain 2D canvas with a
-// scale bar in mm (plan-simple-patches-for-any-shape step 1). No curves yet. Under the
-// outline, the mesh itself in the same projection (its triangles facing the eye, flat shaded,
-// with their edges), so the outline can be judged against it.
+// scale bar in mm (plan-simple-patches-for-any-shape step 1). Under the outline, the mesh
+// itself in the same projection (its triangles facing the eye, flat shaded, with their edges),
+// so the outline can be judged against it. Over it (step 2, curves_for_outline.ts), the first
+// two curves: their start points, smooth join or corner, and the outline point furthest off.
+import { CORNER_ANGLE_DEGREES, CurvesForOutline, first_two_curves_for_outline } from "./curves_for_outline";
 import { load_body_skeleton_obj_world } from "./drawing_page_meshes";
 import { V2, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshTriangles, Outline, SideView, outline_of_mesh_seen_along, picture_point_mm, side_view_where_mesh_is_thinnest } from "./outline_of_mesh";
@@ -14,19 +16,27 @@ const PAGE_NAME = "test-outline-curves";
 const TEST_MESH_NAME = "Proximal phalanx of second finger of hand.l";
 // Free space round the outline, in CSS pixels.
 const MARGIN_PIXELS = 40;
-// Warm, so it stands apart from the grey mesh under it.
-const OUTLINE_COLOR = "#ffa94d";
+// Warm, so it stands apart from the grey mesh under it. Dimmed (and thin) since step 2: the
+// curves over it are what is being judged, the outline is what they are judged against.
+const OUTLINE_COLOR = "rgba(255, 169, 77, 0.85)";
 const SCALE_BAR_COLOR = "#9aa0b4";
 const MESH_EDGE_COLOR = "rgba(230, 230, 239, 0.22)";
+// Cold and bright, the brightest thing on the canvas, apart from the orange outline and the
+// grey mesh.
+const CURVE_COLOR = "#4dd8ff";
+const START_POINT_COLOR = "#ffffff";
+const FURTHEST_OFF_COLOR = "#ff5c8a";
 
 const canvas = document.getElementById("outline_canvas") as HTMLCanvasElement;
 const status_line = document.getElementById("outline_status") as HTMLParagraphElement;
 const show_mesh_checkbox = document.getElementById("show_mesh_checkbox") as HTMLInputElement;
+const show_curves_checkbox = document.getElementById("show_curves_checkbox") as HTMLInputElement;
 
 // One triangle of the mesh as drawn: its corners in picture mm and its grey (0..255).
 type MeshPictureTriangle = { corners_mm: V2[]; grey: number };
 
 let shown_outline: Outline | null = null;
+let shown_curves: CurvesForOutline | null = null;
 // Far to near, so drawn in this order the nearer ones cover the farther ones.
 let shown_mesh_triangles: MeshPictureTriangle[] = [];
 
@@ -127,6 +137,64 @@ function draw_mesh_triangles(context: CanvasRenderingContext2D, canvas_point: (p
   context.stroke();
 }
 
+// The curves, then the start points (round: smooth join, square: corner), then the outline
+// point furthest off with a line to the nearest place on its curve and its distance.
+function draw_curves(context: CanvasRenderingContext2D, curves: CurvesForOutline, outline_points_mm: V2[], canvas_point: (point_mm: V2) => V2): void {
+  context.beginPath();
+  for (const curve of curves.curves) {
+    const [start, handle_1, handle_2, end] = curve.control_points_mm.map(canvas_point);
+    context.moveTo(start.x, start.y);
+    context.bezierCurveTo(handle_1.x, handle_1.y, handle_2.x, handle_2.y, end.x, end.y);
+  }
+  context.strokeStyle = CURVE_COLOR;
+  context.lineWidth = 2.5;
+  context.lineCap = "round";
+  context.stroke();
+
+  context.fillStyle = START_POINT_COLOR;
+  context.strokeStyle = "#000000";
+  context.lineWidth = 1;
+  for (const join of curves.joins) {
+    const point = canvas_point(outline_points_mm[join.outline_index]);
+    context.beginPath();
+    if (join.is_corner) context.rect(point.x - 5, point.y - 5, 10, 10);
+    else context.arc(point.x, point.y, 5.5, 0, 2 * Math.PI);
+    context.fill();
+    context.stroke();
+  }
+
+  const furthest_off = curves.furthest_off;
+  if (furthest_off === null) return;
+  const point = canvas_point(outline_points_mm[furthest_off.outline_index]);
+  const nearest = canvas_point(furthest_off.nearest_on_curve_mm);
+  context.beginPath();
+  context.moveTo(point.x, point.y);
+  context.lineTo(nearest.x, nearest.y);
+  context.strokeStyle = FURTHEST_OFF_COLOR;
+  context.lineWidth = 2;
+  context.stroke();
+  context.beginPath();
+  context.arc(point.x, point.y, 7, 0, 2 * Math.PI);
+  context.lineWidth = 2.5;
+  context.stroke();
+  // The label on the far side of the outline point from the curve, so the line does not cross it.
+  const away_x = point.x - nearest.x, away_y = point.y - nearest.y;
+  const away_length = Math.hypot(away_x, away_y) || 1;
+  context.font = "bold 13px system-ui, sans-serif";
+  const label = `${furthest_off.distance_mm.toFixed(2)} mm`;
+  const label_width = context.measureText(label).width;
+  // Its left edge, kept inside the canvas so a point near the border does not cut the label.
+  const wanted_left = point.x + (14 * away_x) / away_length - (away_x >= 0 ? 0 : label_width);
+  const label_left = Math.max(4, Math.min(canvas.clientWidth - label_width - 4, wanted_left));
+  const label_y = point.y + (14 * away_y) / away_length;
+  context.fillStyle = FURTHEST_OFF_COLOR;
+  context.textAlign = "left";
+  context.textBaseline = away_y >= 0 ? "top" : "bottom";
+  context.fillText(label, label_left, label_y);
+  context.textAlign = "left";
+  context.textBaseline = "alphabetic";
+}
+
 function draw(): void {
   const device_pixel_ratio = window.devicePixelRatio || 1;
   canvas.width = Math.round(canvas.clientWidth * device_pixel_ratio);
@@ -151,16 +219,19 @@ function draw(): void {
   const canvas_x = (x_mm: number): number => left + (x_mm - bounds.min_x) * pixels_per_mm;
   const canvas_y = (y_mm: number): number => top + (bounds.max_y - y_mm) * pixels_per_mm;
 
-  if (show_mesh_checkbox.checked) draw_mesh_triangles(context, (point_mm) => ({ x: canvas_x(point_mm.x), y: canvas_y(point_mm.y) }));
+  const canvas_point = (point_mm: V2): V2 => ({ x: canvas_x(point_mm.x), y: canvas_y(point_mm.y) });
+  if (show_mesh_checkbox.checked) draw_mesh_triangles(context, canvas_point);
 
   context.beginPath();
   context.moveTo(canvas_x(points[0].x), canvas_y(points[0].y));
   for (const point of points) context.lineTo(canvas_x(point.x), canvas_y(point.y));
   context.closePath();
   context.strokeStyle = OUTLINE_COLOR;
-  context.lineWidth = 1.5;
+  context.lineWidth = 1;
   context.lineJoin = "round";
   context.stroke();
+
+  if (show_curves_checkbox.checked && shown_curves !== null) draw_curves(context, shown_curves, points, canvas_point);
 
   // Scale bar at the bottom left, at most a quarter of the canvas wide.
   const scale_bar_mm = round_scale_bar_length_mm(canvas.clientWidth / 4 / pixels_per_mm);
@@ -214,10 +285,23 @@ async function start_page(): Promise<void> {
       `${width_mm.toFixed(1)} x ${height_mm.toFixed(1)} mm, cell ${outline.cell_size_mm.toFixed(3)} mm, ` +
       `${outline.left_out_line_count} other closed lines left out, ${compute_ms.toFixed(0)} ms`,
   );
+  const curves_started_ms = performance.now();
+  const curves = first_two_curves_for_outline(outline.points_mm);
+  const curves_ms = performance.now() - curves_started_ms;
+  const join_texts = curves.joins.map((join) => `${join.is_corner ? "corner" : "smooth"} (turn ${join.turn_degrees.toFixed(0)}°)`);
+  const furthest_off_text = curves.furthest_off === null ? "no point between the ends" : `${curves.furthest_off.distance_mm.toFixed(2)} mm`;
+  console.log(
+    `${PAGE_NAME}: ${curves.curves.length} curves, start points at outline indices ${curves.start_indices.join(" and ")}, joins ${join_texts.join(", ")}, ` +
+      `furthest off ${furthest_off_text}${curves.furthest_off === null ? "" : ` on curve ${curves.furthest_off.curve_index}`}, ${curves_ms.toFixed(0)} ms`,
+  );
+
   let status_text = `${TEST_MESH_NAME}: outline of ${outline.points_mm.length} points, ${width_mm.toFixed(1)} x ${height_mm.toFixed(1)} mm`;
   if (outline.left_out_line_count > 0) status_text += ` (${outline.left_out_line_count} inner or separate lines left out)`;
+  status_text += `; ${curves.curves.length} curves, furthest off ${furthest_off_text}; start points: ${join_texts.join(", ")}`;
+  status_text += ` (round dot: smooth join, square: corner, where the outline turns by more than ${CORNER_ANGLE_DEGREES}°)`;
   show_status(status_text, false);
   shown_outline = outline;
+  shown_curves = curves;
   shown_mesh_triangles = mesh_picture_triangles(mesh, view, 1 / WORLD_PER_MM);
   console.log(`${PAGE_NAME}: ${shown_mesh_triangles.length} of ${mesh_triangle_indices.length / 3} triangles face the eye`);
   draw();
@@ -225,6 +309,7 @@ async function start_page(): Promise<void> {
 
 window.addEventListener("resize", draw);
 show_mesh_checkbox.addEventListener("change", draw);
+show_curves_checkbox.addEventListener("change", draw);
 start_page().catch((error) => {
   console.error(`${PAGE_NAME}: failed`, error);
   const error_text = error instanceof Error ? error.message : String(error);
