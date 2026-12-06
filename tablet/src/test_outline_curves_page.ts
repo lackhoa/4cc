@@ -6,8 +6,8 @@
 // curves (one between each two neighbouring corners, step 2b): their start points, smooth join
 // or corner, and the outline point furthest off. Step 4: a slider sets the allowed distance in
 // mm, the one steering number; the curves are recomputed with curves_within_allowed_distance
-// (split at the furthest-off point until within it, then the corners the curves do not need
-// dropped). Dropped corners stay visible as hollow squares.
+// (split at the furthest-off point until within it, then a corner dropped when another corner is
+// closer than the allowed distance and one curve across it stays within it). Dropped corners stay visible as hollow squares.
 import { CORNER_ANGLE_DEGREES, CurvesWithinAllowedDistance, curves_within_allowed_distance, first_curves_for_outline } from "./curves_for_outline";
 import { load_body_skeleton_obj_world } from "./drawing_page_meshes";
 import { V2, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub } from "./math";

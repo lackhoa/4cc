@@ -444,11 +444,16 @@ export function curves_after_one_split(points_mm: V2[], curves: CurvesForOutline
   };
 }
 
-// The corner joins of `curves` that one curve across them, from the join before to the join
-// after, keeps within `allowed_distance_mm`, taken away (Khoa's decision Q13: a corner the curve
-// does not need is dropped). Smallest turn first, since a slight corner is the likeliest to be
-// one the curve does not need; each test uses the neighbours as they are after the earlier
-// drops. Smooth joins are left alone. Never fewer than two joins.
+// The corner joins of `curves` taken away when both hold (Khoa's decision Q13, narrowed
+// 2026-12-06): another corner join lies within `allowed_distance_mm` of it, straight across, and
+// one curve across it, from the join before to the join after, keeps every outline point within
+// `allowed_distance_mm`. The first condition is there because the curve test alone also dropped
+// a lone 57 degree corner of the test phalanx once splits had put joins next to it: a corner on
+// its own is a real corner, only one of a close pair can be a staircase echo of the other.
+// Smallest turn first, since a slight corner is the likeliest to be one the curve does not need;
+// each test uses the joins as they are after the earlier drops (a dropped corner no longer
+// counts as the close neighbour of another). Smooth joins are left alone. Never fewer than two
+// joins.
 export function curves_with_unneeded_corners_dropped(
   points_mm: V2[],
   curves: CurvesForOutline,
@@ -461,6 +466,13 @@ export function curves_with_unneeded_corners_dropped(
   for (const corner of corners_by_turn) {
     if (joins.length <= 2) break;
     const position = joins.findIndex((join) => join.outline_index === corner.outline_index);
+    const corner_point = points_mm[corner.outline_index];
+    const has_close_corner = joins.some((join, other_position) => {
+      if (other_position === position || !join.is_corner) return false;
+      const other_point = points_mm[join.outline_index];
+      return Math.hypot(other_point.x - corner_point.x, other_point.y - corner_point.y) <= allowed_distance_mm;
+    });
+    if (!has_close_corner) continue;
     const previous = (position - 1 + joins.length) % joins.length;
     const next = (position + 1) % joins.length;
     const across = fitted_curve_for_run(points_mm, joins[previous], joins[next]);
@@ -499,14 +511,14 @@ export type CurvesWithinAllowedDistance = CurvesForOutline & {
 // The curves for the outline with every outline point within `allowed_distance_mm` of its
 // curve where the splits can reach that, the one steering number (Khoa's decision Q13):
 // the first curves, then split at the furthest-off point while that is further than allowed,
-// then the corners the curves do not need dropped.
+// then the corners the curves do not need dropped (only one of two corners closer together than
+// the allowed distance, see curves_with_unneeded_corners_dropped).
 // Why the drop runs after the splits, not before: before any split the curve across a corner
 // runs to the far corners and is off by more than the allowed distance for reasons that have
 // nothing to do with that corner, so the test would say little about the corner itself. After
 // the splits the corner's neighbours are near it, and the test asks only whether this corner is
-// needed. On the test phalanx at 0.62 mm (2026-12-06) both orders drop the close corner of the
-// pair at the rounded end (its neighbours are near it from the start); only after the splits is
-// a second corner (turn 57 degrees) dropped too.
+// needed. On the test phalanx (2026-12-06) the two corners at the rounded end are 1.13 mm apart,
+// so below that allowed distance no corner is dropped; from it up, the slighter of the two is.
 export function curves_within_allowed_distance(points_mm: V2[], allowed_distance_mm: number): CurvesWithinAllowedDistance {
   let curves = first_curves_for_outline(points_mm);
   // Every split makes one outline point between a curve's ends into a start point, and a curve

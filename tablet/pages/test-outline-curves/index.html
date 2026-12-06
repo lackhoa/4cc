@@ -12,7 +12,7 @@
 <body>
 <main>
   <h1>Outline curves</h1>
-  <p class="sub">The outline (orange) of one test mesh seen from one side: along the direction in which it is thinnest, its longest direction across. The mesh is drawn under it in grey. Over it, in blue, the first curves for the outline: one between each two neighbouring corners of the outline (white squares); with fewer than two corners, two curves from the two points furthest apart (a round dot is a smooth join). The slider sets the allowed distance: the curve with the outline point furthest off is cut at that point until every point is within it; the points added by splits are smaller and yellow (round: smooth, square: corner). Then every corner that one curve across it would keep within the allowed distance is dropped; a dropped corner stays as a small hollow square. The red ring is the outline point furthest from its curve, with its distance. <a href="/">main menu</a></p>
+  <p class="sub">The outline (orange) of one test mesh seen from one side: along the direction in which it is thinnest, its longest direction across. The mesh is drawn under it in grey. Over it, in blue, the first curves for the outline: one between each two neighbouring corners of the outline (white squares); with fewer than two corners, two curves from the two points furthest apart (a round dot is a smooth join). The slider sets the allowed distance: the curve with the outline point furthest off is cut at that point until every point is within it; the points added by splits are smaller and yellow (round: smooth, square: corner). Then a corner is dropped when another corner is closer to it than the allowed distance and one curve across it would keep the outline within the allowed distance (the slighter corner of such a pair goes first); a dropped corner stays as a small hollow square. The red ring is the outline point furthest from its curve, with its distance. <a href="/">main menu</a></p>
 
   <section>
     <!-- Filled by src/test_outline_curves_page.ts: loading, computing, then the mesh's name,
@@ -21,7 +21,7 @@
     <p id="outline_status">loading the body skeleton ...</p>
     <p><label title="the mesh's triangles facing the eye, shaded, with their edges, under the outline"><input type="checkbox" id="show_mesh_checkbox" checked> show mesh</label>
       <label title="the curves, their start points and the outline point furthest off" style="margin-left: 1.5em"><input type="checkbox" id="show_curves_checkbox" checked> show curves</label>
-      <label title="how far any outline point may be from its curve: the curves are split until every point is within it, then the corners they do not need are dropped" style="margin-left: 1.5em">allowed distance
+      <label title="how far any outline point may be from its curve: the curves are split until every point is within it, then a corner with another corner closer than this is dropped if one curve across it stays within it" style="margin-left: 1.5em">allowed distance
         <input type="range" id="allowed_distance_slider" disabled style="vertical-align: middle; width: 16em"></label>
       <span id="allowed_distance_value"></span></p>
     <canvas id="outline_canvas"></canvas>
