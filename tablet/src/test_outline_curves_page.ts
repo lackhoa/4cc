@@ -22,15 +22,11 @@
 // Step 7: a drag on the canvas turns the mesh (side_view_turned); when the pointer is let go the
 // outline and curves are made for the new side. "reset view" and a new shape go back to the
 // first side.
-// Step 9 (in place of step 8's "split by area" checkbox): a choice of the limit each curve keeps,
-// to compare (LimitRule in curves_for_outline.ts): the furthest distance (as before), the area per
-// curve or the average distance. With the two area rules the distance is not limited.
 import {
   CORNER_ANGLE_DEGREES,
   CURVE_PRICE_FACTOR,
   CurvesWithinAllowedDistance,
   LARGEST_TURN_DEGREES,
-  LimitRule,
   curves_within_allowed_distance,
   first_curves_for_outline,
 } from "./curves_for_outline";
@@ -89,8 +85,6 @@ const canvas = document.getElementById("outline_canvas") as HTMLCanvasElement;
 const status_line = document.getElementById("outline_status") as HTMLParagraphElement;
 const show_mesh_checkbox = document.getElementById("show_mesh_checkbox") as HTMLInputElement;
 const show_curves_checkbox = document.getElementById("show_curves_checkbox") as HTMLInputElement;
-// Its option values are the LimitRule names.
-const limit_rule_select = document.getElementById("limit_rule_select") as HTMLSelectElement;
 const allowed_distance_slider = document.getElementById("allowed_distance_slider") as HTMLInputElement;
 const allowed_distance_value = document.getElementById("allowed_distance_value") as HTMLSpanElement;
 const shape_select = document.getElementById("shape_select") as HTMLSelectElement;
@@ -580,27 +574,20 @@ function fill_shape_select(): void {
 function recompute_curves(): void {
   if (shown_lines.length === 0) return;
   const allowed_distance_mm = Number(allowed_distance_slider.value);
-  // The price (furthest distance rule) and the area limit (area per curve) are the same number, a
-  // fixed factor of the allowed distance squared, so their mm² follow the slider: shown beside
-  // it, with what the slider means under the chosen rule and the fixed largest turn.
+  // The price is fixed as a factor of the allowed distance squared, so its mm² follow the slider:
+  // shown beside it, with the fixed largest turn.
   const price_mm2 = CURVE_PRICE_FACTOR * allowed_distance_mm * allowed_distance_mm;
-  const limit_rule = limit_rule_select.value as LimitRule;
-  const share_text = `${((100 * allowed_distance_mm) / larger_size_mm).toFixed(1)} % of ${larger_size_mm.toFixed(1)} mm, the larger of the outline's width and height seen from the first side`;
-  const limit_texts: Record<LimitRule, string> = {
-    furthest_distance: `every outline point within ${allowed_distance_mm.toFixed(2)} mm of its curve (${share_text}); price of one curve ${CURVE_PRICE_FACTOR} × ${allowed_distance_mm.toFixed(2)}² = ${price_mm2.toFixed(2)} mm²`,
-    area_per_curve: `area between each curve and the outline ≤ ${CURVE_PRICE_FACTOR} × ${allowed_distance_mm.toFixed(2)}² = ${price_mm2.toFixed(2)} mm² (${share_text})`,
-    average_distance: `average distance of each curve's outline points ≤ ${allowed_distance_mm.toFixed(2)} mm (${share_text})`,
-  };
-  allowed_distance_value.textContent = `${limit_texts[limit_rule]}; largest turn of one curve ${LARGEST_TURN_DEGREES}°`;
+  allowed_distance_value.textContent =
+    `${allowed_distance_mm.toFixed(2)} mm (${((100 * allowed_distance_mm) / larger_size_mm).toFixed(1)} % of ${larger_size_mm.toFixed(1)} mm, the larger of the outline's width and height seen from the first side); ` +
+    `price of one curve ${CURVE_PRICE_FACTOR} × allowed distance² = ${price_mm2.toFixed(2)} mm²; largest turn of one curve ${LARGEST_TURN_DEGREES}°`;
   const started_ms = performance.now();
   // TOUR mesh-outline-to-curves/the-page
   // Each line on its own: the outer line and every hole get their own curves, all with the
-  // same allowed distance and limit rule (Khoa's plan). A hole smaller than the allowed distance
-  // gets none, because a curve straight across it is already within the distance (chosen by
-  // Claude; kept for the area rules too, so every rule sees the same lines).
+  // same allowed distance (Khoa's plan). A hole smaller than the allowed distance gets none,
+  // because a curve straight across it is already within the distance (chosen by Claude).
   shown_lines.forEach((line, position) => {
     const is_too_small_hole = position > 0 && line.larger_size_mm < allowed_distance_mm;
-    line.curves = is_too_small_hole ? null : curves_within_allowed_distance(line.points_mm, allowed_distance_mm, limit_rule);
+    line.curves = is_too_small_hole ? null : curves_within_allowed_distance(line.points_mm, allowed_distance_mm);
   });
   const compute_ms = performance.now() - started_ms;
   const all_curves = shown_lines.flatMap((line) => (line.curves === null ? [] : [line.curves]));
@@ -619,22 +606,16 @@ function recompute_curves(): void {
         `${curves.curves.length} curves, area ${curves.area_mm2.toFixed(2)} mm², furthest off ${curves.furthest_off === null ? "-" : curves.furthest_off.distance_mm.toFixed(2)} mm`,
     );
   });
-  console.log(
-    `${PAGE_NAME}: rule ${limit_rule}, allowed ${allowed_distance_mm.toFixed(3)} mm, price ${price_mm2.toFixed(3)} mm², largest turn ${LARGEST_TURN_DEGREES}°: all lines ${compute_ms.toFixed(0)} ms`,
-  );
+  console.log(`${PAGE_NAME}: allowed ${allowed_distance_mm.toFixed(3)} mm, price ${price_mm2.toFixed(3)} mm², largest turn ${LARGEST_TURN_DEGREES}°: all lines ${compute_ms.toFixed(0)} ms`);
   // Only counts here, summed over the lines: with many corners a list of every turn would not
   // fit (it is in the console).
   let status_text =
     `${outline_status_text}; ${total((curves) => curves.corner_indices.length)} corners found, ${total((curves) => curves.dropped_joins.length)} joins dropped, ` +
     `${total((curves) => curves.split_count)} splits, ${total((curves) => curves.curves.length)} curves, ` +
     `area ${total((curves) => curves.area_mm2).toFixed(1)} mm², furthest off ${furthest_off_text}`;
-  // Under the area rules the distance is no limit, so the furthest off may be over the allowed distance.
-  if (limit_rule !== "furthest_distance") status_text += ` (${limit_rule_select.selectedOptions[0].text}: the distance is not limited)`;
   const without_curves_count = shown_lines.length - all_curves.length;
   if (without_curves_count > 0) status_text += ` (${without_curves_count} holes smaller than the allowed distance, without curves)`;
-  if (all_curves.some((curves) => curves.is_split_cap_hit)) status_text += ` (the splits stopped at their cap with a curve still over its limit)`;
-  const uncut_count = total((curves) => curves.uncut_over_limit_count);
-  if (uncut_count > 0) status_text += ` (${uncut_count} curves over their limit that cannot be cut: no outline point between their ends)`;
+  if (all_curves.some((curves) => curves.is_split_cap_hit)) status_text += ` (the splits stopped at their cap before reaching the allowed distance)`;
   const few_corner_count = all_curves.filter((curves) => curves.corner_indices.length < 2).length;
   if (few_corner_count > 0) status_text += ` (${few_corner_count} lines with fewer than two corners: their first curves start from the two points furthest apart)`;
   status_text +=
@@ -647,7 +628,6 @@ function recompute_curves(): void {
 window.addEventListener("resize", draw);
 show_mesh_checkbox.addEventListener("change", draw);
 show_curves_checkbox.addEventListener("change", draw);
-limit_rule_select.addEventListener("change", recompute_curves);
 allowed_distance_slider.addEventListener("input", recompute_curves);
 
 function show_shape_of_hash_reporting_failure(): void {

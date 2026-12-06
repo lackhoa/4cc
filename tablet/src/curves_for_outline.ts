@@ -91,9 +91,6 @@ export type OutlineCurve = {
   // The area between the curve and its run of the outline, in mm² (see fitted_curve_for_run):
   // the closeness part of the drop pass's loss.
   area_mm2: number;
-  // The length of the curve's run of the outline, in mm: area_mm2 / run_length_mm is the outline
-  // points' mean distance to the curve, each weighted by its share of the run.
-  run_length_mm: number;
 };
 
 // Where two curves meet, at an outline point.
@@ -464,7 +461,7 @@ export function fitted_curve_for_run(points: V2[], first_join: CurveJoin, last_j
     }
     area_mm2 += nearest.distance_mm * 0.5 * (distance(run[k - 1], run[k]) + distance(run[k], run[k + 1]));
   }
-  return { control_points_mm: control, first_index, last_index, furthest_off, area_mm2, run_length_mm: total };
+  return { control_points_mm: control, first_index, last_index, furthest_off, area_mm2 };
 }
 
 // The outline point furthest from the point `from_index` (straight line, not along the outline).
@@ -535,34 +532,18 @@ function worst_furthest_off(curves: OutlineCurve[]): CurvesForOutline["furthest_
 //   middle, not at the sharpest bend.
 // - One cut at a time, always the worst one (greedy). Weakness: no look ahead, so the result is
 //   within the allowed distance but not with the fewest curves. The drop pass takes some back.
+// - Why the limit is the furthest distance: a limit on each curve's area and one on its average
+//   distance were tried on 2026-12-06 (step 9); every rule cuts at the furthest-off point, so
+//   they gave much the same shapes at another slider value (on the mandible, average distance at
+//   half the value gave exactly the furthest distance rule's 18 curves), and Khoa kept the
+//   simpler furthest distance.
 export function curves_after_one_split(points_mm: V2[], curves: CurvesForOutline): CurvesForOutline {
   if (curves.furthest_off === null) return curves;
   const split_curve = curves.furthest_off.curve_index;
-  // Not null: the curve holds the overall furthest-off point, so it has a point between its ends.
-  return curves_with_curve_split(curves, split_curve, halves_of_curve(points_mm, curves, split_curve)!);
-}
-
-// The two curves that take the place of one curve cut at its own furthest-off point, and the
-// join at the cut.
-type CurveHalves = { new_join: CurveJoin; first_half: OutlineCurve; second_half: OutlineCurve };
-
-// Curve `curve_index` of `curves` cut at its own furthest-off point; null when it has no point
-// between its ends. Like the curve itself, this depends only on the curve's two joins.
-function halves_of_curve(points_mm: V2[], curves: CurvesForOutline, curve_index: number): CurveHalves | null {
-  const furthest_off = curves.curves[curve_index].furthest_off;
-  if (furthest_off === null) return null;
-  const next = (curve_index + 1) % curves.joins.length;
-  const new_join = join_at(points_mm, furthest_off.outline_index);
-  return {
-    new_join,
-    first_half: fitted_curve_for_run(points_mm, curves.joins[curve_index], new_join),
-    second_half: fitted_curve_for_run(points_mm, new_join, curves.joins[next]),
-  };
-}
-
-// `curves` with curve `split_curve` replaced by its two `halves`.
-function curves_with_curve_split(curves: CurvesForOutline, split_curve: number, halves: CurveHalves): CurvesForOutline {
-  const { new_join, first_half, second_half } = halves;
+  const next = (split_curve + 1) % curves.joins.length;
+  const new_join = join_at(points_mm, curves.furthest_off.outline_index);
+  const first_half = fitted_curve_for_run(points_mm, curves.joins[split_curve], new_join);
+  const second_half = fitted_curve_for_run(points_mm, new_join, curves.joins[next]);
   // The new start goes right after the split curve's start, so curve k still runs from start k
   // to start k + 1.
   const start_indices = [...curves.start_indices];
@@ -591,9 +572,8 @@ function curves_with_curve_split(curves: CurvesForOutline, split_curve: number, 
 // (Khoa's choice, 2026-12-06): loss = area between the curves and the outline (mm²) + `price_mm2`
 // x number of curves. Dropping a join puts one curve, from the join before to the join after,
 // in place of its two: one curve less, and the area changes by the "area added". A join can go
-// when that one curve is within the limit (`is_within_limit`: for the furthest distance rule,
-// every outline point within the allowed distance) and turns by no more than
-// `largest_turn_degrees` (curve_turn_degrees), the two hard limits, and the area added is
+// when that one curve keeps every outline point within `allowed_distance_mm` and turns by no more
+// than `largest_turn_degrees` (curve_turn_degrees), the two hard limits, and the area added is
 // under the price, i.e. the drop lowers the loss. Of those, the join with
 // the smallest area added goes first; then all joins are measured again on the curves as they
 // are now, until none can go. Never fewer than two joins.
@@ -614,13 +594,10 @@ function curves_with_curve_split(curves: CurvesForOutline, split_curve: number, 
 // - The loss and both limits are Khoa's. The order (one at a time, smallest area added first)
 //   was chosen by Claude, not tested on its own.
 // - Weakness: greedy again. Dropping another join first could end with fewer curves.
-// - The area rules (step 9, see LimitRule) pass their own limit and an Infinity price: no
-//   price test, a join goes whenever the curve across is within the limit and the turn, the one
-//   adding the least area first.
 export function curves_with_joins_dropped_by_loss(
   points_mm: V2[],
   curves: CurvesForOutline,
-  is_within_limit: (curve: OutlineCurve) => boolean,
+  allowed_distance_mm: number,
   price_mm2: number,
   largest_turn_degrees: number,
 ): { curves: CurvesForOutline; dropped_joins: CurveJoin[]; area_mm2: number } {
@@ -649,7 +626,7 @@ export function curves_with_joins_dropped_by_loss(
       const previous = (position - 1 + joins.length) % joins.length;
       const next = (position + 1) % joins.length;
       const across = across_of(joins[previous], joins[next]);
-      if (!is_within_limit(across)) continue;
+      if (across.furthest_off !== null && across.furthest_off.distance_mm > allowed_distance_mm) continue;
       if (curve_turn_degrees(across.control_points_mm) > largest_turn_degrees) continue;
       const area_added_mm2 = across.area_mm2 - new_curves[previous].area_mm2 - new_curves[position].area_mm2;
       if (area_added_mm2 >= price_mm2) continue;
@@ -693,52 +670,9 @@ export type CurvesWithinAllowedDistance = CurvesForOutline & {
   // Between the curves and the outline, after the drop pass (the sum of OutlineCurve.area_mm2).
   area_mm2: number;
   split_count: number;
-  // True when the splits stopped at the cap with a curve still over its limit.
+  // True when the splits stopped at the cap with the distance still over the allowed one.
   is_split_cap_hit: boolean;
-  // Curves over their limit after the splits that could not be cut (no point between their
-  // ends): 0 for the furthest distance rule, whose curves without such a point are within it.
-  uncut_over_limit_count: number;
 };
-
-// TOUR mesh-outline-to-curves/limit-rules
-// The limit each curve must keep, set by the allowed distance d (the slider), the page's "rule"
-// choice (step 9, so Khoa can compare; his words for the area rules: "put a limit on the area
-// difference", in place of the furthest distance):
-// - "furthest_distance": every outline point within d of its curve. Split at the overall
-//   furthest-off point (curves_split_to_allowed_distance), then joins dropped by loss, at the
-//   price CURVE_PRICE_FACTOR x d² per curve.
-// - "area_per_curve": the curve's area between it and the outline at most CURVE_PRICE_FACTOR x d²,
-//   the same number as the price, so the area of one curve weighs as much as one curve.
-// - "average_distance": the curve's area divided by the length of its run of the outline at most
-//   d: the outline points' mean distance to the curve, each weighted by its share of the run
-//   (how the area is added up), so d means the same as in the furthest distance rule, averaged.
-// For the two area rules: split the curve furthest over its limit (curves_split_to_limit), then
-// drop joins while the curve across is within the same limit and the turn limit, with no price
-// and no distance test. The furthest distance is only reported and may be over d.
-//
-// - Weakness of "area_per_curve": the limit does not grow with the curve's length, so a long gentle
-//   curve and a short sharp one get the same area, and long runs are cut more than their
-//   distance would need. Measured 2026-12-06 at the page's start value: about twice the curves
-//   of the furthest distance rule (phalanx 14, mandible 33, scapula 19, pelvis 23 against
-//   6/18/10/14), with every point within 0.3 to 0.6 x d.
-// - Weakness of "average_distance": a short bump far off can hide in a long run's average, so
-//   thin parts of the shape can be cut across. Measured the same day: fewer curves (5/8/8/12)
-//   with the furthest point 1.05 to 2.2 x d off (mandible 3.55 mm at d = 1.62 mm).
-export type LimitRule = "furthest_distance" | "area_per_curve" | "average_distance";
-
-// How far `curve` is towards its limit under one of the area rules, for the allowed distance
-// `allowed_distance_mm`: 1 at the limit, over 1 past it.
-function share_of_area_limit(curve: OutlineCurve, limit_rule: Exclude<LimitRule, "furthest_distance">, allowed_distance_mm: number): number {
-  if (limit_rule === "area_per_curve") return curve.area_mm2 / (CURVE_PRICE_FACTOR * allowed_distance_mm * allowed_distance_mm);
-  // A run of no length has no area either.
-  return curve.run_length_mm === 0 ? 0 : curve.area_mm2 / curve.run_length_mm / allowed_distance_mm;
-}
-
-// Whether `curve` keeps the limit of `limit_rule` for the allowed distance `allowed_distance_mm`.
-function is_curve_within_limit(curve: OutlineCurve, limit_rule: LimitRule, allowed_distance_mm: number): boolean {
-  if (limit_rule === "furthest_distance") return curve.furthest_off === null || curve.furthest_off.distance_mm <= allowed_distance_mm;
-  return share_of_area_limit(curve, limit_rule, allowed_distance_mm) <= 1;
-}
 
 // TOUR mesh-outline-to-curves/whole-program
 // The curves for the outline with every outline point within `allowed_distance_mm` of its
@@ -759,27 +693,11 @@ function is_curve_within_limit(curve: OutlineCurve, limit_rule: LimitRule, allow
 //   distance, the price factor 2 and the turn limit 60°. The rest were chosen by Claude and
 //   not tested on their own.
 // - Splitting before dropping was chosen by Claude, for the reason above.
-// - All of this is `limit_rule` "furthest_distance". The two area rules (see LimitRule) split
-//   and drop by their own limit, with no price.
-export function curves_within_allowed_distance(points_mm: V2[], allowed_distance_mm: number, limit_rule: LimitRule): CurvesWithinAllowedDistance {
-  const is_within_limit = (curve: OutlineCurve): boolean => is_curve_within_limit(curve, limit_rule, allowed_distance_mm);
-  if (limit_rule === "furthest_distance") {
-    const split = curves_split_to_allowed_distance(points_mm, allowed_distance_mm);
-    const price_mm2 = CURVE_PRICE_FACTOR * allowed_distance_mm * allowed_distance_mm;
-    const dropped = curves_with_joins_dropped_by_loss(points_mm, split.curves, is_within_limit, price_mm2, LARGEST_TURN_DEGREES);
-    return { ...dropped.curves, dropped_joins: dropped.dropped_joins, area_mm2: dropped.area_mm2, split_count: split.split_count, is_split_cap_hit: split.is_split_cap_hit, uncut_over_limit_count: 0 };
-  }
-  const split = curves_split_to_limit(points_mm, (curve) => share_of_area_limit(curve, limit_rule, allowed_distance_mm));
-  // Infinity: every drop that keeps the limit and the turn lowers the "loss", so there is no price test.
-  const dropped = curves_with_joins_dropped_by_loss(points_mm, split.curves, is_within_limit, Number.POSITIVE_INFINITY, LARGEST_TURN_DEGREES);
-  return {
-    ...dropped.curves,
-    dropped_joins: dropped.dropped_joins,
-    area_mm2: dropped.area_mm2,
-    split_count: split.split_count,
-    is_split_cap_hit: split.is_split_cap_hit,
-    uncut_over_limit_count: split.uncut_over_limit_count,
-  };
+export function curves_within_allowed_distance(points_mm: V2[], allowed_distance_mm: number): CurvesWithinAllowedDistance {
+  const split = curves_split_to_allowed_distance(points_mm, allowed_distance_mm);
+  const price_mm2 = CURVE_PRICE_FACTOR * allowed_distance_mm * allowed_distance_mm;
+  const dropped = curves_with_joins_dropped_by_loss(points_mm, split.curves, allowed_distance_mm, price_mm2, LARGEST_TURN_DEGREES);
+  return { ...dropped.curves, dropped_joins: dropped.dropped_joins, area_mm2: dropped.area_mm2, split_count: split.split_count, is_split_cap_hit: split.is_split_cap_hit };
 }
 
 // TOUR mesh-outline-to-curves/splitting
@@ -810,46 +728,4 @@ export function curves_split_to_allowed_distance(
     split_count += 1;
   }
   return { curves, split_count, is_split_cap_hit };
-}
-
-// TOUR mesh-outline-to-curves/limit-rules
-// The first curves, split for an area rule (step 9): the curve furthest over its limit (the
-// largest `share_of_limit`, over 1) is cut at its own furthest-off point (halves_of_curve, the
-// same cut as curves_after_one_split's), until every curve is within its limit. A curve over the
-// limit with no point between its ends cannot be cut: it is left as it is and counted.
-//
-// - Cutting the curve furthest over first, at its furthest-off point: chosen by Claude, the same
-//   order and place as the split by distance, so only the limit differs between the rules.
-// - Weakness: greedy as the split by distance is, and the furthest-off point is not always where
-//   a cut takes away the most area.
-export function curves_split_to_limit(
-  points_mm: V2[],
-  share_of_limit: (curve: OutlineCurve) => number,
-): { curves: CurvesForOutline; split_count: number; is_split_cap_hit: boolean; uncut_over_limit_count: number } {
-  let curves = first_curves_for_outline(points_mm);
-  // The same bound as the split by distance: every split turns an outline point into a start
-  // point, so the loop ends; hitting it is reported, it is no tuning.
-  const split_cap = points_mm.length;
-  let split_count = 0;
-  let is_split_cap_hit = false;
-  for (;;) {
-    let worst: { curve_index: number; share: number } | null = null;
-    for (let curve_index = 0; curve_index < curves.curves.length; curve_index++) {
-      const curve = curves.curves[curve_index];
-      // A curve with no point between its ends cannot be cut: never picked, so the loop moves on.
-      if (curve.furthest_off === null) continue;
-      const share = share_of_limit(curve);
-      if (share > 1 && (worst === null || share > worst.share)) worst = { curve_index, share };
-    }
-    if (worst === null) break;
-    if (split_count >= split_cap) {
-      is_split_cap_hit = true;
-      break;
-    }
-    // Not null: the curve has a point between its ends.
-    curves = curves_with_curve_split(curves, worst.curve_index, halves_of_curve(points_mm, curves, worst.curve_index)!);
-    split_count += 1;
-  }
-  const uncut_over_limit_count = curves.curves.filter((curve) => curve.furthest_off === null && share_of_limit(curve) > 1).length;
-  return { curves, split_count, is_split_cap_hit, uncut_over_limit_count };
 }
