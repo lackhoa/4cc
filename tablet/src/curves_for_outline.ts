@@ -23,6 +23,14 @@ const OUTLINE_DIRECTION_SPAN_SHARE = 0.01;
 // A start point where the outline turns by more than this, measured over the span above, is a
 // corner: each curve meeting there keeps its own handle direction. Below it, a smooth join.
 export const CORNER_ANGLE_DEGREES = 35;
+// Points over the corner angle closer than this along the outline, as a share of its length
+// (3.3 mm on the test phalanx), are one corner: only the largest turn among them is kept.
+// Khoa's decision Q13: corners this close are one corner, for a simple result (on the phalanx a
+// rounded end whose turn hovers at the threshold for about 1.2 mm otherwise gave two corners and
+// a 1.1 mm curve between them). The lower bound is one direction span: the turn at a point looks
+// one span each way, so every point within one span of a sharp corner sees that corner and may
+// pass the threshold too; a neighbourhood smaller than the span would keep those echoes.
+const CORNER_NEIGHBOURHOOD_SHARE = 0.03;
 // Rounds of: fit the two handle lengths, then match each outline point again to the nearest
 // place on the new curve. As in the figure.
 const FITTING_ROUNDS = 4;
@@ -194,13 +202,8 @@ export function join_at(points: V2[], outline_index: number): CurveJoin {
 }
 
 // The corners of a closed outline, in outline order: the points where the outline turns by more
-// than CORNER_ANGLE_DEGREES and by the most within one direction span along the outline on
-// either side.
-// Why one span: the turn at a point looks one span each way, so every point within one span of
-// a sharp corner sees that corner in its window and may pass the threshold too, while a point
-// further than one span away does not see it at all. Keeping only the largest turn within one
-// span therefore leaves one point per corner. The price: two real corners closer than one span
-// (1.1 mm on the test phalanx) count as one, but the turn measure cannot tell them apart anyway.
+// than CORNER_ANGLE_DEGREES and by the most within CORNER_NEIGHBOURHOOD_SHARE of the outline's
+// length on either side (why that much: at the constant).
 // Equal turns (the staircase can give a run of the same value) keep the first one found.
 export function corners_of_outline(points: V2[]): number[] {
   const count = points.length;
@@ -209,19 +212,20 @@ export function corners_of_outline(points: V2[]): number[] {
   const along_mm: number[] = [0];
   for (let i = 1; i < count; i++) along_mm.push(along_mm[i - 1] + distance(points[i - 1], points[i]));
   const total_mm = along_mm[count - 1] + distance(points[count - 1], points[0]);
+  const neighbourhood_mm = CORNER_NEIGHBOURHOOD_SHARE * total_mm;
   const candidates: { outline_index: number; turn_degrees: number }[] = [];
   for (let i = 0; i < count; i++) {
     const turn_degrees = turn_degrees_at(points, i, span_mm);
     if (turn_degrees > CORNER_ANGLE_DEGREES) candidates.push({ outline_index: i, turn_degrees });
   }
-  // Largest turn first; each one kept takes away the candidates within one span of it. The cost
+  // Largest turn first; each one kept takes away the candidates within the neighbourhood. The cost
   // is the candidates times the corners kept, both far fewer than the outline's points.
   candidates.sort((first, second) => second.turn_degrees - first.turn_degrees || first.outline_index - second.outline_index);
   const kept: number[] = [];
   for (const candidate of candidates) {
     const is_near_kept = kept.some((kept_index) => {
       const apart_mm = Math.abs(along_mm[kept_index] - along_mm[candidate.outline_index]);
-      return Math.min(apart_mm, total_mm - apart_mm) <= span_mm;
+      return Math.min(apart_mm, total_mm - apart_mm) <= neighbourhood_mm;
     });
     if (!is_near_kept) kept.push(candidate.outline_index);
   }
@@ -395,10 +399,49 @@ export function first_curves_for_outline(points_mm: V2[]): CurvesForOutline {
   // found corner comes out as a corner here.
   const joins = start_indices.map((index) => join_at(points_mm, index));
   const curves = joins.map((join, k) => fitted_curve_for_run(points_mm, join, joins[(k + 1) % joins.length]));
+  return { corner_indices, start_indices, curves, joins, furthest_off: worst_furthest_off(curves) };
+}
+
+function worst_furthest_off(curves: OutlineCurve[]): CurvesForOutline["furthest_off"] {
   let furthest_off: CurvesForOutline["furthest_off"] = null;
   curves.forEach((curve, curve_index) => {
     if (curve.furthest_off === null) return;
     if (furthest_off === null || curve.furthest_off.distance_mm > furthest_off.distance_mm) furthest_off = { ...curve.furthest_off, curve_index };
   });
-  return { corner_indices, start_indices, curves, joins, furthest_off };
+  return furthest_off;
+}
+
+// One split (plan step 3): the curve holding the overall furthest-off point is cut there. The new
+// start point's join comes from join_at (smooth or corner, by the same test as the corners), and
+// the two halves are fitted again with fitted_curve_for_run. Every other curve is kept as it
+// is: a curve depends only on its own run and its two joins, and those did not change. Returns
+// `curves` itself when there is nothing to split (no curve has points between its ends).
+export function curves_after_one_split(points_mm: V2[], curves: CurvesForOutline): CurvesForOutline {
+  if (curves.furthest_off === null) return curves;
+  const split_curve = curves.furthest_off.curve_index;
+  const next = (split_curve + 1) % curves.joins.length;
+  const new_join = join_at(points_mm, curves.furthest_off.outline_index);
+  const first_half = fitted_curve_for_run(points_mm, curves.joins[split_curve], new_join);
+  const second_half = fitted_curve_for_run(points_mm, new_join, curves.joins[next]);
+  // The new start goes right after the split curve's start, so curve k still runs from start k
+  // to start k + 1.
+  const start_indices = [...curves.start_indices];
+  const joins = [...curves.joins];
+  const new_curves = [...curves.curves];
+  start_indices.splice(split_curve + 1, 0, new_join.outline_index);
+  joins.splice(split_curve + 1, 0, new_join);
+  new_curves.splice(split_curve, 1, first_half, second_half);
+  // When the last curve (the one going round past the outline's point 0) is split beyond point
+  // 0, the new start has the smallest index but sits last: turn the lists so the smallest index
+  // is first again, which keeps them in increasing order.
+  const smallest_position = start_indices.indexOf(Math.min(...start_indices));
+  const turned = <T>(list: T[]): T[] => [...list.slice(smallest_position), ...list.slice(0, smallest_position)];
+  const turned_curves = turned(new_curves);
+  return {
+    corner_indices: curves.corner_indices,
+    start_indices: turned(start_indices),
+    curves: turned_curves,
+    joins: turned(joins),
+    furthest_off: worst_furthest_off(turned_curves),
+  };
 }
