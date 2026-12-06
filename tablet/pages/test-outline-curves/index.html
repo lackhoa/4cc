@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>test-outline-curves</title>
+<style>
+  #outline_canvas { display: block; width: 100%; height: min(640px, 70vh); background: var(--bg); border-radius: 8px; }
+  #outline_status.is_error { color: #ff7b7b; font-weight: bold; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Outline curves</h1>
+  <p class="sub">The outline of one test mesh seen from one side: along the direction in which it is thinnest, its longest direction across. The program that turns it into few curves comes next. <a href="/">main menu</a></p>
+
+  <section>
+    <!-- Filled by src/test_outline_curves_page.ts: loading, computing, then the mesh's name,
+         the outline's point count and its width and height in mm. -->
+    <p id="outline_status">loading the body skeleton ...</p>
+    <canvas id="outline_canvas"></canvas>
+  </section>
+</main>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>

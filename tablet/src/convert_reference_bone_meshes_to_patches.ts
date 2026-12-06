@@ -29,7 +29,7 @@
 // adds it to a drawing with that drawing's next ids.
 
 import { Layer, Patch, PatchId, SKULL_BONE_ID, SmoothKnot, Stroke, StrokeId, TabletDocument, Vertex, VertexId, add_patch, add_stroke, add_vertex, empty_document, set_stroke_world_handle_offsets, stroke_by_id } from "./document";
-import { V3, v3, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub } from "./math";
+import { V3, symmetric_eigen_decomposition, v3, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub, with_largest_component_positive } from "./math";
 
 // The two end rings sit this fraction of the bone's length in from its tips: at the very
 // tip the slice shrinks to a point.
@@ -93,58 +93,6 @@ export function outline_direction_at(direction: V2): V2 {
 // ring lines.
 export function cap_corner_indices(points_per_ring: PointsPerRing): number[] {
   return [0, 1, 2, 3].map((quarter) => Math.floor((quarter * points_per_ring) / 4));
-}
-
-// Eigenvalues and unit eigenvectors of a symmetric 3x3 matrix (cyclic Jacobi rotations),
-// largest eigenvalue first.
-function symmetric_eigen_decomposition(matrix: number[][]): { value: number; vector: V3 }[] {
-  const m = matrix.map((row) => [...row]);
-  const vectors = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-  for (let sweep = 0; sweep < 50; sweep++) {
-    const off_diagonal = Math.abs(m[0][1]) + Math.abs(m[0][2]) + Math.abs(m[1][2]);
-    if (off_diagonal < 1e-30) break;
-    for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
-      if (Math.abs(m[p][q]) < 1e-30) continue;
-      const theta = (m[q][q] - m[p][p]) / (2 * m[p][q]);
-      const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
-      const c = 1 / Math.sqrt(t * t + 1);
-      const s = t * c;
-      for (let k = 0; k < 3; k++) {
-        const m_kp = m[k][p];
-        const m_kq = m[k][q];
-        m[k][p] = c * m_kp - s * m_kq;
-        m[k][q] = s * m_kp + c * m_kq;
-      }
-      for (let k = 0; k < 3; k++) {
-        const m_pk = m[p][k];
-        const m_qk = m[q][k];
-        m[p][k] = c * m_pk - s * m_qk;
-        m[q][k] = s * m_pk + c * m_qk;
-      }
-      for (let k = 0; k < 3; k++) {
-        const v_kp = vectors[k][p];
-        const v_kq = vectors[k][q];
-        vectors[k][p] = c * v_kp - s * v_kq;
-        vectors[k][q] = s * v_kp + c * v_kq;
-      }
-    }
-  }
-  const pairs = [0, 1, 2].map((column) => ({
-    value: m[column][column],
-    vector: v3_normalize(v3(vectors[0][column], vectors[1][column], vectors[2][column])),
-  }));
-  pairs.sort((first, second) => second.value - first.value);
-  return pairs;
-}
-
-// The same direction every run: its largest component made positive.
-function with_largest_component_positive(direction: V3): V3 {
-  const components = [direction.x, direction.y, direction.z];
-  let largest = components[0];
-  for (const component of components) {
-    if (Math.abs(component) > Math.abs(largest)) largest = component;
-  }
-  return largest < 0 ? v3_scale(direction, -1) : direction;
 }
 
 export function bone_frame_of_points(points: V3[]): BoneFrame {
