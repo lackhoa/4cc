@@ -19,12 +19,20 @@
 // shown block is marked (red dot, a short line to its nearest point on the block). The console
 // logs per curve the largest move of its sampled points onto the mesh.
 //
+// Step 4: the block can be laid on the bone's convex hull instead of the bone (a choice above the
+// canvas, the hull by default), so that it bounds the bone from outside. The distance is still
+// from the bone's points; the text line adds how many of them are outside the block and the
+// furthest outside, for the target chosen (straight and fitted). The red dot is the bone point
+// furthest outside the shown block, or, when none is outside, the furthest from it as in step 3.
+// The console logs all four blocks (bone or hull, straight or fitted).
+//
 // Drawn on a plain 2D canvas, far to near (no depth buffer): the box's edges and corners behind
 // its centre are drawn before the mesh, so the mesh covers them where it is in front, and the
 // others after it; the block's lines and block corners the same way. The block's patches are
 // sorted in among the mesh triangles (painter's algorithm): each patch cut into its grid's small
 // quads, each by its centre's depth. Where a quad cuts through mesh triangles the order is only
 // roughly right.
+import { convex_hull_of_mesh } from "./convex_hull_of_mesh";
 import { load_body_skeleton_obj_world } from "./drawing_page_meshes";
 import {
   BLOCK_PATCH_GRID_CELLS,
@@ -78,17 +86,23 @@ const canvas = document.getElementById("block_canvas") as HTMLCanvasElement;
 const status_line = document.getElementById("block_status") as HTMLParagraphElement;
 // Checked: the block with fitted curves; else with straight lines.
 const fitted_curves_switch = document.getElementById("block_fitted_curves") as HTMLInputElement;
+// Step 4: what the block is laid on, "bone" or "hull" (the bone's convex hull).
+const block_target_choice = document.getElementById("block_target") as HTMLSelectElement;
 
-// The shape shown, its start box and its block twice (straight lines of step 2, curves fitted
-// in step 3) with the distance of each; null until it has loaded.
+// What a block is laid on (step 4): the bone's mesh itself, or its convex hull.
+type BlockTarget = "bone" | "hull";
+const BLOCK_TARGET_WORDS: Record<BlockTarget, string> = { bone: "on the bone", hull: "on the bone's convex hull" };
+
+// One target's block twice (straight lines of step 2, curves fitted in step 3), each with its
+// distance from the bone.
+type BlocksOnTarget = { straight_block: Block; straight_distance: MeshToBlockDistance; fitted_block: Block; fitted_distance: MeshToBlockDistance };
+
+// The shape shown, its start box and its blocks per target; null until it has loaded.
 let shown_shape: {
   label: string;
   mesh: MeshTriangles;
   start_box: StartBox;
-  straight_block: Block;
-  straight_distance: MeshToBlockDistance;
-  fitted_block: Block;
-  fitted_distance: MeshToBlockDistance;
+  blocks_on_target: Record<BlockTarget, BlocksOnTarget>;
 } | null = null;
 // Where it is seen from; its centre is the start box's centre, so turning keeps the box in place.
 let shown_view: SideView | null = null;
@@ -255,11 +269,14 @@ function draw_block_lines_and_corners_part(context: CanvasRenderingContext2D, bl
 // The mesh point furthest from the block (`distance`) and a short line to its nearest point on
 // the block, if behind the start box's centre (`is_behind`, fainter, under the mesh) or not, as
 // draw_block_lines_and_corners_part splits the lines. Split by the mesh point.
+// Step 4: the point furthest outside the block when any is outside, else the furthest from it.
 function draw_furthest_point_part(context: CanvasRenderingContext2D, distance: MeshToBlockDistance, is_behind: boolean, canvas_point_of_world: (position: V3) => V2): void {
-  if (depth_behind_start_box_centre(shown_view!, distance.furthest_mesh_point) > 0 !== is_behind) return;
+  const furthest_mesh_point = distance.furthest_outside_mesh_point ?? distance.furthest_mesh_point;
+  const nearest_block_point = distance.nearest_block_point_of_outside ?? distance.nearest_block_point;
+  if (depth_behind_start_box_centre(shown_view!, furthest_mesh_point) > 0 !== is_behind) return;
   context.globalAlpha = is_behind ? BLOCK_BEHIND_ALPHA : 1;
-  const mesh_point = canvas_point_of_world(distance.furthest_mesh_point);
-  const block_point = canvas_point_of_world(distance.nearest_block_point);
+  const mesh_point = canvas_point_of_world(furthest_mesh_point);
+  const block_point = canvas_point_of_world(nearest_block_point);
   context.beginPath();
   context.moveTo(mesh_point.x, mesh_point.y);
   context.lineTo(block_point.x, block_point.y);
@@ -288,8 +305,9 @@ function draw(): void {
   if (shown_shape === null || shown_view === null) return;
   const { start_box } = shown_shape;
   const is_fitted_shown = fitted_curves_switch.checked;
-  const block = is_fitted_shown ? shown_shape.fitted_block : shown_shape.straight_block;
-  const distance = is_fitted_shown ? shown_shape.fitted_distance : shown_shape.straight_distance;
+  const blocks = shown_shape.blocks_on_target[chosen_block_target()];
+  const block = is_fitted_shown ? blocks.fitted_block : blocks.straight_block;
+  const distance = is_fitted_shown ? blocks.fitted_distance : blocks.straight_distance;
 
   // One scale for every side: the box fits in a circle of its half diagonal round its centre,
   // so it stays inside the canvas and the picture does not grow and shrink while turning.
@@ -313,7 +331,48 @@ function draw(): void {
   draw_furthest_point_part(context, distance, false, canvas_point_of_world);
 }
 
+function chosen_block_target(): BlockTarget {
+  return block_target_choice.value === "bone" ? "bone" : "hull";
+}
+
+// The shape's size: the start box's longest side in mm (half_sizes is longest first).
+function shape_size_mm(start_box: StartBox): number {
+  return (2 * start_box.half_sizes[0]) / WORLD_PER_MM;
+}
+
+// One distance as the text line gives it: mean and largest in mm and as a share of the shape,
+// and (step 4) how many bone points are outside the block, and the furthest outside.
+function distance_text(distance: MeshToBlockDistance, size_mm: number): string {
+  const share = (length_mm: number): string => `${((100 * length_mm) / size_mm).toFixed(1)} %`;
+  const mean_mm = distance.mean / WORLD_PER_MM, largest_mm = distance.largest / WORLD_PER_MM;
+  return (
+    `mean ${mean_mm.toFixed(2)} mm (${share(mean_mm)}), largest ${largest_mm.toFixed(2)} mm (${share(largest_mm)}), ` +
+    `${distance.outside_count} of ${distance.sample_count} points of the bone outside, furthest ${(distance.largest_outside / WORLD_PER_MM).toFixed(2)} mm`
+  );
+}
+
+// The text line above the canvas, for the target chosen (both straight and fitted).
+function show_block_status(): void {
+  if (shown_shape === null) return;
+  const { start_box, mesh, label } = shown_shape;
+  const target = chosen_block_target();
+  const blocks = shown_shape.blocks_on_target[target];
+  const size_mm = shape_size_mm(start_box);
+  show_status(
+    `${label}: start box ${start_box.half_sizes.map((half_size) => ((2 * half_size) / WORLD_PER_MM).toFixed(1)).join(" x ")} mm ` +
+      `(along the mesh's own three directions, longest first); ${mesh.triangle_indices.length / 3} triangles. ` +
+      `Bone to block ${BLOCK_TARGET_WORDS[target]} (${blocks.straight_distance.sample_count} points of the bone, each to the nearest point of the 6 patches; shares of ${size_mm.toFixed(1)} mm, the start box's longest side): ` +
+      `straight lines ${distance_text(blocks.straight_distance, size_mm)}; fitted curves ${distance_text(blocks.fitted_distance, size_mm)}. ` +
+      `The red dot is the bone point furthest outside the block shown (furthest from it when none is outside). Drag on the picture to turn it.`,
+    false,
+  );
+}
+
 fitted_curves_switch.addEventListener("change", draw);
+block_target_choice.addEventListener("change", () => {
+  show_block_status();
+  draw();
+});
 
 // Turning by dragging on the canvas, as on test-outline-curves: a trackball (each turn about
 // the picture's own axes), half a turn per canvas width.
@@ -354,45 +413,39 @@ async function show_test_shape(): Promise<void> {
     return;
   }
   const start_box = start_box_of_mesh(mesh);
-  const straight_block = block_on_mesh_from_start_box(mesh, start_box);
-  const straight_distance = distance_from_mesh_to_block(mesh, straight_block);
-  const fitted = block_with_curves_fitted_to_mesh(mesh, straight_block);
-  const fitted_distance = distance_from_mesh_to_block(mesh, fitted.block);
-  shown_shape = { label: TEST_SHAPE.label, mesh, start_box, straight_block, straight_distance, fitted_block: fitted.block, fitted_distance };
+  const side_lengths_mm = start_box.half_sizes.map((half_size) => (2 * half_size) / WORLD_PER_MM);
+  console.log(`${PAGE_NAME}: ${TEST_SHAPE.label}: ${mesh.triangle_indices.length / 3} triangles, start box ${side_lengths_mm.map((length) => length.toFixed(2)).join(" x ")} mm`);
+  // Step 4: the hull is the mesh the hull-wrapped block is laid on; the start box stays the bone's.
+  const hull = convex_hull_of_mesh(mesh);
+  console.log(`${PAGE_NAME}: convex hull: ${hull.positions.length} of ${new Set(mesh.triangle_indices).size} vertices, ${hull.triangle_indices.length / 3} triangles`);
+  const size_mm = shape_size_mm(start_box);
+  // The same block functions on either target; the distance is always from the bone.
+  const blocks_on = (target: BlockTarget, target_mesh: MeshTriangles): BlocksOnTarget => {
+    const straight_block = block_on_mesh_from_start_box(target_mesh, start_box);
+    const fitted = block_with_curves_fitted_to_mesh(target_mesh, straight_block);
+    straight_block.block_corner_moves.forEach((move, block_corner_number) => {
+      console.log(`${PAGE_NAME}: ${target}: block corner ${block_corner_number} moved ${(move / WORLD_PER_MM).toFixed(2)} mm from its start box corner`);
+    });
+    fitted.largest_sample_moves.forEach((move, line_number) => {
+      const line = straight_block.block_lines[line_number];
+      console.log(`${PAGE_NAME}: ${target}: curve ${line_number} (block corner ${line.from} to ${line.to}): its sampled points moved up to ${(move / WORLD_PER_MM).toFixed(2)} mm onto the ${target}`);
+    });
+    const blocks = {
+      straight_block,
+      straight_distance: distance_from_mesh_to_block(mesh, straight_block),
+      fitted_block: fitted.block,
+      fitted_distance: distance_from_mesh_to_block(mesh, fitted.block),
+    };
+    for (const [name, distance] of [["straight lines", blocks.straight_distance], ["fitted curves", blocks.fitted_distance]] as const) {
+      console.log(`${PAGE_NAME}: bone to block ${BLOCK_TARGET_WORDS[target]} with ${name}: ${distance_text(distance, size_mm)}`);
+    }
+    return blocks;
+  };
+  shown_shape = { label: TEST_SHAPE.label, mesh, start_box, blocks_on_target: { bone: blocks_on("bone", mesh), hull: blocks_on("hull", hull) } };
   const degrees = Math.PI / 180;
   shown_view = side_view_turned({ ...side_view_where_mesh_is_thinnest(mesh), centre: start_box.centre }, FIRST_VIEW_ACROSS_DEGREES * degrees, FIRST_VIEW_UP_DOWN_DEGREES * degrees);
   shown_mesh_triangles = mesh_picture_triangles(mesh, shown_view, 1 / WORLD_PER_MM);
-  const side_lengths_mm = start_box.half_sizes.map((half_size) => (2 * half_size) / WORLD_PER_MM);
-  console.log(`${PAGE_NAME}: ${TEST_SHAPE.label}: ${mesh.triangle_indices.length / 3} triangles, start box ${side_lengths_mm.map((length) => length.toFixed(2)).join(" x ")} mm`);
-  straight_block.block_corner_moves.forEach((move, block_corner_number) => {
-    console.log(`${PAGE_NAME}: block corner ${block_corner_number} moved ${(move / WORLD_PER_MM).toFixed(2)} mm from its start box corner`);
-  });
-  fitted.largest_sample_moves.forEach((move, line_number) => {
-    const line = straight_block.block_lines[line_number];
-    console.log(`${PAGE_NAME}: curve ${line_number} (block corner ${line.from} to ${line.to}): its sampled points moved up to ${(move / WORLD_PER_MM).toFixed(2)} mm onto the mesh`);
-  });
-  // The shape's size: the start box's longest side (side_lengths_mm is longest first).
-  const shape_size_mm = side_lengths_mm[0];
-  const share = (length_mm: number): string => `${((100 * length_mm) / shape_size_mm).toFixed(1)} %`;
-  // One distance as the text line gives it: mean and largest in mm and as a share of the shape.
-  const distance_text = (distance: MeshToBlockDistance): string => {
-    const mean_mm = distance.mean / WORLD_PER_MM, largest_mm = distance.largest / WORLD_PER_MM;
-    return `mean ${mean_mm.toFixed(2)} mm (${share(mean_mm)}), largest ${largest_mm.toFixed(2)} mm (${share(largest_mm)})`;
-  };
-  for (const [name, distance] of [["straight lines", straight_distance], ["fitted curves", fitted_distance]] as const) {
-    console.log(
-      `${PAGE_NAME}: mesh to block with ${name} over ${distance.sample_count} mesh points: mean ${(distance.mean / WORLD_PER_MM).toFixed(3)} mm, ` +
-        `largest ${(distance.largest / WORLD_PER_MM).toFixed(3)} mm (${share(distance.largest / WORLD_PER_MM)} of ${shape_size_mm.toFixed(2)} mm)`,
-    );
-  }
-  show_status(
-    `${TEST_SHAPE.label}: start box ${side_lengths_mm.map((length) => length.toFixed(1)).join(" x ")} mm ` +
-      `(along the mesh's own three directions, longest first); ${mesh.triangle_indices.length / 3} triangles. ` +
-      `Mesh to block (${straight_distance.sample_count} mesh points, each to the nearest point of the 6 patches; shares of ${shape_size_mm.toFixed(1)} mm, the start box's longest side): ` +
-      `straight lines ${distance_text(straight_distance)}; fitted curves ${distance_text(fitted_distance)}. ` +
-      `The red dot is the mesh point furthest from the block shown. Drag on the picture to turn it.`,
-    false,
-  );
+  show_block_status();
   draw();
 }
 

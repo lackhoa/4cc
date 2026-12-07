@@ -12,7 +12,11 @@
 // ends fixed), with the app's own fit (patch.ts, the refit of a stroke drawn on a patch); the
 // patches filled from their 4 curves with the app's Coons blend; the distance again, and the
 // point of the mesh furthest from the block.
-import { V3, v3_add, v3_dot, v3_length, v3_lerp, v3_scale, v3_sub } from "./math";
+// Step 4: the block wrapped onto the mesh's convex hull (convex_hull_of_mesh.ts) instead of the
+// mesh, so that the bone is inside it: the same functions, given the hull as the mesh to lay the
+// block on (the start box stays the bone's). The distance is still measured from the bone, plus
+// how many of its points are outside the block.
+import { V3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_scale, v3_sub } from "./math";
 import { nearest_point_on_mesh } from "./mesh_projection";
 import { MeshTriangles, side_view_where_mesh_is_thinnest } from "./outline_of_mesh";
 import { ON_SURFACE_STROKE_SAMPLES, coons_grid_from_side_samples, planar_fitted_handles_through_projected_samples } from "./patch";
@@ -274,7 +278,64 @@ function mesh_sample_points(mesh: MeshTriangles): V3[] {
 // the mesh (mesh_sample_points), the distance to the nearest point of the 6 patches. In the
 // mesh's units. `furthest_mesh_point`: the sample point with the largest distance (the first
 // one found on a tie); `nearest_block_point`: its nearest point on the patches.
-export type MeshToBlockDistance = { mean: number; largest: number; sample_count: number; furthest_mesh_point: V3; nearest_block_point: V3 };
+// Step 4: `outside_count`, how many sample points are outside the block
+// (is_point_inside_block_surface), and of those the one furthest from the patches:
+// `largest_outside` (0 when none is outside), `furthest_outside_mesh_point` and its
+// `nearest_block_point_of_outside` (null when none is outside).
+export type MeshToBlockDistance = {
+  mean: number;
+  largest: number;
+  sample_count: number;
+  furthest_mesh_point: V3;
+  nearest_block_point: V3;
+  outside_count: number;
+  largest_outside: number;
+  furthest_outside_mesh_point: V3 | null;
+  nearest_block_point_of_outside: V3 | null;
+};
+
+// Directions of the rays for the inside test: three unit vectors along no axis and no simple
+// diagonal, so a ray seldom runs exactly along a grid line of a patch.
+const INSIDE_TEST_RAY_DIRECTIONS: V3[] = [
+  { x: 0.5773, y: 0.6212, z: 0.5300 },
+  { x: -0.4123, y: 0.3011, z: 0.8597 },
+  { x: 0.2711, y: -0.8846, z: 0.3794 },
+].map((direction) => v3_scale(direction, 1 / v3_length(direction)));
+
+// How many triangles of `triangle_positions` (3 corners each) the ray from `origin` along
+// `direction` crosses (Möller–Trumbore; hits at the origin itself, t <= 0, are not counted).
+function ray_crossing_count(triangle_positions: V3[], origin: V3, direction: V3): number {
+  let count = 0;
+  for (let corner = 0; corner < triangle_positions.length; corner += 3) {
+    const a = triangle_positions[corner], b = triangle_positions[corner + 1], c = triangle_positions[corner + 2];
+    const edge_1 = v3_sub(b, a), edge_2 = v3_sub(c, a);
+    const p = v3_cross(direction, edge_2);
+    const determinant = v3_dot(edge_1, p);
+    if (Math.abs(determinant) < 1e-12) continue;
+    const to_origin = v3_sub(origin, a);
+    const u = v3_dot(to_origin, p) / determinant;
+    if (u < 0 || u > 1) continue;
+    const q = v3_cross(to_origin, edge_1);
+    const v = v3_dot(direction, q) / determinant;
+    if (v < 0 || u + v > 1) continue;
+    if (v3_dot(edge_2, q) / determinant > 0) count++;
+  }
+  return count;
+}
+
+// Is `point` inside the closed surface made of the block's 6 patch grids (as triangles)?
+// Ray parity: a ray from the point crosses the surface an odd number of times when the point is
+// inside. Three rays (INSIDE_TEST_RAY_DIRECTIONS) and the majority decides, because one ray
+// through a shared edge or block corner of the triangles counts that crossing twice (or not at
+// all). Needs no facing of the patches (the block's own directions are left-handed).
+// Weak cases: a block whose patches fold through each other (a fitted curve crossing another
+// patch) has no clear inside, parity then says odd crossings; a point within rounding of the
+// surface can go either way (its distance is near 0 then, so it does not matter for the numbers);
+// the surface is the 10x10 triangle grid, not the exact Coons patches.
+function is_point_inside_block_surface(triangle_positions: V3[], point: V3): boolean {
+  const odd_votes = INSIDE_TEST_RAY_DIRECTIONS.filter((direction) => ray_crossing_count(triangle_positions, point, direction) % 2 === 1).length;
+  return odd_votes >= 2;
+}
 
 export function distance_from_mesh_to_block(mesh: MeshTriangles, block: Block): MeshToBlockDistance {
   const surface_positions = block_surface_triangle_positions(block);
@@ -282,6 +343,8 @@ export function distance_from_mesh_to_block(mesh: MeshTriangles, block: Block): 
   const sample_points = mesh_sample_points(mesh);
   let sum = 0, largest = 0;
   let furthest_mesh_point = sample_points[0], nearest_block_point = sample_points[0];
+  let outside_count = 0, largest_outside = 0;
+  let furthest_outside_mesh_point: V3 | null = null, nearest_block_point_of_outside: V3 | null = null;
   for (const point of sample_points) {
     const nearest = nearest_point_on_mesh(block_surface, point);
     const distance = v3_length(v3_sub(nearest, point));
@@ -291,6 +354,24 @@ export function distance_from_mesh_to_block(mesh: MeshTriangles, block: Block): 
       furthest_mesh_point = point;
       nearest_block_point = nearest;
     }
+    if (!is_point_inside_block_surface(surface_positions, point)) {
+      outside_count++;
+      if (furthest_outside_mesh_point === null || distance > largest_outside) {
+        largest_outside = distance;
+        furthest_outside_mesh_point = point;
+        nearest_block_point_of_outside = nearest;
+      }
+    }
   }
-  return { mean: sum / sample_points.length, largest, sample_count: sample_points.length, furthest_mesh_point, nearest_block_point };
+  return {
+    mean: sum / sample_points.length,
+    largest,
+    sample_count: sample_points.length,
+    furthest_mesh_point,
+    nearest_block_point,
+    outside_count,
+    largest_outside,
+    furthest_outside_mesh_point,
+    nearest_block_point_of_outside,
+  };
 }

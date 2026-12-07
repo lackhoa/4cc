@@ -13,7 +13,7 @@
 <body>
 <main>
   <h1>First block on a mesh</h1>
-  <p class="sub">Step 1 of plan-first-block-on-a-mesh: the phalanx, shaded, with its start box (orange) round it. The start box is the box along the mesh's own three directions (the one its points spread most along, and two across) that just holds the mesh; its 8 corners are where the block corners will start. Edges and corners behind the box's middle are fainter. Step 2: the block (blue). Each start box corner moved to the nearest point of the mesh is a block corner; 12 straight lines join them, and the 6 patches between them are filled half see-through. The line above the picture says how far the mesh is from the patches, mean and largest. Step 3: each line pushed out onto the mesh as a curve, the patches filled from the curves; the switch shows straight lines or fitted curves, the line above gives both sets of numbers, and the red dot marks the point of the mesh furthest from the block shown. Drag on the picture to turn it. <a href="/">main menu</a></p>
+  <p class="sub">Step 1 of plan-first-block-on-a-mesh: the phalanx, shaded, with its start box (orange) round it. The start box is the box along the mesh's own three directions (the one its points spread most along, and two across) that just holds the mesh; its 8 corners are where the block corners will start. Edges and corners behind the box's middle are fainter. Step 2: the block (blue). Each start box corner moved to the nearest point of the mesh is a block corner; 12 straight lines join them, and the 6 patches between them are filled half see-through. The line above the picture says how far the mesh is from the patches, mean and largest. Step 3: each line pushed out onto the mesh as a curve, the patches filled from the curves; the switch shows straight lines or fitted curves, the line above gives both sets of numbers, and the red dot marks the point of the mesh furthest from the block shown. Step 4: the block can be laid on the bone's convex hull instead (the default), an attempt to make it hold the bone (measured: it does not); the line above adds how many points of the bone are outside the block, and the red dot marks the one furthest outside. Drag on the picture to turn it. <a href="/">main menu</a></p>
 
   <section>
     <!-- Filled by src/test_first_block_on_mesh_page.ts: loading, then the shape's name and the
@@ -21,7 +21,11 @@
          the block, mean and largest. -->
     <p id="block_status">loading the test shape ...</p>
     <!-- Which block the picture shows; the text line above gives the numbers of both. -->
-    <p><label><input type="checkbox" id="block_fitted_curves" checked> fitted curves (off: straight lines)</label></p>
+    <!-- Step 4: what the block is laid on; the text line gives the numbers of the one chosen. -->
+    <p>
+      <label>block on: <select id="block_target"><option value="bone">the bone</option><option value="hull" selected>the bone's convex hull</option></select></label>
+      <label><input type="checkbox" id="block_fitted_curves" checked> fitted curves (off: straight lines)</label>
+    </p>
     <canvas id="block_canvas"></canvas>
   </section>
 </main>
