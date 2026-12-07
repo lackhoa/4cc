@@ -331,7 +331,9 @@ function cut_solved_for_points(candidates: CurvedCutCandidates, normal: V3, bend
 // those distances); fewer than 4 active points ends it. Each round's cut gets the exact distance;
 // the lowest sum of min(distance so far, distance) over the rounds wins, the unrefined cut
 // included (on a tie the earlier). `after`: the measured points' exact distances to the winner.
-function refined_cut(candidates: CurvedCutCandidates, cut: CurvedCut, distance_so_far: Float64Array): { cut: CurvedCut; after: { distance: number; nearest_point: V3 }[]; sum: number } {
+// Exported (2026-12-08) for the 2D page's going-in trial, which tries the resting search's own
+// refinement each round next to its own (outer_bound_in_2d.ts).
+export function refined_cut(candidates: CurvedCutCandidates, cut: CurvedCut, distance_so_far: Float64Array): { cut: CurvedCut; after: { distance: number; nearest_point: V3 }[]; sum: number } {
   const { measured_points } = candidates;
   const exactly = (scored_cut: CurvedCut) => {
     const after = measured_points.map((point) => distance_to_curved_cut(scored_cut, point));
@@ -360,7 +362,8 @@ function refined_cut(candidates: CurvedCutCandidates, cut: CurvedCut, distance_s
 }
 
 // Candidate number `index` as a curved cut (bend 0 for a flat candidate, deepest line 0).
-function curved_cut_of_candidate(candidates: CurvedCutCandidates, index: number): CurvedCut {
+// Exported for the 2D page's going-in trial (outer_bound_in_2d.ts).
+export function curved_cut_of_candidate(candidates: CurvedCutCandidates, index: number): CurvedCut {
   if (index >= candidates.offsets.length) {
     const f = index - candidates.offsets.length;
     return { normal: candidates.flat_normals[f], bend_direction: candidates.flat_bend_directions[f], deepest_line: 0, bend: 0, offset: candidates.flat_offsets[f] };

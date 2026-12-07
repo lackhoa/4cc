@@ -22,13 +22,16 @@ import { MeshTriangles } from "./outline_of_mesh";
 import { StartBox } from "./first_block_on_mesh";
 import { FlatPlane, OuterBoundDistance } from "./outer_bound_by_flat_cuts";
 import {
+  CURVED_CUT_DEEPEST_LINES,
   CUTS_COMPUTED,
   CurvedCut,
   CurvedCutCandidates,
   curved_cut_candidates_of_shape,
+  curved_cut_of_candidate,
   curved_cut_resting_offset,
   cuts_chosen_greedily,
   distance_to_curved_cut,
+  refined_cut,
   room_below_curved_cut,
 } from "./outer_bound_by_curved_cuts";
 
@@ -60,7 +63,9 @@ export type OuterBoundProblem2d = {
 // A hand cut: what Khoa sets, the same freedom as a program cut (normal, deepest line, bend);
 // the offset is not his (resting, see hand_cut_as_curved_cut). `angle_degrees`: of n from +x;
 // `deepest_line_mm`: u0 (the curve's rectangle is centred on the origin, so 0 is its middle).
-export type HandCut = { angle_degrees: number; deepest_line_mm: number; bend_per_mm: number };
+// `in_from_resting_mm` (plan Q13, the going-in trial): how far the cut sits in from resting, used
+// only while cuts may go into the curve; missing in hand cuts stored before it (read as 0).
+export type HandCut = { angle_degrees: number; deepest_line_mm: number; bend_per_mm: number; in_from_resting_mm?: number };
 
 // ---- curves ----
 
@@ -270,15 +275,22 @@ export function program_cuts_2d(problem: OuterBoundProblem2d): { cuts: CurvedCut
   return cuts_chosen_greedily(problem.candidates, problem.side_planes, CUTS_COMPUTED);
 }
 
-// A hand cut as a cut resting on the curve (offset by curved_cut_resting_offset).
-export function hand_cut_as_curved_cut(problem: OuterBoundProblem2d, hand_cut: HandCut): CurvedCut {
-  const angle = (hand_cut.angle_degrees * Math.PI) / 180;
-  const normal = { x: Math.cos(angle), y: Math.sin(angle), z: 0 }, bend_direction = bend_direction_in_plane(normal);
-  const bend = Math.max(0, Math.min(HAND_CUT_BEND_LARGEST_PER_MM, hand_cut.bend_per_mm));
+// The cut of normal angle `angle_radians`, deepest line, bend, sitting `in_from_resting` mm in
+// from resting on the curve (0: resting, offset by curved_cut_resting_offset).
+function cut_in_from_resting(problem: OuterBoundProblem2d, angle_radians: number, deepest_line: number, bend: number, in_from_resting: number): CurvedCut {
+  const normal = { x: Math.cos(angle_radians), y: Math.sin(angle_radians), z: 0 }, bend_direction = bend_direction_in_plane(normal);
   const normal_dot_vertex = new Float64Array(problem.vertices.map((vertex) => v3_dot(normal, vertex)));
   const bend_dot_vertex = new Float64Array(problem.vertices.map((vertex) => v3_dot(bend_direction, vertex)));
-  const offset = curved_cut_resting_offset(normal_dot_vertex, bend_dot_vertex, problem.edges, hand_cut.deepest_line_mm, bend);
-  return { normal, bend_direction, deepest_line: hand_cut.deepest_line_mm, bend, offset };
+  const offset = curved_cut_resting_offset(normal_dot_vertex, bend_dot_vertex, problem.edges, deepest_line, bend);
+  return { normal, bend_direction, deepest_line, bend, offset: offset - in_from_resting };
+}
+
+// A hand cut as a curved cut: resting on the curve, or, when `may_go_in`, its
+// `in_from_resting_mm` in from resting.
+export function hand_cut_as_curved_cut(problem: OuterBoundProblem2d, hand_cut: HandCut, may_go_in = false): CurvedCut {
+  const bend = Math.max(0, Math.min(HAND_CUT_BEND_LARGEST_PER_MM, hand_cut.bend_per_mm));
+  const in_from_resting = may_go_in ? Math.max(0, hand_cut.in_from_resting_mm ?? 0) : 0;
+  return cut_in_from_resting(problem, (hand_cut.angle_degrees * Math.PI) / 180, hand_cut.deepest_line_mm, bend, in_from_resting);
 }
 
 // The measured points' distance to the bound of the rectangle and `cuts`: per point the smallest
@@ -307,4 +319,362 @@ export function largest_vertex_beyond_cuts(problem: OuterBoundProblem2d, cuts: C
   let largest = -Infinity;
   for (const cut of cuts) for (const vertex of problem.vertices) largest = Math.max(largest, -room_below_curved_cut(cut, vertex));
   return largest;
+}
+
+// ---- the going-in trial (plan Q13): cuts may pass into the curve ----
+//
+// Khoa lifted, for a trial on this page only, the rule that a cut rests on the curve: a cut may
+// sit any depth in. The score is the same distance from the measured points to the border of what
+// is kept (the rectangle minus every cut), now on both sides: a point the cuts have cut off counts
+// by how far it is outside the kept region. It goes to 3D only if it clearly beats resting cuts.
+
+// The score with the counts the trial adds: how many measured points are outside the kept region
+// and the largest distance of those (0 if none).
+export type KeptRegionDistance = OuterBoundDistance & { outside_count: number; deepest_outside: number };
+
+// A point is inside a cut or side if it is less than this beyond it (mm): resting cuts touch the
+// curve, and the measured points on it come out a rounding error beyond.
+const INSIDE_TOLERANCE_MM = 1e-9;
+// The border is sampled this finely along each cut and side (mm): the chord of the most bent cut
+// (0.08/mm) is at most k h² / 4 = 0.00125 mm off its arc (measured 0.0012 on the shaft section),
+// under the 0.005 asked for, and the run ends are found by bisection.
+export const BORDER_STEP_MM = 0.25;
+const BORDER_END_BISECTIONS = 40;
+
+function is_inside_cuts(cuts: CurvedCut[], point: V3, skipped_cut: number): boolean {
+  for (let k = 0; k < cuts.length; k++) if (k !== skipped_cut && room_below_curved_cut(cuts[k], point) < -INSIDE_TOLERANCE_MM) return false;
+  return true;
+}
+
+function is_inside_sides(problem: OuterBoundProblem2d, point: V3): boolean {
+  for (const plane of problem.side_planes) if (v3_dot(plane.normal, point) > plane.offset + INSIDE_TOLERANCE_MM) return false;
+  return true;
+}
+
+// The kept region's border as segments, 4 numbers each (x0 y0 x1 y1): each side of the rectangle
+// and each cut sampled every BORDER_STEP_MM, where it is inside everything else, the ends of each
+// run found by bisection. Empty if nothing is kept.
+//
+// A kept piece shorter than a step can fall between two samples that are both cut off (a cut
+// resting where earlier cuts left a sliver: 0.036 mm of the 16th cut on the shaft section was
+// missed so). Its ends are still found, as the run ends of the boundaries it meets, so a second
+// pass samples each boundary again with those ends added wherever they are not already in a run.
+type BorderPiece = {
+  point_at: (s: number) => V3;
+  parameter_of: (point: V3) => number;
+  is_on: (point: V3) => boolean;
+  from: number;
+  to: number;
+  is_kept: (point: V3) => boolean;
+};
+const ON_BOUNDARY_MM = 1e-7;
+
+// `step` other than BORDER_STEP_MM only for checking the sampling against a finer one.
+export function kept_region_border(problem: OuterBoundProblem2d, cuts: CurvedCut[], step = BORDER_STEP_MM): Float64Array {
+  // One boundary sampled at its steps and at `extra` parameters: its kept segments, the kept
+  // runs as parameter intervals, and the run ends.
+  const sampled = (piece: BorderPiece, extra: number[]) => {
+    const { point_at, from, to, is_kept } = piece;
+    const count = Math.max(1, Math.ceil((to - from) / step));
+    const parameters: number[] = [];
+    for (let j = 0; j <= count; j++) parameters.push(from + ((to - from) * j) / count);
+    parameters.push(...extra.filter((s) => s > from && s < to));
+    parameters.sort((a, b) => a - b);
+    const segments: number[] = [], runs: number[] = [], ends: V3[] = [];
+    let previous_s = parameters[0], previous_point = point_at(previous_s), previous_kept = is_kept(previous_point);
+    let run_start = previous_s;
+    for (let j = 1; j < parameters.length; j++) {
+      const s = parameters[j], point = point_at(s), kept = is_kept(point);
+      if (kept && previous_kept) segments.push(previous_point.x, previous_point.y, point.x, point.y);
+      else if (kept !== previous_kept) {
+        // The run's end: bisection between the kept sample and the other.
+        let kept_s = kept ? s : previous_s, other_s = kept ? previous_s : s;
+        for (let step = 0; step < BORDER_END_BISECTIONS; step++) {
+          const middle = (kept_s + other_s) / 2;
+          if (is_kept(point_at(middle))) kept_s = middle; else other_s = middle;
+        }
+        const end = point_at(kept_s), kept_point = kept ? point : previous_point;
+        segments.push(end.x, end.y, kept_point.x, kept_point.y);
+        ends.push(end);
+        if (kept) run_start = kept_s; else runs.push(run_start, kept_s);
+      }
+      previous_s = s; previous_point = point; previous_kept = kept;
+    }
+    if (previous_kept) runs.push(run_start, previous_s);
+    return { segments, runs, ends };
+  };
+  const pieces: BorderPiece[] = [];
+  // The corners from the side planes, not ± half_width / half_height: the curve's frame centres
+  // it only to a rounding (2 µm on the shaft section), and the score is to the planes.
+  const [right, left, top, bottom] = problem.side_planes.map((plane) => plane.offset);
+  const corners: V3[] = [{ x: -left, y: -bottom, z: 0 }, { x: right, y: -bottom, z: 0 }, { x: right, y: top, z: 0 }, { x: -left, y: top, z: 0 }];
+  corners.forEach((from, k) => {
+    const to = corners[(k + 1) % 4], plane = problem.side_planes[[3, 0, 2, 1][k]];
+    const length = Math.hypot(to.x - from.x, to.y - from.y), along = { x: (to.x - from.x) / length, y: (to.y - from.y) / length };
+    pieces.push({
+      point_at: (s) => ({ x: from.x + along.x * s, y: from.y + along.y * s, z: 0 }),
+      parameter_of: (point) => (point.x - from.x) * along.x + (point.y - from.y) * along.y,
+      is_on: (point) => Math.abs(plane.offset - v3_dot(plane.normal, point)) < ON_BOUNDARY_MM,
+      from: 0,
+      to: length,
+      // A point of a side is inside the other sides: only the cuts are tested.
+      is_kept: (point) => is_inside_cuts(cuts, point, -1),
+    });
+  });
+  // A cut's points with |u·p| beyond the rectangle's half diagonal are outside it.
+  const reach = Math.hypot(Math.max(left, right), Math.max(top, bottom)) + 0.01;
+  cuts.forEach((cut, k) => {
+    pieces.push({
+      point_at: (along) => {
+        const height = cut.offset + cut.bend * along * along, across = cut.deepest_line + along;
+        return { x: cut.bend_direction.x * across + cut.normal.x * height, y: cut.bend_direction.y * across + cut.normal.y * height, z: 0 };
+      },
+      parameter_of: (point) => v3_dot(cut.bend_direction, point) - cut.deepest_line,
+      is_on: (point) => Math.abs(room_below_curved_cut(cut, point)) < ON_BOUNDARY_MM,
+      from: -reach - cut.deepest_line,
+      to: reach - cut.deepest_line,
+      is_kept: (point) => is_inside_sides(problem, point) && is_inside_cuts(cuts, point, k),
+    });
+  });
+  const first_pass = pieces.map((piece) => sampled(piece, []));
+  const all_ends = first_pass.flatMap((result) => result.ends);
+  const segments: number[] = [];
+  pieces.forEach((piece, k) => {
+    const { runs } = first_pass[k];
+    const is_in_a_run = (s: number) => { for (let r = 0; r < runs.length; r += 2) if (s >= runs[r] - 1e-9 && s <= runs[r + 1] + 1e-9) return true; return false; };
+    const missed = all_ends.filter((end) => piece.is_on(end)).map(piece.parameter_of).filter((s) => !is_in_a_run(s));
+    segments.push(...(missed.length > 0 ? sampled(piece, missed).segments : first_pass[k].segments));
+  });
+  return new Float64Array(segments);
+}
+
+// The distance from `point` to the nearest of `segments` (kept_region_border), and that nearest point.
+export function nearest_on_segments(segments: Float64Array, point: V3): { distance: number; nearest_point: V3 } {
+  let best = Infinity, best_x = point.x, best_y = point.y;
+  for (let at = 0; at < segments.length; at += 4) {
+    const x0 = segments[at], y0 = segments[at + 1], dx = segments[at + 2] - x0, dy = segments[at + 3] - y0;
+    const length_squared = dx * dx + dy * dy;
+    const share = length_squared > 0 ? Math.max(0, Math.min(1, ((point.x - x0) * dx + (point.y - y0) * dy) / length_squared)) : 0;
+    const x = x0 + dx * share, y = y0 + dy * share;
+    const distance_squared = (point.x - x) * (point.x - x) + (point.y - y) * (point.y - y);
+    if (distance_squared < best) { best = distance_squared; best_x = x; best_y = y; }
+  }
+  return { distance: Math.sqrt(best), nearest_point: { x: best_x, y: best_y, z: 0 } };
+}
+
+// The score on both sides, exact: a measured point inside the kept region is as far from its
+// border as from the nearest of the sides and cuts (the region is their intersection: leaving it
+// means leaving one of them), the closed form of distance_to_bound_2d, so resting cuts score as
+// before; a point outside is as far as the nearest point of the sampled border
+// (kept_region_border). Infinite if nothing is kept.
+export function distance_to_kept_region_2d(problem: OuterBoundProblem2d, cuts: CurvedCut[]): KeptRegionDistance {
+  let border: Float64Array | null = null;
+  let sum = 0, largest = -1, furthest_point = problem.measured_points[0], nearest_bound_point = furthest_point;
+  let outside_count = 0, deepest_outside = 0;
+  for (const point of problem.measured_points) {
+    let distance: number, nearest: V3;
+    if (is_inside_sides(problem, point) && is_inside_cuts(cuts, point, -1)) {
+      distance = Infinity; nearest = point;
+      for (const plane of problem.side_planes) {
+        const room = plane.offset - v3_dot(plane.normal, point);
+        if (room < distance) { distance = room; nearest = { x: point.x + plane.normal.x * room, y: point.y + plane.normal.y * room, z: 0 }; }
+      }
+      for (const cut of cuts) {
+        const to_cut = distance_to_curved_cut(cut, point);
+        // Abs: a point on a flat resting cut can come out a rounding error beyond (negative).
+        if (Math.abs(to_cut.distance) < distance) { distance = Math.abs(to_cut.distance); nearest = to_cut.nearest_point; }
+      }
+    } else {
+      if (border === null) border = kept_region_border(problem, cuts);
+      ({ distance, nearest_point: nearest } = border.length > 0 ? nearest_on_segments(border, point) : { distance: Infinity, nearest_point: point });
+      outside_count++;
+      deepest_outside = Math.max(deepest_outside, distance);
+    }
+    sum += distance;
+    if (distance > largest) { largest = distance; furthest_point = point; nearest_bound_point = nearest; }
+  }
+  return { mean: sum / problem.measured_points.length, largest, furthest_point, nearest_bound_point, outside_count, deepest_outside };
+}
+
+// The check of the sampled border: the largest difference, over the measured points inside the
+// kept region, between their distance to the sampled border and the closed form (mm).
+export function kept_region_border_error(problem: OuterBoundProblem2d, cuts: CurvedCut[]): number {
+  const border = kept_region_border(problem, cuts);
+  let largest = 0;
+  for (const point of problem.measured_points) {
+    if (!is_inside_cuts(cuts, point, -1)) continue;
+    let exact = Infinity;
+    for (const plane of problem.side_planes) exact = Math.min(exact, plane.offset - v3_dot(plane.normal, point));
+    for (const cut of cuts) exact = Math.min(exact, Math.abs(distance_to_curved_cut(cut, point).distance));
+    largest = Math.max(largest, Math.abs(nearest_on_segments(border, point).distance - exact));
+  }
+  return largest;
+}
+
+// How far in from resting each candidate is tried when ranking (mm), 0 (resting) first.
+export const GOING_IN_DEPTHS_MM = [0, 0.05, 0.1, 0.2, 0.35, 0.5, 0.75, 1, 1.5, 2, 3, 5];
+// How many of the best ranked (any depth), and how many of the best resting ones, are solved and
+// get the exact score each round (as CURVED_CUT_RANKED_EXACTLY in the resting search).
+export const GOING_IN_RANKED_EXACTLY = 30;
+// The pattern search's first steps (angle, deepest line, bend, depth in from resting), halved
+// this many times.
+const GOING_IN_SEARCH_STEPS = [(0.5 * Math.PI) / 180, 1, 0.01, 0.25];
+const GOING_IN_SEARCH_HALVINGS = 8;
+
+// Per measured point, for the fast estimate: `room`, the distance to the nearest side or cut it
+// is inside of, and `depth`, the largest distance beyond a cut it is beyond (0 if none). The
+// estimate of a point's distance is its depth if beyond any cut, else its room (a lower bound
+// outside: the border may be further than the sheet it is beyond).
+type RoomsAndDepths = { room: Float64Array; depth: Float64Array };
+
+function rooms_and_depths(problem: OuterBoundProblem2d, cuts: CurvedCut[]): RoomsAndDepths {
+  const count = problem.measured_points.length;
+  const room = new Float64Array(count), depth = new Float64Array(count);
+  problem.measured_points.forEach((point, p) => {
+    let point_room = Infinity, point_depth = 0;
+    for (const plane of problem.side_planes) point_room = Math.min(point_room, plane.offset - v3_dot(plane.normal, point));
+    for (const cut of cuts) {
+      const distance = Math.abs(distance_to_curved_cut(cut, point).distance);
+      if (room_below_curved_cut(cut, point) >= -INSIDE_TOLERANCE_MM) point_room = Math.min(point_room, distance);
+      else point_depth = Math.max(point_depth, distance);
+    }
+    room[p] = point_room; depth[p] = point_depth;
+  });
+  return { room, depth };
+}
+
+// A point's estimated distance once a new cut is added, `signed` its first-order distance to
+// the new cut (positive inside).
+function estimated_term(state: RoomsAndDepths, p: number, signed: number): number {
+  if (signed >= 0) return state.depth[p] > 0 ? state.depth[p] : Math.min(state.room[p], signed);
+  return Math.max(state.depth[p], -signed);
+}
+
+function estimated_sum(problem: OuterBoundProblem2d, state: RoomsAndDepths, cut: CurvedCut): number {
+  let sum = 0;
+  problem.measured_points.forEach((point, p) => {
+    const across = v3_dot(cut.bend_direction, point) - cut.deepest_line;
+    const signed = (cut.offset + cut.bend * across * across - v3_dot(cut.normal, point)) / Math.sqrt(1 + 4 * cut.bend * cut.bend * across * across);
+    sum += estimated_term(state, p, signed);
+  });
+  return sum;
+}
+
+// `start` moved by a pattern search on the estimate: its angle, deepest line, bend (0 ..
+// HAND_CUT_BEND_LARGEST_PER_MM) and depth in from resting (>= 0, no upper limit), each tried a
+// step up and down, a move kept if it lowers the estimated sum, the steps halved when none does.
+function cut_searched_going_in(problem: OuterBoundProblem2d, state: RoomsAndDepths, start: CurvedCut): CurvedCut {
+  const angle = Math.atan2(start.normal.y, start.normal.x);
+  const resting = cut_in_from_resting(problem, angle, start.deepest_line, start.bend, 0);
+  const cut_of = (values: number[]) => cut_in_from_resting(problem, values[0], values[1], Math.max(0, Math.min(HAND_CUT_BEND_LARGEST_PER_MM, values[2])), Math.max(0, values[3]));
+  let values = [angle, start.deepest_line, start.bend, Math.max(0, resting.offset - start.offset)];
+  let best_cut = cut_of(values), best_sum = estimated_sum(problem, state, best_cut);
+  const steps = [...GOING_IN_SEARCH_STEPS];
+  for (let halving = 0; halving <= GOING_IN_SEARCH_HALVINGS; halving++) {
+    for (let improved = true, moves = 0; improved && moves < 50; moves++) {
+      improved = false;
+      for (let which = 0; which < values.length; which++) {
+        for (const sign of [1, -1]) {
+          const tried = [...values];
+          tried[which] += sign * steps[which];
+          if ((which === 2 && (tried[2] < 0 || tried[2] > HAND_CUT_BEND_LARGEST_PER_MM)) || (which === 3 && tried[3] < 0)) continue;
+          const cut = cut_of(tried), sum = estimated_sum(problem, state, cut);
+          if (sum < best_sum) { best_sum = sum; best_cut = cut; values = tried; improved = true; }
+        }
+      }
+    }
+    for (let which = 0; which < steps.length; which++) steps[which] /= 2;
+  }
+  return best_cut;
+}
+
+// The program with cuts that may go in: CUTS_COMPUTED cuts chosen greedily, lowest exact mean
+// (distance_to_kept_region_2d) first. Each round:
+// - every candidate of the resting search (the same normals, deepest lines, bend, flat ones) at
+//   each depth of GOING_IN_DEPTHS_MM in from its resting offset is ranked by the estimated sum
+//   (rooms_and_depths, first-order distance to the new cut);
+// - the GOING_IN_RANKED_EXACTLY best resting ones (depth 0) are refined by the resting search's
+//   own refined_cut, so its kind of choice is always among those tried;
+// - the GOING_IN_RANKED_EXACTLY best at any depth are tried as they are and after
+//   cut_searched_going_in (angle, deepest line, bend and depth together);
+// - every one tried gets the exact score with the cuts so far, and the lowest mean wins.
+// A new cut can make a point worse now (bury it), so the exact score is of the whole set of cuts.
+export function program_cuts_going_in_2d(problem: OuterBoundProblem2d): { cuts: CurvedCut[]; distance_after_cuts: KeptRegionDistance[] } {
+  const cuts: CurvedCut[] = [];
+  const distance_after_cuts = [distance_to_kept_region_2d(problem, [])];
+  for (let m = 0; m < CUTS_COMPUTED; m++) {
+    const { cut, distance } = next_cut_going_in(problem, cuts);
+    cuts.push(cut);
+    distance_after_cuts.push(distance);
+  }
+  return { cuts, distance_after_cuts };
+}
+
+// One round of program_cuts_going_in_2d: the cut to add to `cuts` and the exact score after it.
+// Exported to check a round from the resting search's state against the resting search's choice.
+export function next_cut_going_in(problem: OuterBoundProblem2d, cuts: CurvedCut[]): { cut: CurvedCut; distance: KeptRegionDistance } {
+  const { candidates } = problem;
+  const { normal_dot_point, bend_dot_point, deepest_lines, offsets, bends } = candidates;
+  const point_count = problem.measured_points.length, bend_count = bends.length;
+  const signed_values = new Float64Array(point_count), roots = new Float64Array(point_count);
+  {
+    const state = rooms_and_depths(problem, cuts);
+    type Ranked = { index: number; in_from_resting: number; sum: number };
+    const ranked_any: Ranked[] = [], ranked_resting: Ranked[] = [];
+    const worst_of = (list: Ranked[]) => (list.length < GOING_IN_RANKED_EXACTLY ? Infinity : list[list.length - 1].sum);
+    const rank = (list: Ranked[], item: Ranked) => {
+      if (item.sum >= worst_of(list)) return;
+      let at = list.length;
+      while (at > 0 && list[at - 1].sum > item.sum) at--;
+      list.splice(at, 0, item);
+      if (list.length > GOING_IN_RANKED_EXACTLY) list.pop();
+    };
+    // One candidate: `signed_values[p]` its first-order distance at resting times roots[p]
+    // (height over the normal), so a depth d in lowers it by d / roots[p].
+    const rank_candidate = (index: number) => {
+      for (const in_from_resting of GOING_IN_DEPTHS_MM) {
+        const cutoff = in_from_resting === 0 ? Math.max(worst_of(ranked_any), worst_of(ranked_resting)) : worst_of(ranked_any);
+        let sum = 0;
+        for (let p = 0; p < point_count && sum < cutoff; p++) sum += estimated_term(state, p, (signed_values[p] - in_from_resting) / roots[p]);
+        if (sum >= cutoff) continue;
+        rank(ranked_any, { index, in_from_resting, sum });
+        if (in_from_resting === 0) rank(ranked_resting, { index, in_from_resting, sum });
+      }
+    };
+    for (let f = 0; f < candidates.flat_normals.length; f++) {
+      const row = f * point_count;
+      for (let p = 0; p < point_count; p++) { signed_values[p] = candidates.flat_offsets[f] - candidates.flat_normal_dot_point[row + p]; roots[p] = 1; }
+      rank_candidate(offsets.length + f);
+    }
+    for (let direction_number = 0; direction_number < candidates.bend_directions.length; direction_number++) {
+      const normal_row = Math.floor(direction_number / candidates.bend_directions_per_normal) * point_count, bend_row = direction_number * point_count;
+      for (let l = 0; l < CURVED_CUT_DEEPEST_LINES; l++) {
+        const line_number = direction_number * CURVED_CUT_DEEPEST_LINES + l, deepest_line = deepest_lines[line_number];
+        for (let b = 0; b < bend_count; b++) {
+          const index = line_number * bend_count + b, bend = bends[b], offset = offsets[index];
+          for (let p = 0; p < point_count; p++) {
+            const s = bend_dot_point[bend_row + p] - deepest_line;
+            signed_values[p] = offset + bend * s * s - normal_dot_point[normal_row + p];
+            roots[p] = Math.sqrt(1 + 4 * bend * bend * s * s);
+          }
+          rank_candidate(index);
+        }
+      }
+    }
+    const tried: CurvedCut[] = [];
+    const estimated_distance = new Float64Array(point_count);
+    for (let p = 0; p < point_count; p++) estimated_distance[p] = state.depth[p] > 0 ? state.depth[p] : state.room[p];
+    for (const { index } of ranked_resting) tried.push(refined_cut(candidates, curved_cut_of_candidate(candidates, index), estimated_distance).cut);
+    for (const { index, in_from_resting } of ranked_any) {
+      const start = curved_cut_of_candidate(candidates, index);
+      const start_in = { ...start, offset: start.offset - in_from_resting };
+      tried.push(start_in, cut_searched_going_in(problem, state, start_in));
+    }
+    let best: { cut: CurvedCut; distance: KeptRegionDistance } | null = null;
+    for (const cut of tried) {
+      const distance = distance_to_kept_region_2d(problem, [...cuts, cut]);
+      if (best === null || distance.mean < best.distance.mean) best = { cut, distance };
+    }
+    return best!;
+  }
 }

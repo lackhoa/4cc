@@ -13,14 +13,17 @@ import {
   Curve2d,
   HAND_CUT_BEND_LARGEST_PER_MM,
   HandCut,
+  KeptRegionDistance,
   OuterBoundProblem2d,
   distance_to_bound_2d,
+  distance_to_kept_region_2d,
   hand_cut_as_curved_cut,
   largest_vertex_beyond_cuts,
   outer_bound_problem_2d,
   peanut_curve,
   phalanx_curves,
   program_cuts_2d,
+  program_cuts_going_in_2d,
 } from "./outer_bound_in_2d";
 
 const PAGE_NAME = "test-outer-bound-in-2d";
@@ -40,6 +43,11 @@ const CUT_REACH_PX = 10;
 const NUDGE_ANGLE_DEGREES = 0.25;
 const NUDGE_DEEPEST_LINE_MM = 0.05;
 const NUDGE_BEND_PER_MM = 0.0005;
+const NUDGE_IN_FROM_RESTING_MM = 0.01;
+// The curve is drawn red where it is this far (mm) outside what the cuts keep: resting cuts touch
+// it, a rounding error beyond.
+const CUT_OFF_TOLERANCE_MM = 1e-6;
+const CUT_OFF_COLOUR = "#ff3b3b";
 // The bend handle sits this share of the curve's half diagonal along the cut from its deepest
 // point, far enough that its height k s² is seen.
 const BEND_HANDLE_SHARE = 0.3;
@@ -50,8 +58,13 @@ const BEND_HANDLE_NEAREST_MM = 1;
 const VERTEX_BEYOND_TOLERANCE_MM = 1e-9;
 
 type ViewChoice = "program" | "hand" | "both";
-type HandHandle = "angle" | "deepest_line" | "bend";
-type CurveState = { curve: Curve2d; problem: OuterBoundProblem2d; program: { cuts: CurvedCut[]; distance_after_cuts: OuterBoundDistance[] } };
+// "in_from_resting": the cut itself dragged across, only with "cuts may go into the curve".
+type HandHandle = "angle" | "deepest_line" | "bend" | "in_from_resting";
+type Program = { cuts: CurvedCut[]; distance_after_cuts: OuterBoundDistance[] };
+type GoingInProgram = { cuts: CurvedCut[]; distance_after_cuts: KeptRegionDistance[]; milliseconds: number };
+// `going_in`: the program with cuts that may go in, computed the first time the box is ticked
+// with this curve shown (a few seconds), then kept.
+type CurveState = { curve: Curve2d; problem: OuterBoundProblem2d; program: Program; going_in: GoingInProgram | null };
 
 const canvas = document.getElementById("bound_canvas") as HTMLCanvasElement;
 const status_line = document.getElementById("bound_status") as HTMLParagraphElement;
@@ -64,6 +77,10 @@ const delete_hand_cut_button = document.getElementById("delete_hand_cut") as HTM
 const clear_hand_cuts_button = document.getElementById("clear_hand_cuts") as HTMLButtonElement;
 const hand_bend_slider = document.getElementById("hand_bend_slider") as HTMLInputElement;
 const hand_bend_number = document.getElementById("hand_bend_number") as HTMLInputElement;
+const may_go_in_box = document.getElementById("may_go_in") as HTMLInputElement;
+const hand_in_label = document.getElementById("hand_in_label") as HTMLLabelElement;
+const hand_in_slider = document.getElementById("hand_in_slider") as HTMLInputElement;
+const hand_in_number = document.getElementById("hand_in_number") as HTMLInputElement;
 const program_readout = document.getElementById("program_readout") as HTMLParagraphElement;
 const hand_readout = document.getElementById("hand_readout") as HTMLParagraphElement;
 const hand_check = document.getElementById("hand_check") as HTMLParagraphElement;
@@ -79,8 +96,13 @@ let selected_hand_cut: number | null = null;
 let nudged_handle: HandHandle = "angle";
 // Set by "add cut": the next press on the picture makes a cut.
 let adding_hand_cut = false;
-type Drag = { handle: HandHandle; frozen_deepest_point: V3; frozen_normal: V3; frozen_bend_direction: V3 };
+// `start_point` and `start_in_from_resting`: where the press was and the cut's depth then, for
+// a drag of the cut itself across (in_from_resting).
+type Drag = { handle: HandHandle; frozen_deepest_point: V3; frozen_normal: V3; frozen_bend_direction: V3; start_point: V3; start_in_from_resting: number };
 let drag: Drag | null = null;
+// The "cuts may go into the curve" box, ticked, and the going-in program of the shown curve
+// computed. Until computed (a few seconds, after the box is ticked) the page stays resting.
+const may_go_in = () => may_go_in_box.checked && shown !== null && shown.going_in !== null;
 
 function set_status(text: string, is_error = false): void {
   status_line.textContent = text;
@@ -99,7 +121,8 @@ function hand_cuts_loaded(curve: Curve2d): HandCut[] {
     return parsed
       .filter((item) => item !== null && typeof item === "object" && is_number(item.angle_degrees) && is_number(item.deepest_line_mm) && is_number(item.bend_per_mm))
       .slice(0, HAND_CUTS_LARGEST)
-      .map((item) => ({ angle_degrees: item.angle_degrees, deepest_line_mm: item.deepest_line_mm, bend_per_mm: item.bend_per_mm }));
+      // Cuts stored before the going-in trial have no depth: resting, 0.
+      .map((item) => ({ angle_degrees: item.angle_degrees, deepest_line_mm: item.deepest_line_mm, bend_per_mm: item.bend_per_mm, in_from_resting_mm: is_number(item.in_from_resting_mm) ? Math.max(0, item.in_from_resting_mm) : 0 }));
   } catch {
     return [];
   }
@@ -129,8 +152,14 @@ const to_mm = (frame: PictureFrame, x: number, y: number): V3 => ({ x: (x - fram
 
 // ---- drawing ----
 
+// With the box off, every hand cut rests, whatever depth it has stored.
 function hand_cuts_curved(problem: OuterBoundProblem2d): CurvedCut[] {
-  return hand_cuts.map((hand_cut) => hand_cut_as_curved_cut(problem, hand_cut));
+  return hand_cuts.map((hand_cut) => hand_cut_as_curved_cut(problem, hand_cut, may_go_in()));
+}
+
+// The program shown: the going-in one once the box is ticked and it is computed.
+function program_shown(state: CurveState): Program {
+  return may_go_in() && state.going_in !== null ? state.going_in : state.program;
 }
 
 function is_inside_bound(problem: OuterBoundProblem2d, cuts: CurvedCut[], point: V3, tolerance: number, skipped_cut = -1): boolean {
@@ -231,6 +260,8 @@ function draw_bound_border(context: CanvasRenderingContext2D, frame: PictureFram
 
 // The worst measured point (red) and a line to its nearest point of the bound, in `colour`.
 function draw_worst_point(context: CanvasRenderingContext2D, frame: PictureFrame, distance: OuterBoundDistance, colour: string): void {
+  // Nothing kept (a cut gone in past the far side): no nearest point to draw to.
+  if (!Number.isFinite(distance.largest)) return;
   const from = to_screen(frame, distance.furthest_point), to = to_screen(frame, distance.nearest_bound_point);
   context.strokeStyle = colour;
   context.lineWidth = 2;
@@ -278,7 +309,30 @@ function draw_hand_handles(context: CanvasRenderingContext2D, frame: PictureFram
   context.closePath(); context.fill(); context.stroke();
 }
 
-const distance_text = (distance: OuterBoundDistance) => `mean ${distance.mean.toFixed(3)} / largest ${distance.largest.toFixed(3)} mm`;
+// With cuts that may go in, also how many measured points are cut off and the deepest of them.
+function distance_text(distance: OuterBoundDistance | KeptRegionDistance): string {
+  if (!Number.isFinite(distance.mean)) return "nothing is kept";
+  const text = `mean ${distance.mean.toFixed(3)} / largest ${distance.largest.toFixed(3)} mm`;
+  if (!may_go_in() || !("outside_count" in distance)) return text;
+  return `${text}, ${distance.outside_count} points cut off, deepest ${distance.deepest_outside.toFixed(3)} mm`;
+}
+
+// The curve red where it is outside what `cuts` keep: an edge is red if its middle is.
+function draw_cut_off_curve(context: CanvasRenderingContext2D, frame: PictureFrame, problem: OuterBoundProblem2d, cuts: CurvedCut[]): void {
+  const vertices = problem.curve.vertices;
+  context.strokeStyle = CUT_OFF_COLOUR;
+  context.lineWidth = 3;
+  context.beginPath();
+  vertices.forEach((vertex, k) => {
+    const next = vertices[(k + 1) % vertices.length];
+    const middle = { x: (vertex.x + next.x) / 2, y: (vertex.y + next.y) / 2, z: 0 };
+    if (is_inside_bound(problem, cuts, middle, CUT_OFF_TOLERANCE_MM)) return;
+    const from = to_screen(frame, vertex), to = to_screen(frame, next);
+    context.moveTo(from.x, from.y);
+    context.lineTo(to.x, to.y);
+  });
+  context.stroke();
+}
 
 function draw(): void {
   const context = canvas.getContext("2d")!;
@@ -291,7 +345,8 @@ function draw(): void {
   context.setTransform(device_pixel_ratio, 0, 0, device_pixel_ratio, 0, 0);
   context.clearRect(0, 0, width, height);
   if (shown === null) return;
-  const { problem, program } = shown;
+  const { problem } = shown;
+  const program = program_shown(shown);
   const frame = picture_frame(problem);
   const view = view_choice.value as ViewChoice;
   const program_count = Number(program_cut_count_slider.value);
@@ -318,22 +373,29 @@ function draw(): void {
   context.strokeStyle = "#111111";
   context.lineWidth = 1.5;
   context.stroke();
+  // Where cuts gone in have cut the curve off: red, against the cuts shown (both sets with both).
+  if (may_go_in()) {
+    if (shows_program) draw_cut_off_curve(context, frame, problem, program_cuts);
+    if (shows_hand) draw_cut_off_curve(context, frame, problem, hand_curved);
+  }
   // The measured points.
   context.fillStyle = "rgba(160, 160, 160, 0.9)";
   for (const point of problem.measured_points) { const at = to_screen(frame, point); context.fillRect(at.x - 1.5, at.y - 1.5, 3, 3); }
 
   const program_distance = program.distance_after_cuts[program_count];
-  const hand_distance = distance_to_bound_2d(problem, hand_curved);
+  // The score on both sides (distance_to_kept_region_2d): on resting cuts it is the old one.
+  const hand_distance = distance_to_kept_region_2d(problem, hand_curved);
   if (shows_program) draw_worst_point(context, frame, program_distance, "#4fa3ff");
   if (shows_hand) draw_worst_point(context, frame, hand_distance, "#ff963c");
   if (shows_hand && selected_hand_cut !== null) draw_hand_handles(context, frame, problem, hand_curved[selected_hand_cut]);
 
-  program_readout.textContent = `program, ${program_count} cuts: ${distance_text(program_distance)}`;
+  const program_name = may_go_in() ? "program (may go in)" : "program";
+  program_readout.textContent = `${program_name}, ${program_count} cuts: ${distance_text(program_distance)}`;
   const hand_count = hand_cuts.length;
   hand_readout.textContent =
-    `by hand, ${hand_count} cuts: ${distance_text(hand_distance)}   against   program, ${hand_count} cuts: ${distance_text(program.distance_after_cuts[Math.min(hand_count, CUTS_COMPUTED)])}`;
-  // The check that a hand cut rests on the curve and never slices it.
-  const beyond = hand_curved.length > 0 ? largest_vertex_beyond_cuts(problem, hand_curved) : -Infinity;
+    `by hand, ${hand_count} cuts: ${distance_text(hand_distance)}   against   ${program_name}, ${hand_count} cuts: ${distance_text(program.distance_after_cuts[Math.min(hand_count, CUTS_COMPUTED)])}`;
+  // The check that a hand cut rests on the curve and never slices it (going in, it may).
+  const beyond = hand_curved.length > 0 && !may_go_in() ? largest_vertex_beyond_cuts(problem, hand_curved) : -Infinity;
   hand_check.textContent = beyond > VERTEX_BEYOND_TOLERANCE_MM ? `a curve vertex is ${beyond.toExponential(2)} mm beyond a hand cut (a bug)` : "";
   hand_check.classList.toggle("is_error", beyond > VERTEX_BEYOND_TOLERANCE_MM);
   if (beyond > VERTEX_BEYOND_TOLERANCE_MM) console.error(`${PAGE_NAME}: ${hand_check.textContent}`);
@@ -344,14 +406,20 @@ function draw(): void {
   clear_hand_cuts_button.disabled = hand_cuts.length === 0;
   hand_bend_slider.disabled = !has_selected;
   hand_bend_number.disabled = !has_selected;
+  hand_in_label.hidden = !may_go_in();
+  hand_in_slider.disabled = !has_selected;
+  hand_in_number.disabled = !has_selected;
   canvas.classList.toggle("is_adding", adding_hand_cut);
 }
 
+// The selected cut's bend and depth in their controls.
 function show_bend_of_selected(): void {
   if (selected_hand_cut === null) return;
-  const bend = hand_cuts[selected_hand_cut].bend_per_mm;
-  hand_bend_slider.value = String(bend);
-  if (document.activeElement !== hand_bend_number) hand_bend_number.value = bend.toFixed(4);
+  const { bend_per_mm, in_from_resting_mm } = hand_cuts[selected_hand_cut];
+  hand_bend_slider.value = String(bend_per_mm);
+  if (document.activeElement !== hand_bend_number) hand_bend_number.value = bend_per_mm.toFixed(4);
+  hand_in_slider.value = String(in_from_resting_mm ?? 0);
+  if (document.activeElement !== hand_in_number) hand_in_number.value = (in_from_resting_mm ?? 0).toFixed(3);
 }
 
 // ---- curves ----
@@ -362,7 +430,7 @@ function show_curve(curve: Curve2d): void {
     const started = performance.now();
     const problem = outer_bound_problem_2d(curve);
     const program = program_cuts_2d(problem);
-    state = { curve, problem, program };
+    state = { curve, problem, program, going_in: null };
     curve_states.set(curve.name, state);
     console.log(
       `${PAGE_NAME}: ${curve.label}: ${problem.candidates.offsets.length} bent and ${problem.candidates.flat_offsets.length} flat candidates, ${CUTS_COMPUTED} cuts in ${(performance.now() - started).toFixed(0)} ms; mean / largest mm: ` +
@@ -383,13 +451,57 @@ function show_curve(curve: Curve2d): void {
   hand_cuts = hand_cuts_loaded(curve);
   selected_hand_cut = null;
   adding_hand_cut = false;
-  const { problem, program } = state;
-  set_status(`${curve.label}: ${(2 * problem.half_width).toFixed(1)} x ${(2 * problem.half_height).toFixed(1)} mm, ${problem.vertices.length} vertices, ${problem.measured_points.length} measured points`);
+  set_status(curve_status(state));
+  fill_program_table(state);
+  if (may_go_in_box.checked && state.going_in === null) compute_going_in(state);
+  draw();
+}
+
+function curve_status(state: CurveState): string {
+  const { curve, problem, going_in } = state;
+  const going_in_text = going_in === null ? "" : `; the going-in search took ${(going_in.milliseconds / 1000).toFixed(1)} s`;
+  return `${curve.label}: ${(2 * problem.half_width).toFixed(1)} x ${(2 * problem.half_height).toFixed(1)} mm, ${problem.vertices.length} vertices, ${problem.measured_points.length} measured points${going_in_text}`;
+}
+
+// The program table: resting, and may go in once computed, with the points cut off.
+function fill_program_table(state: CurveState): void {
+  const { program, going_in } = state;
+  const row = (name: string, value: (count: number) => string) => `<tr><td>${name}</td>${PROGRAM_TABLE_CUT_COUNTS.map((count) => `<td>${value(count)}</td>`).join("")}</tr>`;
   program_table.innerHTML =
     `<tr><th>program cuts</th>${PROGRAM_TABLE_CUT_COUNTS.map((count) => `<th>${count}</th>`).join("")}</tr>` +
-    `<tr><td>mean mm</td>${PROGRAM_TABLE_CUT_COUNTS.map((count) => `<td>${program.distance_after_cuts[count].mean.toFixed(3)}</td>`).join("")}</tr>` +
-    `<tr><td>largest mm</td>${PROGRAM_TABLE_CUT_COUNTS.map((count) => `<td>${program.distance_after_cuts[count].largest.toFixed(3)}</td>`).join("")}</tr>`;
-  draw();
+    row("resting: mean mm", (count) => program.distance_after_cuts[count].mean.toFixed(3)) +
+    row("resting: largest mm", (count) => program.distance_after_cuts[count].largest.toFixed(3)) +
+    (going_in === null
+      ? `<tr><td>may go in</td><td colspan="${PROGRAM_TABLE_CUT_COUNTS.length}">tick "cuts may go into the curve" to compute</td></tr>`
+      : row("may go in: mean mm", (count) => going_in.distance_after_cuts[count].mean.toFixed(3)) +
+        row("may go in: largest mm", (count) => going_in.distance_after_cuts[count].largest.toFixed(3)) +
+        row("may go in: points cut off", (count) => String(going_in.distance_after_cuts[count].outside_count)) +
+        row("may go in: deepest cut off mm", (count) => going_in.distance_after_cuts[count].deepest_outside.toFixed(3)));
+}
+
+// The going-in program of `state`'s curve, a few seconds: the note is painted first, then the
+// search runs on the next turn of the event loop (it blocks the page while it runs).
+function compute_going_in(state: CurveState): void {
+  set_status(`${curve_status(state)}; computing the going-in search (a few seconds) ...`);
+  window.setTimeout(() => {
+    if (state.going_in === null) {
+      const started = performance.now();
+      const going_in = program_cuts_going_in_2d(state.problem);
+      state.going_in = { ...going_in, milliseconds: performance.now() - started };
+      console.log(
+        `${PAGE_NAME}: ${state.curve.label}: going-in search ${state.going_in.milliseconds.toFixed(0)} ms; mean / largest mm (cut off, deepest): ` +
+          PROGRAM_TABLE_CUT_COUNTS.map((count) => {
+            const distance = going_in.distance_after_cuts[count];
+            return `${count}: ${distance.mean.toFixed(3)}/${distance.largest.toFixed(3)} (${distance.outside_count}, ${distance.deepest_outside.toFixed(3)})`;
+          }).join(", "),
+      );
+    }
+    if (shown !== state) return;
+    set_status(curve_status(state));
+    fill_program_table(state);
+    show_bend_of_selected();
+    draw();
+  }, 30);
 }
 
 function fill_curve_choice(): void {
@@ -433,6 +545,11 @@ function move_handle(handle: HandHandle, point: V3, frozen: Drag): void {
   } else if (handle === "deepest_line") {
     const angle = (hand_cut.angle_degrees * Math.PI) / 180;
     hand_cut.deepest_line_mm = -Math.sin(angle) * point.x + Math.cos(angle) * point.y;
+  } else if (handle === "in_from_resting") {
+    // How far the pointer moved against the normal since the press: in, deeper; not past resting.
+    const moved_in = -(frozen.frozen_normal.x * (point.x - frozen.start_point.x) + frozen.frozen_normal.y * (point.y - frozen.start_point.y));
+    hand_cut.in_from_resting_mm = Math.max(0, frozen.start_in_from_resting + moved_in);
+    show_bend_of_selected();
   } else {
     // Against the deepest point as it was when the drag began: the offset rests again as the bend
     // changes, which moves the deepest point, and following it would feed back into the bend.
@@ -445,8 +562,9 @@ function move_handle(handle: HandHandle, point: V3, frozen: Drag): void {
   }
 }
 
-function start_drag(handle: HandHandle, cut: CurvedCut, event: PointerEvent): void {
-  drag = { handle, frozen_deepest_point: point_on_cut(cut, 0), frozen_normal: cut.normal, frozen_bend_direction: cut.bend_direction };
+function start_drag(handle: HandHandle, cut: CurvedCut, event: PointerEvent, start_point: V3): void {
+  const start_in_from_resting = selected_hand_cut === null ? 0 : (hand_cuts[selected_hand_cut].in_from_resting_mm ?? 0);
+  drag = { handle, frozen_deepest_point: point_on_cut(cut, 0), frozen_normal: cut.normal, frozen_bend_direction: cut.bend_direction, start_point, start_in_from_resting };
   nudged_handle = handle;
   canvas.setPointerCapture(event.pointerId);
 }
@@ -463,9 +581,9 @@ canvas.addEventListener("pointerdown", (event) => {
   if (view_choice.value === "program") return;
   if (adding_hand_cut) {
     adding_hand_cut = false;
-    hand_cuts.push({ angle_degrees: angle_degrees_of(point), deepest_line_mm: 0, bend_per_mm: 0 });
+    hand_cuts.push({ angle_degrees: angle_degrees_of(point), deepest_line_mm: 0, bend_per_mm: 0, in_from_resting_mm: 0 });
     selected_hand_cut = hand_cuts.length - 1;
-    start_drag("angle", hand_cut_as_curved_cut(problem, hand_cuts[selected_hand_cut]), event);
+    start_drag("angle", hand_cut_as_curved_cut(problem, hand_cuts[selected_hand_cut]), event, point);
     show_bend_of_selected();
     save_hand_cuts();
     draw();
@@ -474,12 +592,18 @@ canvas.addEventListener("pointerdown", (event) => {
   const hand_curved = hand_cuts_curved(problem);
   if (selected_hand_cut !== null) {
     const places = hand_handle_places(frame, problem, hand_curved[selected_hand_cut]);
-    for (const handle of ["bend", "deepest_line", "angle"] as HandHandle[]) {
+    for (const handle of ["bend", "deepest_line", "angle"] as const) {
       if (Math.hypot(places[handle].x - screen.x, places[handle].y - screen.y) <= HANDLE_REACH_PX) {
-        start_drag(handle, hand_curved[selected_hand_cut], event);
+        start_drag(handle, hand_curved[selected_hand_cut], event, point);
         draw();
         return;
       }
+    }
+    // Going in, a press on the selected cut itself drags it across: its depth in from resting.
+    if (may_go_in() && Math.abs(distance_to_curved_cut(hand_curved[selected_hand_cut], point).distance) * frame.scale <= CUT_REACH_PX) {
+      start_drag("in_from_resting", hand_curved[selected_hand_cut], event, point);
+      draw();
+      return;
     }
   }
   // Else take the nearest hand cut's sheet, or none.
@@ -542,8 +666,14 @@ document.addEventListener("keydown", (event) => {
     const along_arrow = -Math.sin(angle) * arrow.x + Math.cos(angle) * arrow.y;
     if (Math.abs(along_arrow) < 0.3) return;
     hand_cut.deepest_line_mm += Math.sign(along_arrow) * times * NUDGE_DEEPEST_LINE_MM;
-  }
-  else hand_cut.bend_per_mm = Math.max(0, Math.min(HAND_CUT_BEND_LARGEST_PER_MM, hand_cut.bend_per_mm + direction * times * NUDGE_BEND_PER_MM));
+  } else if (nudged_handle === "in_from_resting") {
+    // Across the cut the way the arrow points on the screen: against the normal is in, deeper.
+    if (!may_go_in()) return;
+    const angle = (hand_cut.angle_degrees * Math.PI) / 180;
+    const in_along_arrow = -(Math.cos(angle) * arrow.x + Math.sin(angle) * arrow.y);
+    if (Math.abs(in_along_arrow) < 0.3) return;
+    hand_cut.in_from_resting_mm = Math.max(0, (hand_cut.in_from_resting_mm ?? 0) + Math.sign(in_along_arrow) * times * NUDGE_IN_FROM_RESTING_MM);
+  } else hand_cut.bend_per_mm = Math.max(0, Math.min(HAND_CUT_BEND_LARGEST_PER_MM, hand_cut.bend_per_mm + direction * times * NUDGE_BEND_PER_MM));
   show_bend_of_selected();
   save_hand_cuts();
   draw();
@@ -559,6 +689,26 @@ function set_bend_of_selected(value: number): void {
 }
 hand_bend_slider.addEventListener("input", () => set_bend_of_selected(Number(hand_bend_slider.value)));
 hand_bend_number.addEventListener("input", () => set_bend_of_selected(Number(hand_bend_number.value)));
+
+function set_in_from_resting_of_selected(value: number): void {
+  if (selected_hand_cut === null || !Number.isFinite(value)) return;
+  hand_cuts[selected_hand_cut].in_from_resting_mm = Math.max(0, value);
+  nudged_handle = "in_from_resting";
+  show_bend_of_selected();
+  save_hand_cuts();
+  draw();
+}
+hand_in_slider.addEventListener("input", () => set_in_from_resting_of_selected(Number(hand_in_slider.value)));
+hand_in_number.addEventListener("input", () => set_in_from_resting_of_selected(Number(hand_in_number.value)));
+
+may_go_in_box.addEventListener("change", () => {
+  if (shown === null) return;
+  if (may_go_in_box.checked && shown.going_in === null) compute_going_in(shown);
+  // A drag of the cut across only means something going in.
+  if (!may_go_in_box.checked && nudged_handle === "in_from_resting") nudged_handle = "angle";
+  set_status(curve_status(shown) + (may_go_in_box.checked && shown.going_in === null ? "; computing the going-in search (a few seconds) ..." : ""));
+  draw();
+});
 
 add_hand_cut_button.addEventListener("click", () => {
   if (hand_cuts.length >= HAND_CUTS_LARGEST) return;
