@@ -26,6 +26,15 @@
 // furthest outside the shown block, or, when none is outside, the furthest from it as in step 3.
 // The console logs all four blocks (bone or hull, straight or fitted).
 //
+// Step 5: the outer bound by flat cuts (outer_bound_by_flat_cuts.ts), a third choice of what to
+// show (the default). A slider sets how many flat cuts (0 to 40); the outer bound's faces are
+// drawn see-through with their edges, cut faces green, the newest cut yellow, what is left of the
+// start box orange. The outer bound is convex and holds the bone, so its faces turned away from
+// the eye are all behind the bone and the ones turned towards it all in front: drawn before and
+// after the mesh, no sorting needed. The text line gives the mean and largest distance from the
+// bone to the outer bound for the cuts shown and for every number of cuts, and a small chart
+// shows them; the red dot is the bone point furthest from the outer bound.
+//
 // Drawn on a plain 2D canvas, far to near (no depth buffer): the box's edges and corners behind
 // its centre are drawn before the mesh, so the mesh covers them where it is in front, and the
 // others after it; the block's lines and block corners the same way. The block's patches are
@@ -50,6 +59,7 @@ import {
 import { V2, V3, v3_add, v3_dot, v3_lerp, v3_scale, v3_sub } from "./math";
 import { MeshPictureTriangle, mesh_picture_triangles } from "./mesh_picture";
 import { MeshTriangles, SideView, picture_point_mm, side_view_turned, side_view_where_mesh_is_thinnest } from "./outline_of_mesh";
+import { FLAT_CUTS_COMPUTED, OuterBoundByFlatCuts, OuterBoundFace, outer_bound_by_flat_cuts, outer_bound_faces } from "./outer_bound_by_flat_cuts";
 import { WORLD_PER_MM } from "./reference_skull_view";
 
 const PAGE_NAME = "test-first-block-on-mesh";
@@ -81,16 +91,34 @@ const FURTHEST_POINT_COLOR = "#ff3b5c";
 // a drag) so the box reads in 3D from the start. Chosen by Claude.
 const FIRST_VIEW_ACROSS_DEGREES = 35;
 const FIRST_VIEW_UP_DOWN_DEGREES = 25;
+// Step 5, the outer bound's faces: made by a flat cut (green), the newest cut (yellow), what is
+// left of the start box (orange, as the start box). Fill see-through, edges solid; the faces
+// turned away from the eye fainter. Chosen by Claude.
+const FLAT_CUT_FACE_COLOR = "81, 207, 102";
+const NEWEST_FLAT_CUT_FACE_COLOR = "255, 212, 59";
+const START_BOX_FACE_COLOR = "255, 169, 77";
+const OUTER_BOUND_FILL_ALPHA = 0.22;
+const OUTER_BOUND_EDGE_ALPHA = 0.9;
+const OUTER_BOUND_BEHIND_ALPHA = 0.4;
 
 const canvas = document.getElementById("block_canvas") as HTMLCanvasElement;
 const status_line = document.getElementById("block_status") as HTMLParagraphElement;
 // Checked: the block with fitted curves; else with straight lines.
 const fitted_curves_switch = document.getElementById("block_fitted_curves") as HTMLInputElement;
-// Step 4: what the block is laid on, "bone" or "hull" (the bone's convex hull).
+// Step 4: what the block is laid on, "bone" or "hull" (the bone's convex hull). Step 5: or
+// "outer_bound", the outer bound by flat cuts instead of a block.
 const block_target_choice = document.getElementById("block_target") as HTMLSelectElement;
+const block_fitted_curves_label = document.getElementById("block_fitted_curves_label") as HTMLLabelElement;
+// Step 5: how many flat cuts the outer bound shows, and that number written next to the slider.
+const flat_cut_count_slider = document.getElementById("flat_cut_count") as HTMLInputElement;
+const flat_cut_count_label = document.getElementById("flat_cut_count_label") as HTMLLabelElement;
+const flat_cut_count_shown = document.getElementById("flat_cut_count_shown") as HTMLSpanElement;
+const flat_cut_chart = document.getElementById("flat_cut_chart") as HTMLCanvasElement;
 
 // What a block is laid on (step 4): the bone's mesh itself, or its convex hull.
 type BlockTarget = "bone" | "hull";
+// What the page shows (step 5): a block on a target, or the outer bound.
+type ShownKind = BlockTarget | "outer_bound";
 const BLOCK_TARGET_WORDS: Record<BlockTarget, string> = { bone: "on the bone", hull: "on the bone's convex hull" };
 
 // One target's block twice (straight lines of step 2, curves fitted in step 3), each with its
@@ -103,6 +131,7 @@ let shown_shape: {
   mesh: MeshTriangles;
   start_box: StartBox;
   blocks_on_target: Record<BlockTarget, BlocksOnTarget>;
+  outer_bound: OuterBoundByFlatCuts;
 } | null = null;
 // Where it is seen from; its centre is the start box's centre, so turning keeps the box in place.
 let shown_view: SideView | null = null;
@@ -273,10 +302,16 @@ function draw_block_lines_and_corners_part(context: CanvasRenderingContext2D, bl
 function draw_furthest_point_part(context: CanvasRenderingContext2D, distance: MeshToBlockDistance, is_behind: boolean, canvas_point_of_world: (position: V3) => V2): void {
   const furthest_mesh_point = distance.furthest_outside_mesh_point ?? distance.furthest_mesh_point;
   const nearest_block_point = distance.nearest_block_point_of_outside ?? distance.nearest_block_point;
+  draw_red_dot_part(context, furthest_mesh_point, nearest_block_point, is_behind, canvas_point_of_world);
+}
+
+// The red dot at `furthest_mesh_point` and a short line to `nearest_point` (on the block or, step
+// 5, the outer bound), if the dot is behind the start box's centre (`is_behind`) or not.
+function draw_red_dot_part(context: CanvasRenderingContext2D, furthest_mesh_point: V3, nearest_point: V3, is_behind: boolean, canvas_point_of_world: (position: V3) => V2): void {
   if (depth_behind_start_box_centre(shown_view!, furthest_mesh_point) > 0 !== is_behind) return;
   context.globalAlpha = is_behind ? BLOCK_BEHIND_ALPHA : 1;
   const mesh_point = canvas_point_of_world(furthest_mesh_point);
-  const block_point = canvas_point_of_world(nearest_block_point);
+  const block_point = canvas_point_of_world(nearest_point);
   context.beginPath();
   context.moveTo(mesh_point.x, mesh_point.y);
   context.lineTo(block_point.x, block_point.y);
@@ -294,6 +329,79 @@ function draw_furthest_point_part(context: CanvasRenderingContext2D, distance: M
   context.globalAlpha = 1;
 }
 
+// One face of the outer bound (step 5): filled see-through, its edges solid, in the colour of
+// what made it (FLAT_CUT_FACE_COLOR, NEWEST_FLAT_CUT_FACE_COLOR for cut number `cut_count`,
+// START_BOX_FACE_COLOR); fainter when turned away from the eye (`is_turned_away`).
+function draw_outer_bound_face(context: CanvasRenderingContext2D, face: OuterBoundFace, cut_count: number, is_turned_away: boolean, canvas_point_of_world: (position: V3) => V2): void {
+  const color = face.flat_cut_number === null ? START_BOX_FACE_COLOR : face.flat_cut_number === cut_count ? NEWEST_FLAT_CUT_FACE_COLOR : FLAT_CUT_FACE_COLOR;
+  const points = face.corners.map(canvas_point_of_world);
+  context.beginPath();
+  context.moveTo(points[0].x, points[0].y);
+  for (const point of points.slice(1)) context.lineTo(point.x, point.y);
+  context.closePath();
+  context.globalAlpha = is_turned_away ? OUTER_BOUND_BEHIND_ALPHA : 1;
+  context.fillStyle = `rgba(${color}, ${OUTER_BOUND_FILL_ALPHA})`;
+  context.fill();
+  context.strokeStyle = `rgba(${color}, ${OUTER_BOUND_EDGE_ALPHA})`;
+  context.lineWidth = 1.5;
+  context.lineJoin = "round";
+  context.stroke();
+  context.globalAlpha = 1;
+}
+
+// Step 5: the number of flat cuts the slider asks for.
+function flat_cut_count(): number {
+  return Math.min(Number(flat_cut_count_slider.value), shown_shape?.outer_bound.flat_cuts.length ?? 0);
+}
+
+// Step 5: the small chart of the mean (solid) and largest (dashed) distance against the number of
+// flat cuts, 0 at the left; the number shown marked with dots. y from 0 to the largest at 0 cuts.
+function draw_flat_cut_chart(): void {
+  const device_pixel_ratio = window.devicePixelRatio || 1;
+  flat_cut_chart.width = Math.round(flat_cut_chart.clientWidth * device_pixel_ratio);
+  flat_cut_chart.height = Math.round(flat_cut_chart.clientHeight * device_pixel_ratio);
+  const context = flat_cut_chart.getContext("2d")!;
+  context.setTransform(device_pixel_ratio, 0, 0, device_pixel_ratio, 0, 0);
+  const width = flat_cut_chart.clientWidth, height = flat_cut_chart.clientHeight;
+  context.clearRect(0, 0, width, height);
+  if (shown_shape === null) return;
+  const distances = shown_shape.outer_bound.distance_after_cuts;
+  const left = 36, right = 8, top = 8, bottom = 18;
+  const highest_mm = Math.max(...distances.map((distance) => distance.largest)) / WORLD_PER_MM;
+  const x_of = (cut_count: number) => left + ((width - left - right) * cut_count) / Math.max(1, distances.length - 1);
+  const y_of = (length_mm: number) => top + (height - top - bottom) * (1 - length_mm / highest_mm);
+  context.font = "10px sans-serif";
+  context.fillStyle = "rgba(230, 230, 239, 0.7)";
+  context.strokeStyle = "rgba(230, 230, 239, 0.3)";
+  context.lineWidth = 1;
+  context.beginPath();
+  context.moveTo(left, top);
+  context.lineTo(left, height - bottom);
+  context.lineTo(width - right, height - bottom);
+  context.stroke();
+  context.fillText(`${highest_mm.toFixed(1)} mm`, 0, top + 8);
+  context.fillText("0", left - 10, height - bottom);
+  context.fillText(`flat cuts 0 .. ${distances.length - 1}`, left + 4, height - 4);
+  const shown_count = flat_cut_count();
+  for (const [measure, dash] of [["mean", []], ["largest", [4, 3]]] as const) {
+    context.beginPath();
+    distances.forEach((distance, cut_count) => {
+      const point = { x: x_of(cut_count), y: y_of(distance[measure] / WORLD_PER_MM) };
+      if (cut_count === 0) context.moveTo(point.x, point.y);
+      else context.lineTo(point.x, point.y);
+    });
+    context.setLineDash([...dash]);
+    context.strokeStyle = "#51cf66";
+    context.lineWidth = 1.5;
+    context.stroke();
+    context.setLineDash([]);
+    context.beginPath();
+    context.arc(x_of(shown_count), y_of(distances[shown_count][measure] / WORLD_PER_MM), 3, 0, 2 * Math.PI);
+    context.fillStyle = "#ffd43b";
+    context.fill();
+  }
+}
+
 function draw(): void {
   const device_pixel_ratio = window.devicePixelRatio || 1;
   canvas.width = Math.round(canvas.clientWidth * device_pixel_ratio);
@@ -304,10 +412,6 @@ function draw(): void {
   context.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
   if (shown_shape === null || shown_view === null) return;
   const { start_box } = shown_shape;
-  const is_fitted_shown = fitted_curves_switch.checked;
-  const blocks = shown_shape.blocks_on_target[chosen_block_target()];
-  const block = is_fitted_shown ? blocks.fitted_block : blocks.straight_block;
-  const distance = is_fitted_shown ? blocks.fitted_distance : blocks.straight_distance;
 
   // One scale for every side: the box fits in a circle of its half diagonal round its centre,
   // so it stays inside the canvas and the picture does not grow and shrink while turning.
@@ -320,6 +424,28 @@ function draw(): void {
   const view = shown_view;
   const canvas_point_of_world = (position: V3): V2 => canvas_point(picture_point_mm(view, position, 1 / WORLD_PER_MM));
 
+  const shown_kind = chosen_shown_kind();
+  if (shown_kind === "outer_bound") {
+    // Step 5. The start box stays, faint, so what the cuts removed can be seen.
+    const cut_count = flat_cut_count();
+    const faces = outer_bound_faces(shown_shape.outer_bound, start_box, cut_count);
+    const distance = shown_shape.outer_bound.distance_after_cuts[cut_count];
+    const is_face_turned_away = (face: OuterBoundFace): boolean => v3_dot(face.plane.normal, view.view_direction) > 0;
+    draw_start_box_part(context, start_box, true, canvas_point_of_world);
+    for (const face of faces.filter(is_face_turned_away)) draw_outer_bound_face(context, face, cut_count, true, canvas_point_of_world);
+    // The red dot is on the bone, so in front of the faces turned away.
+    draw_red_dot_part(context, distance.furthest_point, distance.nearest_bound_point, true, canvas_point_of_world);
+    for (const triangle of shown_mesh_triangles) mesh_triangle_item(triangle, canvas_point).draw_item(context);
+    for (const face of faces.filter((face) => !is_face_turned_away(face))) draw_outer_bound_face(context, face, cut_count, false, canvas_point_of_world);
+    draw_start_box_part(context, start_box, false, canvas_point_of_world);
+    draw_red_dot_part(context, distance.furthest_point, distance.nearest_bound_point, false, canvas_point_of_world);
+    return;
+  }
+  const is_fitted_shown = fitted_curves_switch.checked;
+  const blocks = shown_shape.blocks_on_target[shown_kind];
+  const block = is_fitted_shown ? blocks.fitted_block : blocks.straight_block;
+  const distance = is_fitted_shown ? blocks.fitted_distance : blocks.straight_distance;
+
   draw_start_box_part(context, start_box, true, canvas_point_of_world);
   draw_block_lines_and_corners_part(context, block, true, canvas_point_of_world);
   draw_furthest_point_part(context, distance, true, canvas_point_of_world);
@@ -331,8 +457,9 @@ function draw(): void {
   draw_furthest_point_part(context, distance, false, canvas_point_of_world);
 }
 
-function chosen_block_target(): BlockTarget {
-  return block_target_choice.value === "bone" ? "bone" : "hull";
+function chosen_shown_kind(): ShownKind {
+  const value = block_target_choice.value;
+  return value === "bone" || value === "outer_bound" ? value : "hull";
 }
 
 // The shape's size: the start box's longest side in mm (half_sizes is longest first).
@@ -355,12 +482,36 @@ function distance_text(distance: MeshToBlockDistance, size_mm: number): string {
 function show_block_status(): void {
   if (shown_shape === null) return;
   const { start_box, mesh, label } = shown_shape;
-  const target = chosen_block_target();
-  const blocks = shown_shape.blocks_on_target[target];
+  const shown_kind = chosen_shown_kind();
+  // Step 5: each control only where it applies.
+  block_fitted_curves_label.hidden = shown_kind === "outer_bound";
+  flat_cut_count_label.hidden = shown_kind !== "outer_bound";
+  flat_cut_chart.hidden = shown_kind !== "outer_bound";
+  flat_cut_count_shown.textContent = String(flat_cut_count());
   const size_mm = shape_size_mm(start_box);
-  show_status(
+  const shape_text =
     `${label}: start box ${start_box.half_sizes.map((half_size) => ((2 * half_size) / WORLD_PER_MM).toFixed(1)).join(" x ")} mm ` +
-      `(along the mesh's own three directions, longest first); ${mesh.triangle_indices.length / 3} triangles. ` +
+    `(along the mesh's own three directions, longest first); ${mesh.triangle_indices.length / 3} triangles. `;
+  if (shown_kind === "outer_bound") {
+    const distances = shown_shape.outer_bound.distance_after_cuts;
+    const cut_count = flat_cut_count();
+    const in_mm = (length: number) => (length / WORLD_PER_MM).toFixed(2);
+    show_status(
+      shape_text +
+        `Outer bound, ${cut_count} flat cuts: mean ${in_mm(distances[cut_count].mean)} mm, largest ${in_mm(distances[cut_count].largest)} mm ` +
+        `(${shown_shape.outer_bound.measured_points.length} points of the bone, each to the nearest face of the outer bound). ` +
+        `Mean / largest in mm for 0 to ${distances.length - 1} flat cuts: ` +
+        distances.map((distance, count) => `${count}: ${in_mm(distance.mean)} / ${in_mm(distance.largest)}`).join(", ") +
+        `. The red dot is the bone point furthest from the outer bound. Drag on the picture to turn it.`,
+      false,
+    );
+    draw_flat_cut_chart();
+    return;
+  }
+  const target = shown_kind;
+  const blocks = shown_shape.blocks_on_target[target];
+  show_status(
+    shape_text +
       `Bone to block ${BLOCK_TARGET_WORDS[target]} (${blocks.straight_distance.sample_count} points of the bone, each to the nearest point of the 6 patches; shares of ${size_mm.toFixed(1)} mm, the start box's longest side): ` +
       `straight lines ${distance_text(blocks.straight_distance, size_mm)}; fitted curves ${distance_text(blocks.fitted_distance, size_mm)}. ` +
       `The red dot is the bone point furthest outside the block shown (furthest from it when none is outside). Drag on the picture to turn it.`,
@@ -370,6 +521,11 @@ function show_block_status(): void {
 
 fitted_curves_switch.addEventListener("change", draw);
 block_target_choice.addEventListener("change", () => {
+  show_block_status();
+  draw();
+});
+flat_cut_count_slider.max = String(FLAT_CUTS_COMPUTED);
+flat_cut_count_slider.addEventListener("input", () => {
   show_block_status();
   draw();
 });
@@ -402,7 +558,10 @@ function end_drag(): void {
 }
 canvas.addEventListener("pointerup", end_drag);
 canvas.addEventListener("pointercancel", end_drag);
-window.addEventListener("resize", draw);
+window.addEventListener("resize", () => {
+  draw();
+  if (chosen_shown_kind() === "outer_bound") draw_flat_cut_chart();
+});
 
 async function show_test_shape(): Promise<void> {
   show_status(`loading ${TEST_SHAPE.label} ...`, false);
@@ -441,7 +600,17 @@ async function show_test_shape(): Promise<void> {
     }
     return blocks;
   };
-  shown_shape = { label: TEST_SHAPE.label, mesh, start_box, blocks_on_target: { bone: blocks_on("bone", mesh), hull: blocks_on("hull", hull) } };
+  // Step 5: the outer bound by flat cuts, all FLAT_CUTS_COMPUTED cuts at once.
+  const outer_bound = outer_bound_by_flat_cuts(mesh, start_box);
+  console.log(
+    `${PAGE_NAME}: outer bound by flat cuts, mean / largest in mm: ` +
+      outer_bound.distance_after_cuts.map((distance, count) => `${count}: ${(distance.mean / WORLD_PER_MM).toFixed(3)} / ${(distance.largest / WORLD_PER_MM).toFixed(3)}`).join(", "),
+  );
+  // The check of step 5: every vertex of the bone inside or on every flat cut (they rest on it).
+  const bone_vertices = [...new Set(mesh.triangle_indices)].map((index) => mesh.positions[index]);
+  const largest_beyond_a_cut = Math.max(...outer_bound.flat_cuts.flatMap((cut) => bone_vertices.map((vertex) => v3_dot(cut.normal, vertex) - cut.offset)));
+  if (largest_beyond_a_cut / WORLD_PER_MM > 1e-6) console.error(`${PAGE_NAME}: a bone vertex is ${(largest_beyond_a_cut / WORLD_PER_MM).toExponential(2)} mm beyond a flat cut`);
+  shown_shape = { label: TEST_SHAPE.label, mesh, start_box, blocks_on_target: { bone: blocks_on("bone", mesh), hull: blocks_on("hull", hull) }, outer_bound };
   const degrees = Math.PI / 180;
   shown_view = side_view_turned({ ...side_view_where_mesh_is_thinnest(mesh), centre: start_box.centre }, FIRST_VIEW_ACROSS_DEGREES * degrees, FIRST_VIEW_UP_DOWN_DEGREES * degrees);
   shown_mesh_triangles = mesh_picture_triangles(mesh, shown_view, 1 / WORLD_PER_MM);

@@ -264,8 +264,9 @@ function block_surface_triangle_positions(block: Block): V3[] {
 
 // The points the mesh is measured at: every vertex its triangles use, once, then every
 // triangle's centroid. Not weighted by area. The same as the plan's figure and as
-// cut_simple_shape_to_bone_mesh.ts (bone_mesh_points) measures a mesh.
-function mesh_sample_points(mesh: MeshTriangles): V3[] {
+// cut_simple_shape_to_bone_mesh.ts (bone_mesh_points) measures a mesh. Exported for step 5
+// (outer_bound_by_flat_cuts.ts measures the outer bound at the same points).
+export function mesh_sample_points(mesh: MeshTriangles): V3[] {
   const points = [...new Set(mesh.triangle_indices)].map((index) => mesh.positions[index]);
   for (let corner = 0; corner < mesh.triangle_indices.length; corner += 3) {
     const [a, b, c] = [0, 1, 2].map((k) => mesh.positions[mesh.triangle_indices[corner + k]]);
