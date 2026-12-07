@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>test-first-block-on-mesh</title>
+<style>
+  /* touch-action none: a drag on the canvas turns the camera instead of scrolling the page. */
+  #block_canvas { display: block; width: 100%; height: min(640px, 70vh); background: var(--bg); border-radius: 8px; cursor: grab; touch-action: none; }
+  #block_status.is_error { color: #ff7b7b; font-weight: bold; }
+</style>
+</head>
+<body>
+<main>
+  <h1>First block on a mesh</h1>
+  <p class="sub">Step 1 of plan-first-block-on-a-mesh: the phalanx, shaded, with its start box (orange) round it. The start box is the box along the mesh's own three directions (the one its points spread most along, and two across) that just holds the mesh; its 8 corners are where the block corners will start. Edges and corners behind the box's middle are fainter. Drag on the picture to turn it. <a href="/">main menu</a></p>
+
+  <section>
+    <!-- Filled by src/test_first_block_on_mesh_page.ts: loading, then the shape's name and the
+         start box's three side lengths in mm, longest first. -->
+    <p id="block_status">loading the test shape ...</p>
+    <canvas id="block_canvas"></canvas>
+  </section>
+</main>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>
