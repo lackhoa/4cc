@@ -8,16 +8,15 @@
   /* touch-action none: a drag on the canvas turns the camera instead of scrolling the page. */
   #block_canvas { display: block; width: 100%; height: min(640px, 70vh); background: var(--bg); border-radius: 8px; cursor: grab; touch-action: none; }
   #block_status.is_error { color: #ff7b7b; font-weight: bold; }
-  #flat_cut_chart { display: block; width: min(480px, 100%); height: 120px; margin-bottom: 8px; }
-  #flat_cut_count { vertical-align: middle; width: 240px; }
-  #curved_cut_count { vertical-align: middle; width: 80px; }
+  #cut_chart { display: block; width: min(480px, 100%); height: 120px; margin-bottom: 8px; }
+  #cut_count { vertical-align: middle; width: 240px; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <main>
   <h1>First block on a mesh</h1>
-  <p class="sub">Step 1 of plan-first-block-on-a-mesh: the phalanx, shaded, with its start box (orange) round it. The start box is the box along the mesh's own three directions (the one its points spread most along, and two across) that just holds the mesh; its 8 corners are where the block corners will start. Edges and corners behind the box's middle are fainter. Step 2: the block (blue). Each start box corner moved to the nearest point of the mesh is a block corner; 12 straight lines join them, and the 6 patches between them are filled half see-through. The line above the picture says how far the mesh is from the patches, mean and largest. Step 3: each line pushed out onto the mesh as a curve, the patches filled from the curves; the switch shows straight lines or fitted curves, the line above gives both sets of numbers, and the red dot marks the point of the mesh furthest from the block shown. Step 4: the block can be laid on the bone's convex hull instead (the default), an attempt to make it hold the bone (measured: it does not); the line above adds how many points of the bone are outside the block, and the red dot marks the one furthest outside. Step 5 (shown first): the outer bound, which does hold the bone. Start from the start box and cut it with flat cuts: each cut is a plane that rests on the bone and removes what is beyond it, and each next cut is the one that brings the box closest to the bone on average. The slider sets how many cuts; faces made by cuts are green, the newest cut yellow, what is left of the start box orange. The line above and the small chart give the mean and largest distance from the bone to the outer bound for every number of cuts, and the red dot marks the point of the bone furthest from it. Step 6: after the flat cuts, up to 4 curved cuts (blue): each is a surface that bends one way, a parabola swept along a straight line, resting on the bone, chosen the same way; the second slider sets how many. With curved cuts the outer bound is drawn in small pieces sorted by depth, so its edges along the curved cuts are jagged. Drag on the picture to turn it. <a href="/">main menu</a></p>
+  <p class="sub">Step 1 of plan-first-block-on-a-mesh: the phalanx, shaded, with its start box (orange) round it. The start box is the box along the mesh's own three directions (the one its points spread most along, and two across) that just holds the mesh; its 8 corners are where the block corners will start. Edges and corners behind the box's middle are fainter. Step 2: the block (blue). Each start box corner moved to the nearest point of the mesh is a block corner; 12 straight lines join them, and the 6 patches between them are filled half see-through. The line above the picture says how far the mesh is from the patches, mean and largest. Step 3: each line pushed out onto the mesh as a curve, the patches filled from the curves; the switch shows straight lines or fitted curves, the line above gives both sets of numbers, and the red dot marks the point of the mesh furthest from the block shown. Step 4: the block can be laid on the bone's convex hull instead (the default), an attempt to make it hold the bone (measured: it does not); the line above adds how many points of the bone are outside the block, and the red dot marks the one furthest outside. Step 5 (shown first): the outer bound, which does hold the bone. Start from the start box and cut it with flat cuts: each cut is a plane that rests on the bone and removes what is beyond it, and each next cut is the one that brings the box closest to the bone on average. The slider sets how many cuts; faces made by cuts are green, the newest cut yellow, what is left of the start box orange. The line above and the small chart give the mean and largest distance from the bone to the outer bound for every number of cuts, and the red dot marks the point of the bone furthest from it. Step 6: after the flat cuts, up to 4 curved cuts (blue): each is a surface that bends one way, a parabola swept along a straight line, resting on the bone, chosen the same way; the second slider sets how many. Now one kind of cut: a flat cut is a curved cut with bend 0, and 16 cuts, flat (green) or bent (blue), the newest yellow, are chosen the same way from the start box alone; the slider sets how many, and the line above says which came out flat and which bent. The outer bound is drawn in small pieces clipped along its borders, so its edges are smooth. The "solid" switch shows it as an opaque shaded solid, only what faces the eye, without the bone. Drag on the picture to turn it. <a href="/">main menu</a></p>
 
   <section>
     <!-- Filled by src/test_first_block_on_mesh_page.ts: loading, then the shape's name and the
@@ -28,15 +27,15 @@
     <!-- Step 4: what the block is laid on; the text line gives the numbers of the one chosen.
          Step 5: or the outer bound by flat cuts instead of a block, with its own controls. -->
     <p>
-      <label>show: <select id="block_target"><option value="bone">block on the bone</option><option value="hull">block on the bone's convex hull</option><option value="outer_bound" selected>outer bound (flat cuts)</option></select></label>
+      <label>show: <select id="block_target"><option value="bone">block on the bone</option><option value="hull">block on the bone's convex hull</option><option value="outer_bound" selected>outer bound (cuts)</option></select></label>
       <label id="block_fitted_curves_label"><input type="checkbox" id="block_fitted_curves" checked> fitted curves (off: straight lines)</label>
-      <label id="flat_cut_count_label">flat cuts: <input type="range" id="flat_cut_count" min="0" max="40" value="4"> <span id="flat_cut_count_shown">4</span></label>
-      <!-- Step 6: curved cuts after the flat cuts. -->
-      <label id="curved_cut_count_label">curved cuts: <input type="range" id="curved_cut_count" min="0" max="4" value="0"> <span id="curved_cut_count_shown">0</span></label>
+      <!-- After step 6: one slider for the cuts, flat (bend 0) and bent alike. -->
+      <label id="cut_count_label">cuts: <input type="range" id="cut_count" min="0" max="16" value="4"> <span id="cut_count_shown">4</span></label>
+      <label id="outer_bound_solid_label"><input type="checkbox" id="outer_bound_solid"> solid</label>
     </p>
     <!-- Step 5: mean (solid) and largest (dashed) distance from the bone to the outer bound against
-         the number of flat cuts; the dot is the number shown. -->
-    <canvas id="flat_cut_chart"></canvas>
+         the number of cuts; the dot is the number shown. -->
+    <canvas id="cut_chart"></canvas>
     <canvas id="block_canvas"></canvas>
   </section>
 </main>

@@ -14,10 +14,16 @@
 // (~/notes/tasks/autodraw_draw_as_data/tmp/outer_bound_curved_cut_sketch.py): every candidate is
 // ranked by a first-order distance, the best CURVED_CUT_RANKED_EXACTLY get the exact distance, and
 // the one with the lowest mean wins. Pure functions; the page test-first-block-on-mesh draws it.
+//
+// One kind of cut (Khoa, after step 6): a flat cut is a curved cut with bend 0. The candidates
+// hold bend-0 cuts too, one per normal (the CURVED_CUT_NORMALS sphere normals and the bone's
+// convex hull face normals, as the flat cuts had); for bend 0 the bend direction and deepest line
+// do not change the cut. The page chooses all its cuts from the start box alone, flat and bent
+// from the one candidate set (curved_cuts_after_flat_cuts with 0 flat cuts).
 import { V3, v3_add, v3_cross, v3_dot, v3_length, v3_scale, v3_sub } from "./math";
 import { MeshTriangles } from "./outline_of_mesh";
 import { StartBox, start_box_half_diagonal } from "./first_block_on_mesh";
-import { FlatPlane, OuterBoundByFlatCuts, OuterBoundDistance, fibonacci_sphere_directions, outer_bound_faces } from "./outer_bound_by_flat_cuts";
+import { FlatPlane, OuterBoundByFlatCuts, OuterBoundDistance, convex_hull_face_normals, fibonacci_sphere_directions, outer_bound_faces } from "./outer_bound_by_flat_cuts";
 
 // The candidates, as the sketch: CURVED_CUT_NORMALS normals of a Fibonacci sphere, per normal
 // CURVED_CUT_BEND_DIRECTIONS bend directions (angles j·π/6 round it), per bend direction
@@ -30,8 +36,9 @@ export const CURVED_CUT_DEEPEST_LINES = 7;
 export const CURVED_CUT_BENDS_PER_MM = [0.005, 0.01, 0.02, 0.03, 0.05, 0.08];
 // How many of the best-ranked candidates get the exact distance, per step.
 export const CURVED_CUT_RANKED_EXACTLY = 30;
-// Curved cuts computed per number of flat cuts; the page's slider runs from 0 to this.
-export const CURVED_CUTS_COMPUTED = 4;
+// Cuts computed (flat and bent, from the start box alone); the page's slider runs from 0 to this.
+// Was CURVED_CUTS_COMPUTED = 4 curved cuts per number of flat cuts in step 6.
+export const CUTS_COMPUTED = 16;
 
 // One curved cut (see the top): removes n·p > offset + bend · (u·p - deepest_line)².
 export type CurvedCut = { normal: V3; bend_direction: V3; deepest_line: number; bend: number; offset: number };
@@ -41,6 +48,10 @@ export type CurvedCut = { normal: V3; bend_direction: V3; deepest_line: number; 
 // ((i · CURVED_CUT_BEND_DIRECTIONS + j) · CURVED_CUT_DEEPEST_LINES + l) · bends + m.
 // `normal_dot_point[i · P + p]` and `bend_dot_point[(i · CURVED_CUT_BEND_DIRECTIONS + j) · P + p]`
 // for the P measured points; `offsets` per candidate, exact (see curved_cut_offsets).
+// The bend-0 (flat) candidates apart, one per normal of `flat_normals`: candidate number
+// offsets.length + f is flat candidate f, with `flat_offsets[f]` (the largest n·p over the
+// vertices), `flat_normal_dot_point[f · P + p]`, and a bend direction across its normal
+// (`flat_bend_directions[f]`, only for drawing its sheet).
 export type CurvedCutCandidates = {
   normals: V3[];
   bend_directions: V3[];
@@ -50,10 +61,14 @@ export type CurvedCutCandidates = {
   measured_points: V3[];
   normal_dot_point: Float64Array;
   bend_dot_point: Float64Array;
+  flat_normals: V3[];
+  flat_bend_directions: V3[];
+  flat_offsets: Float64Array;
+  flat_normal_dot_point: Float64Array;
 };
 
 // The curved cuts after some number of flat cuts. `curved_cuts`: the chosen ones in order
-// (CURVED_CUTS_COMPUTED). `distance_after_curved_cuts[m]`: the distance with the first m curved
+// (CUTS_COMPUTED; bend 0 for a flat one). `distance_after_curved_cuts[m]`: the distance with the first m curved
 // cuts, m = 0 being the flat cuts alone (one more entry than `curved_cuts`).
 export type OuterBoundWithCurvedCuts = { flat_cut_count: number; curved_cuts: CurvedCut[]; distance_after_curved_cuts: OuterBoundDistance[] };
 
@@ -149,11 +164,27 @@ export function curved_cut_candidates(mesh: MeshTriangles, measured_points: V3[]
   normals.forEach((normal, i) => measured_points.forEach((point, p) => { normal_dot_point[i * point_count + p] = v3_dot(normal, point); }));
   const bend_dot_point = new Float64Array(bend_directions.length * point_count);
   bend_directions.forEach((direction, d) => measured_points.forEach((point, p) => { bend_dot_point[d * point_count + p] = v3_dot(direction, point); }));
-  return { normals, bend_directions, deepest_lines, bends, offsets, measured_points, normal_dot_point, bend_dot_point };
+  // The bend-0 candidates: per normal the plane resting on the vertices (a linear function is
+  // largest over the surface at a vertex).
+  const flat_normals = [...normals, ...convex_hull_face_normals(mesh)];
+  const flat_bend_directions = flat_normals.map((normal) => bend_directions_round(normal)[0]);
+  const flat_offsets = new Float64Array(flat_normals.length);
+  const flat_normal_dot_point = new Float64Array(flat_normals.length * point_count);
+  flat_normals.forEach((normal, f) => {
+    let offset = -Infinity;
+    for (const vertex of vertices) offset = Math.max(offset, v3_dot(normal, vertex));
+    flat_offsets[f] = offset;
+    measured_points.forEach((point, p) => { flat_normal_dot_point[f * point_count + p] = v3_dot(normal, point); });
+  });
+  return { normals, bend_directions, deepest_lines, bends, offsets, measured_points, normal_dot_point, bend_dot_point, flat_normals, flat_bend_directions, flat_offsets, flat_normal_dot_point };
 }
 
-// Candidate number `index` as a curved cut.
+// Candidate number `index` as a curved cut (bend 0 for a flat candidate, deepest line 0).
 function curved_cut_of_candidate(candidates: CurvedCutCandidates, index: number): CurvedCut {
+  if (index >= candidates.offsets.length) {
+    const f = index - candidates.offsets.length;
+    return { normal: candidates.flat_normals[f], bend_direction: candidates.flat_bend_directions[f], deepest_line: 0, bend: 0, offset: candidates.flat_offsets[f] };
+  }
   const bend_count = candidates.bends.length;
   const line_number = Math.floor(index / bend_count);
   const direction_number = Math.floor(line_number / CURVED_CUT_DEEPEST_LINES);
@@ -211,6 +242,8 @@ function distance_to_parabola(s: number, t: number, offset: number, bend: number
 // The distance of `point` (inside the cut) to the curved cut's surface, and its nearest point on it.
 export function distance_to_curved_cut(cut: CurvedCut, point: V3): { distance: number; nearest_point: V3 } {
   const s = v3_dot(cut.bend_direction, point) - cut.deepest_line, t = v3_dot(cut.normal, point);
+  // Bend 0: a plane (the cubic would divide by 0).
+  if (cut.bend === 0) return { distance: cut.offset - t, nearest_point: v3_add(point, v3_scale(cut.normal, cut.offset - t)) };
   const { distance, nearest_s } = distance_to_parabola(s, t, cut.offset, cut.bend);
   const nearest_t = cut.offset + cut.bend * nearest_s * nearest_s;
   return { distance, nearest_point: v3_add(point, v3_add(v3_scale(cut.bend_direction, nearest_s - s), v3_scale(cut.normal, nearest_t - t))) };
@@ -224,12 +257,12 @@ function distance_summary(measured_points: V3[], distances: number[], nearest_po
   return { mean, largest, furthest_point: measured_points[furthest], nearest_bound_point: nearest_points[furthest] };
 }
 
-// The first CURVED_CUTS_COMPUTED curved cuts after the first `flat_cut_count` flat cuts of
+// The first `curved_cut_count` (CUTS_COMPUTED) cuts, flat (bend 0) or bent, after the first `flat_cut_count` flat cuts of
 // `outer_bound`, chosen greedily from `candidates` (see the top). Per step every candidate's
 // worth is the mean over the measured points of min(their distance so far, the first-order
 // distance (c + k s² - t) / sqrt(1 + (2 k s)²)); the CURVED_CUT_RANKED_EXACTLY best get the
 // exact distance, and the lowest exact mean wins (on a tie the better ranked).
-export function curved_cuts_after_flat_cuts(candidates: CurvedCutCandidates, outer_bound: OuterBoundByFlatCuts, flat_cut_count: number, curved_cut_count: number = CURVED_CUTS_COMPUTED): OuterBoundWithCurvedCuts {
+export function curved_cuts_after_flat_cuts(candidates: CurvedCutCandidates, outer_bound: OuterBoundByFlatCuts, flat_cut_count: number, curved_cut_count: number = CUTS_COMPUTED): OuterBoundWithCurvedCuts {
   const { measured_points, normal_dot_point, bend_dot_point, deepest_lines, offsets, bends } = candidates;
   const point_count = measured_points.length, bend_count = bends.length;
   // Distance so far and its nearest point on the outer bound, per measured point: the planes first.
@@ -252,6 +285,25 @@ export function curved_cuts_after_flat_cuts(candidates: CurvedCutCandidates, out
     // up once past the worst kept (every term is >= 0: the measured points are inside every cut).
     const ranked_indices: number[] = [], ranked_sums: number[] = [];
     let worst_kept = Infinity;
+    const rank = (index: number, sum: number): void => {
+      if (sum >= worst_kept) return;
+      let at = ranked_sums.length;
+      while (at > 0 && ranked_sums[at - 1] > sum) at--;
+      ranked_sums.splice(at, 0, sum);
+      ranked_indices.splice(at, 0, index);
+      if (ranked_sums.length > CURVED_CUT_RANKED_EXACTLY) { ranked_sums.pop(); ranked_indices.pop(); }
+      if (ranked_sums.length === CURVED_CUT_RANKED_EXACTLY) worst_kept = ranked_sums[ranked_sums.length - 1];
+    };
+    // The bend-0 candidates first (their first-order distance is exact).
+    for (let f = 0; f < candidates.flat_normals.length; f++) {
+      const offset = candidates.flat_offsets[f], row = f * point_count;
+      let sum = 0;
+      for (let p = 0; p < point_count && sum < worst_kept; p++) {
+        const room = offset - candidates.flat_normal_dot_point[row + p];
+        sum += room < distance_so_far[p] ? room : distance_so_far[p];
+      }
+      rank(offsets.length + f, sum);
+    }
     for (let direction_number = 0; direction_number < candidates.bend_directions.length; direction_number++) {
       const normal_row = Math.floor(direction_number / CURVED_CUT_BEND_DIRECTIONS) * point_count, bend_row = direction_number * point_count;
       for (let l = 0; l < CURVED_CUT_DEEPEST_LINES; l++) {
@@ -264,13 +316,7 @@ export function curved_cuts_after_flat_cuts(candidates: CurvedCutCandidates, out
             const first_order = (offset + bend * s * s - normal_dot_point[normal_row + p]) / Math.sqrt(1 + 4 * bend * bend * s * s);
             sum += first_order < distance_so_far[p] ? first_order : distance_so_far[p];
           }
-          if (sum >= worst_kept) continue;
-          let at = ranked_sums.length;
-          while (at > 0 && ranked_sums[at - 1] > sum) at--;
-          ranked_sums.splice(at, 0, sum);
-          ranked_indices.splice(at, 0, index);
-          if (ranked_sums.length > CURVED_CUT_RANKED_EXACTLY) { ranked_sums.pop(); ranked_indices.pop(); }
-          if (ranked_sums.length === CURVED_CUT_RANKED_EXACTLY) worst_kept = ranked_sums[ranked_sums.length - 1];
+          rank(index, sum);
         }
       }
     }
@@ -292,60 +338,173 @@ export function curved_cuts_after_flat_cuts(candidates: CurvedCutCandidates, out
 
 // ---- the outer bound's surface with curved cuts, for drawing ----
 
-// One small piece of the outer bound's surface: a triangle of a flat face (start box face or flat
-// cut) or a grid cell of a curved cut's sheet, with its outward normal. `flat_cut_number` 1 .. N
-// for a flat cut, `curved_cut_number` 1 .. M for a curved cut, both null for the start box.
+// One piece of the outer bound's surface: a triangle of a flat face (start box face or flat cut),
+// whole or a small one near a curved cut, or a grid cell of a curved cut's sheet, clipped along
+// the borders that cross it; with its outward normal. `flat_cut_number` 1 .. N for a flat cut,
+// `curved_cut_number` 1 .. M for a curved cut, both null for the start box.
 export type OuterBoundPiece = { corners: V3[]; outward_normal: V3; flat_cut_number: number | null; curved_cut_number: number | null };
-// A short piece of the outer bound's edges, made by the same kinds as OuterBoundPiece.
-export type OuterBoundEdgePiece = { from: V3; to: V3; flat_cut_number: number | null; curved_cut_number: number | null };
+// A short piece of the outer bound's edges, made by the same kinds as OuterBoundPiece, with the
+// outward normal of the face or sheet it is on.
+export type OuterBoundEdgePiece = { from: V3; to: V3; outward_normal: V3; flat_cut_number: number | null; curved_cut_number: number | null };
 
-// Pieces about this share of the start box's half diagonal across. Chosen by Claude.
+// Pieces near a border about this share of the start box's half diagonal across. Chosen by Claude.
 const PIECE_SIZE_SHARE = 1 / 20;
 // Cells per side of the grid a curved cut's sheet is cut into, over twice the half diagonal.
 const CURVED_SHEET_GRID_CELLS = 48;
 // Points this close outside a cut count as inside, against rounding (share of the half diagonal).
 const INSIDE_TOLERANCE_SHARE = 1e-9;
+// Halvings when looking for where a side crosses a border (2^-50 of a side: far below rounding
+// of the picture).
+const BORDER_CROSSING_HALVINGS = 50;
+
+// A corner of a piece being clipped: its point, its (s, w) on a curved cut's sheet (unused on a
+// flat face), and whether the side from it to the next corner runs along a border.
+type ClipCorner = { point: V3; s: number; w: number; is_border_after: boolean };
+
+// `polygon` with what is outside removed, by one Sutherland-Hodgman pass per room of `rooms` (>= 0
+// inside; one per plane or cut that may clip it, in turn, so where two borders meet in one piece
+// the corner is kept, not cut off by a chord). Where a side crosses, its crossing is found by
+// halving the side (`corner_between` gives the corner a share λ along it), keeping the inside
+// end, so every corner kept is inside that room. A side that crosses twice is taken as inside or
+// outside by its ends: the border is taken as straight within one piece. The side a pass adds
+// between its two crossings runs along that border.
+function polygon_clipped_by_rooms(polygon: ClipCorner[], rooms: ((point: V3) => number)[], tolerance: number, corner_between: (from: ClipCorner, to: ClipCorner, share: number) => ClipCorner): ClipCorner[] {
+  let clipped = polygon;
+  for (const room of rooms) {
+    const is_inside = clipped.map((corner) => room(corner.point) >= -tolerance);
+    if (is_inside.every((inside) => inside)) continue;
+    if (!is_inside.some((inside) => inside)) return [];
+    const before = clipped;
+    clipped = [];
+    before.forEach((current, k) => {
+      const next_number = (k + 1) % before.length, next = before[next_number];
+      if (is_inside[k]) clipped.push(current);
+      if (is_inside[k] === is_inside[next_number]) return;
+      // Halve [inside end, outside end], as shares from `current`.
+      let inside_share = is_inside[k] ? 0 : 1, outside_share = 1 - inside_share;
+      for (let halving = 0; halving < BORDER_CROSSING_HALVINGS; halving++) {
+        const middle = (inside_share + outside_share) / 2;
+        if (room(corner_between(current, next, middle).point) >= -tolerance) inside_share = middle;
+        else outside_share = middle;
+      }
+      // Leaving: the side from here runs along the border to where the polygon comes back in.
+      // Coming back in: the side from here is the rest of the side it crossed.
+      clipped.push({ ...corner_between(current, next, inside_share), is_border_after: is_inside[k] ? true : current.is_border_after });
+    });
+  }
+  return clipped;
+}
 
 // The outer bound after `flat_cut_count` flat cuts and the curved cuts `curved_cuts`, cut into
-// small pieces for drawing sorted by depth. The flat faces (as outer_bound_faces) cut into small
-// triangles, those whose centre a curved cut removes dropped; each curved cut's sheet cut into a
-// grid, the cells whose centre is outside the box, a flat cut or another curved cut dropped (so
-// its edges are jagged). The edge pieces: the flat faces' edges in short pieces, those a curved
-// cut removes dropped, and the sides of the kept sheet cells that border a dropped one.
+// pieces for drawing sorted by depth.
+//
+// - The flat faces (as outer_bound_faces), fanned into triangles. A fan triangle no curved cut
+//   reaches is one piece; one that a curved cut crosses is cut into small triangles, each kept
+//   whole, dropped, or clipped along the curved cuts.
+// - Each curved cut's sheet cut into a grid; each cell kept whole, dropped, or clipped along the
+//   box, the flat cuts and the other curved cuts, in the sheet's own (s, w) (so the clipped cell
+//   stays on the sheet). A curved cut of bend 0 (a flat cut chosen with the bent ones) is the
+//   same, its sheet a plane. Clipped against one plane or cut at a time, so corners stay sharp.
+// - The edge pieces: the flat faces' edges in short pieces, cut short where a curved cut removes
+//   part of them, and the border sides of every clipped piece.
+//
+// A piece is kept whole when all its corners are inside, dropped when none is (a border that
+// enters and leaves a piece between its corners is missed; pieces are small near borders).
 export function outer_bound_pieces(outer_bound: OuterBoundByFlatCuts, start_box: StartBox, flat_cut_count: number, curved_cuts: CurvedCut[]): { pieces: OuterBoundPiece[]; edge_pieces: OuterBoundEdgePiece[] } {
   const half_diagonal = start_box_half_diagonal(start_box);
   const tolerance = INSIDE_TOLERANCE_SHARE * half_diagonal, piece_size = PIECE_SIZE_SHARE * half_diagonal;
   const planes = [...outer_bound.start_box_planes, ...outer_bound.flat_cuts.slice(0, flat_cut_count)];
-  const is_inside_curved_cuts = (point: V3, except: number): boolean => curved_cuts.every((cut, k) => k === except || room_below_curved_cut(cut, point) >= -tolerance);
-  const is_inside_planes = (point: V3): boolean => planes.every((plane) => plane.offset - v3_dot(plane.normal, point) >= -tolerance);
   const pieces: OuterBoundPiece[] = [], edge_pieces: OuterBoundEdgePiece[] = [];
+  // The smallest room in the curved cuts (all but number `except`), and in the planes.
+  const room_in_curved_cuts = (point: V3, except: number): number => {
+    let room = Infinity;
+    curved_cuts.forEach((cut, k) => { if (k !== except) room = Math.min(room, room_below_curved_cut(cut, point)); });
+    return room;
+  };
+  const room_in_planes = (point: V3): number => {
+    let room = Infinity;
+    for (const plane of planes) room = Math.min(room, plane.offset - v3_dot(plane.normal, point));
+    return room;
+  };
+  // The same, one room per plane and per curved cut, for clipping in turn.
+  const plane_rooms = planes.map((plane) => (point: V3): number => plane.offset - v3_dot(plane.normal, point));
+  const curved_cut_rooms = curved_cuts.map((cut) => (point: V3): number => room_below_curved_cut(cut, point));
+  // Adds `corners` (all inside, a convex piece, or some outside, then clipped) as a piece and its
+  // border sides as edge pieces; nothing when none is inside.
+  type MadeBy = { flat_cut_number: number | null; curved_cut_number: number | null };
+  const add_clipped_piece = (corners: ClipCorner[], rooms: ((point: V3) => number)[], corner_between: (from: ClipCorner, to: ClipCorner, share: number) => ClipCorner, outward_normal: V3, made_by: MadeBy): void => {
+    const clipped = polygon_clipped_by_rooms(corners, rooms, tolerance, corner_between);
+    if (clipped.length < 3) return;
+    pieces.push({ corners: clipped.map((corner) => corner.point), outward_normal, ...made_by });
+    clipped.forEach((corner, k) => {
+      const next = clipped[(k + 1) % clipped.length];
+      if (corner.is_border_after) edge_pieces.push({ from: corner.point, to: next.point, outward_normal, ...made_by });
+    });
+  };
+  const flat_corner = (point: V3): ClipCorner => ({ point, s: 0, w: 0, is_border_after: false });
+  const flat_corner_between = (from: ClipCorner, to: ClipCorner, share: number): ClipCorner => flat_corner(v3_add(from.point, v3_scale(v3_sub(to.point, from.point), share)));
+  const room_on_flat_face = (point: V3): number => room_in_curved_cuts(point, -1);
 
   for (const face of outer_bound_faces(outer_bound, start_box, flat_cut_count)) {
     const made_by = { flat_cut_number: face.flat_cut_number, curved_cut_number: null };
-    // The face fanned into triangles from its first corner, each cut into levels² small ones.
+    const outward_normal = face.plane.normal;
+    // The face fanned into triangles from its first corner; near a curved cut each cut into
+    // levels² small ones.
     for (let k = 1; k + 1 < face.corners.length; k++) {
       const [a, b, c] = [face.corners[0], face.corners[k], face.corners[k + 1]];
       const longest = Math.max(v3_length(v3_sub(b, a)), v3_length(v3_sub(c, b)), v3_length(v3_sub(a, c)));
       const levels = Math.max(1, Math.ceil(longest / piece_size));
       const grid_point = (i: number, j: number): V3 => v3_add(a, v3_add(v3_scale(v3_sub(b, a), i / levels), v3_scale(v3_sub(c, a), j / levels)));
+      const small_triangles: V3[][] = [];
       for (let i = 0; i < levels; i++) {
         for (let j = 0; i + j < levels; j++) {
-          const small_triangles = [[grid_point(i, j), grid_point(i + 1, j), grid_point(i, j + 1)]];
+          small_triangles.push([grid_point(i, j), grid_point(i + 1, j), grid_point(i, j + 1)]);
           if (i + j + 1 < levels) small_triangles.push([grid_point(i + 1, j), grid_point(i + 1, j + 1), grid_point(i, j + 1)]);
-          for (const corners of small_triangles) {
-            const centre = v3_scale(v3_add(v3_add(corners[0], corners[1]), corners[2]), 1 / 3);
-            if (is_inside_curved_cuts(centre, -1)) pieces.push({ corners, outward_normal: face.plane.normal, ...made_by });
-          }
         }
       }
+      const is_small_triangle_whole = small_triangles.map((corners) => corners.every((corner) => room_on_flat_face(corner) >= -tolerance));
+      if (is_small_triangle_whole.every((is_whole) => is_whole)) {
+        pieces.push({ corners: [a, b, c], outward_normal, ...made_by });
+        continue;
+      }
+      small_triangles.forEach((corners, number) => {
+        if (is_small_triangle_whole[number]) pieces.push({ corners, outward_normal, ...made_by });
+        else add_clipped_piece(corners.map(flat_corner), curved_cut_rooms, flat_corner_between, outward_normal, made_by);
+      });
     }
+    // The face's edges in short pieces, each cut short where a curved cut removes one end; the
+    // pieces kept whole joined back into runs.
     face.corners.forEach((from, k) => {
       const to = face.corners[(k + 1) % face.corners.length];
       const steps = Math.max(1, Math.ceil(v3_length(v3_sub(to, from)) / piece_size));
+      const point_at = (share: number): V3 => v3_add(from, v3_scale(v3_sub(to, from), share));
+      let run_from: V3 | null = null;
+      const end_run = (run_to: V3): void => {
+        if (run_from !== null) edge_pieces.push({ from: run_from, to: run_to, outward_normal, ...made_by });
+        run_from = null;
+      };
       for (let step = 0; step < steps; step++) {
-        const piece_from = v3_add(from, v3_scale(v3_sub(to, from), step / steps)), piece_to = v3_add(from, v3_scale(v3_sub(to, from), (step + 1) / steps));
-        if (is_inside_curved_cuts(v3_scale(v3_add(piece_from, piece_to), 0.5), -1)) edge_pieces.push({ from: piece_from, to: piece_to, ...made_by });
+        const step_from = step / steps, step_to = (step + 1) / steps;
+        const is_from_inside = room_on_flat_face(point_at(step_from)) >= -tolerance, is_to_inside = room_on_flat_face(point_at(step_to)) >= -tolerance;
+        if (is_from_inside && is_to_inside) {
+          if (run_from === null) run_from = point_at(step_from);
+          continue;
+        }
+        if (!is_from_inside && !is_to_inside) { end_run(point_at(step_from)); continue; }
+        let inside_share = is_from_inside ? step_from : step_to, outside_share = is_from_inside ? step_to : step_from;
+        for (let halving = 0; halving < BORDER_CROSSING_HALVINGS; halving++) {
+          const middle = (inside_share + outside_share) / 2;
+          if (room_on_flat_face(point_at(middle)) >= -tolerance) inside_share = middle;
+          else outside_share = middle;
+        }
+        if (is_from_inside) {
+          if (run_from === null) run_from = point_at(step_from);
+          end_run(point_at(inside_share));
+        } else {
+          run_from = point_at(inside_share);
+        }
       }
+      end_run(to);
     });
   }
 
@@ -357,27 +516,37 @@ export function outer_bound_pieces(outer_bound: OuterBoundByFlatCuts, start_box:
     const cells = CURVED_SHEET_GRID_CELLS, cell_size = (2 * half_diagonal) / cells;
     const sheet_point = (s: number, w: number): V3 =>
       v3_add(v3_add(v3_scale(cut.bend_direction, cut.deepest_line + s), v3_scale(along_line, w)), v3_scale(cut.normal, cut.offset + cut.bend * s * s));
+    const sheet_corner = (s: number, w: number): ClipCorner => ({ point: sheet_point(s, w), s, w, is_border_after: false });
+    const sheet_corner_between = (from: ClipCorner, to: ClipCorner, share: number): ClipCorner => sheet_corner(from.s + (to.s - from.s) * share, from.w + (to.w - from.w) * share);
+    const room_on_sheet = (point: V3): number => Math.min(room_in_planes(point), room_in_curved_cuts(point, cut_number));
+    const rooms_on_sheet = [...plane_rooms, ...curved_cut_rooms.filter((_, k) => k !== cut_number)];
     const s_of = (row: number) => s_centre - half_diagonal + row * cell_size, w_of = (column: number) => w_centre - half_diagonal + column * cell_size;
-    const is_kept: boolean[] = [];
-    for (let row = 0; row < cells; row++) {
-      for (let column = 0; column < cells; column++) {
-        const centre = sheet_point(s_of(row + 0.5), w_of(column + 0.5));
-        is_kept.push(is_inside_planes(centre) && is_inside_curved_cuts(centre, cut_number));
-      }
+    // Inside or not per grid corner, so each corner is tested once.
+    const is_grid_corner_inside: boolean[] = [];
+    for (let row = 0; row <= cells; row++) {
+      for (let column = 0; column <= cells; column++) is_grid_corner_inside.push(room_on_sheet(sheet_point(s_of(row), w_of(column))) >= -tolerance);
     }
-    const is_cell_kept = (row: number, column: number): boolean => row >= 0 && row < cells && column >= 0 && column < cells && is_kept[row * cells + column];
     for (let row = 0; row < cells; row++) {
       for (let column = 0; column < cells; column++) {
-        if (!is_cell_kept(row, column)) continue;
-        const corner = (row_step: number, column_step: number) => sheet_point(s_of(row + row_step), w_of(column + column_step));
-        const corners = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)];
+        const corner_steps = [[0, 0], [1, 0], [1, 1], [0, 1]];
+        const inside_count = corner_steps.filter(([row_step, column_step]) => is_grid_corner_inside[(row + row_step) * (cells + 1) + column + column_step]).length;
+        // A cell with no corner inside is still clipped when a grid corner next to it is inside:
+        // a corner of the outer bound (where borders meet at a sharp angle) may poke into it.
+        if (inside_count === 0) {
+          let is_near_inside = false;
+          for (let near_row = Math.max(0, row - 1); near_row <= Math.min(cells, row + 2); near_row++) {
+            for (let near_column = Math.max(0, column - 1); near_column <= Math.min(cells, column + 2); near_column++) {
+              if (is_grid_corner_inside[near_row * (cells + 1) + near_column]) is_near_inside = true;
+            }
+          }
+          if (!is_near_inside) continue;
+        }
+        const corners = corner_steps.map(([row_step, column_step]) => sheet_corner(s_of(row + row_step), w_of(column + column_step)));
         // The outward normal: the gradient of n·p - k (u·p - u0)², n - 2 k s u.
         const outward = v3_sub(cut.normal, v3_scale(cut.bend_direction, 2 * cut.bend * s_of(row + 0.5)));
-        pieces.push({ corners, outward_normal: v3_scale(outward, 1 / v3_length(outward)), ...made_by });
-        const sides: [number, number, V3, V3][] = [[row - 1, column, corners[0], corners[3]], [row + 1, column, corners[1], corners[2]], [row, column - 1, corners[0], corners[1]], [row, column + 1, corners[3], corners[2]]];
-        for (const [next_row, next_column, from, to] of sides) {
-          if (!is_cell_kept(next_row, next_column)) edge_pieces.push({ from, to, ...made_by });
-        }
+        const outward_normal = v3_scale(outward, 1 / v3_length(outward));
+        if (inside_count === 4) pieces.push({ corners: corners.map((corner) => corner.point), outward_normal, ...made_by });
+        else add_clipped_piece(corners, rooms_on_sheet, sheet_corner_between, outward_normal, made_by);
       }
     }
   });

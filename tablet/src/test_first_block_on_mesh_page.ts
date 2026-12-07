@@ -43,6 +43,17 @@
 // all green. With 0 curved cuts the picture is step 5's. The text line adds the mean and largest
 // for the cuts shown and for 0 to 4 curved cuts at the number of flat cuts shown.
 //
+// After step 6 (Khoa): one kind of cut, one slider. A flat cut is a curved cut with bend 0; all
+// CUTS_COMPUTED cuts are chosen from the start box alone out of one candidate set (flat and bent),
+// computed once at load. One slider "cuts" (0 to 16) replaces the two; the chart and the text line
+// are against the number of cuts. Bend-0 cuts green, bent blue, the newest yellow. Always drawn
+// as pieces (the step 5 drawing above is gone from the page); the pieces' borders are clipped
+// smooth. A face on a flat cut or the start box rests on a plane that holds the whole outer bound
+// and the bone, so turned away it is behind both everywhere and facing it in front of both: those
+// are drawn first and last, only the bent pieces are sorted in among the mesh triangles.
+// "solid" (a checkbox): the outer bound opaque and shaded by the mesh's light, only the pieces
+// facing the eye, without the bone, to see the shape the cuts make.
+//
 // Drawn on a plain 2D canvas, far to near (no depth buffer): the box's edges and corners behind
 // its centre are drawn before the mesh, so the mesh covers them where it is in front, and the
 // others after it; the block's lines and block corners the same way. The block's patches are
@@ -64,14 +75,13 @@ import {
   start_box_half_diagonal,
   start_box_of_mesh,
 } from "./first_block_on_mesh";
-import { V2, V3, v3_add, v3_dot, v3_lerp, v3_scale, v3_sub } from "./math";
+import { V2, V3, v3_add, v3_dot, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshPictureTriangle, mesh_picture_triangles } from "./mesh_picture";
 import { MeshTriangles, SideView, picture_point_mm, side_view_turned, side_view_where_mesh_is_thinnest } from "./outline_of_mesh";
-import { FLAT_CUTS_COMPUTED, OuterBoundByFlatCuts, OuterBoundFace, outer_bound_by_flat_cuts, outer_bound_faces } from "./outer_bound_by_flat_cuts";
+import { OuterBoundByFlatCuts, outer_bound_by_flat_cuts } from "./outer_bound_by_flat_cuts";
 import { WORLD_PER_MM } from "./reference_skull_view";
 import {
-  CURVED_CUTS_COMPUTED,
-  CurvedCutCandidates,
+  CUTS_COMPUTED,
   OuterBoundEdgePiece,
   OuterBoundPiece,
   OuterBoundWithCurvedCuts,
@@ -122,6 +132,8 @@ const OUTER_BOUND_BEHIND_ALPHA = 0.4;
 // Step 6, the pieces made by a curved cut (the newest one yellow, as a newest flat cut). Chosen by
 // Claude.
 const CURVED_CUT_FACE_COLOR = "116, 143, 252";
+// The edges on the solid outer bound ("solid" on). Chosen by Claude.
+const OUTER_BOUND_SOLID_EDGE_COLOR = "rgba(20, 20, 30, 0.7)";
 
 const canvas = document.getElementById("block_canvas") as HTMLCanvasElement;
 const status_line = document.getElementById("block_status") as HTMLParagraphElement;
@@ -131,15 +143,15 @@ const fitted_curves_switch = document.getElementById("block_fitted_curves") as H
 // "outer_bound", the outer bound by flat cuts instead of a block.
 const block_target_choice = document.getElementById("block_target") as HTMLSelectElement;
 const block_fitted_curves_label = document.getElementById("block_fitted_curves_label") as HTMLLabelElement;
-// Step 5: how many flat cuts the outer bound shows, and that number written next to the slider.
-const flat_cut_count_slider = document.getElementById("flat_cut_count") as HTMLInputElement;
-const flat_cut_count_label = document.getElementById("flat_cut_count_label") as HTMLLabelElement;
-const flat_cut_count_shown = document.getElementById("flat_cut_count_shown") as HTMLSpanElement;
-const flat_cut_chart = document.getElementById("flat_cut_chart") as HTMLCanvasElement;
-// Step 6: how many curved cuts, after the flat cuts.
-const curved_cut_count_slider = document.getElementById("curved_cut_count") as HTMLInputElement;
-const curved_cut_count_label = document.getElementById("curved_cut_count_label") as HTMLLabelElement;
-const curved_cut_count_shown = document.getElementById("curved_cut_count_shown") as HTMLSpanElement;
+// Step 5: how many cuts the outer bound shows, and that number written next to the slider (after
+// step 6: one slider for flat and bent cuts, which replaced "flat cuts" and "curved cuts").
+const cut_count_slider = document.getElementById("cut_count") as HTMLInputElement;
+const cut_count_label = document.getElementById("cut_count_label") as HTMLLabelElement;
+const cut_count_shown = document.getElementById("cut_count_shown") as HTMLSpanElement;
+const cut_chart = document.getElementById("cut_chart") as HTMLCanvasElement;
+// Checked: the outer bound drawn as an opaque shaded solid, without the bone.
+const outer_bound_solid_switch = document.getElementById("outer_bound_solid") as HTMLInputElement;
+const outer_bound_solid_label = document.getElementById("outer_bound_solid_label") as HTMLLabelElement;
 
 // What a block is laid on (step 4): the bone's mesh itself, or its convex hull.
 type BlockTarget = "bone" | "hull";
@@ -157,11 +169,10 @@ let shown_shape: {
   mesh: MeshTriangles;
   start_box: StartBox;
   blocks_on_target: Record<BlockTarget, BlocksOnTarget>;
+  // The start box's planes and the measured points (its flat cuts are no longer shown).
   outer_bound: OuterBoundByFlatCuts;
-  // Step 6: the curved cut candidates (computed once), and the curved cuts per number of flat
-  // cuts, computed when that number is first shown.
-  curved_cut_candidates: CurvedCutCandidates;
-  curved_cuts_of_flat_cut_count: Map<number, OuterBoundWithCurvedCuts>;
+  // The CUTS_COMPUTED cuts (flat and bent) from the start box alone, computed once at load.
+  cuts: OuterBoundWithCurvedCuts;
 } | null = null;
 // Where it is seen from; its centre is the start box's centre, so turning keeps the box in place.
 let shown_view: SideView | null = null;
@@ -359,91 +370,90 @@ function draw_red_dot_part(context: CanvasRenderingContext2D, furthest_mesh_poin
   context.globalAlpha = 1;
 }
 
-// One face of the outer bound (step 5): filled see-through, its edges solid, in the colour of
-// what made it (FLAT_CUT_FACE_COLOR, NEWEST_FLAT_CUT_FACE_COLOR for cut number `cut_count`,
-// START_BOX_FACE_COLOR); fainter when turned away from the eye (`is_turned_away`).
-function draw_outer_bound_face(context: CanvasRenderingContext2D, face: OuterBoundFace, cut_count: number, is_turned_away: boolean, canvas_point_of_world: (position: V3) => V2): void {
-  const color = face.flat_cut_number === null ? START_BOX_FACE_COLOR : face.flat_cut_number === cut_count ? NEWEST_FLAT_CUT_FACE_COLOR : FLAT_CUT_FACE_COLOR;
-  const points = face.corners.map(canvas_point_of_world);
-  context.beginPath();
-  context.moveTo(points[0].x, points[0].y);
-  for (const point of points.slice(1)) context.lineTo(point.x, point.y);
-  context.closePath();
-  context.globalAlpha = is_turned_away ? OUTER_BOUND_BEHIND_ALPHA : 1;
-  context.fillStyle = `rgba(${color}, ${OUTER_BOUND_FILL_ALPHA})`;
-  context.fill();
-  context.strokeStyle = `rgba(${color}, ${OUTER_BOUND_EDGE_ALPHA})`;
-  context.lineWidth = 1.5;
-  context.lineJoin = "round";
-  context.stroke();
-  context.globalAlpha = 1;
+// The number of cuts the slider asks for (flat and bent).
+function cut_count(): number {
+  return Math.min(Number(cut_count_slider.value), CUTS_COMPUTED);
 }
 
-// Step 5: the number of flat cuts the slider asks for.
-function flat_cut_count(): number {
-  return Math.min(Number(flat_cut_count_slider.value), shown_shape?.outer_bound.flat_cuts.length ?? 0);
-}
-
-// Step 6: the number of curved cuts the slider asks for.
-function curved_cut_count(): number {
-  return Math.min(Number(curved_cut_count_slider.value), CURVED_CUTS_COMPUTED);
-}
-
-// Step 6: the curved cuts after the number of flat cuts shown, computed the first time (about
-// half a second on the phalanx) and kept. Logged, and checked: every vertex of the bone and every
-// edge's midpoint inside every curved cut chosen (they rest on the bone).
-function curved_cuts_shown(): OuterBoundWithCurvedCuts {
-  const shape = shown_shape!;
-  const flat_count = flat_cut_count();
-  const known = shape.curved_cuts_of_flat_cut_count.get(flat_count);
-  if (known !== undefined) return known;
+// All CUTS_COMPUTED cuts from the start box alone, from `candidates` (about 2 to 3 s on the
+// phalanx), logged, and checked: every vertex of the bone and every edge's midpoint inside every
+// cut chosen (they rest on the bone).
+function cuts_from_start_box(mesh: MeshTriangles, outer_bound: OuterBoundByFlatCuts, candidates: ReturnType<typeof curved_cut_candidates>): OuterBoundWithCurvedCuts {
   const started = performance.now();
-  const curved = curved_cuts_after_flat_cuts(shape.curved_cut_candidates, shape.outer_bound, flat_count);
-  shape.curved_cuts_of_flat_cut_count.set(flat_count, curved);
+  const cuts = curved_cuts_after_flat_cuts(candidates, outer_bound, 0, CUTS_COMPUTED);
   console.log(
-    `${PAGE_NAME}: curved cuts after ${flat_count} flat cuts (${(performance.now() - started).toFixed(0)} ms), mean / largest in mm: ` +
-      curved.distance_after_curved_cuts.map((distance, count) => `${count}: ${(distance.mean / WORLD_PER_MM).toFixed(3)} / ${(distance.largest / WORLD_PER_MM).toFixed(3)}`).join(", "),
+    `${PAGE_NAME}: ${CUTS_COMPUTED} cuts from the start box (${(performance.now() - started).toFixed(0)} ms), mean / largest in mm: ` +
+      cuts.distance_after_curved_cuts.map((distance, count) => `${count}: ${(distance.mean / WORLD_PER_MM).toFixed(3)} / ${(distance.largest / WORLD_PER_MM).toFixed(3)}`).join(", ") +
+      `; ${cut_kinds_text(cuts)}`,
   );
-  const { mesh } = shape;
   const checked_points = [...new Set(mesh.triangle_indices)].map((index) => mesh.positions[index]);
   for (let corner = 0; corner < mesh.triangle_indices.length; corner += 3) {
     for (let k = 0; k < 3; k++) {
       checked_points.push(v3_lerp(mesh.positions[mesh.triangle_indices[corner + k]], mesh.positions[mesh.triangle_indices[corner + ((k + 1) % 3)]], 0.5));
     }
   }
-  const largest_beyond = Math.max(...curved.curved_cuts.flatMap((cut) => checked_points.map((point) => -room_below_curved_cut(cut, point))));
-  if (largest_beyond / WORLD_PER_MM > 1e-6) console.error(`${PAGE_NAME}: a bone vertex or edge midpoint is ${(largest_beyond / WORLD_PER_MM).toExponential(2)} mm beyond a curved cut`);
-  return curved;
+  const largest_beyond = Math.max(...cuts.curved_cuts.flatMap((cut) => checked_points.map((point) => -room_below_curved_cut(cut, point))));
+  if (largest_beyond / WORLD_PER_MM > 1e-6) console.error(`${PAGE_NAME}: a bone vertex or edge midpoint is ${(largest_beyond / WORLD_PER_MM).toExponential(2)} mm beyond a cut`);
+  return cuts;
 }
 
-// Step 6: the outer bound's pieces for `flat_count` flat cuts and the first `curved_count` of
-// `curved`, kept for the last numbers asked (a drag redraws often, the numbers stay).
-let outer_bound_pieces_kept: { key: string; pieces: ReturnType<typeof outer_bound_pieces> } | null = null;
-function outer_bound_pieces_shown(flat_count: number, curved_count: number, curved: OuterBoundWithCurvedCuts): ReturnType<typeof outer_bound_pieces> {
-  const key = `${flat_count} ${curved_count}`;
-  if (outer_bound_pieces_kept?.key !== key) {
-    outer_bound_pieces_kept = { key, pieces: outer_bound_pieces(shown_shape!.outer_bound, shown_shape!.start_box, flat_count, curved.curved_cuts.slice(0, curved_count)) };
+// Per chosen cut whether it is flat (bend 0) or bent: "1: bent, 2: flat, ...".
+function cut_kinds_text(cuts: OuterBoundWithCurvedCuts): string {
+  return cuts.curved_cuts.map((cut, number) => `${number + 1}: ${cut.bend === 0 ? "flat" : "bent"}`).join(", ");
+}
+
+// The outer bound's pieces for the first `count` cuts, kept for the last count asked (a drag
+// redraws often, the count stays).
+let outer_bound_pieces_kept: { count: number; pieces: ReturnType<typeof outer_bound_pieces> } | null = null;
+function outer_bound_pieces_shown(count: number): ReturnType<typeof outer_bound_pieces> {
+  if (outer_bound_pieces_kept?.count !== count) {
+    const started = performance.now();
+    outer_bound_pieces_kept = { count, pieces: outer_bound_pieces(shown_shape!.outer_bound, shown_shape!.start_box, 0, shown_shape!.cuts.curved_cuts.slice(0, count)) };
+    console.log(`${PAGE_NAME}: outer bound with ${count} cuts: ${outer_bound_pieces_kept.pieces.pieces.length} pieces, ${outer_bound_pieces_kept.pieces.edge_pieces.length} edge pieces (${(performance.now() - started).toFixed(0)} ms)`);
   }
   return outer_bound_pieces_kept.pieces;
 }
 
-// Step 6: the colour of a piece of the outer bound with `curved_count` curved cuts shown: the
-// newest curved cut yellow, the others blue, flat cuts green, the start box orange.
-function outer_bound_piece_color(piece: OuterBoundPiece | OuterBoundEdgePiece, curved_count: number): string {
-  if (piece.curved_cut_number !== null) return piece.curved_cut_number === curved_count ? NEWEST_FLAT_CUT_FACE_COLOR : CURVED_CUT_FACE_COLOR;
-  return piece.flat_cut_number === null ? START_BOX_FACE_COLOR : FLAT_CUT_FACE_COLOR;
+// Whether a piece lies on a plane: a start box face or a cut of bend 0.
+function is_piece_on_plane(piece: OuterBoundPiece | OuterBoundEdgePiece): boolean {
+  return piece.curved_cut_number === null || shown_shape!.cuts.curved_cuts[piece.curved_cut_number - 1].bend === 0;
 }
 
-// Step 6: the outer bound's pieces and edge pieces as picture items, each by its centre's depth;
-// fainter where turned away from the eye (as draw_outer_bound_face). Edge pieces moved a little
-// towards the eye, so they draw over the pieces they border.
-function outer_bound_piece_items(pieces: OuterBoundPiece[], edge_pieces: OuterBoundEdgePiece[], curved_count: number, view: SideView, canvas_point_of_world: (position: V3) => V2): PictureItem[] {
+// The colour of a piece of the outer bound with `count` cuts shown: the newest cut yellow, the
+// other bent cuts blue, the flat (bend 0) cuts green, the start box orange.
+function outer_bound_piece_color(piece: OuterBoundPiece | OuterBoundEdgePiece, count: number): string {
+  if (piece.curved_cut_number === null) return START_BOX_FACE_COLOR;
+  if (piece.curved_cut_number === count) return NEWEST_FLAT_CUT_FACE_COLOR;
+  return shown_shape!.cuts.curved_cuts[piece.curved_cut_number - 1].bend === 0 ? FLAT_CUT_FACE_COLOR : CURVED_CUT_FACE_COLOR;
+}
+
+// The outer bound's pieces and edge pieces as picture items in three lists:
+// - `behind_all`: those on a plane turned away from the eye (the plane holds the whole outer
+//   bound and the bone, so along every line of sight they are behind both), drawn first;
+// - `sorted`: those on a bent cut, each by its centre's depth, sorted in among the mesh triangles;
+// - `in_front_of_all`: those on a plane facing the eye (in front of everything), drawn last.
+// Edge pieces after the pieces in each list, the sorted ones moved a little towards the eye, so
+// they draw over the pieces they border. See-through: pieces fainter when turned away (as step
+// 5's faces). `is_solid`: only what faces the eye, the pieces opaque and shaded by the mesh's
+// light (mesh_picture.ts) by their outward normal, each stroked in its own colour over the seams.
+type OuterBoundPictureItems = { behind_all: PictureItem[]; sorted: PictureItem[]; in_front_of_all: PictureItem[] };
+function outer_bound_piece_items(pieces: OuterBoundPiece[], edge_pieces: OuterBoundEdgePiece[], count: number, view: SideView, canvas_point_of_world: (position: V3) => V2, is_solid: boolean): OuterBoundPictureItems {
   const depth_of = (position: V3): number => v3_dot(position, view.view_direction);
-  const items: PictureItem[] = pieces.map((piece) => {
+  const toward_light = v3_normalize(v3_add(v3_scale(view.view_direction, -1), v3_add(v3_scale(view.picture_x, 0.35), v3_scale(view.picture_y, 0.5))));
+  const items: OuterBoundPictureItems = { behind_all: [], sorted: [], in_front_of_all: [] };
+  const add_item = (piece: OuterBoundPiece | OuterBoundEdgePiece, is_turned_away: boolean, item: PictureItem): void => {
+    if (!is_piece_on_plane(piece)) items.sorted.push(item);
+    else if (is_turned_away) items.behind_all.push(item);
+    else items.in_front_of_all.push(item);
+  };
+  for (const piece of pieces) {
+    const is_turned_away = v3_dot(piece.outward_normal, view.view_direction) > 0;
+    if (is_solid && is_turned_away) continue;
     const centre = v3_scale(piece.corners.reduce(v3_add), 1 / piece.corners.length);
-    const alpha = v3_dot(piece.outward_normal, view.view_direction) > 0 ? OUTER_BOUND_BEHIND_ALPHA : 1;
-    const color = outer_bound_piece_color(piece, curved_count);
-    return {
+    const color = outer_bound_piece_color(piece, count);
+    const brightness = 0.35 + 0.65 * Math.max(0, v3_dot(piece.outward_normal, toward_light));
+    const solid_color = `rgb(${color.split(",").map((part) => Math.round(Number(part) * brightness)).join(", ")})`;
+    add_item(piece, is_turned_away, {
       depth: depth_of(centre),
       draw_item: (context) => {
         const points = piece.corners.map(canvas_point_of_world);
@@ -451,25 +461,37 @@ function outer_bound_piece_items(pieces: OuterBoundPiece[], edge_pieces: OuterBo
         context.moveTo(points[0].x, points[0].y);
         for (const point of points.slice(1)) context.lineTo(point.x, point.y);
         context.closePath();
-        context.globalAlpha = alpha;
+        if (is_solid) {
+          context.fillStyle = solid_color;
+          context.fill();
+          context.strokeStyle = solid_color;
+          context.lineWidth = 0.75;
+          context.lineJoin = "round";
+          context.stroke();
+          return;
+        }
+        context.globalAlpha = is_turned_away ? OUTER_BOUND_BEHIND_ALPHA : 1;
         context.fillStyle = `rgba(${color}, ${OUTER_BOUND_FILL_ALPHA})`;
         context.fill();
         context.globalAlpha = 1;
       },
-    };
-  });
+    });
+  }
   for (const edge_piece of edge_pieces) {
-    const color = outer_bound_piece_color(edge_piece, curved_count);
+    const is_turned_away = v3_dot(edge_piece.outward_normal, view.view_direction) > 0;
+    if (is_solid && is_turned_away) continue;
+    const color = outer_bound_piece_color(edge_piece, count);
     const middle = v3_lerp(edge_piece.from, edge_piece.to, 0.5);
-    items.push({
+    add_item(edge_piece, is_turned_away, {
       depth: depth_of(middle) - 1e-6,
       draw_item: (context) => {
         const from = canvas_point_of_world(edge_piece.from), to = canvas_point_of_world(edge_piece.to);
         context.beginPath();
         context.moveTo(from.x, from.y);
         context.lineTo(to.x, to.y);
-        context.strokeStyle = `rgba(${color}, ${OUTER_BOUND_EDGE_ALPHA})`;
-        context.lineWidth = 1.5;
+        // On the solid the made-by colour would vanish on a lit face: dark lines instead.
+        context.strokeStyle = is_solid ? OUTER_BOUND_SOLID_EDGE_COLOR : `rgba(${color}, ${OUTER_BOUND_EDGE_ALPHA})`;
+        context.lineWidth = is_solid ? 1 : 1.5;
         context.lineCap = "round";
         context.stroke();
       },
@@ -480,16 +502,17 @@ function outer_bound_piece_items(pieces: OuterBoundPiece[], edge_pieces: OuterBo
 
 // Step 5: the small chart of the mean (solid) and largest (dashed) distance against the number of
 // flat cuts, 0 at the left; the number shown marked with dots. y from 0 to the largest at 0 cuts.
-function draw_flat_cut_chart(): void {
+// After step 6: against the number of cuts (flat and bent), 0 to CUTS_COMPUTED.
+function draw_cut_chart(): void {
   const device_pixel_ratio = window.devicePixelRatio || 1;
-  flat_cut_chart.width = Math.round(flat_cut_chart.clientWidth * device_pixel_ratio);
-  flat_cut_chart.height = Math.round(flat_cut_chart.clientHeight * device_pixel_ratio);
-  const context = flat_cut_chart.getContext("2d")!;
+  cut_chart.width = Math.round(cut_chart.clientWidth * device_pixel_ratio);
+  cut_chart.height = Math.round(cut_chart.clientHeight * device_pixel_ratio);
+  const context = cut_chart.getContext("2d")!;
   context.setTransform(device_pixel_ratio, 0, 0, device_pixel_ratio, 0, 0);
-  const width = flat_cut_chart.clientWidth, height = flat_cut_chart.clientHeight;
+  const width = cut_chart.clientWidth, height = cut_chart.clientHeight;
   context.clearRect(0, 0, width, height);
   if (shown_shape === null) return;
-  const distances = shown_shape.outer_bound.distance_after_cuts;
+  const distances = shown_shape.cuts.distance_after_curved_cuts;
   const left = 36, right = 8, top = 8, bottom = 18;
   const highest_mm = Math.max(...distances.map((distance) => distance.largest)) / WORLD_PER_MM;
   const x_of = (cut_count: number) => left + ((width - left - right) * cut_count) / Math.max(1, distances.length - 1);
@@ -505,8 +528,8 @@ function draw_flat_cut_chart(): void {
   context.stroke();
   context.fillText(`${highest_mm.toFixed(1)} mm`, 0, top + 8);
   context.fillText("0", left - 10, height - bottom);
-  context.fillText(`flat cuts 0 .. ${distances.length - 1}`, left + 4, height - 4);
-  const shown_count = flat_cut_count();
+  context.fillText(`cuts 0 .. ${distances.length - 1}`, left + 4, height - 4);
+  const shown_count = cut_count();
   for (const [measure, dash] of [["mean", []], ["largest", [4, 3]]] as const) {
     context.beginPath();
     distances.forEach((distance, cut_count) => {
@@ -550,40 +573,35 @@ function draw(): void {
 
   const shown_kind = chosen_shown_kind();
   if (shown_kind === "outer_bound") {
-    // Step 5. The start box stays, faint, so what the cuts removed can be seen.
-    const cut_count = flat_cut_count();
-    const curved_count = curved_cut_count();
-    if (curved_count > 0) {
-      // Step 6: the pieces sorted in among the mesh triangles; the red dot behind the start box's
-      // centre sorted in too (a little towards the eye, so the triangle it is on goes first).
-      const curved = curved_cuts_shown();
-      const distance = curved.distance_after_curved_cuts[curved_count];
-      const { pieces, edge_pieces } = outer_bound_pieces_shown(cut_count, curved_count, curved);
-      draw_start_box_part(context, start_box, true, canvas_point_of_world);
-      const items = [
-        ...shown_mesh_triangles.map((triangle) => mesh_triangle_item(triangle, canvas_point)),
-        ...outer_bound_piece_items(pieces, edge_pieces, curved_count, view, canvas_point_of_world),
-        {
-          depth: v3_dot(distance.furthest_point, view.view_direction) - 1e-6,
-          draw_item: (item_context: CanvasRenderingContext2D) => draw_red_dot_part(item_context, distance.furthest_point, distance.nearest_bound_point, true, canvas_point_of_world),
-        },
-      ];
-      items.sort((first, second) => second.depth - first.depth);
-      for (const item of items) item.draw_item(context);
-      draw_start_box_part(context, start_box, false, canvas_point_of_world);
-      draw_red_dot_part(context, distance.furthest_point, distance.nearest_bound_point, false, canvas_point_of_world);
-      return;
-    }
-    const faces = outer_bound_faces(shown_shape.outer_bound, start_box, cut_count);
-    const distance = shown_shape.outer_bound.distance_after_cuts[cut_count];
-    const is_face_turned_away = (face: OuterBoundFace): boolean => v3_dot(face.plane.normal, view.view_direction) > 0;
+    // Step 5. The start box stays, faint, so what the cuts removed can be seen. After step 6
+    // always as pieces (the step 5 drawing, faces before and after the mesh, is gone): the pieces
+    // on planes turned away first, then the bent pieces sorted in among the mesh triangles with
+    // the red dot behind the start box's centre (a little towards the eye, so the triangle it is
+    // on goes first), then the pieces on planes facing the eye.
+    const count = cut_count();
+    const is_solid = outer_bound_solid_switch.checked;
+    const distance = shown_shape.cuts.distance_after_curved_cuts[count];
+    const { pieces, edge_pieces } = outer_bound_pieces_shown(count);
+    const piece_items = outer_bound_piece_items(pieces, edge_pieces, count, view, canvas_point_of_world, is_solid);
     draw_start_box_part(context, start_box, true, canvas_point_of_world);
-    for (const face of faces.filter(is_face_turned_away)) draw_outer_bound_face(context, face, cut_count, true, canvas_point_of_world);
-    // The red dot is on the bone, so in front of the faces turned away.
-    draw_red_dot_part(context, distance.furthest_point, distance.nearest_bound_point, true, canvas_point_of_world);
-    for (const triangle of shown_mesh_triangles) mesh_triangle_item(triangle, canvas_point).draw_item(context);
-    for (const face of faces.filter((face) => !is_face_turned_away(face))) draw_outer_bound_face(context, face, cut_count, false, canvas_point_of_world);
+    for (const item of piece_items.behind_all) item.draw_item(context);
+    // Solid: the bone is not drawn, and the red dot (on the bone, so inside the solid) is drawn
+    // after the solid, whole, so it still shows.
+    const items: PictureItem[] = is_solid
+      ? [...piece_items.sorted]
+      : [
+          ...shown_mesh_triangles.map((triangle) => mesh_triangle_item(triangle, canvas_point)),
+          ...piece_items.sorted,
+          {
+            depth: v3_dot(distance.furthest_point, view.view_direction) - 1e-6,
+            draw_item: (item_context: CanvasRenderingContext2D) => draw_red_dot_part(item_context, distance.furthest_point, distance.nearest_bound_point, true, canvas_point_of_world),
+          },
+        ];
+    items.sort((first, second) => second.depth - first.depth);
+    for (const item of items) item.draw_item(context);
+    for (const item of piece_items.in_front_of_all) item.draw_item(context);
     draw_start_box_part(context, start_box, false, canvas_point_of_world);
+    if (is_solid) draw_red_dot_part(context, distance.furthest_point, distance.nearest_bound_point, true, canvas_point_of_world);
     draw_red_dot_part(context, distance.furthest_point, distance.nearest_bound_point, false, canvas_point_of_world);
     return;
   }
@@ -631,35 +649,30 @@ function show_block_status(): void {
   const shown_kind = chosen_shown_kind();
   // Step 5: each control only where it applies.
   block_fitted_curves_label.hidden = shown_kind === "outer_bound";
-  flat_cut_count_label.hidden = shown_kind !== "outer_bound";
-  flat_cut_chart.hidden = shown_kind !== "outer_bound";
-  flat_cut_count_shown.textContent = String(flat_cut_count());
-  curved_cut_count_label.hidden = shown_kind !== "outer_bound";
-  curved_cut_count_shown.textContent = String(curved_cut_count());
+  cut_count_label.hidden = shown_kind !== "outer_bound";
+  cut_chart.hidden = shown_kind !== "outer_bound";
+  outer_bound_solid_label.hidden = shown_kind !== "outer_bound";
+  cut_count_shown.textContent = String(cut_count());
   const size_mm = shape_size_mm(start_box);
   const shape_text =
     `${label}: start box ${start_box.half_sizes.map((half_size) => ((2 * half_size) / WORLD_PER_MM).toFixed(1)).join(" x ")} mm ` +
     `(along the mesh's own three directions, longest first); ${mesh.triangle_indices.length / 3} triangles. `;
   if (shown_kind === "outer_bound") {
-    const distances = shown_shape.outer_bound.distance_after_cuts;
-    const cut_count = flat_cut_count();
     const in_mm = (length: number) => (length / WORLD_PER_MM).toFixed(2);
-    // Step 6: the curved cuts after the flat cuts shown (computed here the first time).
-    const curved_count = curved_cut_count();
-    const curved_distances = curved_cuts_shown().distance_after_curved_cuts;
+    // After step 6: one kind of cut (flat = bend 0), all chosen from the start box alone.
+    const count = cut_count();
+    const distances = shown_shape.cuts.distance_after_curved_cuts;
     show_status(
       shape_text +
-        `Outer bound, ${cut_count} flat cuts and ${curved_count} curved cuts: mean ${in_mm(curved_distances[curved_count].mean)} mm, largest ${in_mm(curved_distances[curved_count].largest)} mm. ` +
-        `Mean / largest in mm for 0 to ${curved_distances.length - 1} curved cuts after ${cut_count} flat cuts: ` +
-        curved_distances.map((distance, count) => `${count}: ${in_mm(distance.mean)} / ${in_mm(distance.largest)}`).join(", ") +
-        `. Outer bound, ${cut_count} flat cuts: mean ${in_mm(distances[cut_count].mean)} mm, largest ${in_mm(distances[cut_count].largest)} mm ` +
-        `(${shown_shape.outer_bound.measured_points.length} points of the bone, each to the nearest face of the outer bound). ` +
-        `Mean / largest in mm for 0 to ${distances.length - 1} flat cuts: ` +
-        distances.map((distance, count) => `${count}: ${in_mm(distance.mean)} / ${in_mm(distance.largest)}`).join(", ") +
+        `Outer bound, ${count} cuts: mean ${in_mm(distances[count].mean)} mm, largest ${in_mm(distances[count].largest)} mm ` +
+        `(${shown_shape.outer_bound.measured_points.length} points of the bone, each to the nearest border of the outer bound). ` +
+        `Mean / largest in mm for 0 to ${distances.length - 1} cuts: ` +
+        distances.map((distance, number) => `${number}: ${in_mm(distance.mean)} / ${in_mm(distance.largest)}`).join(", ") +
+        `. Cuts: ${cut_kinds_text(shown_shape.cuts)}` +
         `. The red dot is the bone point furthest from the outer bound. Drag on the picture to turn it.`,
       false,
     );
-    draw_flat_cut_chart();
+    draw_cut_chart();
     return;
   }
   const target = shown_kind;
@@ -678,16 +691,12 @@ block_target_choice.addEventListener("change", () => {
   show_block_status();
   draw();
 });
-flat_cut_count_slider.max = String(FLAT_CUTS_COMPUTED);
-flat_cut_count_slider.addEventListener("input", () => {
+cut_count_slider.max = String(CUTS_COMPUTED);
+cut_count_slider.addEventListener("input", () => {
   show_block_status();
   draw();
 });
-curved_cut_count_slider.max = String(CURVED_CUTS_COMPUTED);
-curved_cut_count_slider.addEventListener("input", () => {
-  show_block_status();
-  draw();
-});
+outer_bound_solid_switch.addEventListener("change", draw);
 
 // Turning by dragging on the canvas, as on test-outline-curves: a trackball (each turn about
 // the picture's own axes), half a turn per canvas width.
@@ -719,7 +728,7 @@ canvas.addEventListener("pointerup", end_drag);
 canvas.addEventListener("pointercancel", end_drag);
 window.addEventListener("resize", () => {
   draw();
-  if (chosen_shown_kind() === "outer_bound") draw_flat_cut_chart();
+  if (chosen_shown_kind() === "outer_bound") draw_cut_chart();
 });
 
 async function show_test_shape(): Promise<void> {
@@ -769,19 +778,18 @@ async function show_test_shape(): Promise<void> {
   const bone_vertices = [...new Set(mesh.triangle_indices)].map((index) => mesh.positions[index]);
   const largest_beyond_a_cut = Math.max(...outer_bound.flat_cuts.flatMap((cut) => bone_vertices.map((vertex) => v3_dot(cut.normal, vertex) - cut.offset)));
   if (largest_beyond_a_cut / WORLD_PER_MM > 1e-6) console.error(`${PAGE_NAME}: a bone vertex is ${(largest_beyond_a_cut / WORLD_PER_MM).toExponential(2)} mm beyond a flat cut`);
-  // Step 6: the curved cut candidates, once (the curved cuts themselves per number of flat cuts,
-  // when shown).
+  // Step 6 and after: the cut candidates (bent, and flat = bend 0), once, then all CUTS_COMPUTED
+  // cuts from the start box alone, once.
   const candidates_started = performance.now();
   const candidates = curved_cut_candidates(mesh, outer_bound.measured_points, WORLD_PER_MM);
-  console.log(`${PAGE_NAME}: ${candidates.offsets.length} curved cut candidates (${(performance.now() - candidates_started).toFixed(0)} ms)`);
+  console.log(`${PAGE_NAME}: ${candidates.offsets.length} bent and ${candidates.flat_offsets.length} flat cut candidates (${(performance.now() - candidates_started).toFixed(0)} ms)`);
   shown_shape = {
     label: TEST_SHAPE.label,
     mesh,
     start_box,
     blocks_on_target: { bone: blocks_on("bone", mesh), hull: blocks_on("hull", hull) },
     outer_bound,
-    curved_cut_candidates: candidates,
-    curved_cuts_of_flat_cut_count: new Map(),
+    cuts: cuts_from_start_box(mesh, outer_bound, candidates),
   };
   const degrees = Math.PI / 180;
   shown_view = side_view_turned({ ...side_view_where_mesh_is_thinnest(mesh), centre: start_box.centre }, FIRST_VIEW_ACROSS_DEGREES * degrees, FIRST_VIEW_UP_DOWN_DEGREES * degrees);

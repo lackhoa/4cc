@@ -58,7 +58,7 @@ export function fibonacci_sphere_directions(count: number): V3[] {
 
 // The outward unit normals of the faces of the mesh's convex hull (convex_hull_of_mesh winds
 // them so (b - a) × (c - a) points out).
-function convex_hull_face_normals(mesh: MeshTriangles): V3[] {
+export function convex_hull_face_normals(mesh: MeshTriangles): V3[] {
   const hull = convex_hull_of_mesh(mesh);
   const normals: V3[] = [];
   for (let corner = 0; corner < hull.triangle_indices.length; corner += 3) {
