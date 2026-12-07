@@ -82,10 +82,13 @@ import { OuterBoundByFlatCuts, outer_bound_by_flat_cuts } from "./outer_bound_by
 import { WORLD_PER_MM } from "./reference_skull_view";
 import {
   CUTS_COMPUTED,
+  CurvedCut,
   OuterBoundEdgePiece,
   OuterBoundPiece,
   OuterBoundWithCurvedCuts,
   curved_cut_candidates,
+  curved_cut_offset_touching,
+  curved_cut_sheet_grid,
   curved_cuts_after_flat_cuts,
   outer_bound_pieces,
   room_below_curved_cut,
@@ -134,6 +137,26 @@ const OUTER_BOUND_BEHIND_ALPHA = 0.4;
 const CURVED_CUT_FACE_COLOR = "116, 143, 252";
 // The edges on the solid outer bound ("solid" on). Chosen by Claude.
 const OUTER_BOUND_SOLID_EDGE_COLOR = "rgba(20, 20, 30, 0.7)";
+// The cut animation (Khoa: "Can you animate the cut?"): the cut's whole sheet comes in along its
+// normal from clear of the start box to where it rests on the bone, then fades out. Times in ms;
+// "play all" pauses between cuts. Chosen by Claude.
+const CUT_ANIMATION_MOVE_MS = 1000;
+const CUT_ANIMATION_FADE_MS = 400;
+const CUT_ANIMATION_PAUSE_MS = 300;
+// While the sheet moves in, the outer bound is shown carved by the cut at this many offsets
+// between where the sheet first touches it and its real offset (the last one the real cut),
+// built before the move, one per frame (each about 20 to 120 ms on the phalanx, too slow for
+// every frame).
+const CUT_ANIMATION_CARVE_STEPS = 8;
+// The sheet: cells each way, how much wider than the start box, and how far (share of the start
+// box's half diagonal) it starts clear of the start box. Yellow, as the newest cut.
+const CUT_SHEET_CELLS = 16;
+const CUT_SHEET_WIDTH_SHARE = 1.15;
+const CUT_SHEET_CLEARANCE_SHARE = 0.1;
+// Steps each way of the lattice through the start box the sheet starts clear of.
+const CUT_SHEET_BOX_LATTICE_STEPS = 8;
+const CUT_SHEET_FILL_ALPHA = 0.28;
+const CUT_SHEET_LINE_ALPHA = 0.75;
 
 const canvas = document.getElementById("block_canvas") as HTMLCanvasElement;
 const status_line = document.getElementById("block_status") as HTMLParagraphElement;
@@ -152,6 +175,10 @@ const cut_chart = document.getElementById("cut_chart") as HTMLCanvasElement;
 // Checked: the outer bound drawn as an opaque shaded solid, without the bone.
 const outer_bound_solid_switch = document.getElementById("outer_bound_solid") as HTMLInputElement;
 const outer_bound_solid_label = document.getElementById("outer_bound_solid_label") as HTMLLabelElement;
+// The cut animation's buttons: play the cut the slider is on again, or every cut from 0 up to it.
+const cut_play_buttons = document.getElementById("cut_play_buttons") as HTMLSpanElement;
+const play_cut_button = document.getElementById("play_cut") as HTMLButtonElement;
+const play_all_cuts_button = document.getElementById("play_all_cuts") as HTMLButtonElement;
 
 // What a block is laid on (step 4): the bone's mesh itself, or its convex hull.
 type BlockTarget = "bone" | "hull";
@@ -402,16 +429,179 @@ function cut_kinds_text(cuts: OuterBoundWithCurvedCuts): string {
   return cuts.curved_cuts.map((cut, number) => `${number + 1}: ${cut.bend === 0 ? "flat" : "bent"}`).join(", ");
 }
 
-// The outer bound's pieces for the first `count` cuts, kept for the last count asked (a drag
-// redraws often, the count stays).
-let outer_bound_pieces_kept: { count: number; pieces: ReturnType<typeof outer_bound_pieces> } | null = null;
-function outer_bound_pieces_shown(count: number): ReturnType<typeof outer_bound_pieces> {
-  if (outer_bound_pieces_kept?.count !== count) {
+// The outer bound's pieces for the first `count` cuts, kept per count once built (a drag redraws
+// often; the cut animation needs n - 1 and n cuts; at most CUTS_COMPUTED + 1 counts).
+type OuterBoundPieces = ReturnType<typeof outer_bound_pieces>;
+const outer_bound_pieces_kept = new Map<number, OuterBoundPieces>();
+function outer_bound_pieces_shown(count: number): OuterBoundPieces {
+  let kept = outer_bound_pieces_kept.get(count);
+  if (kept === undefined) {
     const started = performance.now();
-    outer_bound_pieces_kept = { count, pieces: outer_bound_pieces(shown_shape!.outer_bound, shown_shape!.start_box, 0, shown_shape!.cuts.curved_cuts.slice(0, count)) };
-    console.log(`${PAGE_NAME}: outer bound with ${count} cuts: ${outer_bound_pieces_kept.pieces.pieces.length} pieces, ${outer_bound_pieces_kept.pieces.edge_pieces.length} edge pieces (${(performance.now() - started).toFixed(0)} ms)`);
+    kept = outer_bound_pieces(shown_shape!.outer_bound, shown_shape!.start_box, 0, shown_shape!.cuts.curved_cuts.slice(0, count));
+    outer_bound_pieces_kept.set(count, kept);
+    console.log(`${PAGE_NAME}: outer bound with ${count} cuts: ${kept.pieces.length} pieces, ${kept.edge_pieces.length} edge pieces (${(performance.now() - started).toFixed(0)} ms)`);
   }
-  return outer_bound_pieces_kept.pieces;
+  return kept;
+}
+
+// ---- the cut animation ----
+// Playing cut n: "preparing" (the outer bound with n - 1 cuts, the sheet still clear of the start
+// box; one carve step built per frame), "moving" (the sheet in along its normal, eased, the outer
+// bound shown carved as far as the sheet has come), "fading" (the outer bound with n cuts, the
+// sheet fading out), and in "play all" "pausing" before the next cut. requestAnimationFrame only;
+// stopped by the slider, the "show" select and the buttons.
+type CutAnimation = {
+  cut_number: number;
+  // "play all": the cuts after this one up to here play next.
+  last_cut_number: number;
+  phase: "preparing" | "moving" | "fading" | "pausing";
+  phase_started_ms: number;
+  // The sheet's offset at the start, clear of the start box.
+  raised_offset: number;
+  // The outer bound carved by the cut at offsets going in, the last the real cut.
+  carve_steps: { offset: number; pieces: OuterBoundPieces }[];
+  // What is still to build before the move, one per frame.
+  preparations_left: (() => void)[];
+  frame_request: number;
+};
+let cut_animation: CutAnimation | null = null;
+
+function cut_animation_of(cut_number: number, last_cut_number: number, now_ms: number): CutAnimation {
+  const { start_box, cuts } = shown_shape!;
+  const cut = cuts.curved_cuts[cut_number - 1];
+  // Clear of the start box: touching a lattice through it (the largest n·p at a corner would be
+  // safe but far too high for a bent cut, whose arms rise), plus the clearance.
+  const lattice: V3[] = [];
+  for (let i = 0; i <= CUT_SHEET_BOX_LATTICE_STEPS; i++) {
+    for (let j = 0; j <= CUT_SHEET_BOX_LATTICE_STEPS; j++) {
+      for (let k = 0; k <= CUT_SHEET_BOX_LATTICE_STEPS; k++) {
+        lattice.push(
+          [i, j, k].reduce(
+            (point, step, axis) => v3_add(point, v3_scale(start_box.own_directions[axis], start_box.half_sizes[axis] * ((2 * step) / CUT_SHEET_BOX_LATTICE_STEPS - 1))),
+            start_box.centre,
+          ),
+        );
+      }
+    }
+  }
+  const raised_offset = curved_cut_offset_touching(cut, lattice) + CUT_SHEET_CLEARANCE_SHARE * start_box_half_diagonal(start_box);
+  const animation: CutAnimation = { cut_number, last_cut_number, phase: "preparing", phase_started_ms: now_ms, raised_offset, carve_steps: [], preparations_left: [], frame_request: 0 };
+  animation.preparations_left.push(() => {
+    const before = outer_bound_pieces_shown(cut_number - 1);
+    const touching_offset = Math.min(raised_offset, curved_cut_offset_touching(cut, before.pieces.flatMap((piece) => piece.corners)));
+    for (let step = 1; step < CUT_ANIMATION_CARVE_STEPS; step++) {
+      const offset = touching_offset + ((cut.offset - touching_offset) * step) / CUT_ANIMATION_CARVE_STEPS;
+      animation.preparations_left.push(() => {
+        const cuts_carving = [...cuts.curved_cuts.slice(0, cut_number - 1), { ...cut, offset }];
+        animation.carve_steps.push({ offset, pieces: outer_bound_pieces(shown_shape!.outer_bound, start_box, 0, cuts_carving) });
+      });
+    }
+    animation.preparations_left.push(() => animation.carve_steps.push({ offset: cut.offset, pieces: outer_bound_pieces_shown(cut_number) }));
+  });
+  return animation;
+}
+
+function stop_cut_animation(): void {
+  if (cut_animation === null) return;
+  if (cut_animation.frame_request !== 0) cancelAnimationFrame(cut_animation.frame_request);
+  cut_animation = null;
+}
+
+// Plays cuts first_cut_number .. last_cut_number one after another (stopping what plays).
+function play_cuts(first_cut_number: number, last_cut_number: number): void {
+  stop_cut_animation();
+  if (shown_shape === null || chosen_shown_kind() !== "outer_bound" || first_cut_number < 1 || first_cut_number > last_cut_number) return;
+  cut_animation = cut_animation_of(first_cut_number, last_cut_number, performance.now());
+  cut_animation.frame_request = requestAnimationFrame(cut_animation_frame);
+}
+
+let cut_animation_frame_ms_largest = 0;
+function cut_animation_frame(now_ms: number): void {
+  const animation = cut_animation;
+  if (animation === null) return;
+  animation.frame_request = 0;
+  const frame_started = performance.now();
+  const elapsed = now_ms - animation.phase_started_ms;
+  // Frames that build a carve step are not counted in the slowest frame logged.
+  const was_preparing = animation.phase === "preparing";
+  if (animation.phase === "preparing") {
+    animation.preparations_left.shift()?.();
+    if (animation.preparations_left.length === 0) {
+      animation.phase = "moving";
+      animation.phase_started_ms = performance.now();
+    }
+  } else if (animation.phase === "moving" && elapsed >= CUT_ANIMATION_MOVE_MS) {
+    animation.phase = "fading";
+    animation.phase_started_ms = now_ms;
+  } else if (animation.phase === "fading" && elapsed >= CUT_ANIMATION_FADE_MS) {
+    console.log(`${PAGE_NAME}: cut ${animation.cut_number} played, slowest frame while moving or fading ${cut_animation_frame_ms_largest.toFixed(1)} ms`);
+    cut_animation_frame_ms_largest = 0;
+    if (animation.cut_number >= animation.last_cut_number) {
+      cut_animation = null;
+      draw();
+      return;
+    }
+    animation.phase = "pausing";
+    animation.phase_started_ms = now_ms;
+  } else if (animation.phase === "pausing" && elapsed >= CUT_ANIMATION_PAUSE_MS) {
+    cut_animation = cut_animation_of(animation.cut_number + 1, animation.last_cut_number, now_ms);
+  }
+  draw();
+  if (!was_preparing) cut_animation_frame_ms_largest = Math.max(cut_animation_frame_ms_largest, performance.now() - frame_started);
+  cut_animation!.frame_request = requestAnimationFrame(cut_animation_frame);
+}
+
+// What the outer bound view draws now: the number of cuts (its red dot), the pieces, the count
+// its colours are for (the newest yellow), and the cut's sheet with how strongly, if any.
+function outer_bound_drawn_now(): { count: number; color_count: number; pieces: OuterBoundPieces; sheet: { cut: CurvedCut; alpha: number } | null } {
+  const animation = cut_animation;
+  if (animation === null) {
+    const count = cut_count();
+    return { count, color_count: count, pieces: outer_bound_pieces_shown(count), sheet: null };
+  }
+  const n = animation.cut_number;
+  const cut = shown_shape!.cuts.curved_cuts[n - 1];
+  const share = Math.min(1, Math.max(0, (performance.now() - animation.phase_started_ms) / (animation.phase === "moving" ? CUT_ANIMATION_MOVE_MS : CUT_ANIMATION_FADE_MS)));
+  if (animation.phase === "preparing") return { count: n - 1, color_count: n, pieces: outer_bound_pieces_shown(n - 1), sheet: { cut: { ...cut, offset: animation.raised_offset }, alpha: 1 } };
+  if (animation.phase === "moving") {
+    // Eased in and out (smoothstep).
+    const eased = share * share * (3 - 2 * share);
+    const offset = animation.raised_offset + (cut.offset - animation.raised_offset) * eased;
+    // The deepest carve step the sheet has reached (offsets going down).
+    let pieces = outer_bound_pieces_shown(n - 1);
+    for (const step of animation.carve_steps) if (step.offset >= offset - 1e-12) pieces = step.pieces;
+    return { count: n - 1, color_count: n, pieces, sheet: { cut: { ...cut, offset }, alpha: 1 } };
+  }
+  if (animation.phase === "fading") return { count: n, color_count: n, pieces: outer_bound_pieces_shown(n), sheet: { cut, alpha: 1 - share } };
+  return { count: n, color_count: n, pieces: outer_bound_pieces_shown(n), sheet: null };
+}
+
+// The cut's whole sheet, half see-through yellow with its grid lines, `alpha` times as strong.
+function draw_cut_sheet(context: CanvasRenderingContext2D, cut: CurvedCut, alpha: number, canvas_point_of_world: (position: V3) => V2): void {
+  if (alpha <= 0) return;
+  const grid = curved_cut_sheet_grid(cut, shown_shape!.start_box, CUT_SHEET_CELLS, CUT_SHEET_WIDTH_SHARE).map((row) => row.map(canvas_point_of_world));
+  context.fillStyle = `rgba(${NEWEST_FLAT_CUT_FACE_COLOR}, ${CUT_SHEET_FILL_ALPHA * alpha})`;
+  for (let row = 0; row < CUT_SHEET_CELLS; row++) {
+    for (let column = 0; column < CUT_SHEET_CELLS; column++) {
+      const corners = [grid[row][column], grid[row + 1][column], grid[row + 1][column + 1], grid[row][column + 1]];
+      context.beginPath();
+      context.moveTo(corners[0].x, corners[0].y);
+      for (const corner of corners.slice(1)) context.lineTo(corner.x, corner.y);
+      context.closePath();
+      context.fill();
+    }
+  }
+  context.strokeStyle = `rgba(${NEWEST_FLAT_CUT_FACE_COLOR}, ${CUT_SHEET_LINE_ALPHA * alpha})`;
+  context.lineWidth = 1;
+  context.beginPath();
+  for (let k = 0; k <= CUT_SHEET_CELLS; k++) {
+    const along_row = grid[k], along_column = grid.map((row) => row[k]);
+    for (const line of [along_row, along_column]) {
+      context.moveTo(line[0].x, line[0].y);
+      for (const point of line.slice(1)) context.lineTo(point.x, point.y);
+    }
+  }
+  context.stroke();
 }
 
 // Whether a piece lies on a plane: a start box face or a cut of bend 0.
@@ -578,11 +768,12 @@ function draw(): void {
     // on planes turned away first, then the bent pieces sorted in among the mesh triangles with
     // the red dot behind the start box's centre (a little towards the eye, so the triangle it is
     // on goes first), then the pieces on planes facing the eye.
-    const count = cut_count();
+    // The cut animation, when one plays, says what is drawn (outer_bound_drawn_now).
+    const drawn = outer_bound_drawn_now();
     const is_solid = outer_bound_solid_switch.checked;
-    const distance = shown_shape.cuts.distance_after_curved_cuts[count];
-    const { pieces, edge_pieces } = outer_bound_pieces_shown(count);
-    const piece_items = outer_bound_piece_items(pieces, edge_pieces, count, view, canvas_point_of_world, is_solid);
+    const distance = shown_shape.cuts.distance_after_curved_cuts[drawn.count];
+    const { pieces, edge_pieces } = drawn.pieces;
+    const piece_items = outer_bound_piece_items(pieces, edge_pieces, drawn.color_count, view, canvas_point_of_world, is_solid);
     draw_start_box_part(context, start_box, true, canvas_point_of_world);
     for (const item of piece_items.behind_all) item.draw_item(context);
     // Solid: the bone is not drawn, and the red dot (on the bone, so inside the solid) is drawn
@@ -601,6 +792,9 @@ function draw(): void {
     for (const item of items) item.draw_item(context);
     for (const item of piece_items.in_front_of_all) item.draw_item(context);
     draw_start_box_part(context, start_box, false, canvas_point_of_world);
+    // The animated cut's sheet on top of everything (see-through, and in solid mode not sorted in
+    // either: it is mostly outside the solid, and on top it is always seen).
+    if (drawn.sheet !== null) draw_cut_sheet(context, drawn.sheet.cut, drawn.sheet.alpha, canvas_point_of_world);
     if (is_solid) draw_red_dot_part(context, distance.furthest_point, distance.nearest_bound_point, true, canvas_point_of_world);
     draw_red_dot_part(context, distance.furthest_point, distance.nearest_bound_point, false, canvas_point_of_world);
     return;
@@ -652,6 +846,9 @@ function show_block_status(): void {
   cut_count_label.hidden = shown_kind !== "outer_bound";
   cut_chart.hidden = shown_kind !== "outer_bound";
   outer_bound_solid_label.hidden = shown_kind !== "outer_bound";
+  cut_play_buttons.hidden = shown_kind !== "outer_bound";
+  play_cut_button.disabled = cut_count() === 0;
+  play_all_cuts_button.disabled = cut_count() === 0;
   cut_count_shown.textContent = String(cut_count());
   const size_mm = shape_size_mm(start_box);
   const shape_text =
@@ -688,12 +885,28 @@ function show_block_status(): void {
 
 fitted_curves_switch.addEventListener("change", draw);
 block_target_choice.addEventListener("change", () => {
+  stop_cut_animation();
   show_block_status();
   draw();
 });
 cut_count_slider.max = String(CUTS_COMPUTED);
+// The slider's number before its last change: up by exactly one plays the new cut; any other
+// change (and any change during an animation, which stops it) shows the result at once.
+let cut_count_before_input = cut_count();
 cut_count_slider.addEventListener("input", () => {
+  stop_cut_animation();
+  const count = cut_count();
+  if (count === cut_count_before_input + 1) play_cuts(count, count);
+  cut_count_before_input = count;
   show_block_status();
+  draw();
+});
+play_cut_button.addEventListener("click", () => {
+  play_cuts(cut_count(), cut_count());
+  draw();
+});
+play_all_cuts_button.addEventListener("click", () => {
+  play_cuts(1, cut_count());
   draw();
 });
 outer_bound_solid_switch.addEventListener("change", draw);

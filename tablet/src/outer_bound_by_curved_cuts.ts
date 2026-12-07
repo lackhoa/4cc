@@ -552,3 +552,39 @@ export function outer_bound_pieces(outer_bound: OuterBoundByFlatCuts, start_box:
   });
   return { pieces, edge_pieces };
 }
+
+// For the cut animation of the first-block page: the cut's whole sheet (not clipped to the outer
+// bound), a square in its own (s, w) round the start box's centre, `width_share` times as wide
+// as the start box seen along s and along w, as (cells + 1)² grid points, rows along s and
+// columns along w. The same sheet points as in outer_bound_pieces; bend 0 gives a flat square.
+export function curved_cut_sheet_grid(cut: CurvedCut, start_box: StartBox, cells: number, width_share: number): V3[][] {
+  const along_line = v3_cross(cut.normal, cut.bend_direction);
+  const half_width_along = (direction: V3): number =>
+    width_share * start_box.own_directions.reduce((sum, own_direction, k) => sum + start_box.half_sizes[k] * Math.abs(v3_dot(direction, own_direction)), 0);
+  const s_centre = v3_dot(cut.bend_direction, start_box.centre) - cut.deepest_line, w_centre = v3_dot(along_line, start_box.centre);
+  const s_half = half_width_along(cut.bend_direction), w_half = half_width_along(along_line);
+  const sheet_point = (s: number, w: number): V3 =>
+    v3_add(v3_add(v3_scale(cut.bend_direction, cut.deepest_line + s), v3_scale(along_line, w)), v3_scale(cut.normal, cut.offset + cut.bend * s * s));
+  const rows: V3[][] = [];
+  for (let row = 0; row <= cells; row++) {
+    const s = s_centre - s_half + (2 * s_half * row) / cells;
+    const points: V3[] = [];
+    for (let column = 0; column <= cells; column++) points.push(sheet_point(s, w_centre - w_half + (2 * w_half * column) / cells));
+    rows.push(points);
+  }
+  return rows;
+}
+
+// The smallest offset of the cut at which every one of `points` is inside it or on it: the
+// largest n·p - k (u·p - u0)². For the animation: with the corners of the outer bound's pieces,
+// roughly where the sheet first touches it (the corners only, not the points between); with a
+// lattice through the start box (n·p - k s² may be largest inside it, not at a corner), roughly
+// where the sheet is clear of the box, a clearance added on top.
+export function curved_cut_offset_touching(cut: CurvedCut, points: V3[]): number {
+  let offset = -Infinity;
+  for (const point of points) {
+    const across = v3_dot(cut.bend_direction, point) - cut.deepest_line;
+    offset = Math.max(offset, v3_dot(cut.normal, point) - cut.bend * across * across);
+  }
+  return offset;
+}
