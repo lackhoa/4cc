@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>test-outer-bound-in-2d</title>
+<style>
+  /* touch-action none: a drag on the canvas moves a cut instead of scrolling the page. */
+  #bound_canvas { display: block; width: 100%; height: min(640px, 72vh); background: var(--bg); border-radius: 8px; touch-action: none; outline: none; }
+  #bound_canvas.is_adding { cursor: crosshair; }
+  #bound_status.is_error, #hand_check.is_error { color: #ff7b7b; font-weight: bold; }
+  #program_cut_count { vertical-align: middle; width: 200px; }
+  #hand_bend_slider { vertical-align: middle; width: 160px; }
+  #hand_bend_number { width: 80px; }
+  #program_table { border-collapse: collapse; margin: 6px 0; }
+  #program_table td, #program_table th { padding: 2px 10px; text-align: right; }
+  .readout { font-variant-numeric: tabular-nums; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Outer bound in 2D</h1>
+  <p class="sub">The outer bound's cut search on a few closed curves, the same search as in 3D, with the curve laid flat. A cut is a parabola resting on the curve from outside: it removes everything beyond it, and how much it bends is its bend (0 is a straight line); its offset is never set by hand, it is always moved in until it just touches the curve. The score is the distance from 200 points evenly spaced along the curve to what is left of the start rectangle after the cuts, its mean and its largest, in mm. To place a cut by hand, press "add cut" and drag on the picture: the direction from the middle sets which way the cut faces; then drag the handles of the selected cut (round on the ring: direction, square on the cut: where it bends round, diamond: how much it bends), or use the arrow keys for fine steps, shift for larger. <a href="/">main menu</a></p>
+
+  <section>
+    <!-- Filled by src/test_outer_bound_in_2d_page.ts: loading, then the curve's size and how long
+         the search took. -->
+    <p id="bound_status">loading the phalanx mesh ...</p>
+    <p>
+      <label>curve: <select id="curve_choice"></select></label>
+      <label>show: <select id="view_choice"><option value="program">program</option><option value="hand">by hand</option><option value="both">both overlaid</option></select></label>
+      <label>program cuts: <input type="range" id="program_cut_count" min="0" max="16" value="4"> <span id="program_cut_count_shown">4</span></label>
+    </p>
+    <p>
+      <button type="button" id="add_hand_cut">add cut</button>
+      <button type="button" id="delete_hand_cut">delete cut</button>
+      <button type="button" id="clear_hand_cuts">clear</button>
+      <label>bend of the selected cut (per mm): <input type="range" id="hand_bend_slider" min="0" max="0.08" step="0.0005" value="0"> <input type="number" id="hand_bend_number" min="0" max="0.08" step="0.0005" value="0"></label>
+    </p>
+    <!-- The program at the slider's number of cuts, and the hand cuts against the program at the
+         same number of cuts. -->
+    <p class="readout" id="program_readout"></p>
+    <p class="readout" id="hand_readout"></p>
+    <!-- Set only if a hand cut ever cuts into the curve (it must not: its offset rests). -->
+    <p id="hand_check"></p>
+    <canvas id="bound_canvas" tabindex="0"></canvas>
+    <!-- The program's mean / largest after 1, 2, 4, 8 and 16 cuts. -->
+    <table id="program_table" class="readout"></table>
+  </section>
+</main>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>

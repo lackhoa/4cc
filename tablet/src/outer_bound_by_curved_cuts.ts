@@ -68,8 +68,9 @@ export type CurvedCut = { normal: V3; bend_direction: V3; deepest_line: number; 
 
 // All candidates of a mesh, what does not depend on the number of flat cuts. Index of the
 // candidate (normal i, bend direction j, deepest line l, bend m):
-// ((i · CURVED_CUT_BEND_DIRECTIONS + j) · CURVED_CUT_DEEPEST_LINES + l) · bends + m.
-// `normal_dot_point[i · P + p]` and `bend_dot_point[(i · CURVED_CUT_BEND_DIRECTIONS + j) · P + p]`
+// ((i · D + j) · CURVED_CUT_DEEPEST_LINES + l) · bends + m, D = `bend_directions_per_normal`
+// (CURVED_CUT_BEND_DIRECTIONS for a mesh, 1 on the 2D page).
+// `normal_dot_point[i · P + p]` and `bend_dot_point[(i · D + j) · P + p]`
 // for the P measured points; `offsets` per candidate, exact (see curved_cut_resting_offset).
 // The bend-0 (flat) candidates apart, one per normal of `flat_normals`: candidate number
 // offsets.length + f is flat candidate f, with `flat_offsets[f]` (the largest n·p over the
@@ -81,6 +82,7 @@ export type CurvedCutCandidates = {
   vertices: V3[];
   edges: [number, number][];
   solve_bends: number[];
+  bend_directions_per_normal: number;
   normals: V3[];
   bend_directions: V3[];
   deepest_lines: Float64Array;
@@ -146,7 +148,23 @@ export function curved_cut_candidates(mesh: MeshTriangles, measured_points: V3[]
   const vertices = vertex_indices.map((index) => mesh.positions[index]);
   const edges = mesh_edges(mesh).map(([a, b]): [number, number] => [vertex_number_of_index.get(a)!, vertex_number_of_index.get(b)!]);
   const normals = fibonacci_sphere_directions(CURVED_CUT_NORMALS);
-  const bend_directions = normals.flatMap(bend_directions_round);
+  return curved_cut_candidates_of_shape(vertices, edges, normals, bend_directions_round, [...normals, ...convex_hull_face_normals(mesh)], measured_points, mesh_units_per_mm);
+}
+
+// The same as curved_cut_candidates for any shape given by its `vertices` and `edges` (vertex
+// number pairs; the offset rule holds for a surface of triangles and for a polyline alike), with
+// the bent candidates' `normals`, each normal's bend directions (`bend_directions_of_normal`, the
+// same count for every normal; the first one is also its flat candidate's, for drawing), and the
+// flat candidates' normals. Split out (2026-12-07) so the 2D test page (test-outer-bound-in-2d)
+// runs the same search on a closed curve laid in the plane z = 0: in-plane normals, one bend
+// direction each (the normal turned 90 degrees).
+export function curved_cut_candidates_of_shape(vertices: V3[], edges: [number, number][], normals: V3[], bend_directions_of_normal: (normal: V3) => V3[], flat_normals: V3[], measured_points: V3[], mesh_units_per_mm: number): CurvedCutCandidates {
+  const bend_directions_per_normal = bend_directions_of_normal(normals[0]).length;
+  const bend_directions = normals.flatMap((normal) => {
+    const directions = bend_directions_of_normal(normal);
+    if (directions.length !== bend_directions_per_normal) throw new Error("curved_cut_candidates_of_shape: every normal needs the same number of bend directions");
+    return directions;
+  });
   const bends = CURVED_CUT_BENDS_PER_MM.map((bend_per_mm) => bend_per_mm / mesh_units_per_mm);
   const vertex_count = vertices.length, point_count = measured_points.length;
   const deepest_lines = new Float64Array(bend_directions.length * CURVED_CUT_DEEPEST_LINES);
@@ -154,8 +172,8 @@ export function curved_cut_candidates(mesh: MeshTriangles, measured_points: V3[]
   const normal_dot_vertex = new Float64Array(vertex_count), bend_dot_vertex = new Float64Array(vertex_count);
   normals.forEach((normal, i) => {
     for (let v = 0; v < vertex_count; v++) normal_dot_vertex[v] = v3_dot(normal, vertices[v]);
-    for (let j = 0; j < CURVED_CUT_BEND_DIRECTIONS; j++) {
-      const direction_number = i * CURVED_CUT_BEND_DIRECTIONS + j;
+    for (let j = 0; j < bend_directions_per_normal; j++) {
+      const direction_number = i * bend_directions_per_normal + j;
       const bend_direction = bend_directions[direction_number];
       let lowest = Infinity, highest = -Infinity;
       for (let v = 0; v < vertex_count; v++) {
@@ -179,8 +197,7 @@ export function curved_cut_candidates(mesh: MeshTriangles, measured_points: V3[]
   bend_directions.forEach((direction, d) => measured_points.forEach((point, p) => { bend_dot_point[d * point_count + p] = v3_dot(direction, point); }));
   // The bend-0 candidates: per normal the plane resting on the vertices (a linear function is
   // largest over the surface at a vertex).
-  const flat_normals = [...normals, ...convex_hull_face_normals(mesh)];
-  const flat_bend_directions = flat_normals.map((normal) => bend_directions_round(normal)[0]);
+  const flat_bend_directions = flat_normals.map((normal) => bend_directions_of_normal(normal)[0]);
   const flat_offsets = new Float64Array(flat_normals.length);
   const flat_normal_dot_point = new Float64Array(flat_normals.length * point_count);
   flat_normals.forEach((normal, f) => {
@@ -190,7 +207,7 @@ export function curved_cut_candidates(mesh: MeshTriangles, measured_points: V3[]
     measured_points.forEach((point, p) => { flat_normal_dot_point[f * point_count + p] = v3_dot(normal, point); });
   });
   const solve_bends = CURVED_CUT_SOLVE_BENDS_PER_MM.map((bend_per_mm) => bend_per_mm / mesh_units_per_mm);
-  return { vertices, edges, solve_bends, normals, bend_directions, deepest_lines, bends, offsets, measured_points, normal_dot_point, bend_dot_point, flat_normals, flat_bend_directions, flat_offsets, flat_normal_dot_point };
+  return { vertices, edges, solve_bends, bend_directions_per_normal, normals, bend_directions, deepest_lines, bends, offsets, measured_points, normal_dot_point, bend_dot_point, flat_normals, flat_bend_directions, flat_offsets, flat_normal_dot_point };
 }
 
 // The exact offset c of the cut (normal n, bend direction u, `deepest_line` u0, `bend` k) resting
@@ -198,7 +215,7 @@ export function curved_cut_candidates(mesh: MeshTriangles, measured_points: V3[]
 // the edge tops. `normal_dot_vertex[v]` = n·v and `bend_dot_vertex[v]` = u·v per vertex number,
 // `edges` vertex number pairs. Bend 0: the vertices alone (a linear function has no top inside
 // an edge).
-function curved_cut_resting_offset(normal_dot_vertex: Float64Array, bend_dot_vertex: Float64Array, edges: [number, number][], deepest_line: number, bend: number): number {
+export function curved_cut_resting_offset(normal_dot_vertex: Float64Array, bend_dot_vertex: Float64Array, edges: [number, number][], deepest_line: number, bend: number): number {
   let offset = -Infinity;
   for (let v = 0; v < normal_dot_vertex.length; v++) {
     const across = bend_dot_vertex[v] - deepest_line;
@@ -352,7 +369,7 @@ function curved_cut_of_candidate(candidates: CurvedCutCandidates, index: number)
   const line_number = Math.floor(index / bend_count);
   const direction_number = Math.floor(line_number / CURVED_CUT_DEEPEST_LINES);
   return {
-    normal: candidates.normals[Math.floor(direction_number / CURVED_CUT_BEND_DIRECTIONS)],
+    normal: candidates.normals[Math.floor(direction_number / candidates.bend_directions_per_normal)],
     bend_direction: candidates.bend_directions[direction_number],
     deepest_line: candidates.deepest_lines[line_number],
     bend: candidates.bends[index % bend_count],
@@ -427,10 +444,19 @@ function distance_summary(measured_points: V3[], distances: number[], nearest_po
 // for their deepest line and bend (refined_cut) and get the exact distance, and the lowest exact
 // mean wins (on a tie the better ranked).
 export function curved_cuts_after_flat_cuts(candidates: CurvedCutCandidates, outer_bound: OuterBoundByFlatCuts, flat_cut_count: number, curved_cut_count: number = CUTS_COMPUTED): OuterBoundWithCurvedCuts {
+  const planes: FlatPlane[] = [...outer_bound.start_box_planes, ...outer_bound.flat_cuts.slice(0, flat_cut_count)];
+  const { cuts, distance_after_cuts } = cuts_chosen_greedily(candidates, planes, curved_cut_count);
+  return { flat_cut_count, curved_cuts: cuts, distance_after_curved_cuts: distance_after_cuts };
+}
+
+// The greedy choice of curved_cuts_after_flat_cuts inside the planes `planes` (the start box's
+// faces and any flat cuts, their outer normals): `cut_count` cuts, and the distance after 0 ..
+// cut_count of them. Split out (2026-12-07) so the 2D page (test-outer-bound-in-2d) runs it with
+// the four sides of its rectangle as the planes.
+export function cuts_chosen_greedily(candidates: CurvedCutCandidates, planes: FlatPlane[], cut_count: number): { cuts: CurvedCut[]; distance_after_cuts: OuterBoundDistance[] } {
   const { measured_points, normal_dot_point, bend_dot_point, deepest_lines, offsets, bends } = candidates;
   const point_count = measured_points.length, bend_count = bends.length;
   // Distance so far and its nearest point on the outer bound, per measured point: the planes first.
-  const planes: FlatPlane[] = [...outer_bound.start_box_planes, ...outer_bound.flat_cuts.slice(0, flat_cut_count)];
   const distances: number[] = [], nearest_points: V3[] = [];
   for (const point of measured_points) {
     let room = Infinity, nearest_plane = planes[0];
@@ -444,7 +470,7 @@ export function curved_cuts_after_flat_cuts(candidates: CurvedCutCandidates, out
   const curved_cuts: CurvedCut[] = [];
   const distance_after_curved_cuts = [distance_summary(measured_points, distances, nearest_points)];
   const distance_so_far = new Float64Array(distances);
-  for (let m = 0; m < curved_cut_count; m++) {
+  for (let m = 0; m < cut_count; m++) {
     // The CURVED_CUT_RANKED_EXACTLY lowest sums, lowest first. A candidate's sum stops being added
     // up once past the worst kept (every term is >= 0: the measured points are inside every cut).
     const ranked_indices: number[] = [], ranked_sums: number[] = [];
@@ -469,7 +495,7 @@ export function curved_cuts_after_flat_cuts(candidates: CurvedCutCandidates, out
       rank(offsets.length + f, sum);
     }
     for (let direction_number = 0; direction_number < candidates.bend_directions.length; direction_number++) {
-      const normal_row = Math.floor(direction_number / CURVED_CUT_BEND_DIRECTIONS) * point_count, bend_row = direction_number * point_count;
+      const normal_row = Math.floor(direction_number / candidates.bend_directions_per_normal) * point_count, bend_row = direction_number * point_count;
       for (let l = 0; l < CURVED_CUT_DEEPEST_LINES; l++) {
         const line_number = direction_number * CURVED_CUT_DEEPEST_LINES + l, deepest_line = deepest_lines[line_number];
         for (let b = 0; b < bend_count; b++) {
@@ -496,7 +522,7 @@ export function curved_cuts_after_flat_cuts(candidates: CurvedCutCandidates, out
     });
     distance_after_curved_cuts.push(distance_summary(measured_points, [...distance_so_far], nearest_points));
   }
-  return { flat_cut_count, curved_cuts, distance_after_curved_cuts };
+  return { cuts: curved_cuts, distance_after_cuts: distance_after_curved_cuts };
 }
 
 // ---- the outer bound's surface with curved cuts, for drawing ----
