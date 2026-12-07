@@ -43,8 +43,8 @@ export type OuterBoundByFlatCuts = {
 };
 
 // `count` unit directions spread evenly over the sphere (Fibonacci sphere: evenly spaced
-// heights, turned by the golden angle each).
-function fibonacci_sphere_directions(count: number): V3[] {
+// heights, turned by the golden angle each). Step 6's curved cuts use it too.
+export function fibonacci_sphere_directions(count: number): V3[] {
   const golden_angle = Math.PI * (3 - Math.sqrt(5));
   const directions: V3[] = [];
   for (let i = 0; i < count; i++) {
