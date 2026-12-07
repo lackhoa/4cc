@@ -45,7 +45,8 @@
 //
 // After step 6 (Khoa): one kind of cut, one slider. A flat cut is a curved cut with bend 0; all
 // CUTS_COMPUTED cuts are chosen from the start box alone out of one candidate set (flat and bent),
-// computed once at load. One slider "cuts" (0 to 16) replaces the two; the chart and the text line
+// computed once at load (a short list since: the best ranked are solved for their deepest line
+// and bend, see outer_bound_by_curved_cuts). One slider "cuts" (0 to 16) replaces the two; the chart and the text line
 // are against the number of cuts. Bend-0 cuts green, bent blue, the newest yellow. Always drawn
 // as pieces (the step 5 drawing above is gone from the page); the pieces' borders are clipped
 // smooth. A face on a flat cut or the start box rests on a plane that holds the whole outer bound
@@ -402,8 +403,9 @@ function cut_count(): number {
   return Math.min(Number(cut_count_slider.value), CUTS_COMPUTED);
 }
 
-// All CUTS_COMPUTED cuts from the start box alone, from `candidates` (about 2 to 3 s on the
-// phalanx), logged, and checked: every vertex of the bone and every edge's midpoint inside every
+// All CUTS_COMPUTED cuts from the start box alone, from `candidates` (about 0.5 s in node on the
+// phalanx, with the best ranked solved for their deepest line and bend; was 2 to 3 s with the
+// long list), logged, and checked: every vertex of the bone and every edge's midpoint inside every
 // cut chosen (they rest on the bone).
 function cuts_from_start_box(mesh: MeshTriangles, outer_bound: OuterBoundByFlatCuts, candidates: ReturnType<typeof curved_cut_candidates>): OuterBoundWithCurvedCuts {
   const started = performance.now();

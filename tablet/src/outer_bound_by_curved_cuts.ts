@@ -15,6 +15,13 @@
 // ranked by a first-order distance, the best CURVED_CUT_RANKED_EXACTLY get the exact distance, and
 // the one with the lowest mean wins. Pure functions; the page test-first-block-on-mesh draws it.
 //
+// Solved, not listed (after the sketch outer_bound_cut_solved_directly_sketch.py, "coarse+solve"):
+// the candidates are a coarse list (3 deepest lines, one bend per bend direction); each of the
+// best ranked keeps its normal and bend direction and is solved for its deepest line and bend:
+// rounds of "take the points it is nearest for, find the parabola above the bone closest to
+// them" (a weighted sum, solved per bend by an upper convex hull, no LP), then the exact resting
+// offset. The best of the rounds by exact mean is the candidate's score.
+//
 // One kind of cut (Khoa, after step 6): a flat cut is a curved cut with bend 0. The candidates
 // hold bend-0 cuts too, one per normal (the CURVED_CUT_NORMALS sphere normals and the bone's
 // convex hull face normals, as the flat cuts had); for bend 0 the bend direction and deepest line
@@ -25,17 +32,33 @@ import { MeshTriangles } from "./outline_of_mesh";
 import { StartBox, start_box_half_diagonal } from "./first_block_on_mesh";
 import { FlatPlane, OuterBoundByFlatCuts, OuterBoundDistance, convex_hull_face_normals, fibonacci_sphere_directions, outer_bound_faces } from "./outer_bound_by_flat_cuts";
 
-// The candidates, as the sketch: CURVED_CUT_NORMALS normals of a Fibonacci sphere, per normal
+// The candidates: CURVED_CUT_NORMALS normals of a Fibonacci sphere, per normal
 // CURVED_CUT_BEND_DIRECTIONS bend directions (angles j·π/6 round it), per bend direction
-// CURVED_CUT_DEEPEST_LINES deepest lines (the inner 7 of 9 evenly spaced over the bone's extent
+// CURVED_CUT_DEEPEST_LINES deepest lines (the inner 3 of 5 evenly spaced over the bone's extent
 // along u), per deepest line each bend of CURVED_CUT_BENDS_PER_MM (per mm, so independent of the
-// mesh's units). 600 · 6 · 7 · 6 = 151200 candidates.
+// mesh's units). 600 · 6 · 3 · 1 = 10800 candidates. Only a coarse start: the best ranked are
+// then solved directly for their deepest line and bend (refined_cut). Was 7 deepest lines and 6
+// bends (151200 candidates, no solving); the sketch
+// (~/notes/tasks/autodraw_draw_as_data/tmp/outer_bound_cut_solved_directly_sketch.py, "coarse+solve")
+// measured the short list plus solving as close or better. Here, on the phalanx (mean / largest
+// mm): after 4 cuts 0.719 / 2.758 (long list 0.754 / 2.022), after 16 0.338 / 1.344 (0.336 /
+// 1.312); 16 cuts in about 0.4 s against 2 to 3 s.
 export const CURVED_CUT_NORMALS = 600;
 export const CURVED_CUT_BEND_DIRECTIONS = 6;
-export const CURVED_CUT_DEEPEST_LINES = 7;
-export const CURVED_CUT_BENDS_PER_MM = [0.005, 0.01, 0.02, 0.03, 0.05, 0.08];
-// How many of the best-ranked candidates get the exact distance, per step.
+export const CURVED_CUT_DEEPEST_LINES = 3;
+export const CURVED_CUT_BENDS_PER_MM = [0.02];
+// How many of the best-ranked candidates get the exact distance (and are solved), per step.
 export const CURVED_CUT_RANKED_EXACTLY = 30;
+// Solving a ranked candidate (refined_cut): rounds of "the points it is nearest for, solve for
+// them"; the bends tried (the cost is convex in the bend, so a short list finds the low one: 0
+// and 16 up to the largest); strips along the bend direction, of which only the highest vertex
+// can hold the solved cut up (keeps the hulls small; the exact offset afterwards makes the cut
+// rest on the bone anyway); and how far from the bone a solved deepest line may be, in bone
+// extents along the bend direction (further: nearly flat and tilted, numerically bad).
+export const CURVED_CUT_SOLVE_ROUNDS = 3;
+export const CURVED_CUT_SOLVE_BENDS_PER_MM = [0, ...Array.from({ length: 16 }, (_, k) => (0.08 * (k + 1)) / 16)];
+export const CURVED_CUT_SOLVE_STRIPS = 96;
+export const CURVED_CUT_DEEPEST_LINE_REACH = 3;
 // Cuts computed (flat and bent, from the start box alone); the page's slider runs from 0 to this.
 // Was CURVED_CUTS_COMPUTED = 4 curved cuts per number of flat cuts in step 6.
 export const CUTS_COMPUTED = 16;
@@ -47,12 +70,17 @@ export type CurvedCut = { normal: V3; bend_direction: V3; deepest_line: number; 
 // candidate (normal i, bend direction j, deepest line l, bend m):
 // ((i · CURVED_CUT_BEND_DIRECTIONS + j) · CURVED_CUT_DEEPEST_LINES + l) · bends + m.
 // `normal_dot_point[i · P + p]` and `bend_dot_point[(i · CURVED_CUT_BEND_DIRECTIONS + j) · P + p]`
-// for the P measured points; `offsets` per candidate, exact (see curved_cut_offsets).
+// for the P measured points; `offsets` per candidate, exact (see curved_cut_resting_offset).
 // The bend-0 (flat) candidates apart, one per normal of `flat_normals`: candidate number
 // offsets.length + f is flat candidate f, with `flat_offsets[f]` (the largest n·p over the
 // vertices), `flat_normal_dot_point[f · P + p]`, and a bend direction across its normal
-// (`flat_bend_directions[f]`, only for drawing its sheet).
+// (`flat_bend_directions[f]`, only for drawing its sheet). For solving the ranked candidates:
+// the bone's `vertices` and `edges` (vertex number pairs) for exact offsets, and
+// CURVED_CUT_SOLVE_BENDS_PER_MM in the mesh's units (`solve_bends`).
 export type CurvedCutCandidates = {
+  vertices: V3[];
+  edges: [number, number][];
+  solve_bends: number[];
   normals: V3[];
   bend_directions: V3[];
   deepest_lines: Float64Array;
@@ -116,7 +144,7 @@ export function curved_cut_candidates(mesh: MeshTriangles, measured_points: V3[]
   const vertex_indices = [...new Set(mesh.triangle_indices)];
   const vertex_number_of_index = new Map(vertex_indices.map((index, number) => [index, number]));
   const vertices = vertex_indices.map((index) => mesh.positions[index]);
-  const edges = mesh_edges(mesh).map(([a, b]) => [vertex_number_of_index.get(a)!, vertex_number_of_index.get(b)!]);
+  const edges = mesh_edges(mesh).map(([a, b]): [number, number] => [vertex_number_of_index.get(a)!, vertex_number_of_index.get(b)!]);
   const normals = fibonacci_sphere_directions(CURVED_CUT_NORMALS);
   const bend_directions = normals.flatMap(bend_directions_round);
   const bends = CURVED_CUT_BENDS_PER_MM.map((bend_per_mm) => bend_per_mm / mesh_units_per_mm);
@@ -140,22 +168,7 @@ export function curved_cut_candidates(mesh: MeshTriangles, measured_points: V3[]
         const deepest_line = lowest + ((highest - lowest) * (l + 1)) / (CURVED_CUT_DEEPEST_LINES + 1);
         deepest_lines[direction_number * CURVED_CUT_DEEPEST_LINES + l] = deepest_line;
         bends.forEach((bend, m) => {
-          let offset = -Infinity;
-          for (let v = 0; v < vertex_count; v++) {
-            const across = bend_dot_vertex[v] - deepest_line;
-            offset = Math.max(offset, normal_dot_vertex[v] - bend * across * across);
-          }
-          for (const [a, b] of edges) {
-            const across_a = bend_dot_vertex[a] - deepest_line, along_a = normal_dot_vertex[a];
-            const across_step = bend_dot_vertex[b] - deepest_line - across_a, along_step = normal_dot_vertex[b] - along_a;
-            if (across_step === 0) continue;
-            // d/dλ of along_a + λ along_step - bend (across_a + λ across_step)² is zero here.
-            const top = (along_step - 2 * bend * across_step * across_a) / (2 * bend * across_step * across_step);
-            if (!(top > 0 && top < 1)) continue;
-            const across = across_a + top * across_step;
-            offset = Math.max(offset, along_a + top * along_step - bend * across * across);
-          }
-          offsets[(direction_number * CURVED_CUT_DEEPEST_LINES + l) * bends.length + m] = offset;
+          offsets[(direction_number * CURVED_CUT_DEEPEST_LINES + l) * bends.length + m] = curved_cut_resting_offset(normal_dot_vertex, bend_dot_vertex, edges, deepest_line, bend);
         });
       }
     }
@@ -176,7 +189,157 @@ export function curved_cut_candidates(mesh: MeshTriangles, measured_points: V3[]
     flat_offsets[f] = offset;
     measured_points.forEach((point, p) => { flat_normal_dot_point[f * point_count + p] = v3_dot(normal, point); });
   });
-  return { normals, bend_directions, deepest_lines, bends, offsets, measured_points, normal_dot_point, bend_dot_point, flat_normals, flat_bend_directions, flat_offsets, flat_normal_dot_point };
+  const solve_bends = CURVED_CUT_SOLVE_BENDS_PER_MM.map((bend_per_mm) => bend_per_mm / mesh_units_per_mm);
+  return { vertices, edges, solve_bends, normals, bend_directions, deepest_lines, bends, offsets, measured_points, normal_dot_point, bend_dot_point, flat_normals, flat_bend_directions, flat_offsets, flat_normal_dot_point };
+}
+
+// The exact offset c of the cut (normal n, bend direction u, `deepest_line` u0, `bend` k) resting
+// on the bone (see curved_cut_candidates): the largest n·p - k (u·p - u0)² over the vertices and
+// the edge tops. `normal_dot_vertex[v]` = n·v and `bend_dot_vertex[v]` = u·v per vertex number,
+// `edges` vertex number pairs. Bend 0: the vertices alone (a linear function has no top inside
+// an edge).
+function curved_cut_resting_offset(normal_dot_vertex: Float64Array, bend_dot_vertex: Float64Array, edges: [number, number][], deepest_line: number, bend: number): number {
+  let offset = -Infinity;
+  for (let v = 0; v < normal_dot_vertex.length; v++) {
+    const across = bend_dot_vertex[v] - deepest_line;
+    offset = Math.max(offset, normal_dot_vertex[v] - bend * across * across);
+  }
+  if (bend === 0) return offset;
+  for (const [a, b] of edges) {
+    const across_a = bend_dot_vertex[a] - deepest_line, along_a = normal_dot_vertex[a];
+    const across_step = bend_dot_vertex[b] - deepest_line - across_a, along_step = normal_dot_vertex[b] - along_a;
+    if (across_step === 0) continue;
+    // d/dλ of along_a + λ along_step - bend (across_a + λ across_step)² is zero here.
+    const top = (along_step - 2 * bend * across_step * across_a) / (2 * bend * across_step * across_step);
+    if (!(top > 0 && top < 1)) continue;
+    const across = across_a + top * across_step;
+    offset = Math.max(offset, along_a + top * along_step - bend * across * across);
+  }
+  return offset;
+}
+
+// The cut with normal `normal` and bend direction `bend_direction` solved for the measured points
+// numbered `active`, weighted by `weights`: written as n·p > f(x), f(x) = c0 + c1 x + k x² with
+// x = u·p, the f that stays above the bone (f(u·v) >= n·v) with 0 <= k <= the largest solve bend
+// and the smallest weighted sum of f(x) - n·p over the active points (how far the cut is from
+// them, measured along n). Null when no bend gives a usable cut.
+//
+// No LP library: for a fixed k, subtracting k x² from the bone's points leaves a line c0 + c1 x
+// to put above the points (x_v, n·v - k x_v²) with the smallest weighted sum; the sum is W times
+// the line's value at the weighted mean x̄ of the active points (plus what does not depend on
+// the line), so the best line is the upper convex hull's edge over x̄ (x̄ clamped into the
+// bone's extent, else the line could tilt without end). Tried for each of `solve_bends`, the
+// cheapest kept. Only the highest vertex per strip of x (CURVED_CUT_SOLVE_STRIPS) goes into the
+// hull: the hull stays small, and the exact resting offset afterwards keeps the whole bone inside.
+//
+// Bend 0 solved: the line would tilt the plane, which a fixed normal cannot; the flat cut with
+// this normal instead (the candidate's own flat form). Bend > 0: the line's slope moves the
+// deepest line, u0 = -c1 / (2 k); dropped when u0 is more than CURVED_CUT_DEEPEST_LINE_REACH bone
+// extents from the bone (a nearly flat cut tilted by a far vertex of the parabola).
+function cut_solved_for_points(candidates: CurvedCutCandidates, normal: V3, bend_direction: V3, active: number[], weights: number[]): CurvedCut | null {
+  const { vertices, edges, measured_points, solve_bends } = candidates;
+  const vertex_count = vertices.length;
+  const normal_dot_vertex = new Float64Array(vertex_count), bend_dot_vertex = new Float64Array(vertex_count);
+  let lowest = Infinity, highest = -Infinity;
+  for (let v = 0; v < vertex_count; v++) {
+    normal_dot_vertex[v] = v3_dot(normal, vertices[v]);
+    bend_dot_vertex[v] = v3_dot(bend_direction, vertices[v]);
+    lowest = Math.min(lowest, bend_dot_vertex[v]);
+    highest = Math.max(highest, bend_dot_vertex[v]);
+  }
+  const extent = highest - lowest;
+  if (!(extent > 0)) return null;
+  // The weighted sums of 1, x, x² over the active points (the cost W c0 + c1 Σwx + k Σwx² - Σwy).
+  let weight_sum = 0, weighted_x = 0, weighted_x_squared = 0;
+  active.forEach((p, a) => {
+    const x = v3_dot(bend_direction, measured_points[p]);
+    weight_sum += weights[a];
+    weighted_x += weights[a] * x;
+    weighted_x_squared += weights[a] * x * x;
+  });
+  const mean_x = Math.min(highest, Math.max(lowest, weighted_x / weight_sum));
+  const strip_of = (x: number): number => Math.min(CURVED_CUT_SOLVE_STRIPS - 1, Math.floor(((x - lowest) / extent) * CURVED_CUT_SOLVE_STRIPS));
+  const strip_highest_vertex = new Int32Array(CURVED_CUT_SOLVE_STRIPS);
+  const strip_highest_height = new Float64Array(CURVED_CUT_SOLVE_STRIPS);
+  let best: { cost: number; bend: number; slope: number } | null = null;
+  for (const bend of solve_bends) {
+    strip_highest_vertex.fill(-1);
+    strip_highest_height.fill(-Infinity);
+    for (let v = 0; v < vertex_count; v++) {
+      const x = bend_dot_vertex[v], height = normal_dot_vertex[v] - bend * x * x, strip = strip_of(x);
+      if (height > strip_highest_height[strip]) { strip_highest_height[strip] = height; strip_highest_vertex[strip] = v; }
+    }
+    // The strips' points by x (strips are in x order, but a strip's point is anywhere in it).
+    const points: { x: number; y: number }[] = [];
+    for (let strip = 0; strip < CURVED_CUT_SOLVE_STRIPS; strip++) {
+      if (strip_highest_vertex[strip] >= 0) points.push({ x: bend_dot_vertex[strip_highest_vertex[strip]], y: strip_highest_height[strip] });
+    }
+    points.sort((a, b) => a.x - b.x || a.y - b.y);
+    // The upper hull, left to right (monotone chain); of points with the same x only the highest.
+    const hull: { x: number; y: number }[] = [];
+    points.forEach((point, k) => {
+      if (k + 1 < points.length && points[k + 1].x === point.x) return;
+      while (hull.length >= 2) {
+        const a = hull[hull.length - 2], b = hull[hull.length - 1];
+        if ((b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x) >= 0) hull.pop();
+        else break;
+      }
+      hull.push(point);
+    });
+    // The hull's edge over x̄: the line c0 + c1 x through its ends.
+    let slope = 0, intercept = hull[0].y;
+    for (let k = 0; k + 1 < hull.length; k++) {
+      if (hull[k + 1].x < mean_x && k + 2 < hull.length) continue;
+      slope = (hull[k + 1].y - hull[k].y) / (hull[k + 1].x - hull[k].x);
+      intercept = hull[k].y - slope * hull[k].x;
+      break;
+    }
+    if (bend > 0) {
+      const deepest_line = -slope / (2 * bend);
+      if (deepest_line < lowest - CURVED_CUT_DEEPEST_LINE_REACH * extent || deepest_line > highest + CURVED_CUT_DEEPEST_LINE_REACH * extent) continue;
+    }
+    const cost = weight_sum * intercept + slope * weighted_x + bend * weighted_x_squared;
+    if (best === null || cost < best.cost) best = { cost, bend, slope };
+  }
+  if (best === null) return null;
+  if (best.bend === 0) return { normal, bend_direction, deepest_line: 0, bend: 0, offset: curved_cut_resting_offset(normal_dot_vertex, bend_dot_vertex, edges, 0, 0) };
+  const deepest_line = -best.slope / (2 * best.bend);
+  return { normal, bend_direction, deepest_line, bend: best.bend, offset: curved_cut_resting_offset(normal_dot_vertex, bend_dot_vertex, edges, deepest_line, best.bend) };
+}
+
+// The ranked candidate `cut` solved (cut_solved_for_points) in CURVED_CUT_SOLVE_ROUNDS rounds,
+// as the sketch: the active points are those the current cut is nearer to (first-order) than
+// their `distance_so_far`, weighted by 1 / sqrt(1 + slope²) of the current cut there (the
+// first-order distance is the height over n divided by that root, so the cost is about the sum of
+// those distances); fewer than 4 active points ends it. Each round's cut gets the exact distance;
+// the lowest sum of min(distance so far, distance) over the rounds wins, the unrefined cut
+// included (on a tie the earlier). `after`: the measured points' exact distances to the winner.
+function refined_cut(candidates: CurvedCutCandidates, cut: CurvedCut, distance_so_far: Float64Array): { cut: CurvedCut; after: { distance: number; nearest_point: V3 }[]; sum: number } {
+  const { measured_points } = candidates;
+  const exactly = (scored_cut: CurvedCut) => {
+    const after = measured_points.map((point) => distance_to_curved_cut(scored_cut, point));
+    const sum = after.reduce((total, { distance }, p) => total + Math.min(distance_so_far[p], distance), 0);
+    return { cut: scored_cut, after, sum };
+  };
+  let best = exactly(cut);
+  let current = cut;
+  for (let round = 0; round < CURVED_CUT_SOLVE_ROUNDS; round++) {
+    const active: number[] = [], weights: number[] = [];
+    measured_points.forEach((point, p) => {
+      const across = v3_dot(current.bend_direction, point) - current.deepest_line;
+      const slope = 2 * current.bend * across;
+      const root = Math.sqrt(1 + slope * slope);
+      const first_order = (current.offset + current.bend * across * across - v3_dot(current.normal, point)) / root;
+      if (first_order < distance_so_far[p]) { active.push(p); weights.push(1 / root); }
+    });
+    if (active.length < 4) break;
+    const solved = cut_solved_for_points(candidates, current.normal, current.bend_direction, active, weights);
+    if (solved === null) break;
+    const scored = exactly(solved);
+    if (scored.sum < best.sum) best = scored;
+    current = solved;
+  }
+  return best;
 }
 
 // Candidate number `index` as a curved cut (bend 0 for a flat candidate, deepest line 0).
@@ -260,8 +423,9 @@ function distance_summary(measured_points: V3[], distances: number[], nearest_po
 // The first `curved_cut_count` (CUTS_COMPUTED) cuts, flat (bend 0) or bent, after the first `flat_cut_count` flat cuts of
 // `outer_bound`, chosen greedily from `candidates` (see the top). Per step every candidate's
 // worth is the mean over the measured points of min(their distance so far, the first-order
-// distance (c + k s² - t) / sqrt(1 + (2 k s)²)); the CURVED_CUT_RANKED_EXACTLY best get the
-// exact distance, and the lowest exact mean wins (on a tie the better ranked).
+// distance (c + k s² - t) / sqrt(1 + (2 k s)²)); the CURVED_CUT_RANKED_EXACTLY best are solved
+// for their deepest line and bend (refined_cut) and get the exact distance, and the lowest exact
+// mean wins (on a tie the better ranked).
 export function curved_cuts_after_flat_cuts(candidates: CurvedCutCandidates, outer_bound: OuterBoundByFlatCuts, flat_cut_count: number, curved_cut_count: number = CUTS_COMPUTED): OuterBoundWithCurvedCuts {
   const { measured_points, normal_dot_point, bend_dot_point, deepest_lines, offsets, bends } = candidates;
   const point_count = measured_points.length, bend_count = bends.length;
@@ -321,10 +485,9 @@ export function curved_cuts_after_flat_cuts(candidates: CurvedCutCandidates, out
       }
     }
     let best_sum = Infinity, best_cut: CurvedCut | null = null, best_after: { distance: number; nearest_point: V3 }[] = [];
+    // Each ranked candidate solved for its deepest line and bend first (refined_cut).
     for (const index of ranked_indices) {
-      const cut = curved_cut_of_candidate(candidates, index);
-      const after = measured_points.map((point) => distance_to_curved_cut(cut, point));
-      const sum = after.reduce((total, { distance }, p) => total + Math.min(distance_so_far[p], distance), 0);
+      const { cut, after, sum } = refined_cut(candidates, curved_cut_of_candidate(candidates, index), distance_so_far);
       if (sum < best_sum) { best_sum = sum; best_cut = cut; best_after = after; }
     }
     curved_cuts.push(best_cut!);
