@@ -7,9 +7,15 @@
 // later steps move them onto the mesh.
 // Step 2: the block corners on the mesh, straight lines between them, the 6 patches filled
 // (bilinear), and how far the mesh is from the patches.
+// Step 3: the 12 lines fitted onto the mesh as curves (plan Q2, option A: points along the
+// straight line each moved to the nearest point of the mesh, one cubic fitted through them, its
+// ends fixed), with the app's own fit (patch.ts, the refit of a stroke drawn on a patch); the
+// patches filled from their 4 curves with the app's Coons blend; the distance again, and the
+// point of the mesh furthest from the block.
 import { V3, v3_add, v3_dot, v3_length, v3_lerp, v3_scale, v3_sub } from "./math";
 import { nearest_point_on_mesh } from "./mesh_projection";
 import { MeshTriangles, side_view_where_mesh_is_thinnest } from "./outline_of_mesh";
+import { ON_SURFACE_STROKE_SAMPLES, coons_grid_from_side_samples, planar_fitted_handles_through_projected_samples } from "./patch";
 import { ReferenceMesh, reference_mesh_from_positions } from "./reference";
 
 // The box round the mesh along its own three directions, in the mesh's units.
@@ -109,6 +115,9 @@ export function start_box_half_diagonal(start_box: StartBox): number {
 // - `block_corner_moves`: how far each block corner moved from its start box corner, in the
 //   mesh's units.
 // - `block_lines`: the 12 lines, the same pairs as `start_box_edges`. Straight in step 2.
+// - `block_line_handles`: per line (same order), the two inner control points of its cubic from
+//   block corner `from` (p0) to `to` (p3). A thirds of the way along for a straight line
+//   (block_on_mesh_from_start_box), fitted onto the mesh by block_with_curves_fitted_to_mesh.
 // - `block_patches`: the 6 patches, one per face of the start box, each as 4 block corner numbers
 //   [c00, c10, c11, c01] going round the face: c10 is c00 one step along own direction `a`,
 //   c01 one step along `b`, c11 both. The order does not say which way the patch faces (the
@@ -117,6 +126,7 @@ export type Block = {
   block_corners: V3[];
   block_corner_moves: number[];
   block_lines: { from: number; to: number; axis: number }[];
+  block_line_handles: { p1: V3; p2: V3 }[];
   block_patches: number[][];
 };
 
@@ -146,22 +156,87 @@ export function block_on_mesh_from_start_box(mesh: MeshTriangles, start_box: Sta
       block_patches.push([c00, c00 | (1 << a), c00 | (1 << a) | (1 << b), c00 | (1 << b)]);
     }
   }
-  return { block_corners, block_corner_moves, block_lines: start_box.start_box_edges.map((edge) => ({ ...edge })), block_patches };
+  const block_lines = start_box.start_box_edges.map((edge) => ({ ...edge }));
+  const block_line_handles = block_lines.map((line) => ({
+    p1: v3_lerp(block_corners[line.from], block_corners[line.to], 1 / 3),
+    p2: v3_lerp(block_corners[line.from], block_corners[line.to], 2 / 3),
+  }));
+  return { block_corners, block_corner_moves, block_lines, block_line_handles, block_patches };
+}
+
+// The point at `t` (0 at block corner `from`, 1 at `to`) of line `line_number` of `block`.
+export function block_line_point(block: Block, line_number: number, t: number): V3 {
+  const line = block.block_lines[line_number];
+  const { p1, p2 } = block.block_line_handles[line_number];
+  const p0 = block.block_corners[line.from], p3 = block.block_corners[line.to];
+  const s = 1 - t;
+  return v3_add(v3_add(v3_scale(p0, s * s * s), v3_scale(p1, 3 * s * s * t)), v3_add(v3_scale(p2, 3 * s * t * t), v3_scale(p3, t * t * t)));
+}
+
+// The block's lines fitted onto the mesh (plan Q2, option A), and per line the largest distance
+// one of its sampled points moved to the mesh, in the mesh's units (a jump through a thin part
+// would show there).
+export type BlockWithFittedCurves = { block: Block; largest_sample_moves: number[] };
+
+// `block` with each line pushed out onto the mesh: ON_SURFACE_STROKE_SAMPLES + 1 points evenly
+// along the straight line (ends included, as the app samples a stroke drawn on a patch), each
+// inner one moved to the nearest point of the mesh (the ends are the block corners, already on
+// it), then the app's planar fit of the two handles, ends fixed
+// (planar_fitted_handles_through_projected_samples, patch.ts). Block corners and patches stay.
+export function block_with_curves_fitted_to_mesh(mesh: MeshTriangles, block: Block): BlockWithFittedCurves {
+  const reference_mesh = reference_mesh_of_mesh(mesh);
+  const largest_sample_moves: number[] = [];
+  const block_line_handles = block.block_lines.map((line) => {
+    const p0 = block.block_corners[line.from], p3 = block.block_corners[line.to];
+    const projected: V3[] = [];
+    let largest_move = 0;
+    for (let i = 0; i <= ON_SURFACE_STROKE_SAMPLES; i++) {
+      if (i === 0 || i === ON_SURFACE_STROKE_SAMPLES) {
+        projected.push(i === 0 ? p0 : p3);
+        continue;
+      }
+      const on_line = v3_lerp(p0, p3, i / ON_SURFACE_STROKE_SAMPLES);
+      const on_mesh = nearest_point_on_mesh(reference_mesh, on_line);
+      largest_move = Math.max(largest_move, v3_length(v3_sub(on_mesh, on_line)));
+      projected.push(on_mesh);
+    }
+    largest_sample_moves.push(largest_move);
+    return planar_fitted_handles_through_projected_samples(p0, p3, projected);
+  });
+  return { block: { ...block, block_line_handles }, largest_sample_moves };
+}
+
+// The number of the line of `block` from block corner `from` along own direction `axis`.
+function block_line_number(block: Block, from: number, axis: number): number {
+  return block.block_lines.findIndex((line) => line.from === from && line.axis === axis);
+}
+
+// Line `line_number` sampled at `cells` + 1 evenly spaced t, from `from` to `to`, or backwards.
+function block_line_samples(block: Block, line_number: number, cells: number, is_backwards: boolean): V3[] {
+  const samples: V3[] = [];
+  for (let k = 0; k <= cells; k++) samples.push(block_line_point(block, line_number, is_backwards ? 1 - k / cells : k / cells));
+  return samples;
 }
 
 // The grid of one patch of `block` (its number in block_patches): (cells + 1)² points, row by
-// row, u (from c00 towards c10) fastest. The patch between 4 straight lines is the bilinear
-// surface between its 4 block corners, which in general do not lie in one plane. (It is also
-// what the app's Coons fill gives for 4 straight sides.)
+// row, u (from c00 towards c10) fastest. Filled from the patch's 4 lines with the app's Coons
+// blend (coons_grid_from_side_samples, patch.ts), the sides in its loop order: c00 -> c10
+// (bottom), c10 -> c11 (right), c11 -> c01 (top, backwards along its line), c01 -> c00 (left,
+// backwards). With 4 straight lines that is the bilinear surface between the 4 block corners
+// (step 2), which in general do not lie in one plane.
 export function block_patch_grid_points(block: Block, patch_number: number, cells: number): V3[] {
-  const [c00, c10, c11, c01] = block.block_patches[patch_number].map((number) => block.block_corners[number]);
+  const [c00, c10, , c01] = block.block_patches[patch_number];
+  // The patch's two own directions: c10 is c00 one step along `a`, c01 one step along `b`.
+  const a = Math.log2(c10 ^ c00), b = Math.log2(c01 ^ c00);
+  const bottom = block_line_samples(block, block_line_number(block, c00, a), cells, false);
+  const right = block_line_samples(block, block_line_number(block, c10, b), cells, false);
+  const top_backwards = block_line_samples(block, block_line_number(block, c01, a), cells, true);
+  const left_backwards = block_line_samples(block, block_line_number(block, c00, b), cells, true);
+  const grid = coons_grid_from_side_samples(bottom, right, top_backwards, left_backwards, cells);
+  // grid.positions[i][j] is at u = i / cells, v = j / cells.
   const points: V3[] = [];
   for (let row = 0; row <= cells; row++) {
-    const v = row / cells;
-    for (let column = 0; column <= cells; column++) {
-      const u = column / cells;
-      points.push(v3_lerp(v3_lerp(c00, c10, u), v3_lerp(c01, c11, u), v));
-    }
+    for (let column = 0; column <= cells; column++) points.push(grid.positions[column][row]);
   }
   return points;
 }
@@ -197,18 +272,25 @@ function mesh_sample_points(mesh: MeshTriangles): V3[] {
 
 // How far the mesh is from the block, one way only (mesh to block): for each sample point of
 // the mesh (mesh_sample_points), the distance to the nearest point of the 6 patches. In the
-// mesh's units.
-export type MeshToBlockDistance = { mean: number; largest: number; sample_count: number };
+// mesh's units. `furthest_mesh_point`: the sample point with the largest distance (the first
+// one found on a tie); `nearest_block_point`: its nearest point on the patches.
+export type MeshToBlockDistance = { mean: number; largest: number; sample_count: number; furthest_mesh_point: V3; nearest_block_point: V3 };
 
 export function distance_from_mesh_to_block(mesh: MeshTriangles, block: Block): MeshToBlockDistance {
   const surface_positions = block_surface_triangle_positions(block);
   const block_surface = reference_mesh_from_positions(surface_positions, surface_positions.map((_, index) => index));
   const sample_points = mesh_sample_points(mesh);
   let sum = 0, largest = 0;
+  let furthest_mesh_point = sample_points[0], nearest_block_point = sample_points[0];
   for (const point of sample_points) {
-    const distance = v3_length(v3_sub(nearest_point_on_mesh(block_surface, point), point));
+    const nearest = nearest_point_on_mesh(block_surface, point);
+    const distance = v3_length(v3_sub(nearest, point));
     sum += distance;
-    largest = Math.max(largest, distance);
+    if (distance > largest) {
+      largest = distance;
+      furthest_mesh_point = point;
+      nearest_block_point = nearest;
+    }
   }
-  return { mean: sum / sample_points.length, largest, sample_count: sample_points.length };
+  return { mean: sum / sample_points.length, largest, sample_count: sample_points.length, furthest_mesh_point, nearest_block_point };
 }

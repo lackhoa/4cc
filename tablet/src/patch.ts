@@ -255,16 +255,24 @@ function coons_surface_grid(sides: Side[], tablet_document: TabletDocument): Sur
   const right = positions(sides[1]);
   const top_backwards = positions(sides[2]);
   const left_backwards = sides.length === 4 ? positions(sides[3]) : new Array<V3>(COONS_GRID + 1).fill(bottom[0]);
-  const top = (i: number): V3 => top_backwards[COONS_GRID - i];
-  const left = (j: number): V3 => left_backwards[COONS_GRID - j];
+  return coons_grid_from_side_samples(bottom, right, top_backwards, left_backwards, COONS_GRID);
+}
+
+// The blend of coons_surface_grid from its four sides already sampled at `cells` + 1 points
+// each, in loop order (bottom, right, top backwards, left backwards). Split out of
+// coons_surface_grid unchanged (2026-12-07) so first_block_on_mesh.ts fills its block's patches
+// the same way from curves that are not strokes of a document.
+export function coons_grid_from_side_samples(bottom: V3[], right: V3[], top_backwards: V3[], left_backwards: V3[], cells: number): SurfaceGrid {
+  const top = (i: number): V3 => top_backwards[cells - i];
+  const left = (j: number): V3 => left_backwards[cells - j];
   const corner_00 = bottom[0];
-  const corner_10 = bottom[COONS_GRID];
-  const corner_11 = right[COONS_GRID];
+  const corner_10 = bottom[cells];
+  const corner_11 = right[cells];
   const corner_01 = top(0);
 
   const surface_point = (i: number, j: number): V3 => {
-    const s = i / COONS_GRID;
-    const t = j / COONS_GRID;
+    const s = i / cells;
+    const t = j / cells;
     const ruled = v3_add(v3_lerp(bottom[i], top(i), t), v3_lerp(left(j), right[j], s));
     const bilinear = v3_add(
       v3_add(v3_scale(corner_00, (1 - s) * (1 - t)), v3_scale(corner_10, s * (1 - t))),
@@ -274,12 +282,12 @@ function coons_surface_grid(sides: Side[], tablet_document: TabletDocument): Sur
   };
 
   const grid_positions: V3[][] = [];
-  for (let i = 0; i <= COONS_GRID; i++) {
+  for (let i = 0; i <= cells; i++) {
     const column: V3[] = [];
-    for (let j = 0; j <= COONS_GRID; j++) column.push(surface_point(i, j));
+    for (let j = 0; j <= cells; j++) column.push(surface_point(i, j));
     grid_positions.push(column);
   }
-  return { columns: COONS_GRID, rows: COONS_GRID, positions: grid_positions };
+  return { columns: cells, rows: cells, positions: grid_positions };
 }
 
 // The loft as a grid: rows are the lerp steps between the two rails.
@@ -1101,22 +1109,44 @@ type RefitTarget = {
   residuals: V3[];
   weights: HandleWeights[];
 };
+// A RefitTarget without its stroke: all planar_handle_fit reads.
+type HandleFitSamples = Omit<RefitTarget, "stroke">;
 
 function refit_target(tablet_document: TabletDocument, stroke: Stroke): RefitTarget {
   const points = stroke_control_points(stroke, tablet_document);
   const along: V3[] = [];
   for (let i = 0; i <= ON_SURFACE_STROKE_SAMPLES; i++) along.push(bezier_point(points, i / ON_SURFACE_STROKE_SAMPLES));
   const projected = project_onto_surface(tablet_document, along, stroke.layer, stroke.id);
+  return { stroke, ...handle_fit_samples(points.p0, points.p3, projected) };
+}
+
+// The fit's samples for ends `p0`, `p3` and `projected`, the projected points of samples taken
+// at evenly spaced t from 0 to 1 (ends included): each minus the chord point at the same t.
+// Split out of refit_target unchanged (2026-12-07).
+function handle_fit_samples(p0: V3, p3: V3, projected: V3[]): HandleFitSamples {
   const residuals: V3[] = [];
   const weights: HandleWeights[] = [];
-  for (let i = 0; i <= ON_SURFACE_STROKE_SAMPLES; i++) {
-    const t = i / ON_SURFACE_STROKE_SAMPLES;
-    residuals.push(v3_sub(projected[i], v3_lerp(points.p0, points.p3, t)));
+  const last = projected.length - 1;
+  for (let i = 0; i <= last; i++) {
+    const t = i / last;
+    residuals.push(v3_sub(projected[i], v3_lerp(p0, p3, t)));
     weights.push(handle_weights(t));
   }
-  const chord = v3_sub(points.p3, points.p0);
+  const chord = v3_sub(p3, p0);
   const chord_direction = v3_length(chord) > REFIT_DIRECTION_EPSILON ? v3_normalize(chord) : v3(1, 0, 0);
-  return { stroke, p0: points.p0, p3: points.p3, chord_direction, residuals, weights };
+  return { p0, p3, chord_direction, residuals, weights };
+}
+
+// The handles an on-surface stroke from `p0` to `p3` would be refitted to
+// (refit_on_surface_stroke_control_points, two handles) when its evenly spaced samples
+// project to `projected` (ends included, ON_SURFACE_STROKE_SAMPLES + 1 of them there): the
+// same planar least-squares fit, for curves that are not strokes of a document
+// (first_block_on_mesh.ts projects onto a mesh instead of a patch). Returns the control points
+// p1, p2.
+export function planar_fitted_handles_through_projected_samples(p0: V3, p3: V3, projected: V3[]): { p1: V3; p2: V3 } {
+  const fit = planar_handle_fit(handle_fit_samples(p0, p3, projected));
+  const chord_third = v3_scale(v3_sub(p3, p0), 1 / 3);
+  return { p1: v3_add(v3_add(p0, chord_third), fit.d0), p2: v3_add(v3_sub(p3, chord_third), fit.d3) };
 }
 
 // Fitted handle offsets, plus the unit direction perpendicular to the chord that,
@@ -1129,7 +1159,7 @@ type HandleFit = { d0: V3; d3: V3; plane_perpendicular: V3 };
 // perpendicular frame (frame_a, frame_b), with Y the free perpendicular solution
 // (rows d0, d3), restricting both to one unit direction n gives y = Y n and lowers
 // the residual by n^T (Y^T G Y) n, so n is the top eigenvector of that 2x2.
-function planar_handle_fit(target: RefitTarget): HandleFit {
+function planar_handle_fit(target: HandleFitSamples): HandleFit {
   let gram_d0_d0 = 0;
   let gram_d0_d3 = 0;
   let gram_d3_d3 = 0;

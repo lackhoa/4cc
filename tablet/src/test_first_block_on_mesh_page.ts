@@ -13,6 +13,12 @@
 // mesh is from the patches, mean and largest, in mm and as a share of the start box's longest
 // side; the console logs how far each block corner moved.
 //
+// Step 3: the 12 lines fitted onto the mesh as curves, the patches filled from them (Coons). A
+// switch above the canvas shows the block with straight lines or with fitted curves (the
+// default); the text line gives the distances of both. The point of the mesh furthest from the
+// shown block is marked (red dot, a short line to its nearest point on the block). The console
+// logs per curve the largest move of its sampled points onto the mesh.
+//
 // Drawn on a plain 2D canvas, far to near (no depth buffer): the box's edges and corners behind
 // its centre are drawn before the mesh, so the mesh covers them where it is in front, and the
 // others after it; the block's lines and block corners the same way. The block's patches are
@@ -25,8 +31,10 @@ import {
   Block,
   MeshToBlockDistance,
   StartBox,
+  block_line_point,
   block_on_mesh_from_start_box,
   block_patch_grid_points,
+  block_with_curves_fitted_to_mesh,
   distance_from_mesh_to_block,
   start_box_half_diagonal,
   start_box_of_mesh,
@@ -56,6 +64,10 @@ const BLOCK_CORNER_COLOR = "#a5d8ff";
 const BLOCK_PATCH_FILL_COLOR = "rgba(77, 171, 247, 0.3)";
 // The block lines and block corners behind the start box's centre: the same colours, fainter.
 const BLOCK_BEHIND_ALPHA = 0.45;
+// Pieces each block line is drawn in (it may be a curve).
+const BLOCK_LINE_DRAWN_PIECES = 24;
+// The mesh point furthest from the block: a colour used nowhere else on the page.
+const FURTHEST_POINT_COLOR = "#ff3b5c";
 // The first view: the side where the mesh is thinnest looks straight along one own direction
 // of the box, so the box would show as a flat rectangle. Turned from it by these angles (as by
 // a drag) so the box reads in 3D from the start. Chosen by Claude.
@@ -64,9 +76,20 @@ const FIRST_VIEW_UP_DOWN_DEGREES = 25;
 
 const canvas = document.getElementById("block_canvas") as HTMLCanvasElement;
 const status_line = document.getElementById("block_status") as HTMLParagraphElement;
+// Checked: the block with fitted curves; else with straight lines.
+const fitted_curves_switch = document.getElementById("block_fitted_curves") as HTMLInputElement;
 
-// The shape shown and its start box; null until it has loaded.
-let shown_shape: { label: string; mesh: MeshTriangles; start_box: StartBox; block: Block } | null = null;
+// The shape shown, its start box and its block twice (straight lines of step 2, curves fitted
+// in step 3) with the distance of each; null until it has loaded.
+let shown_shape: {
+  label: string;
+  mesh: MeshTriangles;
+  start_box: StartBox;
+  straight_block: Block;
+  straight_distance: MeshToBlockDistance;
+  fitted_block: Block;
+  fitted_distance: MeshToBlockDistance;
+} | null = null;
 // Where it is seen from; its centre is the start box's centre, so turning keeps the box in place.
 let shown_view: SideView | null = null;
 // Far to near, so drawn in this order the nearer ones cover the farther ones.
@@ -199,12 +222,17 @@ function draw_block_lines_and_corners_part(context: CanvasRenderingContext2D, bl
   context.globalAlpha = is_behind ? BLOCK_BEHIND_ALPHA : 1;
   context.beginPath();
   for (const line of block.block_lines) {
-    const line_middle = v3_lerp(block.block_corners[line.from], block.block_corners[line.to], 0.5);
+    // Step 3: the line may be a curve; its middle is its point at t = 0.5, and it is drawn in
+    // BLOCK_LINE_DRAWN_PIECES straight pieces.
+    const line_number = block.block_lines.indexOf(line);
+    const line_middle = block_line_point(block, line_number, 0.5);
     if (depth_behind_start_box_centre(view, line_middle) > 0 !== is_behind) continue;
     const from = canvas_point_of_world(block.block_corners[line.from]);
-    const to = canvas_point_of_world(block.block_corners[line.to]);
     context.moveTo(from.x, from.y);
-    context.lineTo(to.x, to.y);
+    for (let piece = 1; piece <= BLOCK_LINE_DRAWN_PIECES; piece++) {
+      const along = canvas_point_of_world(block_line_point(block, line_number, piece / BLOCK_LINE_DRAWN_PIECES));
+      context.lineTo(along.x, along.y);
+    }
   }
   context.strokeStyle = BLOCK_LINE_COLOR;
   context.lineWidth = 2.5;
@@ -224,6 +252,31 @@ function draw_block_lines_and_corners_part(context: CanvasRenderingContext2D, bl
   context.globalAlpha = 1;
 }
 
+// The mesh point furthest from the block (`distance`) and a short line to its nearest point on
+// the block, if behind the start box's centre (`is_behind`, fainter, under the mesh) or not, as
+// draw_block_lines_and_corners_part splits the lines. Split by the mesh point.
+function draw_furthest_point_part(context: CanvasRenderingContext2D, distance: MeshToBlockDistance, is_behind: boolean, canvas_point_of_world: (position: V3) => V2): void {
+  if (depth_behind_start_box_centre(shown_view!, distance.furthest_mesh_point) > 0 !== is_behind) return;
+  context.globalAlpha = is_behind ? BLOCK_BEHIND_ALPHA : 1;
+  const mesh_point = canvas_point_of_world(distance.furthest_mesh_point);
+  const block_point = canvas_point_of_world(distance.nearest_block_point);
+  context.beginPath();
+  context.moveTo(mesh_point.x, mesh_point.y);
+  context.lineTo(block_point.x, block_point.y);
+  context.strokeStyle = FURTHEST_POINT_COLOR;
+  context.lineWidth = 2;
+  context.lineCap = "round";
+  context.stroke();
+  context.beginPath();
+  context.arc(mesh_point.x, mesh_point.y, 5, 0, 2 * Math.PI);
+  context.fillStyle = FURTHEST_POINT_COLOR;
+  context.fill();
+  context.strokeStyle = "#000000";
+  context.lineWidth = 1;
+  context.stroke();
+  context.globalAlpha = 1;
+}
+
 function draw(): void {
   const device_pixel_ratio = window.devicePixelRatio || 1;
   canvas.width = Math.round(canvas.clientWidth * device_pixel_ratio);
@@ -233,7 +286,10 @@ function draw(): void {
   context.setTransform(device_pixel_ratio, 0, 0, device_pixel_ratio, 0, 0);
   context.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
   if (shown_shape === null || shown_view === null) return;
-  const { start_box, block } = shown_shape;
+  const { start_box } = shown_shape;
+  const is_fitted_shown = fitted_curves_switch.checked;
+  const block = is_fitted_shown ? shown_shape.fitted_block : shown_shape.straight_block;
+  const distance = is_fitted_shown ? shown_shape.fitted_distance : shown_shape.straight_distance;
 
   // One scale for every side: the box fits in a circle of its half diagonal round its centre,
   // so it stays inside the canvas and the picture does not grow and shrink while turning.
@@ -248,12 +304,16 @@ function draw(): void {
 
   draw_start_box_part(context, start_box, true, canvas_point_of_world);
   draw_block_lines_and_corners_part(context, block, true, canvas_point_of_world);
+  draw_furthest_point_part(context, distance, true, canvas_point_of_world);
   const items = [...shown_mesh_triangles.map((triangle) => mesh_triangle_item(triangle, canvas_point)), ...block_patch_items(block, view, canvas_point_of_world)];
   items.sort((first, second) => second.depth - first.depth);
   for (const item of items) item.draw_item(context);
   draw_start_box_part(context, start_box, false, canvas_point_of_world);
   draw_block_lines_and_corners_part(context, block, false, canvas_point_of_world);
+  draw_furthest_point_part(context, distance, false, canvas_point_of_world);
 }
+
+fitted_curves_switch.addEventListener("change", draw);
 
 // Turning by dragging on the canvas, as on test-outline-curves: a trackball (each turn about
 // the picture's own axes), half a turn per canvas width.
@@ -294,30 +354,43 @@ async function show_test_shape(): Promise<void> {
     return;
   }
   const start_box = start_box_of_mesh(mesh);
-  const block = block_on_mesh_from_start_box(mesh, start_box);
-  const distance: MeshToBlockDistance = distance_from_mesh_to_block(mesh, block);
-  shown_shape = { label: TEST_SHAPE.label, mesh, start_box, block };
+  const straight_block = block_on_mesh_from_start_box(mesh, start_box);
+  const straight_distance = distance_from_mesh_to_block(mesh, straight_block);
+  const fitted = block_with_curves_fitted_to_mesh(mesh, straight_block);
+  const fitted_distance = distance_from_mesh_to_block(mesh, fitted.block);
+  shown_shape = { label: TEST_SHAPE.label, mesh, start_box, straight_block, straight_distance, fitted_block: fitted.block, fitted_distance };
   const degrees = Math.PI / 180;
   shown_view = side_view_turned({ ...side_view_where_mesh_is_thinnest(mesh), centre: start_box.centre }, FIRST_VIEW_ACROSS_DEGREES * degrees, FIRST_VIEW_UP_DOWN_DEGREES * degrees);
   shown_mesh_triangles = mesh_picture_triangles(mesh, shown_view, 1 / WORLD_PER_MM);
   const side_lengths_mm = start_box.half_sizes.map((half_size) => (2 * half_size) / WORLD_PER_MM);
   console.log(`${PAGE_NAME}: ${TEST_SHAPE.label}: ${mesh.triangle_indices.length / 3} triangles, start box ${side_lengths_mm.map((length) => length.toFixed(2)).join(" x ")} mm`);
-  block.block_corner_moves.forEach((move, block_corner_number) => {
+  straight_block.block_corner_moves.forEach((move, block_corner_number) => {
     console.log(`${PAGE_NAME}: block corner ${block_corner_number} moved ${(move / WORLD_PER_MM).toFixed(2)} mm from its start box corner`);
+  });
+  fitted.largest_sample_moves.forEach((move, line_number) => {
+    const line = straight_block.block_lines[line_number];
+    console.log(`${PAGE_NAME}: curve ${line_number} (block corner ${line.from} to ${line.to}): its sampled points moved up to ${(move / WORLD_PER_MM).toFixed(2)} mm onto the mesh`);
   });
   // The shape's size: the start box's longest side (side_lengths_mm is longest first).
   const shape_size_mm = side_lengths_mm[0];
-  const mean_mm = distance.mean / WORLD_PER_MM, largest_mm = distance.largest / WORLD_PER_MM;
   const share = (length_mm: number): string => `${((100 * length_mm) / shape_size_mm).toFixed(1)} %`;
-  console.log(
-    `${PAGE_NAME}: mesh to block over ${distance.sample_count} mesh points: mean ${mean_mm.toFixed(3)} mm, largest ${largest_mm.toFixed(3)} mm (${share(largest_mm)} of ${shape_size_mm.toFixed(2)} mm)`,
-  );
+  // One distance as the text line gives it: mean and largest in mm and as a share of the shape.
+  const distance_text = (distance: MeshToBlockDistance): string => {
+    const mean_mm = distance.mean / WORLD_PER_MM, largest_mm = distance.largest / WORLD_PER_MM;
+    return `mean ${mean_mm.toFixed(2)} mm (${share(mean_mm)}), largest ${largest_mm.toFixed(2)} mm (${share(largest_mm)})`;
+  };
+  for (const [name, distance] of [["straight lines", straight_distance], ["fitted curves", fitted_distance]] as const) {
+    console.log(
+      `${PAGE_NAME}: mesh to block with ${name} over ${distance.sample_count} mesh points: mean ${(distance.mean / WORLD_PER_MM).toFixed(3)} mm, ` +
+        `largest ${(distance.largest / WORLD_PER_MM).toFixed(3)} mm (${share(distance.largest / WORLD_PER_MM)} of ${shape_size_mm.toFixed(2)} mm)`,
+    );
+  }
   show_status(
     `${TEST_SHAPE.label}: start box ${side_lengths_mm.map((length) => length.toFixed(1)).join(" x ")} mm ` +
       `(along the mesh's own three directions, longest first); ${mesh.triangle_indices.length / 3} triangles. ` +
-      `Mesh to block (${distance.sample_count} mesh points, each to the nearest point of the 6 patches): ` +
-      `mean ${mean_mm.toFixed(2)} mm (${share(mean_mm)}), largest ${largest_mm.toFixed(2)} mm (${share(largest_mm)} of ${shape_size_mm.toFixed(1)} mm, the start box's longest side). ` +
-      `Drag on the picture to turn it.`,
+      `Mesh to block (${straight_distance.sample_count} mesh points, each to the nearest point of the 6 patches; shares of ${shape_size_mm.toFixed(1)} mm, the start box's longest side): ` +
+      `straight lines ${distance_text(straight_distance)}; fitted curves ${distance_text(fitted_distance)}. ` +
+      `The red dot is the mesh point furthest from the block shown. Drag on the picture to turn it.`,
     false,
   );
   draw();
