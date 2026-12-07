@@ -13,11 +13,12 @@
 <body>
 <main>
   <h1>First block on a mesh</h1>
-  <p class="sub">Step 1 of plan-first-block-on-a-mesh: the phalanx, shaded, with its start box (orange) round it. The start box is the box along the mesh's own three directions (the one its points spread most along, and two across) that just holds the mesh; its 8 corners are where the block corners will start. Edges and corners behind the box's middle are fainter. Drag on the picture to turn it. <a href="/">main menu</a></p>
+  <p class="sub">Step 1 of plan-first-block-on-a-mesh: the phalanx, shaded, with its start box (orange) round it. The start box is the box along the mesh's own three directions (the one its points spread most along, and two across) that just holds the mesh; its 8 corners are where the block corners will start. Edges and corners behind the box's middle are fainter. Step 2: the block (blue). Each start box corner moved to the nearest point of the mesh is a block corner; 12 straight lines join them, and the 6 patches between them are filled half see-through. The line above the picture says how far the mesh is from the patches, mean and largest. Drag on the picture to turn it. <a href="/">main menu</a></p>
 
   <section>
     <!-- Filled by src/test_first_block_on_mesh_page.ts: loading, then the shape's name and the
-         start box's three side lengths in mm, longest first. -->
+         start box's three side lengths in mm, longest first, and the distance from the mesh to
+         the block, mean and largest. -->
     <p id="block_status">loading the test shape ...</p>
     <canvas id="block_canvas"></canvas>
   </section>

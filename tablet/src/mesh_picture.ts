@@ -5,7 +5,9 @@ import { V2, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub } from "./
 import { MeshTriangles, SideView, picture_point_mm } from "./outline_of_mesh";
 
 // One triangle of the mesh as drawn: its corners in picture mm and its grey (0..255).
-export type MeshPictureTriangle = { corners_mm: V2[]; grey: number };
+// `depth`: its centroid along the view direction, in the mesh's units (larger = further from the
+// eye), so a page can sort other things in among the triangles (test-first-block-on-mesh).
+export type MeshPictureTriangle = { corners_mm: V2[]; grey: number; depth: number };
 
 // The triangles of `mesh` that face the eye of `view`, flat shaded, far to near.
 // NOTE: facing the eye = running counterclockwise in the picture (x right, y up). That holds
@@ -32,7 +34,7 @@ export function mesh_picture_triangles(mesh: MeshTriangles, view: SideView, mill
     const grey = Math.round(40 + 90 * brightness);
     const centre = v3_scale(v3_add(corners[0], v3_add(corners[1], corners[2])), 1 / 3);
     const depth = v3_dot(centre, view.view_direction);
-    triangles_with_depth.push({ triangle: { corners_mm, grey }, depth });
+    triangles_with_depth.push({ triangle: { corners_mm, grey, depth }, depth });
   }
   triangles_with_depth.sort((first, second) => second.depth - first.depth);
   return triangles_with_depth.map((entry) => entry.triangle);

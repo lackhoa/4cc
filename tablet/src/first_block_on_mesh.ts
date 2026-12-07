@@ -2,11 +2,15 @@
 // one block of 6 patches laid on a mesh. Shown on the page test-first-block-on-mesh. Nothing
 // here knows what the mesh is of: it reads triangles only.
 //
-// Step 1 (this file so far): the start box, the box round the mesh along the mesh's own three
+// Step 1: the start box, the box round the mesh along the mesh's own three
 // directions (plan Q1, option A). Its corners are where the block's 8 block corners start; the
 // later steps move them onto the mesh.
-import { V3, v3_add, v3_dot, v3_scale, v3_sub } from "./math";
+// Step 2: the block corners on the mesh, straight lines between them, the 6 patches filled
+// (bilinear), and how far the mesh is from the patches.
+import { V3, v3_add, v3_dot, v3_length, v3_lerp, v3_scale, v3_sub } from "./math";
+import { nearest_point_on_mesh } from "./mesh_projection";
 import { MeshTriangles, side_view_where_mesh_is_thinnest } from "./outline_of_mesh";
+import { ReferenceMesh, reference_mesh_from_positions } from "./reference";
 
 // The box round the mesh along its own three directions, in the mesh's units.
 //
@@ -94,4 +98,117 @@ export function start_box_of_mesh(mesh: MeshTriangles): StartBox {
 // Half the box's space diagonal: no point of the box is further than this from its centre.
 export function start_box_half_diagonal(start_box: StartBox): number {
   return Math.hypot(...start_box.half_sizes);
+}
+
+// ---- step 2: the block, its block corners on the mesh, straight lines, flat-ish patches ----
+
+// One block: 8 block corners, 12 lines, 6 patches of 4 sides (the plan's Names).
+//
+// - `block_corners`: numbered as the start box's corners (StartBox), each the start box corner
+//   of the same number moved to the nearest point of the mesh (plan Q1, A).
+// - `block_corner_moves`: how far each block corner moved from its start box corner, in the
+//   mesh's units.
+// - `block_lines`: the 12 lines, the same pairs as `start_box_edges`. Straight in step 2.
+// - `block_patches`: the 6 patches, one per face of the start box, each as 4 block corner numbers
+//   [c00, c10, c11, c01] going round the face: c10 is c00 one step along own direction `a`,
+//   c01 one step along `b`, c11 both. The order does not say which way the patch faces (the
+//   own directions are left-handed, and no step so far needs a facing).
+export type Block = {
+  block_corners: V3[];
+  block_corner_moves: number[];
+  block_lines: { from: number; to: number; axis: number }[];
+  block_patches: number[][];
+};
+
+// Cells along each side of a patch's grid, for the distance and for drawing. The same as the
+// plan's figure (10), so the numbers can be compared. Chosen by Claude there, not tested on its
+// own; on a patch between straight lines the grid is exact along its lines, and inside it is
+// off the bilinear surface by its bulge over one cell, far below a mm on the phalanx.
+export const BLOCK_PATCH_GRID_CELLS = 10;
+
+// The mesh as the nearest-point search wants it (mesh_projection.ts reads triangle_positions only).
+function reference_mesh_of_mesh(mesh: MeshTriangles): ReferenceMesh {
+  return reference_mesh_from_positions(mesh.positions, mesh.triangle_indices);
+}
+
+// The block whose block corners start at the corners of `start_box` (plan Q1, A): each goes to
+// the nearest point of the mesh (on its triangles, not the nearest vertex); the lines are straight.
+export function block_on_mesh_from_start_box(mesh: MeshTriangles, start_box: StartBox): Block {
+  const reference_mesh = reference_mesh_of_mesh(mesh);
+  const block_corners = start_box.start_box_corners.map((start_box_corner) => nearest_point_on_mesh(reference_mesh, start_box_corner));
+  const block_corner_moves = block_corners.map((block_corner, number) => v3_length(v3_sub(block_corner, start_box.start_box_corners[number])));
+  const block_patches: number[][] = [];
+  // Per own direction `fixed`, the face at its low side (bit clear) and at its high side.
+  for (let fixed = 0; fixed < 3; fixed++) {
+    for (let side = 0; side < 2; side++) {
+      const a = (fixed + 1) % 3, b = (fixed + 2) % 3;
+      const c00 = side << fixed;
+      block_patches.push([c00, c00 | (1 << a), c00 | (1 << a) | (1 << b), c00 | (1 << b)]);
+    }
+  }
+  return { block_corners, block_corner_moves, block_lines: start_box.start_box_edges.map((edge) => ({ ...edge })), block_patches };
+}
+
+// The grid of one patch of `block` (its number in block_patches): (cells + 1)² points, row by
+// row, u (from c00 towards c10) fastest. The patch between 4 straight lines is the bilinear
+// surface between its 4 block corners, which in general do not lie in one plane. (It is also
+// what the app's Coons fill gives for 4 straight sides.)
+export function block_patch_grid_points(block: Block, patch_number: number, cells: number): V3[] {
+  const [c00, c10, c11, c01] = block.block_patches[patch_number].map((number) => block.block_corners[number]);
+  const points: V3[] = [];
+  for (let row = 0; row <= cells; row++) {
+    const v = row / cells;
+    for (let column = 0; column <= cells; column++) {
+      const u = column / cells;
+      points.push(v3_lerp(v3_lerp(c00, c10, u), v3_lerp(c01, c11, u), v));
+    }
+  }
+  return points;
+}
+
+// All 6 patches as triangles, 3 corners each, two per grid cell.
+function block_surface_triangle_positions(block: Block): V3[] {
+  const cells = BLOCK_PATCH_GRID_CELLS;
+  const triangle_positions: V3[] = [];
+  block.block_patches.forEach((_, patch_number) => {
+    const grid = block_patch_grid_points(block, patch_number, cells);
+    for (let row = 0; row < cells; row++) {
+      for (let column = 0; column < cells; column++) {
+        const k = row * (cells + 1) + column;
+        triangle_positions.push(grid[k], grid[k + 1], grid[k + cells + 2]);
+        triangle_positions.push(grid[k], grid[k + cells + 2], grid[k + cells + 1]);
+      }
+    }
+  });
+  return triangle_positions;
+}
+
+// The points the mesh is measured at: every vertex its triangles use, once, then every
+// triangle's centroid. Not weighted by area. The same as the plan's figure and as
+// cut_simple_shape_to_bone_mesh.ts (bone_mesh_points) measures a mesh.
+function mesh_sample_points(mesh: MeshTriangles): V3[] {
+  const points = [...new Set(mesh.triangle_indices)].map((index) => mesh.positions[index]);
+  for (let corner = 0; corner < mesh.triangle_indices.length; corner += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => mesh.positions[mesh.triangle_indices[corner + k]]);
+    points.push(v3_scale(v3_add(a, v3_add(b, c)), 1 / 3));
+  }
+  return points;
+}
+
+// How far the mesh is from the block, one way only (mesh to block): for each sample point of
+// the mesh (mesh_sample_points), the distance to the nearest point of the 6 patches. In the
+// mesh's units.
+export type MeshToBlockDistance = { mean: number; largest: number; sample_count: number };
+
+export function distance_from_mesh_to_block(mesh: MeshTriangles, block: Block): MeshToBlockDistance {
+  const surface_positions = block_surface_triangle_positions(block);
+  const block_surface = reference_mesh_from_positions(surface_positions, surface_positions.map((_, index) => index));
+  const sample_points = mesh_sample_points(mesh);
+  let sum = 0, largest = 0;
+  for (const point of sample_points) {
+    const distance = v3_length(v3_sub(nearest_point_on_mesh(block_surface, point), point));
+    sum += distance;
+    largest = Math.max(largest, distance);
+  }
+  return { mean: sum / sample_points.length, largest, sample_count: sample_points.length };
 }
