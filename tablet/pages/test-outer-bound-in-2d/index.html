@@ -23,6 +23,7 @@
 <main>
   <h1>Outer bound in 2D</h1>
   <p class="sub">The outer bound's cut search on a few closed curves, the same search as in 3D, with the curve laid flat. A cut is a parabola resting on the curve from outside: it removes everything beyond it, and how much it bends is its bend (0 is a straight line); its offset is never set by hand, it is always moved in until it just touches the curve. The score is the distance from 200 points evenly spaced along the curve to what is left of the start rectangle after the cuts, its mean and its largest, in mm. To place a cut by hand, press "add cut" and drag on the picture: the direction from the middle sets which way the cut faces; then drag the handles of the selected cut (round on the ring: direction, square on the cut: where it bends round, diamond: how much it bends), or use the arrow keys for fine steps, shift for larger. "Cuts may go into the curve" is a trial (plan Q13): a cut may then sit any depth in from resting, the program searches that too (a few seconds per curve, the first time), and the score counts a point the cuts have cut off by how far it is outside what is left; the curve is red where it is cut off. By hand, the selected cut's depth is set by "in from resting", by dragging the cut itself across, or by the arrow keys after either. <a href="/">main menu</a></p>
+  <p class="sub">"Two pieces" is a trial (plan Q14): a straight split line (dashed) sorts the curve and its measured points into two pieces; each piece gets its own start rectangle (faint), the bounding one of its own part of the curve, and its own resting cuts, and the shape is the two kept regions laid over each other (each in its own tint). The cuts are shared: each next cut goes to the piece where it lowers the mean most, numbered in the order placed, in its piece's colour. The score is the distance from all 200 measured points to the border of the two together. The program tries the program to 4 cuts on 540 lines (36 directions, 15 positions each) and keeps the best at 4 cuts: it takes a minute or two per curve the first time, the best so far is shown while it runs (to 4 cuts only until it ends). Your own line: drag the square to move it, the round handle on the ring to turn it; the program is re-run on your line when you let go, and stored per curve. While it is on, cuts may not go into the curve and the hand cuts are hidden.</p>
 
   <section>
     <!-- Filled by src/test_outer_bound_in_2d_page.ts: loading, then the curve's size and how long
@@ -33,8 +34,10 @@
       <label>show: <select id="view_choice"><option value="program">program</option><option value="hand">by hand</option><option value="both">both overlaid</option></select></label>
       <label>program cuts: <input type="range" id="program_cut_count" min="0" max="16" value="4"> <span id="program_cut_count_shown">4</span></label>
       <label><input type="checkbox" id="may_go_in"> cuts may go into the curve</label>
+      <label><input type="checkbox" id="two_pieces"> two pieces</label>
     </p>
-    <p>
+    <!-- Hidden with "two pieces": hand cuts are not part of that trial. -->
+    <p id="hand_cut_controls">
       <button type="button" id="add_hand_cut">add cut</button>
       <button type="button" id="delete_hand_cut">delete cut</button>
       <button type="button" id="clear_hand_cuts">clear</button>

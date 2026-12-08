@@ -248,24 +248,37 @@ function convex_hull_edge_normals(points: V2[]): V3[] {
 }
 
 export function outer_bound_problem_2d(curve: Curve2d): OuterBoundProblem2d {
-  const vertices = curve.vertices.map(in_plane);
   const edges = curve.vertices.map((_, k): [number, number] => [k, (k + 1) % curve.vertices.length]);
   const measured_points = loop_resampled(curve.vertices, MEASURED_POINTS_2D, 0.5).map(in_plane);
-  const half_width = Math.max(...curve.vertices.map((point) => Math.abs(point.x))), half_height = Math.max(...curve.vertices.map((point) => Math.abs(point.y)));
-  // The rectangle is the bounding box centred on the origin (loop_in_own_frame), so its sides are
-  // at ± the largest |x| and |y|.
-  const side_planes: FlatPlane[] = [
-    { normal: { x: 1, y: 0, z: 0 }, offset: Math.max(...curve.vertices.map((point) => point.x)) },
-    { normal: { x: -1, y: 0, z: 0 }, offset: -Math.min(...curve.vertices.map((point) => point.x)) },
-    { normal: { x: 0, y: 1, z: 0 }, offset: Math.max(...curve.vertices.map((point) => point.y)) },
-    { normal: { x: 0, y: -1, z: 0 }, offset: -Math.min(...curve.vertices.map((point) => point.y)) },
+  return outer_bound_problem_of_shape(curve, curve.vertices, edges, measured_points);
+}
+
+// The axis-aligned bounding rectangle of `vertices` as its four sides' outer planes, in the order
+// +x, -x, +y, -y.
+function bounding_side_planes(vertices: V2[]): FlatPlane[] {
+  return [
+    { normal: { x: 1, y: 0, z: 0 }, offset: Math.max(...vertices.map((point) => point.x)) },
+    { normal: { x: -1, y: 0, z: 0 }, offset: -Math.min(...vertices.map((point) => point.x)) },
+    { normal: { x: 0, y: 1, z: 0 }, offset: Math.max(...vertices.map((point) => point.y)) },
+    { normal: { x: 0, y: -1, z: 0 }, offset: -Math.min(...vertices.map((point) => point.y)) },
   ];
+}
+
+// The problem of any shape of `curve` given by its `vertices` and `edges` (the whole curve, or one
+// of two pieces of it, plan Q14) with its own `measured_points`: its rectangle, the bounding one
+// of its vertices, and the candidates on it. For the whole curve the rectangle is centred on the
+// origin (loop_in_own_frame), so `half_width` / `half_height` are its half sizes; for a piece they
+// are only the largest |x| and |y| (the sides are in `side_planes`).
+function outer_bound_problem_of_shape(curve: Curve2d, shape_vertices: V2[], edges: [number, number][], measured_points: V3[]): OuterBoundProblem2d {
+  const vertices = shape_vertices.map(in_plane);
+  const half_width = Math.max(...shape_vertices.map((point) => Math.abs(point.x))), half_height = Math.max(...shape_vertices.map((point) => Math.abs(point.y)));
+  const side_planes = bounding_side_planes(shape_vertices);
   const normals: V3[] = [];
   for (let i = 0; i < CURVED_CUT_NORMALS_2D; i++) {
     const angle = (2 * Math.PI * i) / CURVED_CUT_NORMALS_2D;
     normals.push({ x: Math.cos(angle), y: Math.sin(angle), z: 0 });
   }
-  const flat_normals = [...normals, ...convex_hull_edge_normals(curve.vertices)];
+  const flat_normals = [...normals, ...convex_hull_edge_normals(shape_vertices)];
   const candidates = curved_cut_candidates_of_shape(vertices, edges, normals, (normal) => [bend_direction_in_plane(normal)], flat_normals, measured_points, 1);
   return { curve, vertices, edges, measured_points, half_width, half_height, side_planes, candidates };
 }
@@ -346,7 +359,11 @@ function is_inside_cuts(cuts: CurvedCut[], point: V3, skipped_cut: number): bool
   return true;
 }
 
-function is_inside_sides(problem: OuterBoundProblem2d, point: V3): boolean {
+// The border and the inside tests need only the rectangle: the two-pieces line search (plan Q14)
+// scores pieces' rectangles before it builds any candidates.
+type HasSidePlanes = Pick<OuterBoundProblem2d, "side_planes">;
+
+function is_inside_sides(problem: HasSidePlanes, point: V3): boolean {
   for (const plane of problem.side_planes) if (v3_dot(plane.normal, point) > plane.offset + INSIDE_TOLERANCE_MM) return false;
   return true;
 }
@@ -370,7 +387,7 @@ type BorderPiece = {
 const ON_BOUNDARY_MM = 1e-7;
 
 // `step` other than BORDER_STEP_MM only for checking the sampling against a finer one.
-export function kept_region_border(problem: OuterBoundProblem2d, cuts: CurvedCut[], step = BORDER_STEP_MM): Float64Array {
+export function kept_region_border(problem: HasSidePlanes, cuts: CurvedCut[], step = BORDER_STEP_MM): Float64Array {
   // One boundary sampled at its steps and at `extra` parameters: its kept segments, the kept
   // runs as parameter intervals, and the run ends.
   const sampled = (piece: BorderPiece, extra: number[]) => {
@@ -676,5 +693,303 @@ export function next_cut_going_in(problem: OuterBoundProblem2d, cuts: CurvedCut[
       if (best === null || distance.mean < best.distance.mean) best = { cut, distance };
     }
     return best!;
+  }
+}
+
+// ---- two pieces laid over each other (plan Q14) ----
+//
+// Khoa's question: does a shape made of two carved pieces, the union of their kept regions, beat
+// one piece at the same total number of cuts (the peanut's largest distance stays 2.458 mm through
+// 4 cuts of one piece)? A straight split line only decides which measured points and which part
+// of the curve belong to each piece; it clips nothing. Each piece has its own rectangle (axis
+// aligned in the curve's own frame, as the whole curve's: the bounding one of its part) and its
+// own resting cuts, searched against its own points only, so a piece may reach past the line into
+// the other. The score is the distance from all the measured points to the border of the union,
+// both sides counted (border of one piece inside the other is not border).
+
+// The split line n·p = offset, n at `angle_degrees` from +x, in the curve's own frame. Piece 0
+// is n·p < offset, piece 1 the rest.
+export type SplitLine = { angle_degrees: number; offset_mm: number };
+// A line leaving fewer measured points than this on a side is not tried.
+export const TWO_PIECES_FEWEST_POINTS = 15;
+
+export const split_line_normal = (line: SplitLine): V2 => ({ x: Math.cos((line.angle_degrees * Math.PI) / 180), y: Math.sin((line.angle_degrees * Math.PI) / 180) });
+
+export function piece_of_point(line: SplitLine, point: V2 | V3): 0 | 1 {
+  const normal = split_line_normal(line);
+  return normal.x * point.x + normal.y * point.y < line.offset_mm ? 0 : 1;
+}
+
+// One piece's part of the curve: vertices, edges (vertex number pairs) and measured points.
+type PieceShape = { vertices: V2[]; edges: [number, number][]; measured_points: V3[] };
+
+// The two pieces' parts. The curve's vertices go by side; an edge the line crosses is split at the
+// crossing, each half to its side's piece, so every measured point lies on an edge of its own
+// piece and the resting cuts keep it (cuts_chosen_greedily needs that: it stops adding up a sum
+// once past the worst kept, every term >= 0).
+//
+// `closed_by_line`: each piece also gets the chords where the line crosses the inside of the curve
+// as edges (the crossings sorted along the line, paired in turn, as a closed curve goes in and out
+// of it). Without them a piece is an open arc, and a bent cut facing the opening rests on the
+// arc's two ends and passes into the bone between them, by up to bend x (half the opening)²; the
+// other piece's rectangle need not cover that, and the score (on the curve's points) does not see
+// it. With them a piece is the part of the bone on its side, closed, and its resting cuts never
+// take bone. The chords carry no measured points: they are not the bone's surface.
+function two_pieces_shapes(problem: OuterBoundProblem2d, line: SplitLine, closed_by_line: boolean): [PieceShape, PieceShape] {
+  const normal = split_line_normal(line);
+  const height = (point: V2) => normal.x * point.x + normal.y * point.y - line.offset_mm;
+  const curve_vertices = problem.curve.vertices, count = curve_vertices.length;
+  const shapes: [PieceShape, PieceShape] = [{ vertices: [], edges: [], measured_points: [] }, { vertices: [], edges: [], measured_points: [] }];
+  const side_of = curve_vertices.map((vertex) => (height(vertex) < 0 ? 0 : 1));
+  const number_in_piece = curve_vertices.map((vertex, k) => shapes[side_of[k]].vertices.push(vertex) - 1);
+  // Each crossing's place along the line and its vertex number in each piece.
+  const crossings: { along: number; number_in: [number, number] }[] = [];
+  for (let k = 0; k < count; k++) {
+    const next = (k + 1) % count, side = side_of[k], next_side = side_of[next];
+    if (side === next_side) { shapes[side].edges.push([number_in_piece[k], number_in_piece[next]]); continue; }
+    const a = curve_vertices[k], b = curve_vertices[next], share = height(a) / (height(a) - height(b));
+    const crossing = { x: a.x + (b.x - a.x) * share, y: a.y + (b.y - a.y) * share };
+    const number_in: [number, number] = [shapes[0].vertices.push(crossing) - 1, shapes[1].vertices.push(crossing) - 1];
+    shapes[side].edges.push([number_in_piece[k], number_in[side]]);
+    shapes[next_side].edges.push([number_in[next_side], number_in_piece[next]]);
+    crossings.push({ along: -normal.y * crossing.x + normal.x * crossing.y, number_in });
+  }
+  if (closed_by_line) {
+    crossings.sort((a, b) => a.along - b.along);
+    for (let j = 0; j + 1 < crossings.length; j += 2) {
+      for (const side of [0, 1]) shapes[side].edges.push([crossings[j].number_in[side], crossings[j + 1].number_in[side]]);
+    }
+  }
+  for (const point of problem.measured_points) shapes[piece_of_point(line, point)].measured_points.push(point);
+  return shapes;
+}
+
+// The two pieces' problems (rectangles and candidates), or null if a side has fewer than
+// TWO_PIECES_FEWEST_POINTS measured points.
+export function two_pieces_problems(problem: OuterBoundProblem2d, line: SplitLine, closed_by_line = true): [OuterBoundProblem2d, OuterBoundProblem2d] | null {
+  const shapes = two_pieces_shapes(problem, line, closed_by_line);
+  if (shapes.some((shape) => shape.measured_points.length < TWO_PIECES_FEWEST_POINTS)) return null;
+  const [first, second] = shapes.map((shape) => outer_bound_problem_of_shape(problem.curve, shape.vertices, shape.edges, shape.measured_points));
+  return [first, second];
+}
+
+// Inside by more than ON_BOUNDARY_MM in every side and cut.
+function is_strictly_inside(problem: HasSidePlanes, cuts: CurvedCut[], point: V3): boolean {
+  for (const plane of problem.side_planes) if (plane.offset - v3_dot(plane.normal, point) <= ON_BOUNDARY_MM) return false;
+  for (const cut of cuts) if (room_below_curved_cut(cut, point) <= ON_BOUNDARY_MM) return false;
+  return true;
+}
+
+// Inside or on the border within ON_BOUNDARY_MM.
+function is_touching(problem: HasSidePlanes, cuts: CurvedCut[], point: V3): boolean {
+  for (const plane of problem.side_planes) if (plane.offset - v3_dot(plane.normal, point) < -ON_BOUNDARY_MM) return false;
+  for (const cut of cuts) if (room_below_curved_cut(cut, point) < -ON_BOUNDARY_MM) return false;
+  return true;
+}
+
+// How far around a border point that lies on another piece's border the union is probed, and in
+// how many directions. Far above ON_BOUNDARY_MM, far below a sampling step (BORDER_STEP_MM).
+const SEAM_PROBE_MM = 1e-4;
+const SEAM_PROBE_DIRECTIONS = 8;
+
+// Whether a point of piece `own`'s border is inside the union, so not part of its border. Strictly
+// inside another piece: yes. Clear of every other piece: no. On another piece's border, the two
+// borders lie on each other, and there are two cases: they face each other (the two rectangles
+// share the edge on the split line, plan Q14), so the stretch is a seam inside the union; or both
+// pieces lie on the same side of it, so it is border. Probes all round tell them apart: all in
+// some piece means a seam.
+export function is_inside_union(pieces: HasSidePlanes[], cuts_of_piece: CurvedCut[][], own: number, x: number, y: number): boolean {
+  const point = { x, y, z: 0 };
+  let touches_another = false;
+  for (let j = 0; j < pieces.length; j++) {
+    if (j === own) continue;
+    if (is_strictly_inside(pieces[j], cuts_of_piece[j], point)) return true;
+    if (is_touching(pieces[j], cuts_of_piece[j], point)) touches_another = true;
+  }
+  if (!touches_another) return false;
+  for (let d = 0; d < SEAM_PROBE_DIRECTIONS; d++) {
+    const angle = (2 * Math.PI * d) / SEAM_PROBE_DIRECTIONS;
+    const probe = { x: x + SEAM_PROBE_MM * Math.cos(angle), y: y + SEAM_PROBE_MM * Math.sin(angle), z: 0 };
+    if (!pieces.some((piece, j) => is_touching(piece, cuts_of_piece[j], probe))) return false;
+  }
+  return true;
+}
+
+// The union's border as segments (as kept_region_border): each piece's border where it is not
+// inside the union (is_inside_union: strictly inside another piece, or a seam where the two meet
+// face to face); a segment with one end inside is cut where it goes in (by bisection). A piece's
+// corner poking less than a sampling step (BORDER_STEP_MM) through a segment of the other's border
+// is missed: both ends are outside it.
+export function union_border(pieces: HasSidePlanes[], cuts_of_piece: CurvedCut[][], step = BORDER_STEP_MM): Float64Array {
+  const segments: number[] = [];
+  pieces.forEach((piece, i) => {
+    const own = kept_region_border(piece, cuts_of_piece[i], step);
+    const is_covered = (x: number, y: number) => is_inside_union(pieces, cuts_of_piece, i, x, y);
+    for (let at = 0; at < own.length; at += 4) {
+      const x0 = own[at], y0 = own[at + 1], x1 = own[at + 2], y1 = own[at + 3];
+      const covered_0 = is_covered(x0, y0), covered_1 = is_covered(x1, y1);
+      if (!covered_0 && !covered_1) segments.push(x0, y0, x1, y1);
+      else if (covered_0 !== covered_1) {
+        // Shares along the segment from (x0, y0): the free end's and the covered end's, closed in.
+        let free_share = covered_0 ? 1 : 0, covered_share = covered_0 ? 0 : 1;
+        for (let bisection = 0; bisection < BORDER_END_BISECTIONS; bisection++) {
+          const middle = (free_share + covered_share) / 2;
+          if (is_covered(x0 + (x1 - x0) * middle, y0 + (y1 - y0) * middle)) covered_share = middle; else free_share = middle;
+        }
+        segments.push(covered_0 ? x1 : x0, covered_0 ? y1 : y0, x0 + (x1 - x0) * free_share, y0 + (y1 - y0) * free_share);
+      }
+    }
+  });
+  return new Float64Array(segments);
+}
+
+// The two-sided score of the union of the pieces' kept regions: every measured point of the whole
+// curve, its distance to the sampled union border (union_border), counted outside if it is in no
+// piece. Infinite if nothing is kept.
+export function distance_to_union_2d(problem: OuterBoundProblem2d, pieces: HasSidePlanes[], cuts_of_piece: CurvedCut[][]): KeptRegionDistance {
+  const border = union_border(pieces, cuts_of_piece);
+  let sum = 0, largest = -1, furthest_point = problem.measured_points[0], nearest_bound_point = furthest_point;
+  let outside_count = 0, deepest_outside = 0;
+  for (const point of problem.measured_points) {
+    const { distance, nearest_point } = border.length > 0 ? nearest_on_segments(border, point) : { distance: Infinity, nearest_point: point };
+    if (!pieces.some((piece, i) => is_inside_sides(piece, point) && is_inside_cuts(cuts_of_piece[i], point, -1))) {
+      outside_count++;
+      deepest_outside = Math.max(deepest_outside, distance);
+    }
+    sum += distance;
+    if (distance > largest) { largest = distance; furthest_point = point; nearest_bound_point = nearest_point; }
+  }
+  return { mean: sum / problem.measured_points.length, largest, furthest_point, nearest_bound_point, outside_count, deepest_outside };
+}
+
+// The program for one split line: each piece's own greedy cuts (cuts_chosen_greedily on its own
+// points, `cut_count` each: a piece's choice does not depend on the other), then the shared
+// budget, each next cut to the piece whose next own cut lowers the union's mean most.
+// `cuts_of_piece[i]` is piece i's own order; `piece_of_cut[m]` which piece the m-th cut placed
+// went to; `distance_after_cuts[m]` the union's score after m cuts in all.
+export type TwoPiecesProgram = {
+  line: SplitLine;
+  pieces: [OuterBoundProblem2d, OuterBoundProblem2d];
+  cuts_of_piece: [CurvedCut[], CurvedCut[]];
+  piece_of_cut: number[];
+  distance_after_cuts: KeptRegionDistance[];
+};
+
+// Each piece's cuts among the first `count` placed.
+export function two_pieces_cuts_after(program: TwoPiecesProgram, count: number): [CurvedCut[], CurvedCut[]] {
+  const placed = program.piece_of_cut.slice(0, count);
+  const [first, second] = program.cuts_of_piece.map((cuts, i) => cuts.slice(0, placed.filter((piece) => piece === i).length));
+  return [first, second];
+}
+
+export function two_pieces_program(problem: OuterBoundProblem2d, line: SplitLine, cut_count = CUTS_COMPUTED, closed_by_line = true): TwoPiecesProgram | null {
+  const pieces = two_pieces_problems(problem, line, closed_by_line);
+  if (pieces === null) return null;
+  const [first, second] = pieces.map((piece) => cuts_chosen_greedily(piece.candidates, piece.side_planes, cut_count).cuts);
+  const cuts_of_piece: [CurvedCut[], CurvedCut[]] = [first, second];
+  const counts = [0, 0], piece_of_cut: number[] = [];
+  const distance_after_cuts = [distance_to_union_2d(problem, pieces, [[], []])];
+  for (let m = 0; m < cut_count; m++) {
+    const tried = [0, 1].map((i) => distance_to_union_2d(problem, pieces, cuts_of_piece.map((cuts, j) => cuts.slice(0, counts[j] + (i === j ? 1 : 0)))));
+    const chosen = tried[0].mean <= tried[1].mean ? 0 : 1;
+    counts[chosen]++;
+    piece_of_cut.push(chosen);
+    distance_after_cuts.push(tried[chosen]);
+  }
+  return { line, pieces, cuts_of_piece, piece_of_cut, distance_after_cuts };
+}
+
+// The line grid: TWO_PIECES_LINE_ANGLES angles (0 to 180 degrees: the other half only swaps the
+// pieces) by TWO_PIECES_LINE_OFFSETS offsets evenly inside the curve's extent along the normal.
+export const TWO_PIECES_LINE_ANGLES = 36;
+export const TWO_PIECES_LINE_OFFSETS = 15;
+// The search runs the program to TWO_PIECES_CHOSEN_AT_CUTS cuts on every line of the grid (about
+// a quarter of a second a line), then the best TWO_PIECES_FINALISTS to CUTS_COMPUTED; the line
+// kept is the lowest mean at TWO_PIECES_CHOSEN_AT_CUTS cuts. No cheap ranking was found: the best
+// line at 4 cuts ranked 189th of 540 by the union of the bare rectangles (shaft cross-section),
+// and 336th and 452nd by the union after each piece's own best first cut (lengthwise section,
+// wide-end cross-section): there it cuts off a small cap whose gain shows only at the 3rd and 4th
+// cut. So the search visits the lines in a spread order (every TWO_PIECES_SPREAD-th angle and
+// offset first, then every other, then the rest) and yields the best so far after each line.
+export const TWO_PIECES_SPREAD = 4;
+export const TWO_PIECES_FINALISTS = 5;
+export const TWO_PIECES_CHOSEN_AT_CUTS = 4;
+
+// The grid's line at angle step `a` and offset step `o` (1 to TWO_PIECES_LINE_OFFSETS), or null
+// if it leaves fewer than TWO_PIECES_FEWEST_POINTS measured points on a side. Angle steps wrap:
+// step -1 is the line at 175 degrees, whose normal is flipped, so its offsets count from the
+// other end.
+function two_pieces_grid_line(problem: OuterBoundProblem2d, a: number, o: number): SplitLine | null {
+  if (a < 0 || a >= TWO_PIECES_LINE_ANGLES) {
+    a = ((a % TWO_PIECES_LINE_ANGLES) + TWO_PIECES_LINE_ANGLES) % TWO_PIECES_LINE_ANGLES;
+    o = TWO_PIECES_LINE_OFFSETS + 1 - o;
+  }
+  if (o < 1 || o > TWO_PIECES_LINE_OFFSETS) return null;
+  const angle_degrees = (180 * a) / TWO_PIECES_LINE_ANGLES, normal = split_line_normal({ angle_degrees, offset_mm: 0 });
+  const heights = problem.curve.vertices.map((vertex) => normal.x * vertex.x + normal.y * vertex.y);
+  const lowest = Math.min(...heights), highest = Math.max(...heights);
+  const line = { angle_degrees, offset_mm: lowest + ((highest - lowest) * o) / (TWO_PIECES_LINE_OFFSETS + 1) };
+  const first_count = problem.measured_points.filter((point) => piece_of_point(line, point) === 0).length;
+  return first_count >= TWO_PIECES_FEWEST_POINTS && problem.measured_points.length - first_count >= TWO_PIECES_FEWEST_POINTS ? line : null;
+}
+
+// Every line of the grid with its grid steps, in angle-major order.
+export function two_pieces_split_lines(problem: OuterBoundProblem2d): { line: SplitLine; a: number; o: number }[] {
+  const lines: { line: SplitLine; a: number; o: number }[] = [];
+  for (let a = 0; a < TWO_PIECES_LINE_ANGLES; a++) {
+    for (let o = 1; o <= TWO_PIECES_LINE_OFFSETS; o++) {
+      const line = two_pieces_grid_line(problem, a, o);
+      if (line !== null) lines.push({ line, a, o });
+    }
+  }
+  return lines;
+}
+
+// The same lines in the search's spread order: those whose angle and offset steps are both
+// multiples of TWO_PIECES_SPREAD, then of 2, then the rest.
+function two_pieces_lines_spread(problem: OuterBoundProblem2d): SplitLine[] {
+  const coarseness = ({ a, o }: { a: number; o: number }) => (a % TWO_PIECES_SPREAD === 0 && o % TWO_PIECES_SPREAD === 0 ? 0 : a % 2 === 0 && o % 2 === 0 ? 1 : 2);
+  return two_pieces_split_lines(problem).map((each, order) => ({ ...each, order })).sort((x, y) => coarseness(x) - coarseness(y) || x.order - y.order).map(({ line }) => line);
+}
+
+// The program's line and its program to CUTS_COMPUTED cuts, and the finalists (the chosen one
+// among them) for the report of which would win at more cuts.
+export type TwoPiecesSearch = { program: TwoPiecesProgram; finalists: TwoPiecesProgram[]; lines_tried: number };
+// Yielded after each line so that a page can run the search in slices and show the best so far
+// (its program to TWO_PIECES_CHOSEN_AT_CUTS cuts; null until a line has worked).
+export type TwoPiecesSearchProgress = { stage: string; done: number; total: number; best_so_far: TwoPiecesProgram | null };
+
+export function* two_pieces_search_steps(problem: OuterBoundProblem2d): Generator<TwoPiecesSearchProgress, TwoPiecesSearch | null> {
+  const lines = two_pieces_lines_spread(problem);
+  const at_cuts: { line: SplitLine; mean: number }[] = [];
+  let best_so_far: TwoPiecesProgram | null = null, visited = 0;
+  for (const line of lines) {
+    visited++;
+    const program = two_pieces_program(problem, line, TWO_PIECES_CHOSEN_AT_CUTS);
+    if (program !== null) {
+      const mean = program.distance_after_cuts[TWO_PIECES_CHOSEN_AT_CUTS].mean;
+      at_cuts.push({ line, mean });
+      if (best_so_far === null || mean < best_so_far.distance_after_cuts[TWO_PIECES_CHOSEN_AT_CUTS].mean) best_so_far = program;
+    }
+    yield { stage: `program to ${TWO_PIECES_CHOSEN_AT_CUTS} cuts on every line`, done: visited, total: lines.length, best_so_far };
+  }
+  const best = at_cuts.sort((a, b) => a.mean - b.mean).slice(0, TWO_PIECES_FINALISTS);
+  const finalists: TwoPiecesProgram[] = [];
+  for (const { line } of best) {
+    const program = two_pieces_program(problem, line);
+    if (program !== null) finalists.push(program);
+    yield { stage: `program to ${CUTS_COMPUTED} cuts on the best ${best.length}`, done: finalists.length, total: best.length, best_so_far };
+  }
+  if (finalists.length === 0) return null;
+  const program = finalists.reduce((best, each) => (each.distance_after_cuts[TWO_PIECES_CHOSEN_AT_CUTS].mean < best.distance_after_cuts[TWO_PIECES_CHOSEN_AT_CUTS].mean ? each : best));
+  return { program, finalists, lines_tried: lines.length };
+}
+
+// The search at once (for checks outside the page).
+export function two_pieces_searched(problem: OuterBoundProblem2d): TwoPiecesSearch | null {
+  const steps = two_pieces_search_steps(problem);
+  for (;;) {
+    const next = steps.next();
+    if (next.done) return next.value;
   }
 }

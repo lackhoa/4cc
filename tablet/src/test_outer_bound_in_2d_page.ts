@@ -15,15 +15,27 @@ import {
   HandCut,
   KeptRegionDistance,
   OuterBoundProblem2d,
+  SplitLine,
+  TWO_PIECES_CHOSEN_AT_CUTS,
+  TWO_PIECES_FEWEST_POINTS,
+  TwoPiecesProgram,
+  TwoPiecesSearch,
+  TwoPiecesSearchProgress,
   distance_to_bound_2d,
   distance_to_kept_region_2d,
   hand_cut_as_curved_cut,
+  is_inside_union,
   largest_vertex_beyond_cuts,
   outer_bound_problem_2d,
   peanut_curve,
   phalanx_curves,
+  piece_of_point,
   program_cuts_2d,
   program_cuts_going_in_2d,
+  split_line_normal,
+  two_pieces_cuts_after,
+  two_pieces_program,
+  two_pieces_search_steps,
 } from "./outer_bound_in_2d";
 
 const PAGE_NAME = "test-outer-bound-in-2d";
@@ -56,15 +68,43 @@ const BEND_HANDLE_SHARE = 0.3;
 const BEND_HANDLE_NEAREST_MM = 1;
 // A hand cut is checked to leave every curve vertex inside; beyond by more than this (mm) is a bug.
 const VERTEX_BEYOND_TOLERANCE_MM = 1e-9;
+// Two pieces (plan Q14): each piece's colour (its cuts, its points) and tint, piece 0 first; the
+// program's line in blue and green, the hand line's in orange and pink.
+const PROGRAM_PIECE_COLOURS = ["#4fa3ff", "#59d38c"];
+const PROGRAM_PIECE_RGBA = [[79, 163, 255, 60], [89, 211, 140, 60]];
+const HAND_PIECE_COLOURS = ["#ff963c", "#ff6fae"];
+const HAND_PIECE_RGBA = [[255, 150, 60, 60], [255, 111, 174, 60]];
+// The line search runs in slices of about this long (ms), so the page stays live while it runs
+// (about 70-90 s per curve in node; one line takes longer than a slice, so a slice is one line).
+const TWO_PIECES_SLICE_MS = 120;
+// The hand line before one is stored: across the middle, upright.
+const HAND_LINE_FIRST: SplitLine = { angle_degrees: 0, offset_mm: 0 };
 
 type ViewChoice = "program" | "hand" | "both";
 // "in_from_resting": the cut itself dragged across, only with "cuts may go into the curve".
 type HandHandle = "angle" | "deepest_line" | "bend" | "in_from_resting";
 type Program = { cuts: CurvedCut[]; distance_after_cuts: OuterBoundDistance[] };
 type GoingInProgram = { cuts: CurvedCut[]; distance_after_cuts: KeptRegionDistance[]; milliseconds: number };
+// Two pieces on one curve: the line search, run in slices while this curve is shown with the box
+// ticked (`progress` the last slice's; `search` once it has ended, then kept; `milliseconds` the
+// time spent in it; `slice_waiting` a slice is queued, so a second chain is never started), and
+// the hand line with its program (null: too few points on a side; `hand_computing` the line has
+// moved and its program is not yet computed, about half a second, after the drag ends).
+type TwoPiecesState = {
+  steps: Generator<TwoPiecesSearchProgress, TwoPiecesSearch | null>;
+  progress: TwoPiecesSearchProgress | null;
+  search: TwoPiecesSearch | null;
+  search_ended: boolean;
+  slice_waiting: boolean;
+  milliseconds: number;
+  hand_line: SplitLine;
+  hand_program: TwoPiecesProgram | null;
+  hand_computing: boolean;
+};
 // `going_in`: the program with cuts that may go in, computed the first time the box is ticked
-// with this curve shown (a few seconds), then kept.
-type CurveState = { curve: Curve2d; problem: OuterBoundProblem2d; program: Program; going_in: GoingInProgram | null };
+// with this curve shown (a few seconds), then kept. `two_pieces`: made the first time "two
+// pieces" is ticked with this curve shown.
+type CurveState = { curve: Curve2d; problem: OuterBoundProblem2d; program: Program; going_in: GoingInProgram | null; two_pieces: TwoPiecesState | null };
 
 const canvas = document.getElementById("bound_canvas") as HTMLCanvasElement;
 const status_line = document.getElementById("bound_status") as HTMLParagraphElement;
@@ -78,6 +118,8 @@ const clear_hand_cuts_button = document.getElementById("clear_hand_cuts") as HTM
 const hand_bend_slider = document.getElementById("hand_bend_slider") as HTMLInputElement;
 const hand_bend_number = document.getElementById("hand_bend_number") as HTMLInputElement;
 const may_go_in_box = document.getElementById("may_go_in") as HTMLInputElement;
+const two_pieces_box = document.getElementById("two_pieces") as HTMLInputElement;
+const hand_cut_controls = document.getElementById("hand_cut_controls") as HTMLParagraphElement;
 const hand_in_label = document.getElementById("hand_in_label") as HTMLLabelElement;
 const hand_in_slider = document.getElementById("hand_in_slider") as HTMLInputElement;
 const hand_in_number = document.getElementById("hand_in_number") as HTMLInputElement;
@@ -101,8 +143,14 @@ let adding_hand_cut = false;
 type Drag = { handle: HandHandle; frozen_deepest_point: V3; frozen_normal: V3; frozen_bend_direction: V3; start_point: V3; start_in_from_resting: number };
 let drag: Drag | null = null;
 // The "cuts may go into the curve" box, ticked, and the going-in program of the shown curve
-// computed. Until computed (a few seconds, after the box is ticked) the page stays resting.
-const may_go_in = () => may_go_in_box.checked && shown !== null && shown.going_in !== null;
+// computed. Until computed (a few seconds, after the box is ticked) the page stays resting. Never
+// with "two pieces": that trial's cuts rest.
+const may_go_in = () => may_go_in_box.checked && !two_pieces_box.checked && shown !== null && shown.going_in !== null;
+// What the split line's handles are: "position" the square (the line's point nearest the middle),
+// "angle" the round one on the ring (the line's normal). `frozen_point`: the square's place when
+// the drag began, which a turn keeps the line through.
+type LineDrag = { handle: "position" | "angle"; frozen_point: V2 };
+let line_drag: LineDrag | null = null;
 
 function set_status(text: string, is_error = false): void {
   status_line.textContent = text;
@@ -130,6 +178,24 @@ function hand_cuts_loaded(curve: Curve2d): HandCut[] {
 
 function save_hand_cuts(): void {
   if (shown !== null) localStorage.setItem(hand_cuts_storage_key(shown.curve), JSON.stringify(hand_cuts));
+}
+
+// ---- the hand split line in localStorage, per curve ----
+
+const split_line_storage_key = (curve: Curve2d) => `${PAGE_NAME}:split-line:${curve.name}`;
+
+function split_line_loaded(curve: Curve2d): SplitLine {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(split_line_storage_key(curve)) ?? "null");
+    if (parsed !== null && typeof parsed === "object" && Number.isFinite(parsed.angle_degrees) && Number.isFinite(parsed.offset_mm)) return { angle_degrees: parsed.angle_degrees, offset_mm: parsed.offset_mm };
+  } catch {
+    // Not JSON: as if none were stored.
+  }
+  return { ...HAND_LINE_FIRST };
+}
+
+function save_split_line(state: CurveState): void {
+  if (state.two_pieces !== null) localStorage.setItem(split_line_storage_key(state.curve), JSON.stringify(state.two_pieces.hand_line));
 }
 
 // ---- picture frame ----
@@ -176,7 +242,9 @@ function point_on_cut(cut: CurvedCut, along: number): V3 {
 }
 
 // The bound's region as a see-through fill, half resolution (fast enough to redraw on every move).
-function fill_region(context: CanvasRenderingContext2D, frame: PictureFrame, problem: OuterBoundProblem2d, region_sets: { cuts: CurvedCut[]; rgba: number[] }[]): void {
+// Each set has its own rectangle (`sides`): the curve's, or with two pieces a piece's.
+type RegionSet = { sides: OuterBoundProblem2d; cuts: CurvedCut[]; rgba: number[] };
+function fill_region(context: CanvasRenderingContext2D, frame: PictureFrame, region_sets: RegionSet[]): void {
   const step = 2;
   const width = Math.ceil(canvas.clientWidth / step), height = Math.ceil(canvas.clientHeight / step);
   const image = context.createImageData(width, height);
@@ -186,7 +254,7 @@ function fill_region(context: CanvasRenderingContext2D, frame: PictureFrame, pro
       // Where both regions are, their colours mixed and a little less see-through.
       let red = 0, green = 0, blue = 0, alpha = 0, inside_count = 0;
       for (const set of region_sets) {
-        if (!is_inside_bound(problem, set.cuts, point, 0)) continue;
+        if (!is_inside_bound(set.sides, set.cuts, point, 0)) continue;
         red += set.rgba[0]; green += set.rgba[1]; blue += set.rgba[2]; alpha += set.rgba[3]; inside_count++;
       }
       if (inside_count === 0) continue;
@@ -202,22 +270,28 @@ function fill_region(context: CanvasRenderingContext2D, frame: PictureFrame, pro
   context.drawImage(small, 0, 0, width * step, height * step);
 }
 
+// With two pieces (plan Q14), a piece's border: in its piece's colour, numbered in the order
+// placed, and hidden where it is inside the two together (`is_hidden`).
+type BorderLook = { colour_of_cut: (k: number) => string; label_of_cut: (k: number) => string; is_hidden: (point: V3) => boolean };
+
 // The bound's border made by each cut (its own colour, numbered) and by the rectangle's sides
-// (grey): the points of each that are inside all the others.
-function draw_bound_border(context: CanvasRenderingContext2D, frame: PictureFrame, problem: OuterBoundProblem2d, cuts: CurvedCut[], line_width: number, dash: number[], label_prefix: string): void {
+// (grey): the points of each that are inside all the others. The rectangle's corners come from
+// `problem.side_planes` (+x, -x, +y, -y), so a piece's rectangle is drawn where it is.
+function draw_bound_border(context: CanvasRenderingContext2D, frame: PictureFrame, problem: OuterBoundProblem2d, cuts: CurvedCut[], line_width: number, dash: number[], label_prefix: string, look: Partial<BorderLook> = {}): void {
   const reach_mm = 2.5 * half_diagonal_mm(problem), step_mm = 1 / frame.scale;
   const tolerance = 1e-6;
+  const is_hidden = look.is_hidden ?? (() => false);
   context.setLineDash(dash);
   cuts.forEach((cut, k) => {
     const runs: V2[][] = [];
     let run: V2[] = [];
     for (let along = -reach_mm; along <= reach_mm; along += step_mm) {
       const point = point_on_cut(cut, along);
-      if (is_inside_bound(problem, cuts, point, tolerance, k)) run.push(to_screen(frame, point));
+      if (is_inside_bound(problem, cuts, point, tolerance, k) && !is_hidden(point)) run.push(to_screen(frame, point));
       else if (run.length > 0) { runs.push(run); run = []; }
     }
     if (run.length > 0) runs.push(run);
-    context.strokeStyle = CUT_COLOURS[k % CUT_COLOURS.length];
+    context.strokeStyle = look.colour_of_cut?.(k) ?? CUT_COLOURS[k % CUT_COLOURS.length];
     context.lineWidth = line_width;
     for (const each of runs) {
       context.beginPath();
@@ -232,12 +306,10 @@ function draw_bound_border(context: CanvasRenderingContext2D, frame: PictureFram
     context.font = "12px sans-serif";
     context.textAlign = "center";
     context.textBaseline = "middle";
-    context.fillText(`${label_prefix}${k + 1}`, middle.x + cut.normal.x * 11, middle.y - cut.normal.y * 11);
+    context.fillText(`${label_prefix}${look.label_of_cut?.(k) ?? k + 1}`, middle.x + cut.normal.x * 11, middle.y - cut.normal.y * 11);
   });
-  const corners: V3[] = [
-    { x: -problem.half_width, y: -problem.half_height, z: 0 }, { x: problem.half_width, y: -problem.half_height, z: 0 },
-    { x: problem.half_width, y: problem.half_height, z: 0 }, { x: -problem.half_width, y: problem.half_height, z: 0 },
-  ];
+  const [right, left, top, bottom] = problem.side_planes.map((plane) => plane.offset);
+  const corners: V3[] = [{ x: -left, y: -bottom, z: 0 }, { x: right, y: -bottom, z: 0 }, { x: right, y: top, z: 0 }, { x: -left, y: top, z: 0 }];
   context.strokeStyle = "rgba(200, 200, 200, 0.8)";
   context.lineWidth = line_width;
   corners.forEach((from, k) => {
@@ -250,7 +322,7 @@ function draw_bound_border(context: CanvasRenderingContext2D, frame: PictureFram
     };
     for (let along = 0; along <= length; along += step_mm) {
       const point = { x: from.x + ((to.x - from.x) * along) / length, y: from.y + ((to.y - from.y) * along) / length, z: 0 };
-      if (cuts.every((cut) => room_below_curved_cut(cut, point) >= -tolerance)) run.push(to_screen(frame, point));
+      if (cuts.every((cut) => room_below_curved_cut(cut, point) >= -tolerance) && !is_hidden(point)) run.push(to_screen(frame, point));
       else flush();
     }
     flush();
@@ -334,6 +406,149 @@ function draw_cut_off_curve(context: CanvasRenderingContext2D, frame: PictureFra
   context.stroke();
 }
 
+// The curve, dark with a light edge so it reads on both fills.
+function draw_curve(context: CanvasRenderingContext2D, frame: PictureFrame, problem: OuterBoundProblem2d): void {
+  context.strokeStyle = "#e8e8e8";
+  context.lineWidth = 3;
+  context.beginPath();
+  problem.curve.vertices.forEach((vertex, i) => { const point = to_screen(frame, vertex); if (i === 0) context.moveTo(point.x, point.y); else context.lineTo(point.x, point.y); });
+  context.closePath();
+  context.stroke();
+  context.strokeStyle = "#111111";
+  context.lineWidth = 1.5;
+  context.stroke();
+}
+
+// ---- two pieces (plan Q14) ----
+
+// The program's two pieces shown: the search's line once it has ended, else the best so far (to
+// TWO_PIECES_CHOSEN_AT_CUTS cuts only); null before any line has worked.
+const two_pieces_program_shown = (two: TwoPiecesState): TwoPiecesProgram | null => two.search?.program ?? two.progress?.best_so_far ?? null;
+
+// The cut count asked for, but no more than `program` has (the best so far has 4).
+const two_pieces_count = (program: TwoPiecesProgram) => Math.min(Number(program_cut_count_slider.value), program.piece_of_cut.length);
+
+const split_line_text = (line: SplitLine) => `${(((line.angle_degrees % 360) + 360) % 360).toFixed(1)}° / ${line.offset_mm.toFixed(2)} mm`;
+
+function two_pieces_distance_text(distance: KeptRegionDistance): string {
+  if (!Number.isFinite(distance.mean)) return "nothing is kept";
+  return `mean ${distance.mean.toFixed(3)} / largest ${distance.largest.toFixed(3)} mm, ${distance.outside_count} points outside`;
+}
+
+// Where the hand line's handles are, screen px: the square at the line's point nearest the middle,
+// the round one on the ring along the line's normal.
+function split_line_handle_places(frame: PictureFrame, line: SplitLine): { position: V2; angle: V2 } {
+  const normal = split_line_normal(line);
+  return {
+    position: to_screen(frame, { x: normal.x * line.offset_mm, y: normal.y * line.offset_mm }),
+    angle: to_screen(frame, { x: normal.x * frame.ring_radius_mm, y: normal.y * frame.ring_radius_mm }),
+  };
+}
+
+// The split line, thin and dashed, across the whole ring.
+function draw_split_line(context: CanvasRenderingContext2D, frame: PictureFrame, line: SplitLine, colour: string): void {
+  const normal = split_line_normal(line), reach = 2 * frame.ring_radius_mm;
+  const base = { x: normal.x * line.offset_mm, y: normal.y * line.offset_mm };
+  const from = to_screen(frame, { x: base.x + normal.y * reach, y: base.y - normal.x * reach });
+  const to = to_screen(frame, { x: base.x - normal.y * reach, y: base.y + normal.x * reach });
+  context.strokeStyle = colour;
+  context.lineWidth = 1;
+  context.setLineDash([6, 5]);
+  context.beginPath(); context.moveTo(from.x, from.y); context.lineTo(to.x, to.y); context.stroke();
+  context.setLineDash([]);
+}
+
+function draw_split_line_handles(context: CanvasRenderingContext2D, frame: PictureFrame, line: SplitLine): void {
+  context.strokeStyle = "rgba(255, 255, 255, 0.18)";
+  context.lineWidth = 1;
+  context.beginPath(); context.arc(frame.centre_x, frame.centre_y, frame.ring_radius_mm * frame.scale, 0, 2 * Math.PI); context.stroke();
+  const places = split_line_handle_places(frame, line);
+  context.fillStyle = "#ffffff";
+  context.strokeStyle = "#000000";
+  context.lineWidth = 1.5;
+  context.beginPath(); context.arc(places.angle.x, places.angle.y, 7, 0, 2 * Math.PI); context.fill(); context.stroke();
+  context.beginPath(); context.rect(places.position.x - 6, places.position.y - 6, 12, 12); context.fill(); context.stroke();
+}
+
+// One line's two pieces after `count` cuts: each piece's rectangle faintly, then the union's border
+// (each piece's border where it is not inside the union), its cuts in the piece's colour and
+// numbered in the order placed (`label_prefix` before the number).
+function draw_two_pieces_border(context: CanvasRenderingContext2D, frame: PictureFrame, program: TwoPiecesProgram, count: number, colours: string[], dash: number[], label_prefix: string): void {
+  const cuts = two_pieces_cuts_after(program, count);
+  context.strokeStyle = "rgba(200, 200, 200, 0.25)";
+  context.lineWidth = 1;
+  context.setLineDash([2, 3]);
+  for (const piece of program.pieces) {
+    const [right, left, top, bottom] = piece.side_planes.map((plane) => plane.offset);
+    const corner = to_screen(frame, { x: -left, y: top }), far_corner = to_screen(frame, { x: right, y: -bottom });
+    context.strokeRect(corner.x, corner.y, far_corner.x - corner.x, far_corner.y - corner.y);
+  }
+  context.setLineDash([]);
+  program.pieces.forEach((piece, i) => {
+    // The k-th cut of piece i was placed (k+1)-th among piece i's in piece_of_cut.
+    const placed_at = program.piece_of_cut.map((each, m) => (each === i ? m : -1)).filter((m) => m >= 0);
+    draw_bound_border(context, frame, piece, cuts[i], 2, dash, label_prefix, {
+      colour_of_cut: () => colours[i],
+      label_of_cut: (k) => String(placed_at[k] + 1),
+      is_hidden: (point) => is_inside_union(program.pieces, cuts, i, point.x, point.y),
+    });
+  });
+}
+
+// The page with "two pieces" ticked: the program's line (blue and green) and the hand line (orange
+// and pink), each as the view choice says; no going-in, no hand cuts.
+function draw_two_pieces(context: CanvasRenderingContext2D, state: CurveState, two: TwoPiecesState): void {
+  const { problem } = state;
+  const frame = picture_frame(problem);
+  const view = view_choice.value as ViewChoice;
+  const shows_program = view !== "hand", shows_hand = view !== "program";
+  const program = two_pieces_program_shown(two);
+  // While the hand line is dragged or computing, only the line: its old pieces would mislead.
+  const hand_program = two.hand_computing ? null : two.hand_program;
+
+  const region_sets: RegionSet[] = [];
+  if (shows_program && program !== null) {
+    const cuts = two_pieces_cuts_after(program, two_pieces_count(program));
+    program.pieces.forEach((piece, i) => region_sets.push({ sides: piece, cuts: cuts[i], rgba: PROGRAM_PIECE_RGBA[i] }));
+  }
+  if (shows_hand && hand_program !== null) {
+    const cuts = two_pieces_cuts_after(hand_program, two_pieces_count(hand_program));
+    hand_program.pieces.forEach((piece, i) => region_sets.push({ sides: piece, cuts: cuts[i], rgba: HAND_PIECE_RGBA[i] }));
+  }
+  fill_region(context, frame, region_sets);
+  if (shows_program && program !== null) draw_two_pieces_border(context, frame, program, two_pieces_count(program), PROGRAM_PIECE_COLOURS, view === "both" ? [6, 4] : [], "");
+  if (shows_hand && hand_program !== null) draw_two_pieces_border(context, frame, hand_program, two_pieces_count(hand_program), HAND_PIECE_COLOURS, [], view === "both" ? "h" : "");
+  draw_curve(context, frame, problem);
+  if (shows_program && program !== null) draw_split_line(context, frame, program.line, "rgba(120, 190, 255, 0.9)");
+  if (shows_hand) draw_split_line(context, frame, two.hand_line, "rgba(255, 170, 90, 0.9)");
+
+  // The measured points in their piece's colour: by the program's line, or the hand line's when
+  // only that is shown.
+  const points_line = shows_program && program !== null ? program.line : shows_hand ? two.hand_line : null;
+  const point_colours = shows_program && program !== null ? PROGRAM_PIECE_COLOURS : HAND_PIECE_COLOURS;
+  for (const point of problem.measured_points) {
+    const at = to_screen(frame, point);
+    context.fillStyle = points_line === null ? "rgba(160, 160, 160, 0.9)" : point_colours[piece_of_point(points_line, point)];
+    context.fillRect(at.x - 1.5, at.y - 1.5, 3, 3);
+  }
+  if (shows_program && program !== null) draw_worst_point(context, frame, program.distance_after_cuts[two_pieces_count(program)], PROGRAM_PIECE_COLOURS[0]);
+  if (shows_hand && hand_program !== null) draw_worst_point(context, frame, hand_program.distance_after_cuts[two_pieces_count(hand_program)], HAND_PIECE_COLOURS[0]);
+  if (shows_hand) draw_split_line_handles(context, frame, two.hand_line);
+
+  // The readouts: the program's line, and the hand line against it at the same count.
+  const asked = Number(program_cut_count_slider.value);
+  const searching = two.search_ended ? "" : ` (searching, best so far, to ${TWO_PIECES_CHOSEN_AT_CUTS} cuts until the search ends)`;
+  if (program === null) program_readout.textContent = two.search_ended ? "program's line: no line leaves enough points on both sides" : "program's line: searching ...";
+  else program_readout.textContent = `program's line ${split_line_text(program.line)}, ${two_pieces_count(program)} cuts: ${two_pieces_distance_text(program.distance_after_cuts[two_pieces_count(program)])}${searching}`;
+  // At the program's own count, said, since it is 4 while the search runs.
+  const program_text = program === null ? "not yet" : `${two_pieces_count(program)} cuts: ${two_pieces_distance_text(program.distance_after_cuts[Math.min(asked, program.piece_of_cut.length)])}`;
+  if (two.hand_computing) hand_readout.textContent = `your line ${split_line_text(two.hand_line)}: computing ...`;
+  else if (hand_program === null) hand_readout.textContent = `your line ${split_line_text(two.hand_line)}: fewer than ${TWO_PIECES_FEWEST_POINTS} measured points on a side, not tried`;
+  else hand_readout.textContent = `your line ${split_line_text(two.hand_line)}, ${two_pieces_count(hand_program)} cuts: ${two_pieces_distance_text(hand_program.distance_after_cuts[two_pieces_count(hand_program)])}   against   program's line: ${program_text}`;
+  hand_check.textContent = "";
+  hand_check.classList.remove("is_error");
+}
+
 function draw(): void {
   const context = canvas.getContext("2d")!;
   const device_pixel_ratio = window.devicePixelRatio || 1;
@@ -345,6 +560,10 @@ function draw(): void {
   context.setTransform(device_pixel_ratio, 0, 0, device_pixel_ratio, 0, 0);
   context.clearRect(0, 0, width, height);
   if (shown === null) return;
+  if (two_pieces_box.checked && shown.two_pieces !== null) {
+    draw_two_pieces(context, shown, shown.two_pieces);
+    return;
+  }
   const { problem } = shown;
   const program = program_shown(shown);
   const frame = picture_frame(problem);
@@ -354,25 +573,16 @@ function draw(): void {
   const hand_curved = hand_cuts_curved(problem);
   const shows_program = view !== "hand", shows_hand = view !== "program";
 
-  const region_sets: { cuts: CurvedCut[]; rgba: number[] }[] = [];
-  if (shows_program) region_sets.push({ cuts: program_cuts, rgba: PROGRAM_REGION_RGBA });
-  if (shows_hand) region_sets.push({ cuts: hand_curved, rgba: HAND_REGION_RGBA });
-  fill_region(context, frame, problem, region_sets);
+  const region_sets: RegionSet[] = [];
+  if (shows_program) region_sets.push({ sides: problem, cuts: program_cuts, rgba: PROGRAM_REGION_RGBA });
+  if (shows_hand) region_sets.push({ sides: problem, cuts: hand_curved, rgba: HAND_REGION_RGBA });
+  fill_region(context, frame, region_sets);
   // With both, the program's border dashed and the hand cuts numbered h1, h2, ... so the two can
   // be told apart.
   if (shows_program) draw_bound_border(context, frame, problem, program_cuts, 2, view === "both" ? [6, 4] : [], "");
   if (shows_hand) draw_bound_border(context, frame, problem, hand_curved, 2, [], view === "both" ? "h" : "");
 
-  // The curve, dark with a light edge so it reads on both fills.
-  context.strokeStyle = "#e8e8e8";
-  context.lineWidth = 3;
-  context.beginPath();
-  problem.curve.vertices.forEach((vertex, i) => { const point = to_screen(frame, vertex); if (i === 0) context.moveTo(point.x, point.y); else context.lineTo(point.x, point.y); });
-  context.closePath();
-  context.stroke();
-  context.strokeStyle = "#111111";
-  context.lineWidth = 1.5;
-  context.stroke();
+  draw_curve(context, frame, problem);
   // Where cuts gone in have cut the curve off: red, against the cuts shown (both sets with both).
   if (may_go_in()) {
     if (shows_program) draw_cut_off_curve(context, frame, problem, program_cuts);
@@ -430,7 +640,7 @@ function show_curve(curve: Curve2d): void {
     const started = performance.now();
     const problem = outer_bound_problem_2d(curve);
     const program = program_cuts_2d(problem);
-    state = { curve, problem, program, going_in: null };
+    state = { curve, problem, program, going_in: null, two_pieces: null };
     curve_states.set(curve.name, state);
     console.log(
       `${PAGE_NAME}: ${curve.label}: ${problem.candidates.offsets.length} bent and ${problem.candidates.flat_offsets.length} flat candidates, ${CUTS_COMPUTED} cuts in ${(performance.now() - started).toFixed(0)} ms; mean / largest mm: ` +
@@ -448,25 +658,119 @@ function show_curve(curve: Curve2d): void {
     if (beyond > VERTEX_BEYOND_TOLERANCE_MM) console.error(`${PAGE_NAME}: ${curve.label}: a curve vertex is ${beyond.toExponential(2)} mm beyond a program cut`);
   }
   shown = state;
+  // A drag in progress belongs to the curve shown before.
+  line_drag = null;
   hand_cuts = hand_cuts_loaded(curve);
   selected_hand_cut = null;
   adding_hand_cut = false;
   set_status(curve_status(state));
+  if (two_pieces_box.checked) start_two_pieces(state);
+  else if (may_go_in_box.checked && state.going_in === null) compute_going_in(state);
   fill_program_table(state);
-  if (may_go_in_box.checked && state.going_in === null) compute_going_in(state);
   draw();
 }
 
 function curve_status(state: CurveState): string {
-  const { curve, problem, going_in } = state;
+  const { curve, problem, going_in, two_pieces } = state;
   const going_in_text = going_in === null ? "" : `; the going-in search took ${(going_in.milliseconds / 1000).toFixed(1)} s`;
-  return `${curve.label}: ${(2 * problem.half_width).toFixed(1)} x ${(2 * problem.half_height).toFixed(1)} mm, ${problem.vertices.length} vertices, ${problem.measured_points.length} measured points${going_in_text}`;
+  let two_pieces_text = "";
+  if (two_pieces !== null) {
+    const seconds = (two_pieces.milliseconds / 1000).toFixed(1);
+    const progress = two_pieces.progress;
+    if (two_pieces.search_ended) two_pieces_text = `; the two-pieces search took ${seconds} s over ${two_pieces.search?.lines_tried ?? 0} lines`;
+    else if (progress !== null) two_pieces_text = `; two pieces: ${progress.stage}, ${progress.done} of ${progress.total}, ${seconds} s so far${two_pieces_box.checked ? "" : " (paused while two pieces is off)"}`;
+  }
+  return `${curve.label}: ${(2 * problem.half_width).toFixed(1)} x ${(2 * problem.half_height).toFixed(1)} mm, ${problem.vertices.length} vertices, ${problem.measured_points.length} measured points${going_in_text}${two_pieces_text}`;
 }
 
-// The program table: resting, and may go in once computed, with the points cut off.
+// Two pieces on `state`'s curve: made the first time, then the search's slices go on (if not
+// ended) and the hand line's program is computed (if not yet).
+function start_two_pieces(state: CurveState): void {
+  if (state.two_pieces === null) {
+    state.two_pieces = {
+      steps: two_pieces_search_steps(state.problem),
+      progress: null,
+      search: null,
+      search_ended: false,
+      slice_waiting: false,
+      milliseconds: 0,
+      hand_line: split_line_loaded(state.curve),
+      hand_program: null,
+      hand_computing: true,
+    };
+  }
+  const two = state.two_pieces;
+  if (two.hand_computing) compute_hand_line_program(state);
+  if (!two.search_ended && !two.slice_waiting) {
+    two.slice_waiting = true;
+    window.setTimeout(() => run_two_pieces_slice(state), 30);
+  }
+}
+
+// One slice of the line search, about TWO_PIECES_SLICE_MS, then the page is redrawn and the next
+// slice queued. Runs only while this curve is shown with "two pieces" ticked; else it stops, and
+// start_two_pieces picks it up again.
+function run_two_pieces_slice(state: CurveState): void {
+  const two = state.two_pieces;
+  if (two === null) return;
+  two.slice_waiting = false;
+  if (two.search_ended || shown !== state || !two_pieces_box.checked) return;
+  const started = performance.now();
+  while (performance.now() - started < TWO_PIECES_SLICE_MS) {
+    const next = two.steps.next();
+    if (next.done) {
+      two.search = next.value;
+      two.search_ended = true;
+      break;
+    }
+    two.progress = next.value;
+  }
+  two.milliseconds += performance.now() - started;
+  if (two.search_ended) {
+    const search = two.search;
+    console.log(
+      `${PAGE_NAME}: ${state.curve.label}: two-pieces search ${two.milliseconds.toFixed(0)} ms over ${search?.lines_tried ?? 0} lines; ` +
+        (search === null
+          ? "no line leaves enough points on both sides"
+          : `line ${split_line_text(search.program.line)}; finalists mean at ${TWO_PIECES_CHOSEN_AT_CUTS}/8/16 cuts: ` +
+            search.finalists.map((each) => `${split_line_text(each.line)}: ${[TWO_PIECES_CHOSEN_AT_CUTS, 8, 16].map((count) => each.distance_after_cuts[count].mean.toFixed(3)).join("/")}`).join(", ")),
+    );
+  }
+  set_status(curve_status(state));
+  fill_program_table(state);
+  draw();
+  if (!two.search_ended) {
+    two.slice_waiting = true;
+    window.setTimeout(() => run_two_pieces_slice(state), 0);
+  }
+}
+
+// The hand line's program, about half a second: the "computing" note is painted first.
+function compute_hand_line_program(state: CurveState): void {
+  window.setTimeout(() => {
+    const two = state.two_pieces;
+    if (two === null || !two.hand_computing) return;
+    two.hand_program = two_pieces_program(state.problem, two.hand_line);
+    two.hand_computing = false;
+    if (shown === state) draw();
+  }, 30);
+}
+
+// The program table: resting, and may go in once computed, with the points cut off; with two
+// pieces, the two-pieces rows (the best so far to 4 cuts while the search runs).
 function fill_program_table(state: CurveState): void {
-  const { program, going_in } = state;
+  const { program, going_in, two_pieces } = state;
   const row = (name: string, value: (count: number) => string) => `<tr><td>${name}</td>${PROGRAM_TABLE_CUT_COUNTS.map((count) => `<td>${value(count)}</td>`).join("")}</tr>`;
+  let two_pieces_rows = "";
+  if (two_pieces !== null) {
+    const shown_program = two_pieces_program_shown(two_pieces);
+    const value = (count: number, text: (distance: KeptRegionDistance) => string) =>
+      shown_program !== null && count < shown_program.distance_after_cuts.length ? text(shown_program.distance_after_cuts[count]) : two_pieces.search_ended ? "-" : "searching";
+    two_pieces_rows =
+      row("two pieces: mean mm", (count) => value(count, (distance) => distance.mean.toFixed(3))) +
+      row("two pieces: largest mm", (count) => value(count, (distance) => distance.largest.toFixed(3))) +
+      row("two pieces: points outside", (count) => value(count, (distance) => String(distance.outside_count)));
+  }
   program_table.innerHTML =
     `<tr><th>program cuts</th>${PROGRAM_TABLE_CUT_COUNTS.map((count) => `<th>${count}</th>`).join("")}</tr>` +
     row("resting: mean mm", (count) => program.distance_after_cuts[count].mean.toFixed(3)) +
@@ -476,7 +780,8 @@ function fill_program_table(state: CurveState): void {
       : row("may go in: mean mm", (count) => going_in.distance_after_cuts[count].mean.toFixed(3)) +
         row("may go in: largest mm", (count) => going_in.distance_after_cuts[count].largest.toFixed(3)) +
         row("may go in: points cut off", (count) => String(going_in.distance_after_cuts[count].outside_count)) +
-        row("may go in: deepest cut off mm", (count) => going_in.distance_after_cuts[count].deepest_outside.toFixed(3)));
+        row("may go in: deepest cut off mm", (count) => going_in.distance_after_cuts[count].deepest_outside.toFixed(3))) +
+    two_pieces_rows;
 }
 
 // The going-in program of `state`'s curve, a few seconds: the note is painted first, then the
@@ -579,6 +884,20 @@ canvas.addEventListener("pointerdown", (event) => {
   const screen = { x: event.clientX - rectangle.left, y: event.clientY - rectangle.top };
   // The program view shows no hand cuts, so there is nothing to take ("add cut" switches view).
   if (view_choice.value === "program") return;
+  // Two pieces: only the hand line's two handles can be taken.
+  if (two_pieces_box.checked) {
+    const two = shown.two_pieces;
+    if (two === null) return;
+    const places = split_line_handle_places(frame, two.hand_line);
+    for (const handle of ["position", "angle"] as const) {
+      if (Math.hypot(places[handle].x - screen.x, places[handle].y - screen.y) > HANDLE_REACH_PX) continue;
+      const normal = split_line_normal(two.hand_line);
+      line_drag = { handle, frozen_point: { x: normal.x * two.hand_line.offset_mm, y: normal.y * two.hand_line.offset_mm } };
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
+    return;
+  }
   if (adding_hand_cut) {
     adding_hand_cut = false;
     hand_cuts.push({ angle_degrees: angle_degrees_of(point), deepest_line_mm: 0, bend_per_mm: 0, in_from_resting_mm: 0 });
@@ -617,13 +936,42 @@ canvas.addEventListener("pointerdown", (event) => {
   draw();
 });
 
+// The hand split line under a drag: the square slides it along its normal; the round one turns it
+// about the square's place when the drag began. Only redrawn here: its program is computed when the
+// drag ends.
+function move_split_line(two: TwoPiecesState, point: V3, frozen: LineDrag): void {
+  if (frozen.handle === "position") {
+    two.hand_line.offset_mm = v3_dot({ ...split_line_normal(two.hand_line), z: 0 }, point);
+  } else {
+    if (Math.hypot(point.x, point.y) < 1e-6) return;
+    two.hand_line.angle_degrees = angle_degrees_of(point);
+    const normal = split_line_normal(two.hand_line);
+    two.hand_line.offset_mm = normal.x * frozen.frozen_point.x + normal.y * frozen.frozen_point.y;
+  }
+  two.hand_computing = true;
+}
+
 canvas.addEventListener("pointermove", (event) => {
-  if (drag === null || shown === null) return;
+  if (shown === null) return;
+  if (line_drag !== null && shown.two_pieces !== null) {
+    move_split_line(shown.two_pieces, pointer_mm(event, picture_frame(shown.problem)), line_drag);
+    draw();
+    return;
+  }
+  if (drag === null) return;
   move_handle(drag.handle, pointer_mm(event, picture_frame(shown.problem)), drag);
   draw();
 });
 
 function end_drag(): void {
+  if (line_drag !== null) {
+    line_drag = null;
+    if (shown === null || shown.two_pieces === null) return;
+    save_split_line(shown);
+    draw();
+    if (shown.two_pieces.hand_computing) compute_hand_line_program(shown);
+    return;
+  }
   if (drag === null) return;
   drag = null;
   save_hand_cuts();
@@ -644,6 +992,8 @@ document.addEventListener("keydown", (event) => {
   // Not while typing in the bend box or using another control.
   const target = event.target as HTMLElement;
   if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) return;
+  // Two pieces: no hand cuts to delete or nudge.
+  if (two_pieces_box.checked) return;
   if (event.key === "Delete" || event.key === "Backspace") {
     if (selected_hand_cut === null) return;
     event.preventDefault();
@@ -710,6 +1060,27 @@ may_go_in_box.addEventListener("change", () => {
   draw();
 });
 
+// The controls with "two pieces" ticked or not: the hand-cut controls hidden and going-in off.
+function apply_two_pieces_box(): void {
+  hand_cut_controls.hidden = two_pieces_box.checked;
+  may_go_in_box.disabled = two_pieces_box.checked;
+}
+
+two_pieces_box.addEventListener("change", () => {
+  apply_two_pieces_box();
+  if (shown === null) return;
+  adding_hand_cut = false;
+  selected_hand_cut = null;
+  drag = null;
+  line_drag = null;
+  if (two_pieces_box.checked) start_two_pieces(shown);
+  else if (may_go_in_box.checked && shown.going_in === null) compute_going_in(shown);
+  set_status(curve_status(shown));
+  fill_program_table(shown);
+  show_bend_of_selected();
+  draw();
+});
+
 add_hand_cut_button.addEventListener("click", () => {
   if (hand_cuts.length >= HAND_CUTS_LARGEST) return;
   adding_hand_cut = true;
@@ -740,6 +1111,8 @@ window.addEventListener("resize", draw);
 // ---- start ----
 
 async function start(): Promise<void> {
+  // The browser may have kept the box ticked over a reload.
+  apply_two_pieces_box();
   fill_curve_choice();
   show_curve(curves[0]);
   set_status(`${status_line.textContent} (loading the phalanx mesh ...)`);
