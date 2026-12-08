@@ -92,6 +92,14 @@ function loop_in_own_frame(points: V2[]): V2[] {
 // on the plane counts as above it (so no piece has its end at a vertex). Also used by
 // sections_on_mesh.ts (test-sections-on-mesh).
 export function mesh_section_loops(mesh: MeshTriangles, normal: V3, offset: number): V3[][] {
+  return mesh_section_walks(mesh, normal, offset).map((walk) => walk.points);
+}
+
+// The same loops, each with whether its walk got back to where it started (`closed`): false when
+// it stopped at a crossing with no further piece (a hole in the mesh, or an edge shared by more
+// than two triangles). sections_on_mesh.ts skips the open ones; a test on the points' gaps could
+// not tell (a closed loop's last step may be its longest).
+export function mesh_section_walks(mesh: MeshTriangles, normal: V3, offset: number): { points: V3[]; closed: boolean }[] {
   const height = mesh.positions.map((position) => v3_dot(normal, position) - offset);
   const point_of_edge = new Map<string, V3>();
   const pieces_at = new Map<string, [string, string][]>();
@@ -114,21 +122,25 @@ export function mesh_section_loops(mesh: MeshTriangles, normal: V3, offset: numb
     for (const key of piece) pieces_at.set(key, [...(pieces_at.get(key) ?? []), piece]);
   }
   const used = new Set<[string, string]>();
-  const loops: V3[][] = [];
+  const loops: { points: V3[]; closed: boolean }[] = [];
   for (const pieces of pieces_at.values()) {
     for (const first of pieces) {
       if (used.has(first)) continue;
       used.add(first);
       const keys = [first[0]];
       let at = first[1];
+      let closed = true;
       while (at !== first[0]) {
         keys.push(at);
         const next = (pieces_at.get(at) ?? []).find((piece) => !used.has(piece));
-        if (next === undefined) break;
+        if (next === undefined) {
+          closed = false;
+          break;
+        }
         used.add(next);
         at = next[0] === at ? next[1] : next[0];
       }
-      loops.push(keys.map((key) => point_of_edge.get(key)!));
+      loops.push({ points: keys.map((key) => point_of_edge.get(key)!), closed });
     }
   }
   return loops;

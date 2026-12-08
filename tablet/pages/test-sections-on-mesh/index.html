@@ -8,15 +8,15 @@
   /* touch-action none: a drag on the canvas turns the camera instead of scrolling the page. */
   #sections_canvas { display: block; width: 100%; height: min(640px, 70vh); background: var(--bg); border-radius: 8px; cursor: grab; touch-action: none; }
   #sections_status.is_error { color: #ff7b7b; font-weight: bold; }
-  #section_count, #link_share { vertical-align: middle; width: 200px; }
-  #sections_readout { white-space: pre-wrap; font-size: 0.9em; }
+  #section_count, #link_sideways, #edge_limit { vertical-align: middle; width: 200px; }
+  #sections_readout, #sharp_readout { white-space: pre-wrap; font-size: 0.9em; }
   .key { display: inline-block; width: 0.8em; height: 0.8em; border-radius: 50%; vertical-align: middle; }
 </style>
 </head>
 <body>
 <main>
   <h1>Sections on a mesh</h1>
-  <p class="sub">Step 9 of plan-first-block-on-a-mesh. The phalanx is cut into many flat sections, along each of the three directions of its start box. On each section the 2D rule places its joins, as on test-outer-bound-in-2d, at its default numbers. The joins are put back on the bone as dots, coloured by the rule that placed them. Each join is linked to the nearest join in the next section, if that join is also nearest to it and close enough. Linked joins make lines on the bone. The question: do the joins stay put from one section to the next, so that the lines mean something? Only the largest loop of a section is used. A section whose outline is shorter than 3 smallest strokes is skipped. A ring marks a join with no partner in a section next to it; a join in the first or last section, or next to a skipped one, has no ring on that side. A second test: the same number of sections, but with the planes turned by 15 degrees, about each of the two other axes. A join that marks a real crease of the bone should be found again by the turned planes; one that only comes from where the planes cut the mesh's facets should move. The readout gives, for each join, how far the nearest turned join is, and how far the nearest turned line is (fairer: a join can sit up to half a spacing from the nearest turned section without having moved). The start box's directions are the bone's own: the directions its points spread most and least along. Drag on the picture to turn it. <a href="/">main menu</a></p>
+  <p class="sub">Step 9 of plan-first-block-on-a-mesh. The phalanx is cut into many flat sections, along each of the three directions of its start box. On each section the 2D rule places its joins, as on test-outer-bound-in-2d, at its default numbers. The joins are put back on the bone as dots, coloured by the rule that placed them. Each join is linked to the nearest join in the next section, if that join is also nearest to it and close enough. Linked joins make lines on the bone. The question: do the joins stay put from one section to the next, so that the lines mean something? Only the largest loop of a section is used. A section whose outline is shorter than 3 smallest strokes is skipped. A ring marks a join with no partner in a section next to it; a join in the first or last section, or next to a skipped one, has no ring on that side. A second test: the same number of sections, but with the planes turned by 15 degrees, about each of the two other axes. A join that marks a real crease of the bone should be found again by the turned planes; one that only comes from where the planes cut the mesh's facets should move. The readout gives, for each join, how far the nearest turned join is, and how far the nearest turned line is (fairer: a join can sit up to half a spacing from the nearest turned section without having moved). The start box's directions are the bone's own: the directions its points spread most and least along. A third test, straight off the mesh: an edge of the mesh is sharp when its two triangles meet at more than the edge limit (the angle between their normals, 0 when flat; 24 degrees is the 2D rule's corner limit). The sharp edges are drawn thick, red where the bone bulges out (a ridge), blue where it dips in (a valley). The readout says whether they join up into lines and how many of the sections' corner joins sit on them. Drag on the picture to turn it. <a href="/">main menu</a></p>
 
   <section>
     <!-- Filled by src/test_sections_on_mesh_page.ts: loading, then the shape and its start box. -->
@@ -28,12 +28,22 @@
     </p>
     <p>
       <label>sections per direction: <input type="range" id="section_count" min="4" max="60" value="20"> <span id="section_count_shown">20</span></label>
-      <!-- The link distance as a share of the spacing: the three directions have different
-           spacings, so one distance in mm would be tight in one and loose in another. -->
-      <label>link distance: <input type="range" id="link_share" min="0.5" max="5" step="0.1" value="1.5"> <span id="link_share_shown">1.5</span> x the spacing</label>
+      <!-- The link distance follows the spacing (the three directions have different spacings,
+           so one distance in mm would be tight in one and loose in another): it is
+           hypot(spacing, sideways), a join may move this far sideways between two sections.
+           It was a share of the spacing (1.5x), which made the allowed sideways move shrink with
+           the spacing: on the thin directions with many sections a join could barely move at all
+           (plan Q28). The new default is not looser everywhere: at 10 sections it is tighter. -->
+      <label>link sideways allowance: <input type="range" id="link_sideways" min="0.2" max="5" step="0.1" value="1"> <span id="link_sideways_shown">1.0</span> mm</label>
       <label><input type="checkbox" id="show_outlines" checked> outlines</label>
       <label><input type="checkbox" id="show_turned"> show the stack turned by 15 degrees</label>
     </p>
+    <p>
+      <label><input type="checkbox" id="show_sharp" checked> show sharp mesh edges</label>
+      <label>edge limit (degrees): <input type="range" id="edge_limit" min="5" max="90" value="24"> <span id="edge_limit_shown">24</span></label>
+    </p>
+    <!-- Filled by src/test_sections_on_mesh_page.ts: the sharp mesh edges' counts, angle spread and groups. -->
+    <p id="sharp_readout"></p>
     <p id="rule_key"></p>
     <canvas id="sections_canvas"></canvas>
     <!-- Per direction: sections used and skipped, joins per section, lines, open joins, rules. -->

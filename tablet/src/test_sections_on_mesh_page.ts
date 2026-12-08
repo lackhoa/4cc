@@ -19,18 +19,29 @@ import { MeshTriangles, SideView, picture_point_mm, side_view_turned, side_view_
 import { WORLD_PER_MM } from "./reference_skull_view";
 import {
   FOUND_AGAIN_FAR_MM,
+  EDGE_LIMIT_DEGREES,
   FoundAgain,
+  JOIN_ON_EDGE_MM,
+  LINK_SIDEWAYS_MM,
   JOIN_RULES,
   JoinRule,
+  MeshEdge,
   SECTION_SHORTEST_IN_STROKES,
   SectionLinks,
   SectionsOfDirection,
   SectionsReadout,
+  SharpAgainstSections,
+  SharpEdgesReadout,
   TURN_DEGREES,
   found_again,
+  is_sharp,
+  link_distance_mm,
+  mesh_edges,
   section_links,
   sections_of_direction,
   sections_readout,
+  sharp_against_sections,
+  sharp_edges_readout,
   turned_sections_of_direction,
 } from "./sections_on_mesh";
 import { RULE_SMALLEST_STROKE_MM } from "./outer_bound_in_2d";
@@ -60,6 +71,11 @@ const OPEN_RING_COLOR = "rgba(255, 255, 255, 0.6)";
 // rule and direction colours.
 const TURNED_COLORS = ["#f8f9fa", "#fcc419"];
 const TURNED_SQUARE_HALF_PIXELS = 2.5;
+// The sharp mesh edges (plan Q28). Chosen by Claude: red for a ridge, deep blue for a valley,
+// thicker than the links so the two can be told apart where they run together.
+const RIDGE_COLOR = "#f03e3e";
+const VALLEY_COLOR = "#4c6ef5";
+const SHARP_EDGE_WIDTH_PIXELS = 4;
 // How far towards the eye the section items are sorted, in mean mesh edges.
 const SECTION_ITEM_TOWARD_EYE_EDGES = 0.5;
 
@@ -68,14 +84,18 @@ const status_line = document.getElementById("sections_status") as HTMLParagraphE
 const direction_switches = [0, 1, 2].map((axis) => document.getElementById(`direction_${axis}`) as HTMLInputElement);
 const section_count_slider = document.getElementById("section_count") as HTMLInputElement;
 const section_count_shown = document.getElementById("section_count_shown") as HTMLSpanElement;
-const link_share_slider = document.getElementById("link_share") as HTMLInputElement;
-const link_share_shown = document.getElementById("link_share_shown") as HTMLSpanElement;
+const link_sideways_slider = document.getElementById("link_sideways") as HTMLInputElement;
+const link_sideways_shown = document.getElementById("link_sideways_shown") as HTMLSpanElement;
 const show_outlines_switch = document.getElementById("show_outlines") as HTMLInputElement;
 const show_turned_switch = document.getElementById("show_turned") as HTMLInputElement;
+const edge_limit_slider = document.getElementById("edge_limit") as HTMLInputElement;
+const edge_limit_shown = document.getElementById("edge_limit_shown") as HTMLSpanElement;
+const show_sharp_switch = document.getElementById("show_sharp") as HTMLInputElement;
+const sharp_readout_line = document.getElementById("sharp_readout") as HTMLParagraphElement;
 const rule_key = document.getElementById("rule_key") as HTMLParagraphElement;
 const readout_line = document.getElementById("sections_readout") as HTMLParagraphElement;
 
-let shown_shape: { mesh: MeshTriangles; start_box: StartBox; mean_edge: number } | null = null;
+let shown_shape: { mesh: MeshTriangles; start_box: StartBox; mean_edge: number; edges: MeshEdge[] } | null = null;
 let shown_view: SideView | null = null;
 let shown_mesh_triangles: MeshPictureTriangle[] = [];
 // The three directions' sections per number of sections, computed when first shown.
@@ -98,8 +118,12 @@ function section_count(): number {
   return Number(section_count_slider.value);
 }
 
-function link_share(): number {
-  return Number(link_share_slider.value);
+function link_sideways_mm(): number {
+  return Number(link_sideways_slider.value);
+}
+
+function edge_limit_degrees(): number {
+  return Number(edge_limit_slider.value);
 }
 
 function shown_directions(): SectionsOfDirection[] {
@@ -125,26 +149,53 @@ function turned_directions(): SectionsOfDirection[][] {
 function relink(): void {
   if (shown_shape === null) return;
   section_count_shown.textContent = String(section_count());
-  link_share_shown.textContent = link_share().toFixed(1);
+  link_sideways_shown.textContent = link_sideways_mm().toFixed(1);
+  edge_limit_shown.textContent = String(edge_limit_degrees());
+  const link_mm_of = (stack: SectionsOfDirection): number => link_distance_mm(stack.spacing_mm, link_sideways_mm());
   const directions = shown_directions();
-  shown_links = directions.map((direction) => section_links(direction, link_share() * direction.spacing_mm, WORLD_PER_MM));
+  shown_links = directions.map((direction) => section_links(direction, link_mm_of(direction), WORLD_PER_MM));
   const turned = turned_directions();
-  shown_turned_links = turned.map((stacks) => stacks.map((stack) => section_links(stack, link_share() * stack.spacing_mm, WORLD_PER_MM)));
+  shown_turned_links = turned.map((stacks) => stacks.map((stack) => section_links(stack, link_mm_of(stack), WORLD_PER_MM)));
+  sharp_readout_line.textContent = sharp_text(sharp_edges_readout(shown_shape.edges, edge_limit_degrees()));
   readout_line.textContent = directions
     .map(
       (direction, axis) =>
         readout_text(direction, shown_links[axis], sections_readout(direction, shown_links[axis])) +
+        "\n" +
+        against_text(sharp_against_sections(shown_shape!.mesh, shown_shape!.edges, edge_limit_degrees(), direction, WORLD_PER_MM)) +
         turned[axis].map((stack, turn) => "\n" + turned_text(direction, shown_links[axis], stack, shown_turned_links[axis][turn])).join(""),
     )
     .join("\n\n");
+}
+
+const percent = (share: number): string => (Number.isNaN(share) ? "-" : `${Math.round(100 * share)} %`);
+
+function sharp_text(readout: SharpEdgesReadout): string {
+  const { min, q1, median, q3, max, per_10_degrees } = readout.angles;
+  const { one, two, three_or_more } = readout.vertices_by_sharp_edges;
+  return (
+    `Sharp mesh edges at ${edge_limit_degrees()}°: ${readout.sharp} of ${readout.edge_count} edges (${readout.ridges} ridges, ${readout.valleys} valleys), ${readout.sharp_length_mm.toFixed(0)} mm in all` +
+    (readout.not_two_triangles > 0 ? `; ${readout.not_two_triangles} edges do not have two triangles` : "") +
+    `.\nAngle between the two triangles of an edge: least ${min.toFixed(1)}°, a quarter below ${q1.toFixed(1)}°, half below ${median.toFixed(1)}°, three quarters below ${q3.toFixed(1)}°, most ${max.toFixed(1)}°. ` +
+    `Edges per 10°: ${per_10_degrees.map((count, k) => `${10 * k}-${10 * (k + 1)}: ${count}`).join(", ")}.\n` +
+    `They make ${readout.groups} connected group${readout.groups === 1 ? "" : "s"}:median ${readout.group_edges.median} edges (${readout.group_length_mm.median.toFixed(1)} mm), largest ${readout.group_edges.largest} edges (${readout.group_length_mm.largest.toFixed(1)} mm). ` +
+    `Mesh points with 1 sharp edge (a loose end): ${one}; with 2 (on a line): ${two}; with 3 or more (a fork): ${three_or_more}.`
+  );
+}
+
+function against_text(against: SharpAgainstSections): string {
+  return (
+    `Against the sharp edges: ${percent(against.corners_on_sharp)} of the ${against.corner_joins} corner joins are within ${JOIN_ON_EDGE_MM} mm of a sharp edge. ` +
+    `${percent(against.sharp_length_covered)} of the sharp edges' length has a corner join on it within a section spacing. ` +
+    `The planes cross a sharp edge on the outline ${against.crossings} times; ${percent(against.crossings_found)} of those have a corner join there (${percent(against.crossings_found_any_join)} any join).`
+  );
 }
 
 // What the stack turned by TURN_DEGREES finds again, both ways.
 function turned_text(direction: SectionsOfDirection, links: SectionLinks, stack: SectionsOfDirection, stack_links: SectionLinks): string {
   const there = found_again(links.joins, stack_links, WORLD_PER_MM);
   const back = found_again(stack_links.joins, links, WORLD_PER_MM);
-  const percent = (share: number): string => `${Math.round(100 * share)} %`;
-  const both = (found: FoundAgain): string =>
+  const both =(found: FoundAgain): string =>
     `nearest join median ${found.nearest.median_mm.toFixed(2)} mm, largest ${found.nearest.largest_mm.toFixed(2)} mm, ${percent(found.nearest.share_far)} further than ${FOUND_AGAIN_FAR_MM} mm; ` +
     `nearest line median ${found.to_line.median_mm.toFixed(2)} mm, largest ${found.to_line.largest_mm.toFixed(2)} mm, ${percent(found.to_line.share_far)} further than ${FOUND_AGAIN_FAR_MM} mm`;
   return (
@@ -159,7 +210,6 @@ function readout_text(direction: SectionsOfDirection, links: SectionLinks, reado
     .map(([why, count]) => `${count} ${why}`)
     .join(", ");
   const { min, median, max } = readout.joins_per_section;
-  const percent = (share: number): string => `${Math.round(100 * share)} %`;
   return (
     `${DIRECTION_WORDS[direction.axis]} (side ${direction.side_mm.toFixed(1)} mm, a section every ${direction.spacing_mm.toFixed(2)} mm, link distance ${links.link_distance_mm.toFixed(2)} mm):\n` +
     `${readout.used} of ${readout.section_count} sections used` +
@@ -194,6 +244,16 @@ function draw(): void {
   const depth_of = (position: V3): number => v3_dot(position, view.view_direction) - toward_eye;
 
   const items: PictureItem[] = shown_mesh_triangles.map((triangle) => mesh_triangle_item(triangle, canvas_point));
+  // The sharp mesh edges (plan Q28), thick, sorted like the links so the near side hides the far.
+  if (show_sharp_switch.checked) {
+    const positions = shown_shape.mesh.positions;
+    for (const edge of shown_shape.edges) {
+      if (!is_sharp(edge, edge_limit_degrees())) continue;
+      const a = positions[edge.a], b = positions[edge.b];
+      const color = edge.is_ridge ? RIDGE_COLOR : VALLEY_COLOR;
+      items.push({ depth: depth_of(v3_scale(v3_add(a, b), 0.5)), draw_item: (item_context) => draw_segment(item_context, canvas_point_of_world(a), canvas_point_of_world(b), color, SHARP_EDGE_WIDTH_PIXELS) });
+    }
+  }
   const directions = shown_directions();
   for (const axis of [0, 1, 2]) {
     if (!direction_switches[axis].checked) continue;
@@ -280,7 +340,9 @@ function show_rule_key(): void {
     `Small squares: the joins of the same sections turned by ${TURN_DEGREES}° about one of the two other axes, ` +
     `<span class="key" style="background:${TURNED_COLORS[0]}"></span> about the first and ` +
     `<span class="key" style="background:${TURNED_COLORS[1]}"></span> about the second ` +
-    `(across the longest side: first the middle axis, then the short axis; across the middle side: the short, then the long axis; across the shortest side: the long, then the middle axis).`;
+    `(across the longest side: first the middle axis, then the short axis; across the middle side: the short, then the long axis; across the shortest side: the long, then the middle axis). ` +
+    `Thick lines: the sharp mesh edges, <span class="key" style="background:${RIDGE_COLOR}"></span> ridge (bulging out) and ` +
+    `<span class="key" style="background:${VALLEY_COLOR}"></span> valley (dipping in).`;
 }
 
 for (const direction_switch of direction_switches) direction_switch.addEventListener("change", draw);
@@ -295,7 +357,14 @@ section_count_slider.addEventListener("change", () => {
   relink();
   draw();
 });
-link_share_slider.addEventListener("input", () => {
+link_sideways_slider.addEventListener("input", () => {
+  relink();
+  draw();
+});
+show_sharp_switch.addEventListener("change", draw);
+// Cheap (the edge angles are kept; only the readout's crossings walk the sections again), so on
+// every step of a drag.
+edge_limit_slider.addEventListener("input", () => {
   relink();
   draw();
 });
@@ -320,6 +389,9 @@ function mean_edge_of_mesh(mesh: MeshTriangles): number {
 }
 
 async function show_test_shape(): Promise<void> {
+  // The defaults live in sections_on_mesh.ts (the report script uses them too), not in the HTML.
+  edge_limit_slider.value = String(EDGE_LIMIT_DEGREES);
+  link_sideways_slider.value = String(LINK_SIDEWAYS_MM);
   show_rule_key();
   show_status(`loading ${TEST_SHAPE.label} ...`, false);
   const mesh = await body_skeleton_object_mesh(PAGE_NAME, TEST_SHAPE.object_name);
@@ -329,7 +401,7 @@ async function show_test_shape(): Promise<void> {
     return;
   }
   const start_box = start_box_of_mesh(mesh);
-  shown_shape = { mesh, start_box, mean_edge: mean_edge_of_mesh(mesh) };
+  shown_shape = { mesh, start_box, mean_edge: mean_edge_of_mesh(mesh), edges: mesh_edges(mesh, WORLD_PER_MM) };
   const degrees = Math.PI / 180;
   shown_view = side_view_turned({ ...side_view_where_mesh_is_thinnest(mesh), centre: start_box.centre }, FIRST_VIEW_ACROSS_DEGREES * degrees, FIRST_VIEW_UP_DOWN_DEGREES * degrees);
   shown_mesh_triangles = mesh_picture_triangles(mesh, shown_view, 1 / WORLD_PER_MM);

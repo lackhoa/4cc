@@ -5,10 +5,10 @@
 // join in the next section. The question: do the joins stay steady from one section to the next,
 // so that linked joins form lines on the surface? For the page test-sections-on-mesh; no DOM here,
 // so a node script can print the same numbers. Units: world (mesh) units unless named _mm.
-import { V2, V3, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub, v3_length } from "./math";
+import { V2, V3, v3_add, v3_cross, v3_dot, v3_normalize, v3_rotate_about_axis, v3_scale, v3_sub, v3_length } from "./math";
 import { MeshTriangles } from "./outline_of_mesh";
 import { StartBox } from "./first_block_on_mesh";
-import { CURVE_VERTICES_2D, RULE_SMALLEST_STROKE_MM, RuleBreak, curves_by_rules_2d, loop_area, loop_length, loop_resampled, mesh_section_loops } from "./outer_bound_in_2d";
+import { CURVE_VERTICES_2D, RULE_SMALLEST_STROKE_MM, RuleBreak, curves_by_rules_2d, loop_area, loop_length, loop_resampled, mesh_section_walks } from "./outer_bound_in_2d";
 
 export type JoinRule = RuleBreak["rule"];
 export const JOIN_RULES: JoinRule[] = ["corner", "S split", "distance split", "fallback"];
@@ -73,20 +73,20 @@ export function section_on_plane(
   world_per_mm: number,
   start_direction_radians = 0,
 ): Omit<MeshSection, "number"> {
-  const loops_3d = mesh_section_loops(mesh, normal, offset);
-  const empty = { offset, outline: null, loop_count: loops_3d.length, outline_length_mm: 0, joins: [] };
-  if (loops_3d.length === 0) return { ...empty, skip: "no loop" };
+  const walks = mesh_section_walks(mesh, normal, offset);
+  const empty = { offset, outline: null, loop_count: walks.length, outline_length_mm: 0, joins: [] };
+  if (walks.length === 0) return { ...empty, skip: "no loop" };
   const in_mm = (point: V3): V2 => ({ x: v3_dot(axis_x, point) / world_per_mm, y: v3_dot(axis_y, point) / world_per_mm });
-  const loops = loops_3d.map((loop) => loop.map(in_mm));
+  const loops = walks.map((walk) => walk.points.map(in_mm));
   let largest = 0;
   loops.forEach((loop, k) => {
     if (loop_length(loop) > loop_length(loops[largest])) largest = k;
   });
-  const outline = loops_3d[largest];
+  const outline = walks[largest].points;
   let loop = loops[largest];
   const outline_length_mm = loop_length(loop);
   const with_outline = { ...empty, outline, outline_length_mm };
-  if (!loop_is_closed(loop)) return { ...with_outline, skip: "not closed" };
+  if (!walks[largest].closed) return { ...with_outline, skip: "not closed" };
   if (outline_length_mm < SECTION_SHORTEST_IN_STROKES * RULE_SMALLEST_STROKE_MM) return { ...with_outline, skip: "too short" };
   if (loop_area(loop) < 0) loop = [...loop].reverse();
   const along = { x: Math.cos(start_direction_radians), y: Math.sin(start_direction_radians) };
@@ -107,17 +107,10 @@ export function section_on_plane(
   return { ...with_outline, skip: null, joins };
 }
 
-// A rough test that mesh_section_loops closed the loop rather than stopping early (at a hole, or
-// an edge used by more than two triangles): the step from its last point back to its first is no
-// longer than its longest step. Not "a few median steps": the phalanx's shaft has triangles up to
-// about 13 mm long, so one real step of a closed loop can be 20 times its median step. On a
-// closed mesh (the phalanx is) every loop closes, so this should never skip a section there.
-function loop_is_closed(loop: V2[]): boolean {
-  if (loop.length < 3) return false;
-  const longest_step = Math.max(...loop.slice(1).map((point, k) => Math.hypot(point.x - loop[k].x, point.y - loop[k].y)));
-  const gap = Math.hypot(loop[0].x - loop[loop.length - 1].x, loop[0].y - loop[loop.length - 1].y);
-  return gap <= longest_step * 1.000001;
-}
+// (Whether a loop closed used to be guessed here from its points: the gap from its last point to
+// its first no longer than its longest step. That skipped real closed loops whose closing step
+// was their longest one, 1 to 2 sections per stack on the phalanx; mesh_section_walks now says
+// whether its walk got back to its start.)
 
 // `section_count` sections across the start box along own direction `axis`, evenly spaced, not at
 // the box's very ends (there the plane only grazes the bone): plane i at
@@ -170,12 +163,6 @@ export function sections_of_frame(
 // happen to cut the facets moves. 15 degrees: Khoa's number (Q26).
 export const TURN_DEGREES = 15;
 
-// v turned by `radians` about the unit axis k (Rodrigues).
-function v3_turned_about(v: V3, k: V3, radians: number): V3 {
-  const cos = Math.cos(radians), sin = Math.sin(radians);
-  return v3_add(v3_add(v3_scale(v, cos), v3_scale(v3_cross(k, v), sin)), v3_scale(k, v3_dot(k, v) * (1 - cos)));
-}
-
 // The stack of own direction `axis`, turned by TURN_DEGREES about own direction `about_axis` (one
 // of the other two). The plane's own axes turn with it (one rotation for the whole frame), so the
 // loop starts at the same side as in the box's stack. The planes span the mesh's own extent along
@@ -193,8 +180,8 @@ export function turned_sections_of_direction(
 ): SectionsOfDirection {
   const about = start_box.own_directions[about_axis];
   const radians = (TURN_DEGREES * Math.PI) / 180;
-  const normal = v3_normalize(v3_turned_about(start_box.own_directions[axis], about, radians));
-  const axis_x = v3_normalize(v3_turned_about(start_box.own_directions[(axis + 1) % 3], about, radians));
+  const normal = v3_normalize(v3_rotate_about_axis(start_box.own_directions[axis], about, radians));
+  const axis_x = v3_normalize(v3_rotate_about_axis(start_box.own_directions[(axis + 1) % 3], about, radians));
   // Only the points the triangles use: a mesh may share its positions with others (the report
   // script's phalanx keeps the whole skeleton's positions).
   const along = [...new Set(mesh.triangle_indices)].map((index) => v3_dot(normal, mesh.positions[index]));
@@ -243,6 +230,16 @@ export function found_again(from: SectionJoin[], to: SectionLinks, world_per_mm:
 }
 
 // ---- linking ----
+
+// The link distance: the step to the next section (the spacing) plus a sideways allowance in mm,
+// as hypot(spacing, sideways). One sideways allowance for all directions, so their ring shares
+// can be compared (a multiple of the spacing gave 3 mm along the long side but 0.6 mm across the
+// short one), and still a link when the spacing alone is larger than a fixed distance (plan Q28).
+export const LINK_SIDEWAYS_MM = 2;
+
+export function link_distance_mm(spacing_mm: number, sideways_mm: number): number {
+  return Math.hypot(spacing_mm, sideways_mm);
+}
 
 // The links of one direction. `joins`: every join of its used sections, in section order.
 // `next[j]` / `previous[j]`: the join linked to join j in the next / previous section, or -1.
@@ -370,5 +367,216 @@ export function sections_readout(direction: SectionsOfDirection, links: SectionL
     fallback_lines: lines.filter((line) => line.every((id) => links.joins[id].rule === "fallback")).length,
     open_share: links.joins.length === 0 ? 0 : links.is_open.filter((is_open) => is_open).length / links.joins.length,
     nearest_over_spacing: { median: median_of(nearest), p90: quantile_of(nearest, 0.9) },
+  };
+}
+
+// ---- sharp mesh edges (plan step 10, Q28) ----
+// Khoa's decision: the coarse mesh is the truth, so a corner of the bone is a mesh edge where its
+// two triangles meet sharply. Do the sharp edges form lines, and are they the lines the sections'
+// joins found?
+
+// The 2D rule's corner limit, as the default (task, Q28).
+export const EDGE_LIMIT_DEGREES = 24;
+
+// One mesh edge between vertices a < b. `angle_degrees`: between the normals of its two triangles
+// (0 = flat); NaN when the edge does not have exactly two triangles. `is_ridge`: the two triangles
+// bend away from the inside (convex); false = a valley (concave).
+export type MeshEdge = { a: number; b: number; angle_degrees: number; is_ridge: boolean; length_mm: number };
+
+function triangle_normal(mesh: MeshTriangles, triangle: number): V3 {
+  const [a, b, c] = [0, 1, 2].map((k) => mesh.positions[mesh.triangle_indices[3 * triangle + k]]);
+  return v3_normalize(v3_cross(v3_sub(b, a), v3_sub(c, a)));
+}
+
+export function mesh_edges(mesh: MeshTriangles, world_per_mm: number): MeshEdge[] {
+  const triangle_count = mesh.triangle_indices.length / 3;
+  // Whether the triangles wind with their normals outwards: the signed volume is positive then.
+  // The ridge test below needs outward normals.
+  let volume = 0;
+  for (let triangle = 0; triangle < triangle_count; triangle++) {
+    const [a, b, c] = [0, 1, 2].map((k) => mesh.positions[mesh.triangle_indices[3 * triangle + k]]);
+    volume += v3_dot(a, v3_cross(b, c));
+  }
+  const outward = volume >= 0 ? 1 : -1;
+  const triangles_of_edge = new Map<string, number[]>();
+  for (let triangle = 0; triangle < triangle_count; triangle++) {
+    for (let k = 0; k < 3; k++) {
+      const a = mesh.triangle_indices[3 * triangle + k], b = mesh.triangle_indices[3 * triangle + ((k + 1) % 3)];
+      const key = a < b ? `${a} ${b}` : `${b} ${a}`;
+      triangles_of_edge.set(key, [...(triangles_of_edge.get(key) ?? []), triangle]);
+    }
+  }
+  const edges: MeshEdge[] = [];
+  for (const [key, triangles] of triangles_of_edge) {
+    const [a, b] = key.split(" ").map(Number);
+    const length_mm = v3_length(v3_sub(mesh.positions[a], mesh.positions[b])) / world_per_mm;
+    if (triangles.length !== 2) {
+      edges.push({ a, b, angle_degrees: NaN, is_ridge: false, length_mm });
+      continue;
+    }
+    const first = v3_scale(triangle_normal(mesh, triangles[0]), outward), second = v3_scale(triangle_normal(mesh, triangles[1]), outward);
+    const angle_degrees = (Math.acos(Math.max(-1, Math.min(1, v3_dot(first, second)))) * 180) / Math.PI;
+    // The second triangle's third corner below the first triangle's plane: the surface bends
+    // away from outside there, a ridge.
+    const third = [0, 1, 2].map((k) => mesh.triangle_indices[3 * triangles[1] + k]).find((index) => index !== a && index !== b)!;
+    const is_ridge = v3_dot(v3_sub(mesh.positions[third], mesh.positions[a]), first) < 0;
+    edges.push({ a, b, angle_degrees, is_ridge, length_mm });
+  }
+  return edges;
+}
+
+export const is_sharp = (edge: MeshEdge, limit_degrees: number): boolean => edge.angle_degrees > limit_degrees;
+
+// The numbers of the sharp edges at one limit.
+// - `angles`: the spread of all edge angles (min, quartiles, max), and a count per 10 degrees,
+//   to see whether a gap separates sharp from flat.
+// - `groups`: connected sets of sharp edges (sharing a vertex): count, size in edges and length
+//   in mm (median, largest).
+// - `vertices_by_sharp_edges`: vertices with 1, 2, 3 or more sharp edges. All 2 would be clean
+//   lines; many 3+ a net; many 1 loose ends.
+export type SharpEdgesReadout = {
+  edge_count: number;
+  not_two_triangles: number;
+  sharp: number;
+  ridges: number;
+  valleys: number;
+  sharp_length_mm: number;
+  angles: { min: number; q1: number; median: number; q3: number; max: number; per_10_degrees: number[] };
+  groups: number;
+  group_edges: { median: number; largest: number };
+  group_length_mm: { median: number; largest: number };
+  vertices_by_sharp_edges: { one: number; two: number; three_or_more: number };
+};
+
+export function sharp_edges_readout(edges: MeshEdge[], limit_degrees: number): SharpEdgesReadout {
+  const angles = edges.map((edge) => edge.angle_degrees).filter((angle) => !Number.isNaN(angle));
+  const sharp = edges.filter((edge) => is_sharp(edge, limit_degrees));
+  const per_10_degrees = Array.from({ length: Math.max(1, Math.ceil(Math.max(...angles, 0) / 10)) }, () => 0);
+  for (const angle of angles) per_10_degrees[Math.min(per_10_degrees.length - 1, Math.floor(angle / 10))]++;
+  // Groups: union-find over the vertices of the sharp edges.
+  const parent = new Map<number, number>();
+  const root = (vertex: number): number => {
+    while (parent.get(vertex)! !== vertex) vertex = parent.get(vertex)!;
+    return vertex;
+  };
+  const sharp_count_at = new Map<number, number>();
+  for (const edge of sharp) {
+    for (const vertex of [edge.a, edge.b]) {
+      if (!parent.has(vertex)) parent.set(vertex, vertex);
+      sharp_count_at.set(vertex, (sharp_count_at.get(vertex) ?? 0) + 1);
+    }
+    parent.set(root(edge.a), root(edge.b));
+  }
+  const group_of = new Map<number, { edges: number; length_mm: number }>();
+  for (const edge of sharp) {
+    const group = group_of.get(root(edge.a)) ?? { edges: 0, length_mm: 0 };
+    group.edges++;
+    group.length_mm += edge.length_mm;
+    group_of.set(root(edge.a), group);
+  }
+  const groups = [...group_of.values()];
+  const counts = [...sharp_count_at.values()];
+  const largest = (values: number[]): number => (values.length === 0 ? 0 : Math.max(...values));
+  return {
+    edge_count: edges.length,
+    not_two_triangles: edges.length - angles.length,
+    sharp: sharp.length,
+    ridges: sharp.filter((edge) => edge.is_ridge).length,
+    valleys: sharp.filter((edge) => !edge.is_ridge).length,
+    sharp_length_mm: sharp.reduce((sum, edge) => sum + edge.length_mm, 0),
+    angles: {
+      min: Math.min(...angles),
+      q1: quantile_of(angles, 0.25),
+      median: median_of(angles),
+      q3: quantile_of(angles, 0.75),
+      max: Math.max(...angles),
+      per_10_degrees,
+    },
+    groups: groups.length,
+    group_edges: { median: median_of(groups.map((group) => group.edges)), largest: largest(groups.map((group) => group.edges)) },
+    group_length_mm: { median: median_of(groups.map((group) => group.length_mm)), largest: largest(groups.map((group) => group.length_mm)) },
+    vertices_by_sharp_edges: {
+      one: counts.filter((count) => count === 1).length,
+      two: counts.filter((count) => count === 2).length,
+      three_or_more: counts.filter((count) => count >= 3).length,
+    },
+  };
+}
+
+// A corner join is "on" a sharp edge when it is within this of it (task, Q28).
+export const JOIN_ON_EDGE_MM = 0.3;
+
+// The sections of one direction against the sharp edges, three ways.
+// - `corners_on_sharp`: share of corner joins within JOIN_ON_EDGE_MM of a sharp edge (does the
+//   rule find only sharp edges?).
+// - `sharp_length_covered`: share of the sharp edges' length that has a corner join on the edge
+//   within one section spacing along it (does it find all of them?). Unfair to edges lying along
+//   the planes: a stack cannot see an edge its planes do not cross.
+// - `crossings_found`: the fairer one. Every place where a used section's plane crosses a sharp
+//   edge is a corner the rule could have found; the share of them with a corner join within
+//   JOIN_ON_EDGE_MM. `crossings_found_any_join`: the same with any join (an S split may sit there).
+export type SharpAgainstSections = {
+  corner_joins: number;
+  corners_on_sharp: number;
+  sharp_length_covered: number;
+  crossings: number;
+  crossings_found: number;
+  crossings_found_any_join: number;
+};
+
+export function sharp_against_sections(
+  mesh: MeshTriangles,
+  edges: MeshEdge[],
+  limit_degrees: number,
+  direction: SectionsOfDirection,
+  world_per_mm: number,
+): SharpAgainstSections {
+  const sharp = edges.filter((edge) => is_sharp(edge, limit_degrees));
+  const ends = sharp.map((edge) => [mesh.positions[edge.a], mesh.positions[edge.b]]);
+  const on_edge = JOIN_ON_EDGE_MM * world_per_mm;
+  const used = direction.sections.filter((section) => section.skip === null);
+  const corners = used.flatMap((section) => section.joins.filter((join) => join.rule === "corner"));
+  const corners_on_sharp = corners.filter((join) => ends.some(([a, b]) => point_to_segment_distance(join.position, a, b) <= on_edge)).length;
+  // Length covered: per sharp edge, the corner joins on it as positions along it, each covering
+  // one spacing either way; the union of those stretches.
+  const spacing = direction.spacing_mm * world_per_mm;
+  let covered = 0, total = 0;
+  ends.forEach(([a, b]) => {
+    const length = v3_length(v3_sub(b, a));
+    total += length;
+    if (length === 0) return;
+    const along = v3_scale(v3_sub(b, a), 1 / length);
+    const stretches = corners
+      .filter((join) => point_to_segment_distance(join.position, a, b) <= on_edge)
+      .map((join) => v3_dot(v3_sub(join.position, a), along))
+      .map((t): [number, number] => [Math.max(0, t - spacing), Math.min(length, t + spacing)])
+      .sort((first, second) => first[0] - second[0]);
+    let reached = 0;
+    for (const [from, to] of stretches) {
+      if (to > Math.max(from, reached)) covered += to - Math.max(from, reached);
+      reached = Math.max(reached, to);
+    }
+  });
+  // Crossings: as mesh_section_walks, a vertex on the plane counts as above it.
+  let crossings = 0, found = 0, found_any = 0;
+  for (const section of used) {
+    for (const [a, b] of ends) {
+      const height_a = v3_dot(direction.normal, a) - section.offset, height_b = v3_dot(direction.normal, b) - section.offset;
+      if ((height_a >= 0) === (height_b >= 0)) continue;
+      // Only crossings on the section's outline (its largest loop): the others are not seen.
+      const point = v3_add(a, v3_scale(v3_sub(b, a), height_a / (height_a - height_b)));
+      if (!section.outline!.some((outline_point) => v3_length(v3_sub(outline_point, point)) <= 1e-9 + 1e-6 * world_per_mm)) continue;
+      crossings++;
+      if (section.joins.some((join) => join.rule === "corner" && v3_length(v3_sub(join.position, point)) <= on_edge)) found++;
+      if (section.joins.some((join) => v3_length(v3_sub(join.position, point)) <= on_edge)) found_any++;
+    }
+  }
+  return {
+    corner_joins: corners.length,
+    corners_on_sharp: corners.length === 0 ? NaN : corners_on_sharp / corners.length,
+    sharp_length_covered: total === 0 ? NaN : covered / total,
+    crossings,
+    crossings_found: crossings === 0 ? NaN : found / crossings,
+    crossings_found_any_join: crossings === 0 ? NaN : found_any / crossings,
   };
 }
