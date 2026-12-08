@@ -34,20 +34,57 @@ import {
   SharpEdgesReadout,
   TURN_DEGREES,
   found_again,
+  is_counted_loop,
   is_sharp,
   link_distance_mm,
+  LoopsReadout,
+  loops_readout,
   mesh_edges,
   section_links,
   sections_of_direction,
   sections_readout,
   sharp_against_sections,
   sharp_edges_readout,
+  start_box_longest_first,
   turned_sections_of_direction,
 } from "./sections_on_mesh";
 import { RULE_SMALLEST_STROKE_MM } from "./outer_bound_in_2d";
 
 const PAGE_NAME = "test-sections-on-mesh";
-const TEST_SHAPE = { label: "proximal phalanx (finger)", object_name: "Proximal phalanx of second finger of hand.l" };
+// The bones to choose from (plan Q30), by their URL name (?bone=...). The phalanx is the default,
+// so steps 9 and 10 keep their numbers; Vertebra L3 is the one picked for the first look at
+// splitting (the fork survey). One side only where there are two. Not Vertebra T8: its mesh does
+// not close.
+const BONES: Record<string, { label: string; object_name: string }> = {
+  phalanx: { label: "proximal phalanx (finger)", object_name: "Proximal phalanx of second finger of hand.l" },
+  l3: { label: "vertebra L3", object_name: "Vertebra L3" },
+  c4: { label: "vertebra C4", object_name: "Vertebra C4" },
+  sacrum: { label: "sacrum", object_name: "Sacrum" },
+  scapula: { label: "scapula (left)", object_name: "Scapula.l" },
+  hip: { label: "hip bone (left)", object_name: "Hip bone.l" },
+  femur: { label: "femur (left)", object_name: "Femur.l" },
+  humerus: { label: "humerus (left)", object_name: "Humerus.l" },
+  first_rib: { label: "first rib (left)", object_name: "First rib.l" },
+  sternum: { label: "body of sternum", object_name: "Body of sternum" },
+};
+const DEFAULT_BONE = "phalanx";
+const bone_in_url = new URLSearchParams(window.location.search).get("bone");
+const BONE_KEY = bone_in_url !== null && bone_in_url in BONES ? bone_in_url : DEFAULT_BONE;
+const TEST_SHAPE = BONES[BONE_KEY];
+// Every loop of a section (plan Q30), coloured by how many counted loops (closed, at least the
+// shortest outline) its section has: 1 the outline colour of its direction, then 2, 3, 4 or more.
+// Chosen by Claude: yellow, orange, white, apart from the direction colours (not red: that is the
+// ridge colour of the sharp edges). The rest thin and grey.
+const LOOP_COUNT_COLORS = ["255, 212, 59", "255, 146, 43", "255, 255, 255"];
+// A section with 1 counted loop: as wide as the others, a calm green that stands apart from
+// yellow, orange and white on the grey bone (the faint direction colour could not be seen).
+const ONE_LOOP_COLOR = "81, 207, 102";
+// The longest run's first and last section number, written next to those sections.
+const RUN_LABEL_FONT = "12px sans-serif";
+const RUN_LABEL_COLOR = "#ffffff";
+const LOOP_ALPHA = 0.9;
+const LOOP_WIDTH_PIXELS = 2;
+const UNCOUNTED_LOOP_COLOR = "rgba(160, 160, 160, 0.6)";
 // As on test-first-block-on-mesh.
 const MARGIN_PIXELS = 30;
 const FIRST_VIEW_ACROSS_DEGREES = 35;
@@ -94,6 +131,11 @@ const show_sharp_switch = document.getElementById("show_sharp") as HTMLInputElem
 const sharp_readout_line = document.getElementById("sharp_readout") as HTMLParagraphElement;
 const rule_key = document.getElementById("rule_key") as HTMLParagraphElement;
 const readout_line = document.getElementById("sections_readout") as HTMLParagraphElement;
+const bone_picker = document.getElementById("bone") as HTMLSelectElement;
+const show_loops_switch = document.getElementById("show_loops") as HTMLInputElement;
+const show_joins_switch = document.getElementById("show_joins") as HTMLInputElement;
+const intro_bone = document.getElementById("intro_bone") as HTMLSpanElement;
+const loops_key = document.getElementById("loops_key") as HTMLParagraphElement;
 
 let shown_shape: { mesh: MeshTriangles; start_box: StartBox; mean_edge: number; edges: MeshEdge[] } | null = null;
 let shown_view: SideView | null = null;
@@ -162,6 +204,8 @@ function relink(): void {
       (direction, axis) =>
         readout_text(direction, shown_links[axis], sections_readout(direction, shown_links[axis])) +
         "\n" +
+        loops_text(loops_readout(direction)) +
+        "\n" +
         against_text(sharp_against_sections(shown_shape!.mesh, shown_shape!.edges, edge_limit_degrees(), direction, WORLD_PER_MM)) +
         turned[axis].map((stack, turn) => "\n" + turned_text(direction, shown_links[axis], stack, shown_turned_links[axis][turn])).join(""),
     )
@@ -180,6 +224,14 @@ function sharp_text(readout: SharpEdgesReadout): string {
     `Edges per 10°: ${per_10_degrees.map((count, k) => `${10 * k}-${10 * (k + 1)}: ${count}`).join(", ")}.\n` +
     `They make ${readout.groups} connected group${readout.groups === 1 ? "" : "s"}:median ${readout.group_edges.median} edges (${readout.group_length_mm.median.toFixed(1)} mm), largest ${readout.group_edges.largest} edges (${readout.group_length_mm.largest.toFixed(1)} mm). ` +
     `Mesh points with 1 sharp edge (a loose end): ${one}; with 2 (on a line): ${two}; with 3 or more (a fork): ${three_or_more}.`
+  );
+}
+
+// Where the sections alone would split the bone (plan Q30). Section numbers from 1.
+function loops_text(readout: LoopsReadout): string {
+  return (
+    `Split: ${readout.split_sections} used sections cut 2 or more closed loops of at least ${SECTION_SHORTEST_IN_STROKES * RULE_SMALLEST_STROKE_MM} mm; most loops in one section ${readout.most_loops}; ` +
+    (readout.run === null ? "no run." : `longest run ${readout.run.length} sections in a row, section ${readout.run.first + 1} to ${readout.run.last + 1}.`)
   );
 }
 
@@ -255,13 +307,34 @@ function draw(): void {
     }
   }
   const directions = shown_directions();
+  const run_labels: { point: V2; text: string }[] = [];
   for (const axis of [0, 1, 2]) {
     if (!direction_switches[axis].checked) continue;
     const direction = directions[axis];
     const links = shown_links[axis];
     const color = DIRECTION_COLORS[axis];
+    // Every loop of each section (plan Q30), instead of the largest only: the counted ones coloured
+    // by how many of them their section has, the rest thin and grey. An open walk has no closing
+    // side.
+    if (show_loops_switch.checked) {
+      for (const section of direction.sections) {
+        const counted = section.loops.filter(is_counted_loop).length;
+        const counted_color = `rgba(${counted >= 2 ? LOOP_COUNT_COLORS[Math.min(counted, 4) - 2] : ONE_LOOP_COLOR}, ${LOOP_ALPHA})`;
+        for (const loop of section.loops) {
+          const is_counted = is_counted_loop(loop);
+          const loop_color = is_counted ? counted_color : UNCOUNTED_LOOP_COLOR;
+          const width = is_counted ? LOOP_WIDTH_PIXELS : 1;
+          const points = loop.points;
+          const side_count = loop.closed ? points.length : points.length - 1;
+          for (let k = 0; k < side_count; k++) {
+            const from = points[k], to = points[(k + 1) % points.length];
+            items.push({ depth: depth_of(v3_scale(v3_add(from, to), 0.5)), draw_item: (item_context) => draw_segment(item_context, canvas_point_of_world(from), canvas_point_of_world(to), loop_color, width) });
+          }
+        }
+      }
+    }
     // The outlines, faint, one item per side so they sort with the triangles.
-    if (show_outlines_switch.checked) {
+    else if (show_outlines_switch.checked) {
       for (const section of direction.sections) {
         if (section.outline === null) continue;
         const outline = section.outline;
@@ -272,17 +345,29 @@ function draw(): void {
         });
       }
     }
-    // The links.
-    links.next.forEach((to, from) => {
-      if (to === -1) return;
-      const a = links.joins[from].position, b = links.joins[to].position;
-      items.push({ depth: depth_of(v3_scale(v3_add(a, b), 0.5)), draw_item: (item_context) => draw_segment(item_context, canvas_point_of_world(a), canvas_point_of_world(b), `rgba(${color}, ${LINK_ALPHA})`, 2.5) });
-    });
-    // The joins, a little nearer than the links so a dot sits on its line.
-    links.joins.forEach((join, id) => {
-      const is_open = links.is_open[id];
-      items.push({ depth: depth_of(join.position) - toward_eye / 10, draw_item: (item_context) => draw_join(item_context, canvas_point_of_world(join.position), join.rule, is_open, color) });
-    });
+    // The longest split run's first and last section number, next to the section's largest loop
+    // (at its rightmost point on the picture), drawn last so nothing covers them.
+    const run = show_loops_switch.checked ? loops_readout(direction).run : null;
+    if (run !== null) {
+      for (const number of new Set([run.first, run.last])) {
+        const outline = direction.sections[number].outline!;
+        const point = outline.map(canvas_point_of_world).reduce((best, next) => (next.x > best.x ? next : best));
+        run_labels.push({ point, text: String(number + 1) });
+      }
+    }
+    if (show_joins_switch.checked) {
+      // The links.
+      links.next.forEach((to, from) => {
+        if (to === -1) return;
+        const a = links.joins[from].position, b = links.joins[to].position;
+        items.push({ depth: depth_of(v3_scale(v3_add(a, b), 0.5)), draw_item: (item_context) => draw_segment(item_context, canvas_point_of_world(a), canvas_point_of_world(b), `rgba(${color}, ${LINK_ALPHA})`, 2.5) });
+      });
+      // The joins, a little nearer than the links so a dot sits on its line.
+      links.joins.forEach((join, id) => {
+        const is_open = links.is_open[id];
+        items.push({ depth: depth_of(join.position) - toward_eye / 10, draw_item: (item_context) => draw_join(item_context, canvas_point_of_world(join.position), join.rule, is_open, color) });
+      });
+    }
     // The turned stacks' joins, small squares, nearer still so they show on top of a dot at the
     // same place (a join found again).
     if (show_turned_switch.checked) {
@@ -295,6 +380,10 @@ function draw(): void {
   }
   items.sort((first, second) => second.depth - first.depth);
   for (const item of items) item.draw_item(context);
+  context.font = RUN_LABEL_FONT;
+  context.fillStyle = RUN_LABEL_COLOR;
+  context.textBaseline = "middle";
+  for (const label of run_labels) context.fillText(label.text, label.point.x + 4, label.point.y);
 }
 
 function draw_segment(context: CanvasRenderingContext2D, from: V2, to: V2, color: string, width: number): void {
@@ -343,10 +432,22 @@ function show_rule_key(): void {
     `(across the longest side: first the middle axis, then the short axis; across the middle side: the short, then the long axis; across the shortest side: the long, then the middle axis). ` +
     `Thick lines: the sharp mesh edges, <span class="key" style="background:${RIDGE_COLOR}"></span> ridge (bulging out) and ` +
     `<span class="key" style="background:${VALLEY_COLOR}"></span> valley (dipping in).`;
+  loops_key.innerHTML =
+    `Every loop of a section, by how many closed loops of at least ${SECTION_SHORTEST_IN_STROKES * RULE_SMALLEST_STROKE_MM} mm the section has: <span class="key" style="background:rgb(${ONE_LOOP_COLOR})"></span> 1 &nbsp; ` +
+    ["2", "3", "4 or more"].map((words, k) => `<span class="key" style="background:rgb(${LOOP_COUNT_COLORS[k]})"></span> ${words}`).join(" &nbsp; ") +
+    `. Thin grey: a loop that is shorter or not closed. White numbers: the first and last section of the longest run with 2 or more.`;
 }
 
 for (const direction_switch of direction_switches) direction_switch.addEventListener("change", draw);
 show_outlines_switch.addEventListener("change", draw);
+show_loops_switch.addEventListener("change", draw);
+show_joins_switch.addEventListener("change", draw);
+// A new bone: reload the page with it in the URL, so a link can go straight to it.
+bone_picker.addEventListener("change", () => {
+  const url = new URL(window.location.href);
+  url.searchParams.set("bone", bone_picker.value);
+  window.location.href = url.toString();
+});
 show_turned_switch.addEventListener("change", draw);
 // Only the number while dragging: a new count cuts 9 stacks (3 directions, each also turned 2
 // ways), about 1 s at 20 sections, so recomputing on every step of a drag would freeze the page.
@@ -392,6 +493,19 @@ async function show_test_shape(): Promise<void> {
   // The defaults live in sections_on_mesh.ts (the report script uses them too), not in the HTML.
   edge_limit_slider.value = String(EDGE_LIMIT_DEGREES);
   link_sideways_slider.value = String(LINK_SIDEWAYS_MM);
+  bone_picker.innerHTML = Object.entries(BONES)
+    .map(([key, bone]) => `<option value="${key}"${key === BONE_KEY ? " selected" : ""}>${bone.label}</option>`)
+    .join("");
+  intro_bone.textContent = `The ${TEST_SHAPE.label}`;
+  // Every bone but the phalanx opens on the split look (plan Q30): the longest side only, every
+  // loop, no joins, lines or sharp edges. The phalanx keeps the look of steps 9 and 10 (the HTML's).
+  // Set both ways: a browser may keep the switches' last state over a reload.
+  const is_split_look = BONE_KEY !== DEFAULT_BONE;
+  show_loops_switch.checked = is_split_look;
+  show_joins_switch.checked = !is_split_look;
+  show_sharp_switch.checked = !is_split_look;
+  direction_switches[1].checked = !is_split_look;
+  direction_switches[2].checked = !is_split_look;
   show_rule_key();
   show_status(`loading ${TEST_SHAPE.label} ...`, false);
   const mesh = await body_skeleton_object_mesh(PAGE_NAME, TEST_SHAPE.object_name);
@@ -400,7 +514,9 @@ async function show_test_shape(): Promise<void> {
     show_status(mesh, true);
     return;
   }
-  const start_box = start_box_of_mesh(mesh);
+  // Longest side first, so "across the longest side" is the largest box size on every bone (the
+  // phalanx's box already is).
+  const start_box = start_box_longest_first(start_box_of_mesh(mesh));
   shown_shape = { mesh, start_box, mean_edge: mean_edge_of_mesh(mesh), edges: mesh_edges(mesh, WORLD_PER_MM) };
   const degrees = Math.PI / 180;
   shown_view = side_view_turned({ ...side_view_where_mesh_is_thinnest(mesh), centre: start_box.centre }, FIRST_VIEW_ACROSS_DEGREES * degrees, FIRST_VIEW_UP_DOWN_DEGREES * degrees);
@@ -408,7 +524,7 @@ async function show_test_shape(): Promise<void> {
   show_status(
     `${TEST_SHAPE.label}: start box ${start_box.half_sizes.map((half_size) => ((2 * half_size) / WORLD_PER_MM).toFixed(1)).join(" x ")} mm, ` +
       `${mesh.triangle_indices.length / 3} triangles, mean triangle side ${(shown_shape.mean_edge / WORLD_PER_MM).toFixed(2)} mm. ` +
-      `Note: the mesh is coarse, so a section's outline is a polygon with a point every 1.5 to 2.5 mm, and most corners the rule finds are corners of that polygon.`,
+      `Note: the mesh is coarse, so a section's outline is a polygon with a point every few mm (1.5 to 2.5 mm on the phalanx), and most corners the rule finds are corners of that polygon.`,
     false,
   );
   relink();

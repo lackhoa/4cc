@@ -29,11 +29,15 @@ export type SectionJoin = { position: V3; rule: JoinRule; section: number };
 // - `loop_count`: how many loops the plane cut; only the largest is used.
 // - `skip`: why it is not used, or null.
 // - `joins`: the rule's joins on the largest loop, in 3D (empty when skipped).
+// - `loops`: every loop the plane cut, in 3D, whether its walk closed and its length (plan Q30:
+//   where the sections alone would split the bone). Only drawn and counted; the rule never runs
+//   on them.
 export type MeshSection = {
   number: number;
   offset: number;
   outline: V3[] | null;
   loop_count: number;
+  loops: SectionLoop[];
   outline_length_mm: number;
   skip: SectionSkip | null;
   joins: SectionJoin[];
@@ -74,10 +78,11 @@ export function section_on_plane(
   start_direction_radians = 0,
 ): Omit<MeshSection, "number"> {
   const walks = mesh_section_walks(mesh, normal, offset);
-  const empty = { offset, outline: null, loop_count: walks.length, outline_length_mm: 0, joins: [] };
-  if (walks.length === 0) return { ...empty, skip: "no loop" };
   const in_mm = (point: V3): V2 => ({ x: v3_dot(axis_x, point) / world_per_mm, y: v3_dot(axis_y, point) / world_per_mm });
   const loops = walks.map((walk) => walk.points.map(in_mm));
+  const section_loops = walks.map((walk, k) => ({ points: walk.points, closed: walk.closed, length_mm: loop_length(loops[k]) }));
+  const empty = { offset, outline: null, loop_count: walks.length, loops: section_loops, outline_length_mm: 0, joins: [] };
+  if (walks.length === 0) return { ...empty, skip: "no loop" };
   let largest = 0;
   loops.forEach((loop, k) => {
     if (loop_length(loop) > loop_length(loops[largest])) largest = k;
@@ -154,6 +159,57 @@ export function sections_of_frame(
     sections.push({ ...section, number, joins: section.joins.map((join) => ({ ...join, section: number })) });
   }
   return { axis, turn, normal, axis_x, axis_y, side_mm: (highest - lowest) / world_per_mm, spacing_mm: spacing / world_per_mm, sections };
+}
+
+// The start box with its own directions reordered longest side first. start_box_of_mesh orders
+// them by how the points spread (variance), which is not always by box size: on the sacrum and
+// several vertebrae own direction 1 is the longer side (plan Q30 survey). The sections' "across
+// the longest side" must be the largest box size. The corners and edges are left as they were
+// (the sections do not use them). A box already longest first comes back unchanged.
+export function start_box_longest_first(start_box: StartBox): StartBox {
+  const order = [0, 1, 2].sort((first, second) => start_box.half_sizes[second] - start_box.half_sizes[first]);
+  if (order.every((axis, k) => axis === k)) return start_box;
+  return { ...start_box, own_directions: order.map((axis) => start_box.own_directions[axis]), half_sizes: order.map((axis) => start_box.half_sizes[axis]) };
+}
+
+// ---- every loop of a section (plan Q30) ----
+
+// One loop the plane cut, in 3D.
+export type SectionLoop = { points: V3[]; closed: boolean; length_mm: number };
+
+// A loop that counts for the split: closed and at least the shortest section outline (the same
+// 12 mm a section needs to be used).
+export function is_counted_loop(loop: SectionLoop): boolean {
+  return loop.closed && loop.length_mm >= SECTION_SHORTEST_IN_STROKES * RULE_SMALLEST_STROKE_MM;
+}
+
+// Where a direction's sections fall into two or more counted loops. Only used sections count (as
+// the survey). `run`: the longest run of neighbouring sections that each have 2 or more, by
+// section number (first and last), null when there is none.
+export type LoopsReadout = {
+  split_sections: number;
+  most_loops: number;
+  run: { length: number; first: number; last: number } | null;
+};
+
+export function loops_readout(direction: SectionsOfDirection): LoopsReadout {
+  let split_sections = 0;
+  let most_loops = 0;
+  let run: LoopsReadout["run"] = null;
+  let run_start = -1;
+  for (const section of direction.sections) {
+    const counted = section.skip === null ? section.loops.filter(is_counted_loop).length : 0;
+    most_loops = Math.max(most_loops, counted);
+    if (counted < 2) {
+      run_start = -1;
+      continue;
+    }
+    split_sections++;
+    if (run_start === -1) run_start = section.number;
+    const length = section.number - run_start + 1;
+    if (run === null || length > run.length) run = { length, first: run_start, last: section.number };
+  }
+  return { split_sections, most_loops, run };
 }
 
 // ---- the turned stack (plan Q26) ----
