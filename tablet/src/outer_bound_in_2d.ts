@@ -31,7 +31,7 @@ export type OuterBoundProblem2d = {
 
 // ---- curves ----
 
-function loop_length(points: V2[]): number {
+export function loop_length(points: V2[]): number {
   let length = 0;
   points.forEach((point, k) => { const next = points[(k + 1) % points.length]; length += Math.hypot(next.x - point.x, next.y - point.y); });
   return length;
@@ -61,7 +61,7 @@ export function loop_resampled(points: V2[], count: number, start_share = 0): V2
 }
 
 // The loop's signed area (positive when counter-clockwise).
-function loop_area(points: V2[]): number {
+export function loop_area(points: V2[]): number {
   let twice = 0;
   points.forEach((point, k) => { const next = points[(k + 1) % points.length]; twice += point.x * next.y - next.x * point.y; });
   return twice / 2;
@@ -89,8 +89,9 @@ function loop_in_own_frame(points: V2[]): V2[] {
 
 // The loops where the plane normal·p = offset cuts the mesh. Each crossing point is named by
 // the mesh edge it is on, so the pieces from two triangles sharing an edge join exactly. A vertex
-// on the plane counts as above it (so no piece has its end at a vertex).
-function mesh_section_loops(mesh: MeshTriangles, normal: V3, offset: number): V3[][] {
+// on the plane counts as above it (so no piece has its end at a vertex). Also used by
+// sections_on_mesh.ts (test-sections-on-mesh).
+export function mesh_section_loops(mesh: MeshTriangles, normal: V3, offset: number): V3[][] {
   const height = mesh.positions.map((position) => v3_dot(normal, position) - offset);
   const point_of_edge = new Map<string, V3>();
   const pieces_at = new Map<string, [string, string][]>();

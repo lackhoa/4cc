@@ -62,7 +62,6 @@
 // quads, each by its centre's depth. Where a quad cuts through mesh triangles the order is only
 // roughly right.
 import { convex_hull_of_mesh } from "./convex_hull_of_mesh";
-import { load_body_skeleton_obj_world } from "./drawing_page_meshes";
 import {
   BLOCK_PATCH_GRID_CELLS,
   Block,
@@ -78,6 +77,9 @@ import {
 } from "./first_block_on_mesh";
 import { V2, V3, v3_add, v3_dot, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshPictureTriangle, mesh_picture_triangles } from "./mesh_picture";
+// The mesh, its triangles as picture items and the drag that turns the view: shared with
+// test-sections-on-mesh (mesh_view_3d.ts).
+import { PictureItem, body_skeleton_object_mesh, mesh_triangle_item, turn_view_by_drag } from "./mesh_view_3d";
 import { MeshTriangles, SideView, picture_point_mm, side_view_turned, side_view_where_mesh_is_thinnest } from "./outline_of_mesh";
 import { OuterBoundByFlatCuts, outer_bound_by_flat_cuts } from "./outer_bound_by_flat_cuts";
 import { WORLD_PER_MM } from "./reference_skull_view";
@@ -101,7 +103,7 @@ const PAGE_NAME = "test-first-block-on-mesh";
 const TEST_SHAPE = { label: "proximal phalanx (finger)", object_name: "Proximal phalanx of second finger of hand.l" };
 // Free space round the start box, in CSS pixels.
 const MARGIN_PIXELS = 30;
-const MESH_EDGE_COLOR = "rgba(230, 230, 239, 0.22)";
+// (MESH_EDGE_COLOR moved to mesh_view_3d.ts with mesh_triangle_item.)
 // Warm, so the box stands apart from the grey mesh.
 const START_BOX_COLOR = "#ffa94d";
 // The edges and corners behind the box's centre: the same colour, fainter. Step 2: the whole
@@ -214,16 +216,8 @@ function show_status(text: string, is_error: boolean): void {
 
 // The test shape's mesh in world units, or a text saying why there is none. As test_shape_mesh
 // on test-outline-curves: the whole skeleton's positions with the shape's triangles only.
-async function test_shape_mesh(): Promise<MeshTriangles | string> {
-  const obj_world = await load_body_skeleton_obj_world(PAGE_NAME);
-  if (obj_world === null) return "the body skeleton did not load (see the console)";
-  const triangle_indices: number[] = [];
-  obj_world.triangle_object_names.forEach((object_name, triangle) => {
-    if (object_name !== TEST_SHAPE.object_name) return;
-    triangle_indices.push(obj_world.triangle_indices[3 * triangle], obj_world.triangle_indices[3 * triangle + 1], obj_world.triangle_indices[3 * triangle + 2]);
-  });
-  if (triangle_indices.length === 0) return `the body skeleton has no object named "${TEST_SHAPE.object_name}"`;
-  return { positions: obj_world.positions, triangle_indices };
+function test_shape_mesh(): Promise<MeshTriangles | string> {
+  return body_skeleton_object_mesh(PAGE_NAME, TEST_SHAPE.object_name);
 }
 
 // How far `position` is behind the box's centre, seen along `view` (positive = further from
@@ -263,34 +257,8 @@ function draw_start_box_part(context: CanvasRenderingContext2D, start_box: Start
   context.globalAlpha = 1;
 }
 
-// One thing to draw in the painter's order: `depth` along the view direction in world units
-// (larger = further, as MeshPictureTriangle's depth), drawn far to near.
-type PictureItem = { depth: number; draw_item: (context: CanvasRenderingContext2D) => void };
-
-// A mesh triangle as draw_mesh_picture_triangles (mesh_picture.ts) draws it, but one at a time so
-// the block can go in between: fill, a stroke in its own colour over the seams, its faint edges.
-function mesh_triangle_item(triangle: MeshPictureTriangle, canvas_point: (point_mm: V2) => V2): PictureItem {
-  return {
-    depth: triangle.depth,
-    draw_item: (context) => {
-      const [a, b, c] = triangle.corners_mm.map(canvas_point);
-      context.beginPath();
-      context.moveTo(a.x, a.y);
-      context.lineTo(b.x, b.y);
-      context.lineTo(c.x, c.y);
-      context.closePath();
-      const color = `rgb(${triangle.grey}, ${triangle.grey}, ${triangle.grey})`;
-      context.fillStyle = color;
-      context.fill();
-      context.strokeStyle = color;
-      context.lineWidth = 0.75;
-      context.stroke();
-      context.strokeStyle = MESH_EDGE_COLOR;
-      context.lineWidth = 0.5;
-      context.stroke();
-    },
-  };
-}
+// (PictureItem and mesh_triangle_item, one mesh triangle as a picture item, moved to
+// mesh_view_3d.ts.)
 
 // The block's patches as picture items: each patch's grid quads (no outline, so a faint seam may
 // show where two half see-through quads meet).
@@ -914,33 +882,14 @@ play_all_cuts_button.addEventListener("click", () => {
 outer_bound_solid_switch.addEventListener("change", draw);
 
 // Turning by dragging on the canvas, as on test-outline-curves: a trackball (each turn about
-// the picture's own axes), half a turn per canvas width.
-let drag_last: V2 | null = null;
-
-function turn_shown_view(across_pixels: number, up_down_pixels: number): void {
-  const radians_per_pixel = Math.PI / Math.max(1, canvas.clientWidth);
-  shown_view = side_view_turned(shown_view!, across_pixels * radians_per_pixel, up_down_pixels * radians_per_pixel);
+// the picture's own axes), half a turn per canvas width (turn_view_by_drag, mesh_view_3d.ts).
+function turn_shown_view(across_radians: number, up_down_radians: number): void {
+  shown_view = side_view_turned(shown_view!, across_radians, up_down_radians);
   shown_mesh_triangles = mesh_picture_triangles(shown_shape!.mesh, shown_view, 1 / WORLD_PER_MM);
   draw();
 }
 
-canvas.addEventListener("pointerdown", (event) => {
-  if (shown_shape === null) return;
-  canvas.setPointerCapture(event.pointerId);
-  drag_last = { x: event.clientX, y: event.clientY };
-});
-canvas.addEventListener("pointermove", (event) => {
-  if (drag_last === null) return;
-  const across = event.clientX - drag_last.x, up_down = event.clientY - drag_last.y;
-  if (across === 0 && up_down === 0) return;
-  drag_last = { x: event.clientX, y: event.clientY };
-  turn_shown_view(across, up_down);
-});
-function end_drag(): void {
-  drag_last = null;
-}
-canvas.addEventListener("pointerup", end_drag);
-canvas.addEventListener("pointercancel", end_drag);
+turn_view_by_drag(canvas, () => shown_shape !== null, turn_shown_view);
 window.addEventListener("resize", () => {
   draw();
   if (chosen_shown_kind() === "outer_bound") draw_cut_chart();
