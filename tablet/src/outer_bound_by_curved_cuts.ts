@@ -158,6 +158,8 @@ export function curved_cut_candidates(mesh: MeshTriangles, measured_points: V3[]
 // flat candidates' normals. Split out (2026-12-07) so the 2D test page (test-outer-bound-in-2d)
 // runs the same search on a closed curve laid in the plane z = 0: in-plane normals, one bend
 // direction each (the normal turned 90 degrees).
+// TODO: the 2D page dropped its cuts (plan Q24, 2026-12-08); nothing outside this file uses this
+// export now: fold it back into curved_cut_candidates or keep the split, Khoa's call.
 export function curved_cut_candidates_of_shape(vertices: V3[], edges: [number, number][], normals: V3[], bend_directions_of_normal: (normal: V3) => V3[], flat_normals: V3[], measured_points: V3[], mesh_units_per_mm: number): CurvedCutCandidates {
   const bend_directions_per_normal = bend_directions_of_normal(normals[0]).length;
   const bend_directions = normals.flatMap((normal) => {
@@ -215,6 +217,8 @@ export function curved_cut_candidates_of_shape(vertices: V3[], edges: [number, n
 // the edge tops. `normal_dot_vertex[v]` = n·v and `bend_dot_vertex[v]` = u·v per vertex number,
 // `edges` vertex number pairs. Bend 0: the vertices alone (a linear function has no top inside
 // an edge).
+// TODO: exported for the 2D page's hand cuts, dropped in plan Q24 (2026-12-08); only this file
+// uses it now, the export can go (Khoa's call).
 export function curved_cut_resting_offset(normal_dot_vertex: Float64Array, bend_dot_vertex: Float64Array, edges: [number, number][], deepest_line: number, bend: number): number {
   let offset = -Infinity;
   for (let v = 0; v < normal_dot_vertex.length; v++) {
@@ -333,6 +337,8 @@ function cut_solved_for_points(candidates: CurvedCutCandidates, normal: V3, bend
 // included (on a tie the earlier). `after`: the measured points' exact distances to the winner.
 // Exported (2026-12-08) for the 2D page's going-in trial, which tries the resting search's own
 // refinement each round next to its own (outer_bound_in_2d.ts).
+// TODO: the going-in trial is gone (plan Q24, 2026-12-08); only this file uses it now, the export
+// can go.
 export function refined_cut(candidates: CurvedCutCandidates, cut: CurvedCut, distance_so_far: Float64Array): { cut: CurvedCut; after: { distance: number; nearest_point: V3 }[]; sum: number } {
   const { measured_points } = candidates;
   const exactly = (scored_cut: CurvedCut) => {
@@ -363,6 +369,8 @@ export function refined_cut(candidates: CurvedCutCandidates, cut: CurvedCut, dis
 
 // Candidate number `index` as a curved cut (bend 0 for a flat candidate, deepest line 0).
 // Exported for the 2D page's going-in trial (outer_bound_in_2d.ts).
+// TODO: the going-in trial is gone (plan Q24, 2026-12-08); only this file uses it now, the export
+// can go.
 export function curved_cut_of_candidate(candidates: CurvedCutCandidates, index: number): CurvedCut {
   if (index >= candidates.offsets.length) {
     const f = index - candidates.offsets.length;
@@ -456,6 +464,8 @@ export function curved_cuts_after_flat_cuts(candidates: CurvedCutCandidates, out
 // faces and any flat cuts, their outer normals): `cut_count` cuts, and the distance after 0 ..
 // cut_count of them. Split out (2026-12-07) so the 2D page (test-outer-bound-in-2d) runs it with
 // the four sides of its rectangle as the planes.
+// TODO: the 2D page dropped its cuts (plan Q24, 2026-12-08); nothing outside this file uses this
+// export now: fold it back into curved_cuts_after_flat_cuts or keep the split, Khoa's call.
 export function cuts_chosen_greedily(candidates: CurvedCutCandidates, planes: FlatPlane[], cut_count: number): { cuts: CurvedCut[]; distance_after_cuts: OuterBoundDistance[] } {
   const { measured_points, normal_dot_point, bend_dot_point, deepest_lines, offsets, bends } = candidates;
   const point_count = measured_points.length, bend_count = bends.length;

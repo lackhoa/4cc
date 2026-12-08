@@ -3,77 +3,43 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>test-outer-bound-in-2d</title>
+<title>Curves on a 2D outline</title>
 <style>
-  /* touch-action none: a drag on the canvas moves a cut instead of scrolling the page. */
+  /* touch-action none: a drag on the canvas moves a curve point instead of scrolling the page. */
   #bound_canvas { display: block; width: 100%; height: min(640px, 72vh); background: var(--bg); border-radius: 8px; touch-action: none; outline: none; }
   #bound_canvas.is_adding { cursor: crosshair; }
-  #bound_status.is_error, #hand_check.is_error { color: #ff7b7b; font-weight: bold; }
-  #program_cut_count { vertical-align: middle; width: 200px; }
-  #hand_bend_slider { vertical-align: middle; width: 160px; }
-  #hand_bend_number, #hand_in_number { width: 80px; }
-  #hand_in_slider { vertical-align: middle; width: 160px; }
-  #program_table { border-collapse: collapse; margin: 6px 0; }
-  #program_table td, #program_table th { padding: 2px 10px; text-align: right; }
+  #bound_status.is_error { color: #ff7b7b; font-weight: bold; }
   .readout { font-variant-numeric: tabular-nums; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Outer bound in 2D</h1>
-  <p class="sub">The outer bound's cut search on a few closed curves, the same search as in 3D, with the curve laid flat. A cut is a parabola resting on the curve from outside: it removes everything beyond it, and how much it bends is its bend (0 is a straight line); its offset is moved in until it just touches the curve (it rests), and only with "cuts may go into the curve" is it set deeper, by the program or by hand. The score is the distance from 200 points evenly spaced along the curve to what is left of the start rectangle after the cuts, its mean and its largest, in mm. To place a cut by hand, press "add cut" and drag on the picture: the direction from the middle sets which way the cut faces; then drag the handles of the selected cut (round on the ring: direction, square on the cut: where it bends round, diamond: how much it bends), or use the arrow keys for fine steps, shift for larger. "Cuts may go into the curve" is a trial (plan Q13): a cut may then sit any depth in from resting, the program searches that too (a few seconds per curve, the first time), and the score counts a point the cuts have cut off by how far it is outside what is left; the curve is red where it is cut off. By hand, the selected cut's depth is set by "in from resting", by dragging the cut itself across, or by the arrow keys after either. <a href="/">main menu</a></p>
-  <p class="sub">"Two pieces" is a trial (plan Q14): a straight split line (dashed) sorts the curve and its measured points into two pieces; each piece gets its own start rectangle (faint), the bounding one of its own part of the curve, and its own resting cuts, and the shape is the two kept regions laid over each other (each in its own tint). The cuts are shared: each next cut goes to the piece where it lowers the mean most, numbered in the order placed, in its piece's colour. The score is the distance from all 200 measured points to the border of the two together. The program tries the program to 4 cuts on 540 lines (36 directions, 15 positions each) and keeps the best at 4 cuts: it takes a minute or two per curve the first time, the best so far is shown while it runs (to 4 cuts only until it ends). Your own line: drag the square to move it, the round handle on the ring to turn it; the program is re-run on your line when you let go, and stored per curve. While it is on, cuts may not go into the curve and the hand cuts and curves are hidden.</p>
-  <p class="sub">"By hand: curves" (plan Q15): your own cubic bezier curves are the border, with no rectangle and no cuts. Press "add curve" and drag on the picture from its start to its end; then drag the end points (squares) and, on the selected curve, its two handles (round). An end point dropped near another curve's end point snaps onto it, and joined end points then move together. The score is each measured point's distance to the nearest point on any of your curves. A cubic in a closed outline carries 6 numbers and a cut 3 or 4, so N curves are set against the program with 2N cuts as well as with N.</p>
-  <p class="sub">"Curves by the two rules" (plan Q18), in purple under yours: the program follows only your two rules, a curve ends at a corner and a curve does not bend both ways, unless the S is too shallow to see. It walks round the outline measuring how much it turns at each point (the 1 mm chord before against the 1 mm chord after): every peak above the corner limit is a corner (square), strongest first, skipping a peak nearer than the smallest stroke (along the outline) to a corner already taken. Between each two corners it fits one cubic; where that cubic changes side and its weaker side (the part of the fitted cubic before or after the change whose tangent turns less) turns at least the S limit, the stretch is split there (round), again no nearer than the smallest stroke to a join (plan Q19 to Q22). Last (plan Q23), a curve that is further than the distance limit from the outline is split at the outline point furthest from it (triangle), and the curves are fitted again; this repeats until every curve is within the limit, again no join nearer than the smallest stroke to another (a curve whose furthest point is too near a join is left as it is). The distance limit at its top value is off. A curve whose handles still make an S is dashed. These curves are never stored and never mixed with yours.</p>
+  <h1>Curves on a 2D outline</h1>
+  <p class="sub">Where should one curve end and the next begin? A few closed outlines (three sections of a finger bone and a made-up peanut), each covered with cubic curves two ways: by the rule (purple) and by your hand (orange). The score of a set of curves is how far 200 points evenly spaced round the outline are from the nearest curve, the mean and the largest, in mm; the worst point of your curves is red, with a line to its nearest curve. The write-up is ~/notes/tasks/autodraw_draw_as_data/docs-where-curves-end-on-a-2d-outline.md. <a href="/">main menu</a></p>
+  <p class="sub">The rule places joins in three passes, and no join is ever nearer than the smallest stroke (along the outline) to a join already placed. First, corners: at each point of the outline it measures how much the outline turns (the 1 mm before against the 1 mm after); every peak of that turn above the corner limit is a join, strongest first (a square). Second, no S unless too shallow: between each two corners it fits one cubic; where that cubic changes the side it bends to, and the weaker side turns at least the S limit, it splits it there (a circle). Third, the distance limit: while some curve is further than the limit from the outline, the worst one is split at its furthest outline point (a filled triangle), and the curves are fitted again. An outline with no corner gets two ends half the outline apart to start from (a cross; not a rule). A curve that still bends both ways is dashed. The distance limit at its top value is off. The rule's curves are never stored and never mixed with yours.</p>
+  <p class="sub">To draw by hand, press "add curve" and drag on the picture from its start to its end; then drag the end points (squares) and, on the selected curve, its two handles (round). An end point dropped near another curve's end point snaps onto it, and joined end points then move together. Delete removes the selected curve. Your curves are stored per outline in this browser. The line under the rule's score sets your joins against the rule's: each of yours to the nearest of the rule's.</p>
 
   <section>
-    <!-- Filled by src/test_outer_bound_in_2d_page.ts: loading, then the curve's size and how long
-         the search took. -->
+    <!-- Filled by src/test_outer_bound_in_2d_page.ts: loading, then the outline's size. -->
     <p id="bound_status">loading the phalanx mesh ...</p>
     <p>
       <label>curve: <select id="curve_choice"></select></label>
-      <label>show: <select id="view_choice"><option value="program">program</option><option value="hand">by hand</option><option value="both">both overlaid</option></select></label>
-      <label>program cuts: <input type="range" id="program_cut_count" min="0" max="16" value="4"> <span id="program_cut_count_shown">4</span></label>
-      <label><input type="checkbox" id="may_go_in"> cuts may go into the curve</label>
-      <label><input type="checkbox" id="two_pieces"> two pieces</label>
-      <!-- Hidden with "two pieces". -->
-      <label id="hand_mode_label">by hand: <select id="hand_mode"><option value="cuts">cuts</option><option value="curves">curves</option></select></label>
     </p>
-    <!-- Shown with "by hand: curves" (and not "two pieces"). -->
-    <p id="hand_curve_controls" hidden>
+    <p id="hand_curve_controls">
       <button type="button" id="add_hand_curve">add curve</button>
       <button type="button" id="delete_hand_curve">delete curve</button>
       <button type="button" id="clear_hand_curves">clear curves</button>
-      <label><input type="checkbox" id="show_rule_curves" checked> show curves by the two rules</label>
       <!-- Defaults as in outer_bound_in_2d.ts (RULE_CORNER_LIMIT_DEGREES, RULE_SMALLEST_STROKE_MM, RULE_S_LIMIT_DEGREES, RULE_DISTANCE_LIMIT_MM; the top of the distance limit is off). -->
       <label>corner limit (degrees): <input type="range" id="rule_corner_limit" min="5" max="60" step="1" value="24"> <span id="rule_corner_limit_shown">24</span></label>
       <label>smallest stroke (mm): <input type="range" id="rule_smallest_stroke" min="0" max="10" step="0.5" value="4"> <span id="rule_smallest_stroke_shown">4</span></label>
       <label>S limit (degrees): <input type="range" id="rule_s_limit" min="0" max="45" step="1" value="6"> <span id="rule_s_limit_shown">6</span></label>
       <label>distance limit (mm): <input type="range" id="rule_distance_limit" min="0.05" max="3" step="0.05" value="0.5"> <span id="rule_distance_limit_shown">0.5</span></label>
     </p>
-    <!-- Hidden with "two pieces": hand cuts are not part of that trial; and with "by hand: curves". -->
-    <p id="hand_cut_controls">
-      <button type="button" id="add_hand_cut">add cut</button>
-      <button type="button" id="delete_hand_cut">delete cut</button>
-      <button type="button" id="clear_hand_cuts">clear</button>
-      <label>bend of the selected cut (per mm): <input type="range" id="hand_bend_slider" min="0" max="0.08" step="0.0005" value="0"> <input type="number" id="hand_bend_number" min="0" max="0.08" step="0.0005" value="0"></label>
-      <!-- Only with "cuts may go into the curve": the slider reaches 5 mm, the box has no limit. -->
-      <label id="hand_in_label">in from resting (mm): <input type="range" id="hand_in_slider" min="0" max="5" step="0.01" value="0"> <input type="number" id="hand_in_number" min="0" step="0.01" value="0"></label>
-    </p>
-    <!-- The program at the slider's number of cuts, and the hand cuts against the program at the
-         same number of cuts. -->
-    <p class="readout" id="program_readout"></p>
+    <!-- Your curves' score, then the rule's score and your joins against the rule's. -->
     <p class="readout" id="hand_readout"></p>
-    <!-- Only with "by hand: curves" and "show curves by the two rules": the score, then your joins
-         against the rule joins. -->
-    <p class="readout" id="rules_readout" hidden></p>
-    <!-- Set only if a hand cut ever cuts into the curve (it must not: its offset rests). -->
-    <p id="hand_check"></p>
+    <p class="readout" id="rules_readout"></p>
     <canvas id="bound_canvas" tabindex="0"></canvas>
-    <!-- The program's mean / largest after 1, 2, 4, 8 and 16 cuts: resting, and, once computed,
-         may go in with the points cut off and the deepest of them. -->
-    <table id="program_table" class="readout"></table>
   </section>
 </main>
 <script type="module" src="./main.ts"></script>
