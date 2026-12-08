@@ -13,6 +13,7 @@ import {
   Curve2d,
   HAND_CUT_BEND_LARGEST_PER_MM,
   HandCut,
+  HandCurve,
   KeptRegionDistance,
   OuterBoundProblem2d,
   SplitLine,
@@ -22,10 +23,13 @@ import {
   TwoPiecesSearch,
   TwoPiecesSearchProgress,
   distance_to_bound_2d,
+  distance_to_hand_curves_2d,
   distance_to_kept_region_2d,
+  hand_curves_segments,
   hand_cut_as_curved_cut,
   is_inside_union,
   largest_vertex_beyond_cuts,
+  nearest_on_segments,
   outer_bound_problem_2d,
   peanut_curve,
   phalanx_curves,
@@ -79,6 +83,13 @@ const HAND_PIECE_RGBA = [[255, 150, 60, 60], [255, 111, 174, 60]];
 const TWO_PIECES_SLICE_MS = 120;
 // The hand line before one is stored: across the middle, upright.
 const HAND_LINE_FIRST: SplitLine = { angle_degrees: 0, offset_mm: 0 };
+// Curves by hand (plan Q15): at most this many, drawn in this colour; an end point dropped this
+// near (CSS px) another curve's end point snaps onto it.
+const HAND_CURVES_LARGEST = 16;
+const HAND_CURVE_COLOUR = "#ff963c";
+const HAND_CURVE_SNAP_PX = 8;
+// Two curve end points (or their copies in storage) closer than this (mm) are one joined point.
+const JOINED_MM = 1e-9;
 
 type ViewChoice = "program" | "hand" | "both";
 // "in_from_resting": the cut itself dragged across, only with "cuts may go into the curve".
@@ -103,8 +114,9 @@ type TwoPiecesState = {
 };
 // `going_in`: the program with cuts that may go in, computed the first time the box is ticked
 // with this curve shown (a few seconds), then kept. `two_pieces`: made the first time "two
-// pieces" is ticked with this curve shown.
-type CurveState = { curve: Curve2d; problem: OuterBoundProblem2d; program: Program; going_in: GoingInProgram | null; two_pieces: TwoPiecesState | null };
+// pieces" is ticked with this curve shown. `program_longer`: the resting program to
+// 2 HAND_CURVES_LARGEST cuts, made the first time more than 8 hand curves ask for 2N cuts.
+type CurveState = { curve: Curve2d; problem: OuterBoundProblem2d; program: Program; going_in: GoingInProgram | null; two_pieces: TwoPiecesState | null; program_longer: Program | null };
 
 const canvas = document.getElementById("bound_canvas") as HTMLCanvasElement;
 const status_line = document.getElementById("bound_status") as HTMLParagraphElement;
@@ -120,6 +132,12 @@ const hand_bend_number = document.getElementById("hand_bend_number") as HTMLInpu
 const may_go_in_box = document.getElementById("may_go_in") as HTMLInputElement;
 const two_pieces_box = document.getElementById("two_pieces") as HTMLInputElement;
 const hand_cut_controls = document.getElementById("hand_cut_controls") as HTMLParagraphElement;
+const hand_mode_label = document.getElementById("hand_mode_label") as HTMLLabelElement;
+const hand_mode = document.getElementById("hand_mode") as HTMLSelectElement;
+const hand_curve_controls = document.getElementById("hand_curve_controls") as HTMLParagraphElement;
+const add_hand_curve_button = document.getElementById("add_hand_curve") as HTMLButtonElement;
+const delete_hand_curve_button = document.getElementById("delete_hand_curve") as HTMLButtonElement;
+const clear_hand_curves_button = document.getElementById("clear_hand_curves") as HTMLButtonElement;
 const hand_in_label = document.getElementById("hand_in_label") as HTMLLabelElement;
 const hand_in_slider = document.getElementById("hand_in_slider") as HTMLInputElement;
 const hand_in_number = document.getElementById("hand_in_number") as HTMLInputElement;
@@ -151,6 +169,17 @@ const may_go_in = () => may_go_in_box.checked && !two_pieces_box.checked && show
 // the drag began, which a turn keeps the line through.
 type LineDrag = { handle: "position" | "angle"; frozen_point: V2 };
 let line_drag: LineDrag | null = null;
+// Curves by hand (plan Q15), on with "by hand: curves" and never with "two pieces".
+const curves_mode = () => hand_mode.value === "curves" && !two_pieces_box.checked;
+let hand_curves: HandCurve[] = [];
+let selected_hand_curve: number | null = null;
+// Set by "add curve": the next drag on the picture makes a curve, from press to release.
+let adding_hand_curve = false;
+// A drag of curve points: each grabbed point is (curve, point number 0..3) and where it was at the
+// press; they all move by the pointer's travel. `new_curve`: the curve being made by the drag, its
+// handles kept at thirds of the straight line.
+type CurveDrag = { start_point: V2; grabbed: { curve: number; point: number; from: V2 }[]; new_curve: number | null };
+let curve_drag: CurveDrag | null = null;
 
 function set_status(text: string, is_error = false): void {
   status_line.textContent = text;
@@ -196,6 +225,27 @@ function split_line_loaded(curve: Curve2d): SplitLine {
 
 function save_split_line(state: CurveState): void {
   if (state.two_pieces !== null) localStorage.setItem(split_line_storage_key(state.curve), JSON.stringify(state.two_pieces.hand_line));
+}
+
+// ---- curves by hand in localStorage, per curve ----
+
+const hand_curves_storage_key = (curve: Curve2d) => `${PAGE_NAME}:hand-curves:${curve.name}`;
+
+// A stored value that is not a list of curves of 4 finite points falls back to none.
+function hand_curves_loaded(curve: Curve2d): HandCurve[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(hand_curves_storage_key(curve)) ?? "[]");
+    const is_point = (value: any) => value !== null && typeof value === "object" && Number.isFinite(value.x) && Number.isFinite(value.y);
+    const is_curve = (value: any) => value !== null && typeof value === "object" && Array.isArray(value.points) && value.points.length === 4 && value.points.every(is_point);
+    if (!Array.isArray(parsed) || !parsed.every(is_curve)) return [];
+    return parsed.slice(0, HAND_CURVES_LARGEST).map((value: any) => ({ points: value.points.map((point: V2) => ({ x: point.x, y: point.y })) as HandCurve["points"] }));
+  } catch {
+    return [];
+  }
+}
+
+function save_hand_curves(): void {
+  if (shown !== null) localStorage.setItem(hand_curves_storage_key(shown.curve), JSON.stringify(hand_curves));
 }
 
 // ---- picture frame ----
@@ -572,6 +622,11 @@ function draw(): void {
   const program_cuts = program.cuts.slice(0, program_count);
   const hand_curved = hand_cuts_curved(problem);
   const shows_program = view !== "hand", shows_hand = view !== "program";
+  canvas.classList.toggle("is_adding", adding_hand_cut || adding_hand_curve);
+  if (curves_mode()) {
+    draw_with_hand_curves(context, shown, program, frame, view, program_count);
+    return;
+  }
 
   const region_sets: RegionSet[] = [];
   if (shows_program) region_sets.push({ sides: problem, cuts: program_cuts, rgba: PROGRAM_REGION_RGBA });
@@ -619,7 +674,93 @@ function draw(): void {
   hand_in_label.hidden = !may_go_in();
   hand_in_slider.disabled = !has_selected;
   hand_in_number.disabled = !has_selected;
-  canvas.classList.toggle("is_adding", adding_hand_cut);
+}
+
+// The program's score after `count` cuts, and its name. Counts past CUTS_COMPUTED (2N cuts for more
+// than 8 hand curves) come from the resting program to 2 HAND_CURVES_LARGEST cuts, made here the
+// first time it is asked for (about as long as the first program), even with going-in ticked.
+function program_distance_at(state: CurveState, program: Program, count: number): { distance: OuterBoundDistance; name: string } {
+  const program_name = may_go_in() ? "program (may go in)" : "program";
+  if (count <= CUTS_COMPUTED) return { distance: program.distance_after_cuts[count], name: program_name };
+  if (state.program_longer === null) {
+    const started = performance.now();
+    state.program_longer = program_cuts_2d(state.problem, 2 * HAND_CURVES_LARGEST);
+    console.log(`${PAGE_NAME}: ${state.curve.label}: the resting program to ${2 * HAND_CURVES_LARGEST} cuts in ${(performance.now() - started).toFixed(0)} ms`);
+  }
+  return { distance: state.program_longer.distance_after_cuts[Math.min(count, 2 * HAND_CURVES_LARGEST)], name: may_go_in() ? "program (resting)" : "program" };
+}
+
+// Where hand curve `curve`'s points are on the screen.
+const hand_curve_screen_points = (frame: PictureFrame, curve: HandCurve) => curve.points.map((point) => to_screen(frame, point));
+
+// Curves mode: no hand cuts; the hand curves are the border by hand, over the bone curve.
+function draw_with_hand_curves(context: CanvasRenderingContext2D, state: CurveState, program: Program, frame: PictureFrame, view: ViewChoice, program_count: number): void {
+  const { problem } = state;
+  const shows_program = view !== "hand", shows_hand = view !== "program";
+  const program_cuts = program.cuts.slice(0, program_count);
+  if (shows_program) {
+    fill_region(context, frame, [{ sides: problem, cuts: program_cuts, rgba: PROGRAM_REGION_RGBA }]);
+    // With both, the program's border dashed, as with hand cuts.
+    draw_bound_border(context, frame, problem, program_cuts, 2, view === "both" ? [6, 4] : [], "");
+  }
+  draw_curve(context, frame, problem);
+  if (may_go_in() && shows_program) draw_cut_off_curve(context, frame, problem, program_cuts);
+  context.fillStyle = "rgba(160, 160, 160, 0.9)";
+  for (const point of problem.measured_points) { const at = to_screen(frame, point); context.fillRect(at.x - 1.5, at.y - 1.5, 3, 3); }
+
+  const program_distance = program.distance_after_cuts[program_count];
+  const hand_distance = distance_to_hand_curves_2d(problem, hand_curves);
+  if (shows_program) draw_worst_point(context, frame, program_distance, "#4fa3ff");
+  if (shows_hand) {
+    // The curves, then each end point as a small square; the selected curve's handles round, with
+    // thin lines to their end points.
+    context.strokeStyle = HAND_CURVE_COLOUR;
+    context.lineWidth = 2.5;
+    for (const curve of hand_curves) {
+      const [p0, p1, p2, p3] = hand_curve_screen_points(frame, curve);
+      context.beginPath(); context.moveTo(p0.x, p0.y); context.bezierCurveTo(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y); context.stroke();
+    }
+    context.fillStyle = "#ffffff";
+    context.strokeStyle = "#000000";
+    context.lineWidth = 1.5;
+    for (const curve of hand_curves) {
+      for (const point of [curve.points[0], curve.points[3]]) {
+        const at = to_screen(frame, point);
+        context.beginPath(); context.rect(at.x - 4, at.y - 4, 8, 8); context.fill(); context.stroke();
+      }
+    }
+    if (selected_hand_curve !== null) {
+      const [p0, p1, p2, p3] = hand_curve_screen_points(frame, hand_curves[selected_hand_curve]);
+      context.strokeStyle = "rgba(255, 255, 255, 0.6)";
+      context.lineWidth = 1;
+      context.beginPath(); context.moveTo(p0.x, p0.y); context.lineTo(p1.x, p1.y); context.moveTo(p3.x, p3.y); context.lineTo(p2.x, p2.y); context.stroke();
+      context.fillStyle = "#ffffff";
+      context.strokeStyle = "#000000";
+      context.lineWidth = 1.5;
+      for (const handle of [p1, p2]) { context.beginPath(); context.arc(handle.x, handle.y, 6, 0, 2 * Math.PI); context.fill(); context.stroke(); }
+      // The selected curve's end points larger, so which curve is selected is seen.
+      for (const end of [p0, p3]) { context.beginPath(); context.rect(end.x - 6, end.y - 6, 12, 12); context.fill(); context.stroke(); }
+    }
+    draw_worst_point(context, frame, hand_distance, HAND_CURVE_COLOUR);
+  }
+
+  const program_name = may_go_in() ? "program (may go in)" : "program";
+  program_readout.textContent = `${program_name}, ${program_count} cuts: ${distance_text(program_distance)}`;
+  // A cubic in a chain of joined curves adds 3 points, 6 numbers (its first end point is the last
+  // curve's); a cut carries 3 or 4. So N curves against N cuts and, the nearer comparison, 2N.
+  const count = hand_curves.length;
+  if (count === 0) {
+    hand_readout.textContent = "by hand, 0 curves: press \"add curve\", then drag on the picture";
+  } else {
+    const same = program_distance_at(state, program, count), twice = program_distance_at(state, program, 2 * count);
+    hand_readout.textContent =
+      `by hand, ${count} curves (${6 * count} numbers): ${distance_text(hand_distance)}   against   ${same.name}, ${count} cuts: ${distance_text(same.distance)}   and   ${twice.name}, ${2 * count} cuts: ${distance_text(twice.distance)}`;
+  }
+  hand_check.textContent = "";
+  hand_check.classList.remove("is_error");
+  delete_hand_curve_button.disabled = selected_hand_curve === null;
+  add_hand_curve_button.disabled = hand_curves.length >= HAND_CURVES_LARGEST;
+  clear_hand_curves_button.disabled = hand_curves.length === 0;
 }
 
 // The selected cut's bend and depth in their controls.
@@ -640,7 +781,7 @@ function show_curve(curve: Curve2d): void {
     const started = performance.now();
     const problem = outer_bound_problem_2d(curve);
     const program = program_cuts_2d(problem);
-    state = { curve, problem, program, going_in: null, two_pieces: null };
+    state = { curve, problem, program, going_in: null, two_pieces: null, program_longer: null };
     curve_states.set(curve.name, state);
     console.log(
       `${PAGE_NAME}: ${curve.label}: ${problem.candidates.offsets.length} bent and ${problem.candidates.flat_offsets.length} flat candidates, ${CUTS_COMPUTED} cuts in ${(performance.now() - started).toFixed(0)} ms; mean / largest mm: ` +
@@ -663,6 +804,10 @@ function show_curve(curve: Curve2d): void {
   hand_cuts = hand_cuts_loaded(curve);
   selected_hand_cut = null;
   adding_hand_cut = false;
+  hand_curves = hand_curves_loaded(curve);
+  selected_hand_curve = null;
+  adding_hand_curve = false;
+  curve_drag = null;
   set_status(curve_status(state));
   if (two_pieces_box.checked) start_two_pieces(state);
   else if (may_go_in_box.checked && state.going_in === null) compute_going_in(state);
@@ -874,6 +1019,141 @@ function start_drag(handle: HandHandle, cut: CurvedCut, event: PointerEvent, sta
   canvas.setPointerCapture(event.pointerId);
 }
 
+// ---- curves by hand: press, drag, release ----
+
+// Where the hand curve end point nearest `screen` within `reach_px` is, leaving out the end points
+// `is_left_out` names (by curve and point number 0 or 3); null if none.
+function nearest_end_point(frame: PictureFrame, screen: V2, reach_px: number, is_left_out: (curve: number, point: number) => boolean): V2 | null {
+  let nearest: V2 | null = null, nearest_px = reach_px;
+  for (let k = 0; k < hand_curves.length; k++) {
+    for (const end of [0, 3]) {
+      if (is_left_out(k, end)) continue;
+      const at = to_screen(frame, hand_curves[k].points[end]);
+      const distance_px = Math.hypot(at.x - screen.x, at.y - screen.y);
+      if (distance_px <= nearest_px) { nearest = { ...hand_curves[k].points[end] }; nearest_px = distance_px; }
+    }
+  }
+  return nearest;
+}
+
+// A new curve's handles at a third and two thirds of the straight line between its end points.
+function set_handles_at_thirds(curve: HandCurve): void {
+  const [p0, , , p3] = curve.points;
+  curve.points[1] = { x: p0.x + (p3.x - p0.x) / 3, y: p0.y + (p3.y - p0.y) / 3 };
+  curve.points[2] = { x: p0.x + (2 * (p3.x - p0.x)) / 3, y: p0.y + (2 * (p3.y - p0.y)) / 3 };
+}
+
+function curves_pointer_down(event: PointerEvent, frame: PictureFrame, point: V3, screen: V2): void {
+  const start_point = { x: point.x, y: point.y };
+  const start_curve_drag = (grabbed: CurveDrag["grabbed"], new_curve: number | null) => {
+    curve_drag = { start_point, grabbed, new_curve };
+    canvas.setPointerCapture(event.pointerId);
+    draw();
+  };
+  // "add curve": the press is the start point (on a nearby end point if there is one), the
+  // release the end point.
+  if (adding_hand_curve) {
+    adding_hand_curve = false;
+    if (hand_curves.length >= HAND_CURVES_LARGEST) { draw(); return; }
+    const start = nearest_end_point(frame, screen, HAND_CURVE_SNAP_PX, () => false) ?? start_point;
+    hand_curves.push({ points: [{ ...start }, { ...start }, { ...start }, { ...start }] });
+    selected_hand_curve = hand_curves.length - 1;
+    start_curve_drag([{ curve: selected_hand_curve, point: 3, from: { ...start } }], selected_hand_curve);
+    return;
+  }
+  // The selected curve's handles first: they may lie on another curve.
+  if (selected_hand_curve !== null) {
+    const places = hand_curve_screen_points(frame, hand_curves[selected_hand_curve]);
+    for (const handle of [1, 2]) {
+      if (Math.hypot(places[handle].x - screen.x, places[handle].y - screen.y) > HANDLE_REACH_PX) continue;
+      start_curve_drag([{ curve: selected_hand_curve, point: handle, from: { ...hand_curves[selected_hand_curve].points[handle] } }], null);
+      return;
+    }
+  }
+  // An end point: every end point joined to it (at exactly its place) comes along, each with its
+  // own handle, so joined curves stay joined and keep their direction at the join.
+  const end = nearest_end_point(frame, screen, HANDLE_REACH_PX, () => false);
+  if (end !== null) {
+    const grabbed: CurveDrag["grabbed"] = [];
+    hand_curves.forEach((curve, k) => {
+      for (const [end_number, handle_number] of [[0, 1], [3, 2]]) {
+        const at = curve.points[end_number];
+        if (Math.hypot(at.x - end.x, at.y - end.y) > JOINED_MM) continue;
+        grabbed.push({ curve: k, point: end_number, from: { ...at } }, { curve: k, point: handle_number, from: { ...curve.points[handle_number] } });
+      }
+    });
+    // The selected curve stays selected if it is one of them.
+    if (!grabbed.some((each) => each.curve === selected_hand_curve)) selected_hand_curve = grabbed[0].curve;
+    start_curve_drag(grabbed, null);
+    return;
+  }
+  // Else take the nearest curve, or none.
+  let nearest: number | null = null, nearest_px = CUT_REACH_PX;
+  hand_curves.forEach((curve, k) => {
+    const distance_px = nearest_on_segments(hand_curves_segments([curve]), point).distance * frame.scale;
+    if (distance_px <= nearest_px) { nearest = k; nearest_px = distance_px; }
+  });
+  selected_hand_curve = nearest;
+  draw();
+}
+
+function move_curve_drag(frozen: CurveDrag, point: V3): void {
+  // A new curve's end point is the pointer itself; its handles stay at thirds.
+  if (frozen.new_curve !== null) {
+    const curve = hand_curves[frozen.new_curve];
+    curve.points[3] = { x: point.x, y: point.y };
+    set_handles_at_thirds(curve);
+    return;
+  }
+  const moved = { x: point.x - frozen.start_point.x, y: point.y - frozen.start_point.y };
+  for (const each of frozen.grabbed) hand_curves[each.curve].points[each.point] = { x: each.from.x + moved.x, y: each.from.y + moved.y };
+}
+
+// At the release: a dropped end point within HAND_CURVE_SNAP_PX of another curve's end point is put
+// exactly there, with everything grabbed along with it. A new curve
+// with no length (a press with no drag) is dropped.
+function end_curve_drag(frozen: CurveDrag): void {
+  if (shown === null) return;
+  const frame = picture_frame(shown.problem);
+  const dropped = frozen.grabbed.find((each) => each.point === 0 || each.point === 3);
+  if (dropped !== undefined) {
+    // Not onto any end of a curve that moved: a curve never snaps onto its own other end (its ends
+    // would be fused for good, and a short new curve would shrink to nothing).
+    const is_moved_curve = (curve: number) => frozen.grabbed.some((each) => each.curve === curve);
+    const at = hand_curves[dropped.curve].points[dropped.point];
+    const target = nearest_end_point(frame, to_screen(frame, at), HAND_CURVE_SNAP_PX, is_moved_curve);
+    if (target !== null) {
+      const shift = { x: target.x - at.x, y: target.y - at.y };
+      for (const each of frozen.grabbed) {
+        const point = hand_curves[each.curve].points[each.point];
+        hand_curves[each.curve].points[each.point] = { x: point.x + shift.x, y: point.y + shift.y };
+      }
+      // Exactly the target, not the target give or take rounding.
+      hand_curves[dropped.curve].points[dropped.point] = { ...target };
+      for (const each of frozen.grabbed) if ((each.point === 0 || each.point === 3) && each !== dropped) hand_curves[each.curve].points[each.point] = { ...target };
+    }
+  }
+  if (frozen.new_curve !== null) {
+    const curve = hand_curves[frozen.new_curve];
+    const p0 = to_screen(frame, curve.points[0]), p3 = to_screen(frame, curve.points[3]);
+    if (Math.hypot(p3.x - p0.x, p3.y - p0.y) < 2) {
+      hand_curves.splice(frozen.new_curve, 1);
+      selected_hand_curve = null;
+    } else set_handles_at_thirds(curve);
+  }
+  save_hand_curves();
+}
+
+function delete_selected_hand_curve(): void {
+  if (selected_hand_curve === null) return;
+  hand_curves.splice(selected_hand_curve, 1);
+  selected_hand_curve = null;
+  // A drag in progress holds curve numbers the splice has shifted.
+  curve_drag = null;
+  save_hand_curves();
+  draw();
+}
+
 canvas.addEventListener("pointerdown", (event) => {
   if (shown === null) return;
   canvas.focus();
@@ -896,6 +1176,11 @@ canvas.addEventListener("pointerdown", (event) => {
       canvas.setPointerCapture(event.pointerId);
       return;
     }
+    return;
+  }
+  // Curves by hand: only the hand curves' points can be taken.
+  if (curves_mode()) {
+    curves_pointer_down(event, frame, point, screen);
     return;
   }
   if (adding_hand_cut) {
@@ -958,6 +1243,11 @@ canvas.addEventListener("pointermove", (event) => {
     draw();
     return;
   }
+  if (curve_drag !== null) {
+    move_curve_drag(curve_drag, pointer_mm(event, picture_frame(shown.problem)));
+    draw();
+    return;
+  }
   if (drag === null) return;
   move_handle(drag.handle, pointer_mm(event, picture_frame(shown.problem)), drag);
   draw();
@@ -970,6 +1260,13 @@ function end_drag(): void {
     save_split_line(shown);
     draw();
     if (shown.two_pieces.hand_computing) compute_hand_line_program(shown);
+    return;
+  }
+  if (curve_drag !== null) {
+    const frozen = curve_drag;
+    curve_drag = null;
+    end_curve_drag(frozen);
+    draw();
     return;
   }
   if (drag === null) return;
@@ -994,6 +1291,14 @@ document.addEventListener("keydown", (event) => {
   if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) return;
   // Two pieces: no hand cuts to delete or nudge.
   if (two_pieces_box.checked) return;
+  // Curves by hand: delete the selected curve, or stop adding one; no nudging.
+  if (curves_mode()) {
+    if ((event.key === "Delete" || event.key === "Backspace") && selected_hand_curve !== null) {
+      event.preventDefault();
+      delete_selected_hand_curve();
+    } else if (event.key === "Escape") { adding_hand_curve = false; draw(); }
+    return;
+  }
   if (event.key === "Delete" || event.key === "Backspace") {
     if (selected_hand_cut === null) return;
     event.preventDefault();
@@ -1060,18 +1365,41 @@ may_go_in_box.addEventListener("change", () => {
   draw();
 });
 
+// The by-hand controls: hand cuts' or hand curves', and neither (nor the choice) with two pieces.
+function apply_hand_mode(): void {
+  const two_pieces = two_pieces_box.checked, curves = hand_mode.value === "curves";
+  hand_cut_controls.hidden = two_pieces || curves;
+  hand_curve_controls.hidden = two_pieces || !curves;
+  hand_mode_label.hidden = two_pieces;
+}
+
 // The controls with "two pieces" ticked or not: the hand-cut controls hidden and going-in off.
 function apply_two_pieces_box(): void {
-  hand_cut_controls.hidden = two_pieces_box.checked;
+  apply_hand_mode();
   may_go_in_box.disabled = two_pieces_box.checked;
 }
+
+// Leaving or entering curves mode: nothing stays selected, being added or dragged.
+function forget_hand_selection(): void {
+  adding_hand_cut = false;
+  selected_hand_cut = null;
+  drag = null;
+  adding_hand_curve = false;
+  selected_hand_curve = null;
+  curve_drag = null;
+}
+
+hand_mode.addEventListener("change", () => {
+  apply_hand_mode();
+  forget_hand_selection();
+  show_bend_of_selected();
+  draw();
+});
 
 two_pieces_box.addEventListener("change", () => {
   apply_two_pieces_box();
   if (shown === null) return;
-  adding_hand_cut = false;
-  selected_hand_cut = null;
-  drag = null;
+  forget_hand_selection();
   line_drag = null;
   if (two_pieces_box.checked) start_two_pieces(shown);
   else if (may_go_in_box.checked && shown.going_in === null) compute_going_in(shown);
@@ -1094,6 +1422,23 @@ clear_hand_cuts_button.addEventListener("click", () => {
   hand_cuts = [];
   selected_hand_cut = null;
   save_hand_cuts();
+  draw();
+});
+
+add_hand_curve_button.addEventListener("click", () => {
+  if (hand_curves.length >= HAND_CURVES_LARGEST) return;
+  adding_hand_curve = true;
+  if (view_choice.value === "program") view_choice.value = "hand";
+  canvas.focus();
+  draw();
+});
+delete_hand_curve_button.addEventListener("click", delete_selected_hand_curve);
+clear_hand_curves_button.addEventListener("click", () => {
+  if (hand_curves.length === 0 || !window.confirm(`Remove all ${hand_curves.length} hand curves of this curve?`)) return;
+  hand_curves = [];
+  selected_hand_curve = null;
+  curve_drag = null;
+  save_hand_curves();
   draw();
 });
 

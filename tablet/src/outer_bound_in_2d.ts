@@ -283,9 +283,9 @@ function outer_bound_problem_of_shape(curve: Curve2d, shape_vertices: V2[], edge
   return { curve, vertices, edges, measured_points, half_width, half_height, side_planes, candidates };
 }
 
-// The program's CUTS_COMPUTED cuts and the distance after 0 .. CUTS_COMPUTED of them.
-export function program_cuts_2d(problem: OuterBoundProblem2d): { cuts: CurvedCut[]; distance_after_cuts: OuterBoundDistance[] } {
-  return cuts_chosen_greedily(problem.candidates, problem.side_planes, CUTS_COMPUTED);
+// The program's CUTS_COMPUTED cuts (or `cut_count`) and the distance after 0 .. that many of them.
+export function program_cuts_2d(problem: OuterBoundProblem2d, cut_count = CUTS_COMPUTED): { cuts: CurvedCut[]; distance_after_cuts: OuterBoundDistance[] } {
+  return cuts_chosen_greedily(problem.candidates, problem.side_planes, cut_count);
 }
 
 // The cut of normal angle `angle_radians`, deepest line, bend, sitting `in_from_resting` mm in
@@ -477,6 +477,54 @@ export function nearest_on_segments(segments: Float64Array, point: V3): { distan
     if (distance_squared < best) { best = distance_squared; best_x = x; best_y = y; }
   }
   return { distance: Math.sqrt(best), nearest_point: { x: best_x, y: best_y, z: 0 } };
+}
+
+// ---- curves by hand (plan Q15) ----
+// Khoa's own approximation of the shape: cubic beziers he places, which ARE the border (no
+// rectangle, no cuts, no inside or outside). The score is each measured point's distance to the
+// nearest point on any of them.
+
+// End points `points[0]` and `points[3]`, handles `points[1]` and `points[2]`, mm.
+export type HandCurve = { points: [V2, V2, V2, V2] };
+// Each curve is sampled to a polyline of at least this many segments, and steps of at most
+// HAND_CURVE_STEP_MM along its control polygon (which is longer than the curve).
+export const HAND_CURVE_SAMPLES_FEWEST = 200;
+export const HAND_CURVE_STEP_MM = 0.05;
+
+export function point_on_hand_curve(curve: HandCurve, t: number): V2 {
+  const [p0, p1, p2, p3] = curve.points, s = 1 - t;
+  const a = s * s * s, b = 3 * s * s * t, c = 3 * s * t * t, d = t * t * t;
+  return { x: a * p0.x + b * p1.x + c * p2.x + d * p3.x, y: a * p0.y + b * p1.y + c * p2.y + d * p3.y };
+}
+
+// The curves as segments (x0, y0, x1, y1 each), for nearest_on_segments.
+export function hand_curves_segments(curves: HandCurve[]): Float64Array {
+  const segments: number[] = [];
+  for (const curve of curves) {
+    const [p0, p1, p2, p3] = curve.points;
+    const polygon_mm = Math.hypot(p1.x - p0.x, p1.y - p0.y) + Math.hypot(p2.x - p1.x, p2.y - p1.y) + Math.hypot(p3.x - p2.x, p3.y - p2.y);
+    const count = Math.max(HAND_CURVE_SAMPLES_FEWEST, Math.ceil(polygon_mm / HAND_CURVE_STEP_MM));
+    let previous = p0;
+    for (let k = 1; k <= count; k++) {
+      const next = point_on_hand_curve(curve, k / count);
+      segments.push(previous.x, previous.y, next.x, next.y);
+      previous = next;
+    }
+  }
+  return new Float64Array(segments);
+}
+
+// Every measured point's distance to the nearest point on the curves: mean, largest and where.
+// Infinite with no curves.
+export function distance_to_hand_curves_2d(problem: OuterBoundProblem2d, curves: HandCurve[]): OuterBoundDistance {
+  const segments = hand_curves_segments(curves);
+  let sum = 0, largest = -1, furthest_point = problem.measured_points[0], nearest_bound_point = furthest_point;
+  for (const point of problem.measured_points) {
+    const { distance, nearest_point } = segments.length > 0 ? nearest_on_segments(segments, point) : { distance: Infinity, nearest_point: point };
+    sum += distance;
+    if (distance > largest) { largest = distance; furthest_point = point; nearest_bound_point = nearest_point; }
+  }
+  return { mean: sum / problem.measured_points.length, largest, furthest_point, nearest_bound_point };
 }
 
 // The score on both sides, exact: a measured point inside the kept region is as far from its
