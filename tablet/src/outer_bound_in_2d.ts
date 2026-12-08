@@ -534,7 +534,8 @@ export function distance_to_hand_curves_2d(problem: OuterBoundProblem2d, curves:
 // outline changes side). This places curves by those two rules alone, to see whether they give
 // his drawing: break the outline at its corners, fit one cubic between each two breaks, then split
 // a fitted S where its weaker side turns enough (plan Q19 to Q22, measured against his 7 joins on
-// the lengthwise phalanx). Nothing splits a curve where it fits badly: a bad fit is meant to be seen.
+// the lengthwise phalanx). Then (plan Q23) a curve that fits worse than a distance limit is split
+// at the outline vertex furthest from it, again and again.
 
 // The scale these rules were read off (accepted tech debt). Every RULE_ constant below was read off
 // Khoa's 7 hand joins on phalanx-lengthwise (plan Q19 to Q22): that outline (Curve2d.vertices, mm)
@@ -561,20 +562,31 @@ export const RULE_SMALLEST_STROKE_MM = 4;
 // phalanx-lengthwise turn back 6 degrees, read on his cubics. Scale: an angle, but read off on
 // phalanx-lengthwise between corners placed with the 1.0 mm chord (block above).
 export const RULE_S_LIMIT_DEGREES = 6;
+// Third pass (plan Q23, Khoa 2026-12-08): a curve with an outline vertex further than this (mm)
+// from its cubic is split at its furthest vertex. Scale: read off the peanut (40 x 15 mm, which has
+// no corner) and the three phalanx outlines, whose fits at the other rules' defaults are within
+// 0.36 mm, so they stay as they are; 1.2% of phalanx-lengthwise's 41 mm length. Same TODO as the
+// block above: scale with the bone.
+export const RULE_DISTANCE_LIMIT_MM = 0.5;
+// The distance pass adds at most this many joins (a safety cap; the smallest stroke already
+// bounds it by loop / smallest stroke).
+const RULE_DISTANCE_ROUNDS_MOST = 100;
 // Rounds of moving each outline point's curve parameter to its nearest place on the fitted cubic.
 const RULE_FIT_ROUNDS = 4;
 
-export type RuleSettings = { corner_limit_degrees: number; smallest_stroke_mm: number; s_limit_degrees: number };
+// `distance_limit_mm`: Infinity turns the distance pass off.
+export type RuleSettings = { corner_limit_degrees: number; smallest_stroke_mm: number; s_limit_degrees: number; distance_limit_mm: number };
 export const RULE_SETTINGS_DEFAULT: RuleSettings = {
   corner_limit_degrees: RULE_CORNER_LIMIT_DEGREES,
   smallest_stroke_mm: RULE_SMALLEST_STROKE_MM,
   s_limit_degrees: RULE_S_LIMIT_DEGREES,
+  distance_limit_mm: RULE_DISTANCE_LIMIT_MM,
 };
 
 // `turn_degrees`: for a corner the outline's turn there (signed, left positive), for an S split the
-// weaker side's turn. `fallback`: not a rule; a loop with fewer than 2 breaks needs some ends for
-// its curves.
-export type RuleBreak = { point: V2; rule: "corner" | "S split" | "fallback"; vertex: number; turn_degrees: number };
+// weaker side's turn, for a distance split 0 (its `distance_mm` says why). `fallback`: not a rule; a
+// loop with fewer than 2 breaks needs some ends for its curves.
+export type RuleBreak = { point: V2; rule: "corner" | "S split" | "distance split" | "fallback"; vertex: number; turn_degrees: number; distance_mm?: number };
 // One stretch between neighbouring corner (or fallback) joins, before the S rule: `change_vertex`
 // the outline vertex nearest the fitted cubic's change of side (null: the fit bends one way), the
 // cubic's tangent turn before and after that change (degrees, signed), the weaker of the two in
@@ -780,6 +792,40 @@ export function curves_by_rules_2d(vertices: V2[], settings: RuleSettings = RULE
     breaks.push({ point: { ...vertices[vertex] }, rule: "S split", vertex, turn_degrees: stretch.weaker_degrees });
   }
   breaks.sort((a, b) => a.vertex - b.vertex);
+
+  // Rule 3, distance (plan Q23): repeat: of all curves, the one whose furthest outline vertex is
+  // furthest from its cubic; above the limit, a join at that vertex if it is the smallest stroke
+  // from every join, then refit. A curve whose furthest vertex is too near a join is left alone (no
+  // other vertex of it is tried: the split would not be at the worst place) and the next curve is
+  // taken. A stretch's furthest vertex only changes when the stretch does, so the worst of each
+  // stretch is kept by its two end vertices.
+  const worst_of_stretch = new Map<string, { distance_mm: number; vertex: number }>();
+  const worst_of = (from: number, to: number) => {
+    const key = `${from}-${to}`;
+    let worst = worst_of_stretch.get(key);
+    if (worst === undefined) {
+      const points = stretch_points(from, to);
+      const segments = hand_curves_segments([cubic_fitted_with_ends(points)]);
+      worst = { distance_mm: 0, vertex: from };
+      for (let k = 1; k < points.length - 1; k++) {
+        const { distance } = nearest_on_segments(segments, { x: points[k].x, y: points[k].y, z: 0 });
+        if (distance > worst.distance_mm) worst = { distance_mm: distance, vertex: (from + k) % n };
+      }
+      worst_of_stretch.set(key, worst);
+    }
+    return worst;
+  };
+  for (let round = 0; round < RULE_DISTANCE_ROUNDS_MOST; round++) {
+    const too_far = breaks
+      .map((from, b) => worst_of(from.vertex, breaks[(b + 1) % breaks.length].vertex))
+      .filter((worst) => worst.distance_mm > settings.distance_limit_mm)
+      .sort((a, b) => b.distance_mm - a.distance_mm);
+    const split = too_far.find((worst) => far_enough(worst.vertex));
+    if (split === undefined) break;
+    accepted.push(split.vertex);
+    breaks.push({ point: { ...vertices[split.vertex] }, rule: "distance split", vertex: split.vertex, turn_degrees: 0, distance_mm: split.distance_mm });
+    breaks.sort((a, b) => a.vertex - b.vertex);
+  }
 
   const curves = breaks.map((from, b) => cubic_fitted_with_ends(stretch_points(from.vertex, breaks[(b + 1) % breaks.length].vertex)));
   return { curves, is_s: curves.map(hand_curve_is_s), breaks, stretches };
