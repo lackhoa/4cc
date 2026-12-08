@@ -14,7 +14,7 @@
 // a line that is not selected) is NOT consumed — the caller orbits the camera
 // instead (Q35).
 
-import { OrbitCamera, camera_basis, camera_pen_ray, camera_screen_projector, camera_world_to_screen, camera_world_units_per_pixel } from "./camera";
+import { OrbitCamera, Ray, camera_basis, camera_pen_ray, camera_screen_projector, camera_world_to_screen, camera_world_units_per_pixel } from "./camera";
 import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, mirrored_across_midline, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, translate_vertices, vertex_by_id, vertex_is_on_layers, vertex_position, vertex_world_position } from "./document";
 import { V2, V3, v3_add, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { drag_surface_pin, stroke_drawn_point, stroke_drawn_polyline_of_side } from "./patch";
@@ -34,6 +34,10 @@ const PIN_SLIDE_SAMPLES = 128; // t resolution when sliding a pinned vertex
 // within ~9° of edge-on) the ray∩plane hit runs off to infinity: the handle
 // stays put instead (Q5).
 const EDGE_ON_PLANE_COSINE = 0.15;
+// Below this sine of the angle between the pen ray and the loop normal (looking within
+// ~9° of along the normal) the nearest point on the normal line runs off to infinity: the
+// extrude drag does not move (plan-tablet-extrude-a-loop-of-lines.md Q5).
+const ALONG_NORMAL_SINE = 0.15;
 
 // How p1/p2 handle drags behave — see the header comment.
 export type HandleMode = "plane" | "swing";
@@ -378,6 +382,20 @@ export function pick_vertex(
     if (mirrored_position !== undefined) test_position(vertex.id, mirrored_position, true);
   }
   return best;
+}
+
+// The extrude drag (plan-tablet-extrude-a-loop-of-lines.md Q4, Q5): the signed distance,
+// along `unit_normal` from `point_on_line`, of the point on the normal line nearest to the
+// pen ray (the closest points of two lines). Null when the ray is close to parallel to the
+// normal. The caller subtracts the value at pen-down, so the new loop does not jump.
+export function distance_along_loop_normal(ray: Ray, point_on_line: V3, unit_normal: V3): number | null {
+  const direction = v3_normalize(ray.direction);
+  const cosine = v3_dot(unit_normal, direction);
+  if (1 - cosine * cosine < ALONG_NORMAL_SINE * ALONG_NORMAL_SINE) return null;
+  // Line point + s n against ray origin + t d, both unit: s = (n·w − (n·d)(d·w)) / (1 − (n·d)²)
+  // with w = origin − point.
+  const w = v3_sub(ray.origin, point_on_line);
+  return (v3_dot(unit_normal, w) - cosine * v3_dot(direction, w)) / (1 - cosine * cosine);
 }
 
 // Screen-space pen delta mapped into the camera plane at pivot depth. All

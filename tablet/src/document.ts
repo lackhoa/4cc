@@ -1790,6 +1790,60 @@ export function duplicate_strokes(tablet_document: TabletDocument, stroke_ids: r
   return copied_stroke;
 }
 
+// What extrude_loop made: the new loop (the copies, in the order of the loop's lines),
+// old vertex -> its copy, the joining line at each old vertex, and the side patches.
+export type ExtrudedLoop = {
+  new_loop: StrokeId[];
+  new_vertex_of: Map<VertexId, VertexId>;
+  joining_line_of: Map<VertexId, StrokeId>;
+  side_patches: PatchId[];
+};
+
+// Extrude a closed loop of whole lines (plan-tablet-extrude-a-loop-of-lines.md Q1, Q2, Q8):
+// the lines are copied, with the smooth knots between them (duplicate_strokes), each old
+// vertex gets a straight joining line to its copy, and each old line a side patch of
+// itself, its copy and the two joining lines at its ends. A cap (a patch whose border is
+// exactly the loop's lines) moves to the new loop: its border becomes the copies. Every
+// other patch is left as it is, so a ring in the middle of a tube keeps both its patches
+// and its lines get a third one. The new loop starts on top of the old one; the drag
+// moves it. The joining lines get no smooth knots (Q8). `loop_stroke_ids` come from
+// loop_to_extrude (patch.ts): whole lines, two at every vertex, no midline flags.
+export function extrude_loop(tablet_document: TabletDocument, loop_stroke_ids: readonly StrokeId[]): ExtrudedLoop {
+  const copy_of = duplicate_strokes(tablet_document, loop_stroke_ids, v3(0, 0, 0));
+  const new_loop = loop_stroke_ids.map((id) => copy_of.get(id)!);
+  // The copy of a line's start vertex is the start vertex of the line's copy.
+  const new_vertex_of = new Map<VertexId, VertexId>();
+  for (const id of loop_stroke_ids) {
+    const line = stroke_by_id(tablet_document, id);
+    const copy = stroke_by_id(tablet_document, copy_of.get(id)!);
+    new_vertex_of.set(line.p0_vertex, copy.p0_vertex);
+    new_vertex_of.set(line.p3_vertex, copy.p3_vertex);
+  }
+  // A cap is found before the side patches are added: they border the loop's lines too.
+  const loop_set = new Set(loop_stroke_ids);
+  const caps = tablet_document.patches.filter(
+    (patch) => patch.strokes.length === loop_set.size && patch.strokes.every((id) => loop_set.has(id)),
+  );
+  // Each joining line on the layer of the first loop line that ends at its vertex.
+  const joining_line_of = new Map<VertexId, StrokeId>();
+  for (const id of loop_stroke_ids) {
+    const line = stroke_by_id(tablet_document, id);
+    for (const vertex of [line.p0_vertex, line.p3_vertex]) {
+      if (joining_line_of.has(vertex)) continue;
+      joining_line_of.set(vertex, add_straight_stroke(tablet_document, vertex, new_vertex_of.get(vertex)!, line.layer));
+    }
+  }
+  const side_patches: PatchId[] = [];
+  for (const id of loop_stroke_ids) {
+    const line = stroke_by_id(tablet_document, id);
+    side_patches.push(add_patch(tablet_document, [
+      id, joining_line_of.get(line.p3_vertex)!, copy_of.get(id)!, joining_line_of.get(line.p0_vertex)!,
+    ]));
+  }
+  for (const cap of caps) cap.strokes = cap.strokes.map((id) => copy_of.get(id)!);
+  return { new_loop, new_vertex_of, joining_line_of, side_patches };
+}
+
 // Copy every stroke of `from_layer` onto `to_layer`, with the patches, pins and smooth
 // knots built on those strokes (plan-skin-from-skull-wrap.md Q4). The copies get fresh
 // vertex and stroke ids and share nothing with the originals; vertex and stroke names are

@@ -98,6 +98,15 @@ export function end_history_step(
   history.position = history.entries.length - 1;
 }
 
+// Give up the open step: the document goes back to its snapshot from begin_history_step,
+// and no entry is written (a cancelled extrude, plan-tablet-extrude-a-loop-of-lines.md Q5).
+export function cancel_history_step(history: HistoryState, tablet_document: TabletDocument): void {
+  if (history.pending === null) return;
+  const before = history.pending;
+  history.pending = null;
+  restore_document_in_place(tablet_document, before);
+}
+
 // Make the document equal entry `position`; false when out of range or already there.
 export function jump_history(history: HistoryState, tablet_document: TabletDocument, position: number): boolean {
   if (position < 0 || position >= history.entries.length || position === history.position) return false;

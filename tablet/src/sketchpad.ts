@@ -14,16 +14,16 @@
 // drawing page of `src/drawing_pages.ts` (skull-draw: the same editor over the
 // Z-Anatomy skull). The page's HTML supplies the canvas and the toolbar buttons by id.
 
-import { CameraSnapState, camera_basis, camera_eye, camera_orbit, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
-import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, bone_by_id, Patch, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
-import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, camera_plane_drag, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_weld_into, weld_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
-import { begin_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
+import { CameraSnapState, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
+import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_weld_into, weld_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
+import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
 import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
 import { join_refusal_reason, merge_adjacent_strokes } from "./stroke_merge";
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
-import { PatchGeometry, SurfaceGrid, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, pick_patch, patch_junction_vertices, resolve_patch_fill, pin_is_locked, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
+import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, pick_patch, patch_junction_vertices, resolve_patch_fill, pin_is_locked, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
   BorderContours, BorderPieceLook, BorderSurface, OutlinePullBorders, append_border_contour_ribbons, border_contours_of, outline_pull_borders_of,
@@ -2126,6 +2126,198 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     selection_is_on_mirrored_side = primary_is_shown_mirrored;
     request_render();
   });
+  // Extrude (plan-tablet-extrude-a-loop-of-lines.md Q5): the press makes the new loop on top
+  // of the old one (extrude_loop) inside an open history step, selects it, and waits for a
+  // pen drag that moves it along the loop normal; the pen up after a move writes the one
+  // "extrude" entry. Escape, a pen up without a move, or any other key or button gives it
+  // up: the document goes back to the press (cancel_history_step) and so does the
+  // selection, and that key or button does nothing else. Fingers still orbit, pan and zoom
+  // meanwhile (gestures.ts never hands them to the pen handlers).
+  // A loop selected on its mirrored picture is dragged there: the stored loop read through
+  // the mirrored camera and pen (camera_of_side), so its picture follows the pen.
+  // Optional: the button is on the draw page and the bone-cuts page; the E key works on any.
+  const extrude_button = document.getElementById("extrude_button") as HTMLButtonElement | null;
+  type ExtrudeWait = {
+    normal: V3; // unit, stored side
+    centre: V3; // a point the normal line runs through: the mean of the old loop's vertices
+    new_vertex_start: Map<VertexId, V3>; // world positions at the press
+    is_mirrored_side: boolean;
+    selection_before: {
+      primary: StrokeId | null; extra_selection: StrokeId[]; selected_vertex: VertexId | null;
+      extra_vertex: VertexId | null; selected_patch: number | null; on_mirrored_side: boolean;
+    };
+    // Set at pen down, null while the pen is up or (with the pen down) while it looks along
+    // the normal: then the first ray that sees the normal sets it, so nothing jumps.
+    pen_down_distance: number | null;
+    pen_down_screen: V2 | null;
+    pen_max_displacement_pixels: number;
+    has_moved: boolean;
+  };
+  let extrude_wait: ExtrudeWait | null = null;
+  let pen_gesture_is_swallowed = false; // see cancel_extrude
+  const EXTRUDE_DRAG_NOTICE = "extrude: drag to pull the new loop out (Escape gives it up)";
+  const EXTRUDE_ALONG_NORMAL_NOTICE = "extrude: looking along the loop's normal, turn the view to drag";
+  function begin_extrude(): void {
+    if (extrude_wait !== null) {
+      cancel_extrude();
+      return;
+    }
+    // Not in the middle of another pen gesture: its history step is open.
+    if (pen_down_screen !== null) return;
+    let stroke_ids: StrokeId[];
+    let is_mirrored_side: boolean;
+    if (edit_state !== null) {
+      stroke_ids = selected_strokes();
+      is_mirrored_side = selected_stroke_is_shown_mirrored(stroke_by_id(tablet_document, edit_state.stroke_id));
+    } else if (selected_patch !== null && selected_patch < tablet_document.patches.length) {
+      const patch = tablet_document.patches[selected_patch];
+      stroke_ids = [...patch.strokes];
+      is_mirrored_side = selected_patch_is_shown_mirrored(patch);
+    } else {
+      show_change_notice("extrude: select the lines of a closed loop, or a patch");
+      return;
+    }
+    const found = loop_to_extrude(tablet_document, stroke_ids);
+    if ("reason" in found) {
+      show_change_notice(found.reason);
+      return;
+    }
+    reset_blink_before_edit(); // the loop is copied and measured where it is stored
+    const normal = loop_normal(tablet_document, found.loop);
+    if (normal === null) {
+      show_change_notice("extrude: the loop has no area, so no normal");
+      return;
+    }
+    const selection_before = {
+      primary: edit_state === null ? null : edit_state.stroke_id, extra_selection: [...extra_selection], selected_vertex,
+      extra_vertex, selected_patch, on_mirrored_side: selection_is_on_mirrored_side,
+    };
+    const loop_stroke_ids = found.loop.map((oriented) => oriented.stroke.id);
+    begin_history_step(history, tablet_document);
+    const made = extrude_loop(tablet_document, loop_stroke_ids);
+    let centre = v3(0, 0, 0);
+    for (const old_vertex of made.new_vertex_of.keys()) centre = v3_add(centre, vertex_position(tablet_document, old_vertex));
+    centre = v3_scale(centre, 1 / made.new_vertex_of.size);
+    const new_vertex_start = new Map<VertexId, V3>();
+    for (const new_vertex of made.new_vertex_of.values()) new_vertex_start.set(new_vertex, vertex_position(tablet_document, new_vertex));
+    // The new loop is the selection, the copy of the primary line its primary.
+    const primary_index = edit_state === null ? 0 : Math.max(0, loop_stroke_ids.indexOf(edit_state.stroke_id));
+    selected_patch = null;
+    selected_vertex = null;
+    extra_vertex = null;
+    set_armed_tool(null);
+    edit_state = begin_edit_state(made.new_loop[primary_index]);
+    extra_selection = made.new_loop.filter((_, i) => i !== primary_index);
+    selection_is_on_mirrored_side = is_mirrored_side;
+    extrude_wait = {
+      normal, centre, new_vertex_start, is_mirrored_side, selection_before,
+      pen_down_distance: null, pen_down_screen: null, pen_max_displacement_pixels: 0, has_moved: false,
+    };
+    extrude_button?.classList.add("armed");
+    show_change_notice(EXTRUDE_DRAG_NOTICE);
+    request_render();
+  }
+  // The document back to the press, no entry written, the selection as before the press.
+  function cancel_extrude(): void {
+    if (extrude_wait === null) return;
+    // Given up (by a key) with the pen still down: the rest of that pen gesture does
+    // nothing, rather than reaching the usual pen handlers halfway through.
+    if (extrude_wait.pen_down_screen !== null) pen_gesture_is_swallowed = true;
+    const before = extrude_wait.selection_before;
+    extrude_wait = null;
+    extrude_button?.classList.remove("armed");
+    cancel_history_step(history, tablet_document);
+    edit_state = before.primary === null ? null : begin_edit_state(before.primary);
+    extra_selection = before.extra_selection;
+    selected_vertex = before.selected_vertex;
+    extra_vertex = before.extra_vertex;
+    selected_patch = before.selected_patch;
+    selection_is_on_mirrored_side = before.on_mirrored_side;
+    show_change_notice("extrude given up");
+    request_render();
+  }
+  // The pen's distance along the loop normal, read on the side the loop was selected on;
+  // null when the pen looks along the normal.
+  function extrude_distance_under_pen(wait: ExtrudeWait, position: V2): number | null {
+    const side_camera = camera_of_side(camera, wait.is_mirrored_side);
+    const side_position = screen_of_side(position, canvas, wait.is_mirrored_side);
+    const ray = camera_pen_ray(side_camera, side_position, canvas.clientWidth, canvas.clientHeight);
+    return distance_along_loop_normal(ray, wait.centre, wait.normal);
+  }
+  function extrude_pen_down(wait: ExtrudeWait, position: V2): void {
+    wait.pen_down_screen = position;
+    wait.pen_max_displacement_pixels = 0;
+    wait.pen_down_distance = extrude_distance_under_pen(wait, position);
+    if (wait.pen_down_distance === null) show_change_notice(EXTRUDE_ALONG_NORMAL_NOTICE);
+  }
+  function extrude_pen_move(wait: ExtrudeWait, position: V2): void {
+    if (wait.pen_down_screen === null) return;
+    wait.pen_max_displacement_pixels = Math.max(
+      wait.pen_max_displacement_pixels, Math.hypot(position.x - wait.pen_down_screen.x, position.y - wait.pen_down_screen.y),
+    );
+    // A tap's jitter moves nothing (the same threshold as a tap elsewhere).
+    if (wait.pen_max_displacement_pixels < TAP_MAX_MOVEMENT_PIXELS) return;
+    const distance = extrude_distance_under_pen(wait, position);
+    if (distance === null) {
+      show_change_notice(EXTRUDE_ALONG_NORMAL_NOTICE);
+      return;
+    }
+    if (wait.pen_down_distance === null) wait.pen_down_distance = distance;
+    // The loop may have played on since the press (the eye blink): back to the stored
+    // places before the vertices are written, as the other drags do.
+    reset_blink_before_edit();
+    // Every vertex of the new loop by the same step, so the copies keep their shape and
+    // the joining lines stay straight (zero offsets).
+    const step = v3_scale(wait.normal, distance - wait.pen_down_distance);
+    for (const [vertex, start] of wait.new_vertex_start) set_vertex_world_position(tablet_document, vertex, v3_add(start, step));
+    wait.has_moved = true;
+  }
+  function extrude_pen_up(wait: ExtrudeWait): void {
+    const was_tap = wait.pen_max_displacement_pixels < TAP_MAX_MOVEMENT_PIXELS;
+    wait.pen_down_screen = null;
+    wait.pen_down_distance = null;
+    // A pen up without a move gives it up. A drag that never moved the loop (it looked
+    // along the normal the whole time) keeps waiting: the user was told to turn the view.
+    if (was_tap && !wait.has_moved) {
+      cancel_extrude();
+      return;
+    }
+    if (!wait.has_moved) return;
+    extrude_wait = null;
+    extrude_button?.classList.remove("armed");
+    end_history_step(history, tablet_document, "extrude");
+  }
+  extrude_button?.addEventListener("click", begin_extrude);
+  // While extrude waits, any other button press only gives it up (capture phase: before
+  // the button's own handler, which then does not run).
+  document.addEventListener("click", (event) => {
+    if (extrude_wait === null || !(event.target instanceof Element)) return;
+    const button = event.target.closest("button");
+    if (button === null || button === extrude_button) return;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    cancel_extrude();
+  }, true);
+  // A press on anything else off the canvas (a slider, a number field, the history panel)
+  // gives it up before that control can open a history step of its own; the control then
+  // works as usual. A button is left to the click above, which swallows it.
+  document.addEventListener("pointerdown", (event) => {
+    if (extrude_wait === null || !(event.target instanceof Element)) return;
+    if (event.target === canvas || event.target.closest("button") !== null) return;
+    cancel_extrude();
+  }, true);
+  // Any key but a lone modifier gives it up too, and does nothing else (Escape included:
+  // the selection goes back to the one before the press, not to nothing).
+  // A held key's repeats are swallowed without giving up (holding E would otherwise undo
+  // its own press). A browser chord (Ctrl+R) or an F key still does what the browser does.
+  window.addEventListener("keydown", (event) => {
+    if (extrude_wait === null || !owns_keyboard()) return;
+    if (event.key === "Shift" || event.key === "Control" || event.key === "Alt" || event.key === "Meta") return;
+    event.stopImmediatePropagation();
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && !/^F\d+$/.test(event.key)) event.preventDefault();
+    if (event.repeat) return;
+    cancel_extrude();
+  }, true);
   const always_drawn_button = document.getElementById("always_drawn_button") as HTMLButtonElement;
   // Like the one handle button: marks the selected lines as always drawn, or unmarks them
   // (all to the opposite of the primary's), lit when the primary has the full facing
@@ -3237,6 +3429,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         if (modifier_held || event.repeat || typing) return;
         line_button.click();
         break;
+      // e = the extrude button (plan-tablet-extrude-a-loop-of-lines.md Q5). While extrude
+      // waits for its drag the key never gets here: it gives the extrude up first.
+      case "e":
+        if (modifier_held || event.repeat || typing) return;
+        begin_extrude();
+        break;
       case "p": {
         if (modifier_held || event.repeat || typing) return;
         const only_one_line_selected = edit_state !== null && extra_selection.length === 0 && selected_vertex === null && extra_vertex === null;
@@ -3288,13 +3486,18 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_armed_tool(null);
     request_render();
   }
+  // While extrude waits for its drag, an undo (the two-finger tap, ctrl-z), a redo or a
+  // jump in the history panel only gives the extrude up.
   function perform_undo(): void {
+    if (extrude_wait !== null) return cancel_extrude();
     if (undo(history, tablet_document)) clear_selection_after_history_jump();
   }
   function perform_redo(): void {
+    if (extrude_wait !== null) return cancel_extrude();
     if (redo(history, tablet_document)) clear_selection_after_history_jump();
   }
   function perform_history_jump(position: number): void {
+    if (extrude_wait !== null) return cancel_extrude();
     if (jump_history(history, tablet_document, position)) clear_selection_after_history_jump();
   }
 
@@ -3315,6 +3518,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       // First, so an edit this gesture starts (reset_blink_before_edit, here or in pen move)
       // waits for the pen-up before the loop's resume wait begins. An orbit pauses nothing.
       animation_playback_pen_or_slider_down(animation_playback);
+      pen_gesture_is_swallowed = false; // a new gesture, whatever became of the last
+      // Extrude waits for its drag: the pen drags the new loop wherever it lands, inside
+      // the history step the press opened (no new one here, it would drop that snapshot).
+      if (extrude_wait !== null) {
+        extrude_pen_down(extrude_wait, position);
+        hover_screen = null;
+        request_render();
+        return;
+      }
       // An armed tool's tap reads the lines on screen (Q5); arming opened the eye, but the
       // blink slider can have moved since.
       if (armed_tool !== null) reset_blink_before_edit();
@@ -3373,6 +3585,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     },
     // TOUR pen-stroke-to-ribbon/rubber-band-preview
     on_pen_move: (position, event) => {
+      if (pen_gesture_is_swallowed) return;
+      if (extrude_wait !== null) {
+        extrude_pen_move(extrude_wait, position);
+        request_render();
+        return;
+      }
       if (pen_down_screen !== null) {
         pen_max_displacement_pixels = Math.max(
           pen_max_displacement_pixels,
@@ -3443,6 +3661,21 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // The line tool never sets `pen_history_merge`, so each line is one entry;
     // a control-point drag (`edit_mode_pen_up`) does, so drags of a point merge.
     on_pen_up: (position, event) => {
+      if (pen_gesture_is_swallowed) {
+        pen_gesture_is_swallowed = false;
+        hover_screen = position;
+        animation_playback_pen_or_slider_up(animation_playback, performance.now());
+        request_render();
+        return;
+      }
+      if (extrude_wait !== null) {
+        // The pen up after a move writes the "extrude" entry; without one it gives up.
+        extrude_pen_up(extrude_wait);
+        hover_screen = position;
+        animation_playback_pen_or_slider_up(animation_playback, performance.now());
+        request_render();
+        return;
+      }
       const multi = event.ctrlKey || event.metaKey; // ctrl/cmd-tap extends the selection (Q1)
       if (armed_tool === "line") {
         line_mode_pen_up();
@@ -4534,6 +4767,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const fetched = await fetch_document_if_changed_elsewhere(persistence);
     pull_is_running = false;
     if (fetched === null || pointer_is_down) return; // pointer down: the next poll takes it
+    if (extrude_wait !== null) return; // its history step is open: the next poll after it takes it
     if (replace_document_with_fetched(fetched)) show_change_notice("changed elsewhere, reloaded");
   }
   // Hidden tabs do not poll; they catch up the moment they are shown again.

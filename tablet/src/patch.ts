@@ -71,7 +71,7 @@ function end_vertex(oriented: OrientedStroke): VertexId {
 // exit) — a patch has a handful of strokes — returning the first closed
 // chain, whole strokes tried before sub-curves (Q2). Null if some stroke
 // doesn't connect or no chain closes.
-function chain_into_loop(strokes: Stroke[], tablet_document: TabletDocument): OrientedStroke[] | null {
+export function chain_into_loop(strokes: Stroke[], tablet_document: TabletDocument): OrientedStroke[] | null {
   const search = (loop: OrientedStroke[], remaining: Stroke[]): OrientedStroke[] | null => {
     const loop_end = end_vertex(loop[loop.length - 1]);
     if (remaining.length === 0) return loop_end === start_vertex(loop[0]) ? loop : null;
@@ -99,6 +99,83 @@ function chain_into_loop(strokes: Stroke[], tablet_document: TabletDocument): Or
     }
   }
   return null;
+}
+
+// The loop that extrude takes (plan-tablet-extrude-a-loop-of-lines.md Q6, Q7): the lines
+// in chain order, each a whole line, or the reason there is none, worded for the status
+// line. `stroke_ids` are the selected lines, or the border of the selected patch.
+// Whole lines only: every end vertex is used by exactly two of the lines, so a border
+// that runs along a piece of a line (between pins) is refused as not closing. A midline
+// line or vertex is refused: its copy would be pulled back onto x = 0 (Q7).
+export function loop_to_extrude(
+  tablet_document: TabletDocument, stroke_ids: readonly StrokeId[],
+): { loop: OrientedStroke[] } | { reason: string } {
+  if (stroke_ids.length === 0) return { reason: "extrude: select the lines of a closed loop, or a patch" };
+  const strokes = stroke_ids.map((id) => stroke_by_id(tablet_document, id));
+  if (strokes.some((stroke) => stroke.midline === true)) return { reason: "extrude: a line of the loop is on the midline" };
+  const lines_at_vertex = new Map<VertexId, Stroke[]>();
+  for (const stroke of strokes) {
+    for (const vertex of [stroke.p0_vertex, stroke.p3_vertex]) {
+      const lines = lines_at_vertex.get(vertex) ?? [];
+      lines.push(stroke);
+      lines_at_vertex.set(vertex, lines);
+    }
+  }
+  for (const vertex of lines_at_vertex.keys()) {
+    if (vertex_by_id(tablet_document, vertex).midline === true) return { reason: "extrude: a vertex of the loop is on the midline" };
+  }
+  // A line closed on itself is one line and one vertex: its side patch would have the
+  // same joining line twice.
+  if (strokes.some((stroke) => stroke.p0_vertex === stroke.p3_vertex)) return { reason: "extrude: a loop of one line cannot be extruded" };
+  for (const lines of lines_at_vertex.values()) {
+    if (lines.length !== 2) return { reason: "extrude: the lines do not close into a loop" };
+  }
+  // Every vertex has two lines, so the lines fall into closed rings; walk the first one.
+  const reached = new Set<StrokeId>([strokes[0].id]);
+  const to_visit: Stroke[] = [strokes[0]];
+  while (to_visit.length > 0) {
+    const stroke = to_visit.pop()!;
+    for (const vertex of [stroke.p0_vertex, stroke.p3_vertex]) {
+      for (const next of lines_at_vertex.get(vertex)!) {
+        if (reached.has(next.id)) continue;
+        reached.add(next.id);
+        to_visit.push(next);
+      }
+    }
+  }
+  if (reached.size !== strokes.length) return { reason: "extrude: the lines form more than one loop" };
+  const loop = chain_into_loop(strokes, tablet_document);
+  // With two lines at every vertex the first chain found is of whole lines (endpoints
+  // are tried before pins); the check keeps a pin on a line from slipping a piece in.
+  const is_whole = (oriented: OrientedStroke): boolean =>
+    (oriented.start.t === 0 || oriented.start.t === 1) && (oriented.end.t === 0 || oriented.end.t === 1);
+  if (loop === null || !loop.every(is_whole)) return { reason: "extrude: the lines do not close into a loop" };
+  return { loop };
+}
+
+// The loop normal (Q3): Newell's method over points sampled along every line of the loop,
+// walked in chain order. Unit length; its sign follows the chain's direction (right hand).
+// For a flat loop it is the plane's normal; for a bent one, a best-fit normal. Null when
+// the loop has no area seen from any side (all its points on one line).
+export function loop_normal(tablet_document: TabletDocument, loop: readonly OrientedStroke[]): V3 | null {
+  const SAMPLES_PER_LINE = 16;
+  const points: V3[] = [];
+  for (const oriented of loop) {
+    const control_points = stroke_control_points(oriented.stroke, tablet_document);
+    // The piece's end is the next piece's start: not sampled twice.
+    for (let i = 0; i < SAMPLES_PER_LINE; i++) {
+      const t = oriented.start.t + (oriented.end.t - oriented.start.t) * (i / SAMPLES_PER_LINE);
+      points.push(bezier_point(control_points, t));
+    }
+  }
+  let normal = v3(0, 0, 0);
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    normal = v3_add(normal, v3((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y)));
+  }
+  if (v3_length(normal) < 1e-12) return null;
+  return v3_normalize(normal);
 }
 
 function strokes_are_smooth_at(tablet_document: TabletDocument, vertex: VertexId, a: Stroke, b: Stroke): boolean {
