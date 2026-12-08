@@ -532,19 +532,59 @@ export function distance_to_hand_curves_2d(problem: OuterBoundProblem2d, curves:
 // Khoa drew curves by hand on the lengthwise phalanx and named two rules: (1) a curve ends at a
 // corner of the outline, (2) no S curves (a curve bends to one side only, so it ends where the
 // outline changes side). This places curves by those two rules alone, to see whether they give
-// his drawing: break the outline at its corners and side changes, then fit one cubic between each
-// two breaks. Nothing splits a curve where it fits badly: a bad fit is meant to be seen.
+// his drawing: break the outline at its corners, fit one cubic between each two breaks, then split
+// a fitted S where its weaker side turns enough (plan Q19 to Q22, measured against his 7 joins on
+// the lengthwise phalanx). Nothing splits a curve where it fits badly: a bad fit is meant to be seen.
 
-// A corner: the turn summed over one smoothing length of outline (along it, in mm) is a local
-// largest above this.
-export const RULE_CORNER_TURN_DEGREES = 35;
+// The scale these rules were read off (accepted tech debt). Every RULE_ constant below was read off
+// Khoa's 7 hand joins on phalanx-lengthwise (plan Q19 to Q22): that outline (Curve2d.vertices, mm)
+// has a bounding box of 41.4 x 15.8 mm and is 105.9 mm round. The lengths are fixed mm, right for
+// that bone only: the 1.0 mm chord is 2.4% of its length (0.9% of its outline), the 4 mm smallest
+// stroke 9.7% of its length (3.8% of its outline). The two angle limits (24 and 6 degrees) are
+// angles, but measured with the 1.0 mm chord on that same outline, so they belong to that scale too
+// (a longer chord on a bigger bone sees the same corner turn differently).
+// TODO: scale the chord and the smallest stroke with the bone (e.g. as a fraction of its length)
+// and check the angle limits again at that scale.
+//
+// The turn of the outline at a vertex: the chord from the vertex this far back along the outline
+// against the chord to the vertex this far on (mm, rounded to whole vertices; the vertices are
+// evenly spaced). Scale: see the block above (2.4% of phalanx-lengthwise's length).
+export const RULE_TURN_CHORD_MM = 1.0;
+// A join at every peak of the turn (the largest either way within one chord) above this. Scale:
+// an angle, but read off with the 1.0 mm chord on phalanx-lengthwise (block above).
+export const RULE_CORNER_LIMIT_DEGREES = 24;
+// No join closer than this (mm along the outline) to a join already taken; peaks strongest first.
+// Scale: see the block above (9.7% of phalanx-lengthwise's length).
+export const RULE_SMALLEST_STROKE_MM = 4;
+// A fitted S is split at its change of side when its weaker side (the cubic's own tangent turn
+// before or after the change, the smaller) turns at least this: Khoa's curves 2 and 5 on
+// phalanx-lengthwise turn back 6 degrees, read on his cubics. Scale: an angle, but read off on
+// phalanx-lengthwise between corners placed with the 1.0 mm chord (block above).
+export const RULE_S_LIMIT_DEGREES = 6;
 // Rounds of moving each outline point's curve parameter to its nearest place on the fitted cubic.
 const RULE_FIT_ROUNDS = 4;
 
-// `fallback`: not a rule; a loop with fewer than 2 breaks needs some ends for its curves.
-export type RuleBreak = { point: V2; rule: "corner" | "side change" | "fallback"; vertex: number };
-// `is_s`: the fitted cubic's control polygon turns both ways (the fit itself broke rule 2).
-export type CurvesByRules = { curves: HandCurve[]; is_s: boolean[]; breaks: RuleBreak[] };
+export type RuleSettings = { corner_limit_degrees: number; smallest_stroke_mm: number; s_limit_degrees: number };
+export const RULE_SETTINGS_DEFAULT: RuleSettings = {
+  corner_limit_degrees: RULE_CORNER_LIMIT_DEGREES,
+  smallest_stroke_mm: RULE_SMALLEST_STROKE_MM,
+  s_limit_degrees: RULE_S_LIMIT_DEGREES,
+};
+
+// `turn_degrees`: for a corner the outline's turn there (signed, left positive), for an S split the
+// weaker side's turn. `fallback`: not a rule; a loop with fewer than 2 breaks needs some ends for
+// its curves.
+export type RuleBreak = { point: V2; rule: "corner" | "S split" | "fallback"; vertex: number; turn_degrees: number };
+// One stretch between neighbouring corner (or fallback) joins, before the S rule: `change_vertex`
+// the outline vertex nearest the fitted cubic's change of side (null: the fit bends one way), the
+// cubic's tangent turn before and after that change (degrees, signed), the weaker of the two in
+// size, and whether the stretch was split there.
+export type RuleStretch = {
+  from_vertex: number; to_vertex: number; change_vertex: number | null;
+  turn_before_degrees: number; turn_after_degrees: number; weaker_degrees: number; is_split: boolean;
+};
+// `is_s`: the fitted cubic's control polygon turns both ways (the fit still breaks rule 2).
+export type CurvesByRules = { curves: HandCurve[]; is_s: boolean[]; breaks: RuleBreak[]; stretches: RuleStretch[] };
 
 // The cubic with end points `points[0]` and the last fixed, nearest to `points` in least squares,
 // the parameters by chord length first, then moved to each point's nearest place a few rounds.
@@ -603,9 +643,48 @@ export function hand_curve_is_s(curve: HandCurve): boolean {
   return turn_1 * turn_2 < 0;
 }
 
-// The breaks of the closed outline `vertices` by the two rules, with `smoothing_mm` the length of
-// outline the turn is summed over, then a cubic between each two neighbouring breaks.
-export function curves_by_rules_2d(vertices: V2[], smoothing_mm: number): CurvesByRules {
+// The parameters in (0, 1) where the cubic changes side (B' x B'' changes sign), found by sampling:
+// a cubic has at most 2.
+function hand_curve_side_changes(curve: HandCurve): number[] {
+  const [p0, p1, p2, p3] = curve.points;
+  const cross_at = (t: number) => {
+    const s = 1 - t;
+    const d1 = { x: 3 * s * s * (p1.x - p0.x) + 6 * s * t * (p2.x - p1.x) + 3 * t * t * (p3.x - p2.x), y: 3 * s * s * (p1.y - p0.y) + 6 * s * t * (p2.y - p1.y) + 3 * t * t * (p3.y - p2.y) };
+    const d2 = { x: 6 * s * (p2.x - 2 * p1.x + p0.x) + 6 * t * (p3.x - 2 * p2.x + p1.x), y: 6 * s * (p2.y - 2 * p1.y + p0.y) + 6 * t * (p3.y - 2 * p2.y + p1.y) };
+    return d1.x * d2.y - d1.y * d2.x;
+  };
+  const steps = 200, changes: number[] = [];
+  for (let k = 0; k < steps; k++) {
+    const a = cross_at(k / steps), b = cross_at((k + 1) / steps);
+    if (a * b < 0) changes.push((k + a / (a - b)) / steps);
+  }
+  return changes;
+}
+
+// How far the cubic's tangent turns from parameter `from` to `to` (degrees, left positive), summed
+// over small steps so a turn past 180 degrees is counted whole.
+function hand_curve_tangent_turn(curve: HandCurve, from: number, to: number): number {
+  const [p0, p1, p2, p3] = curve.points;
+  const direction_at = (t: number) => {
+    const s = 1 - t;
+    return Math.atan2(
+      3 * s * s * (p1.y - p0.y) + 6 * s * t * (p2.y - p1.y) + 3 * t * t * (p3.y - p2.y),
+      3 * s * s * (p1.x - p0.x) + 6 * s * t * (p2.x - p1.x) + 3 * t * t * (p3.x - p2.x),
+    );
+  };
+  const steps = 200;
+  let sum = 0, previous = direction_at(from);
+  for (let k = 1; k <= steps; k++) {
+    const direction = direction_at(from + ((to - from) * k) / steps);
+    sum += Math.atan2(Math.sin(direction - previous), Math.cos(direction - previous));
+    previous = direction;
+  }
+  return (sum * 180) / Math.PI;
+}
+
+// The breaks of the closed outline `vertices` (evenly spaced) by the two rules, and a cubic between
+// each two neighbouring breaks.
+export function curves_by_rules_2d(vertices: V2[], settings: RuleSettings = RULE_SETTINGS_DEFAULT): CurvesByRules {
   const n = vertices.length;
   const at = (k: number) => vertices[((k % n) + n) % n];
   // Arc length from vertex 0 to each vertex, and the whole loop.
@@ -614,81 +693,96 @@ export function curves_by_rules_2d(vertices: V2[], smoothing_mm: number): Curves
   const loop_mm = along[n];
   const forward_mm = (from: number, to: number) => (((along[((to % n) + n) % n] - along[((from % n) + n) % n]) % loop_mm) + loop_mm) % loop_mm;
   const apart_mm = (a: number, b: number) => Math.min(forward_mm(a, b), forward_mm(b, a));
-  // The turn at each vertex (radians, positive to the left), then summed over the vertices within
-  // half a smoothing length either way along the outline.
-  const turn = vertices.map((vertex, k) => {
-    const before = at(k - 1), after = at(k + 1);
-    const ax = vertex.x - before.x, ay = vertex.y - before.y, bx = after.x - vertex.x, by = after.y - vertex.y;
-    return Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+  const degrees = (radians: number) => (radians * 180) / Math.PI;
+  const angle_between = (a: V2, b: V2) => Math.atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y);
+  // The chord in whole vertices (at least 1).
+  const chord = Math.max(1, Math.round(RULE_TURN_CHORD_MM / (loop_mm / n)));
+  // Rule 1's turn at each vertex (degrees, positive to the left): the chord in against the chord out.
+  const corner_turn = vertices.map((vertex, k) => {
+    const before = at(k - chord), after = at(k + chord);
+    return degrees(angle_between({ x: vertex.x - before.x, y: vertex.y - before.y }, { x: after.x - vertex.x, y: after.y - vertex.y }));
   });
-  const half_mm = smoothing_mm / 2;
-  const window_of = (k: number) => {
-    const inside = [k];
-    for (let j = k + 1; j < k + n && forward_mm(k, j) <= half_mm; j++) inside.push(j);
-    for (let j = k - 1; j > k - n && forward_mm(j, k) <= half_mm && !inside.includes(j + n); j--) inside.push(j);
-    return inside;
-  };
-  const windows = vertices.map((_, k) => window_of(k));
-  const turn_summed = windows.map((inside) => inside.reduce((sum, j) => sum + turn[((j % n) + n) % n], 0));
+  const accepted: number[] = [];
+  const far_enough = (k: number) => accepted.every((join) => apart_mm(k, join) >= settings.smallest_stroke_mm);
 
-  // Rule 1, corners: the summed turn (either way) above the threshold and the largest within half a
-  // smoothing length; on a tie the first along the outline.
-  const threshold = (RULE_CORNER_TURN_DEGREES * Math.PI) / 180;
-  const corners: number[] = [];
+  // Rule 1, corners: the peaks of the turn (either way, the largest within one chord, on a tie the
+  // first along the outline) above the limit, strongest first, each at least the smallest stroke
+  // from the joins already taken. The window does not reliably merge two opposite kinks about one
+  // chord apart: the step on phalanx-lengthwise's upper side near (-12.2, 4.5) is -32 and +32
+  // degrees 5 vertices (1.1 mm) apart, one peak with the window in whole vertices but two if it
+  // were 1.0 mm of arc. The smallest stroke is what merges them; at stroke 0 the count of 7 hangs
+  // on that rounding.
+  const peaks: number[] = [];
   for (let k = 0; k < n; k++) {
-    const size = Math.abs(turn_summed[k]);
-    if (size <= threshold) continue;
-    const is_largest = windows[k].every((j) => {
-      const other = Math.abs(turn_summed[((j % n) + n) % n]);
-      return other < size || (other === size && j >= k);
-    });
-    if (is_largest) corners.push(k);
+    const size = Math.abs(corner_turn[k]);
+    if (size <= settings.corner_limit_degrees) continue;
+    let is_peak = true;
+    for (let j = 1; j <= chord && is_peak; j++) {
+      const after = Math.abs(corner_turn[(k + j) % n]), before = Math.abs(corner_turn[(k - j + n) % n]);
+      if (after > size || before > size || (before === size && (k - j + n) % n < k) || (after === size && (k + j) % n < k)) is_peak = false;
+    }
+    if (is_peak) peaks.push(k);
   }
-
-  // Rule 2, side changes: where the smoothed curvature (the summed turn) changes sign. A stretch of
-  // one sign shorter than a smoothing length is wobble: the shortest is merged into its neighbours
-  // until every stretch is at least that long, so each change left has its sign held a smoothing
-  // length on both sides.
-  const sign = turn_summed.map((value) => (value >= 0 ? 1 : -1));
-  let run_starts: number[] = [];
-  for (let k = 0; k < n; k++) if (sign[k] !== sign[(k + n - 1) % n]) run_starts.push(k);
-  const run_mm = (r: number) => forward_mm(run_starts[r], run_starts[(r + 1) % run_starts.length]) || loop_mm;
-  while (run_starts.length >= 2) {
-    let shortest = 0;
-    for (let r = 1; r < run_starts.length; r++) if (run_mm(r) < run_mm(shortest)) shortest = r;
-    if (run_mm(shortest) >= smoothing_mm) break;
-    if (run_starts.length === 2) { run_starts = []; break; }
-    // The shortest stretch and the start of the one after it go: the stretches either side (one sign) join.
-    const next = (shortest + 1) % run_starts.length;
-    run_starts = run_starts.filter((_, r) => r !== shortest && r !== next);
+  peaks.sort((a, b) => Math.abs(corner_turn[b]) - Math.abs(corner_turn[a]) || a - b);
+  const breaks: RuleBreak[] = [];
+  for (const k of peaks) {
+    if (!far_enough(k)) continue;
+    accepted.push(k);
+    breaks.push({ point: { ...vertices[k] }, rule: "corner", vertex: k, turn_degrees: corner_turn[k] });
   }
-  // At each change, the vertex of the two with the summed turn nearer zero; dropped within a
-  // smoothing length of a corner (the corner wins).
-  const side_changes = run_starts
-    .map((k) => (Math.abs(turn_summed[k]) <= Math.abs(turn_summed[(k + n - 1) % n]) ? k : (k + n - 1) % n))
-    .filter((k) => corners.every((corner) => apart_mm(k, corner) >= smoothing_mm));
-
-  const breaks: RuleBreak[] = [
-    ...corners.map((vertex) => ({ point: { ...vertices[vertex] }, rule: "corner" as const, vertex })),
-    ...side_changes.map((vertex) => ({ point: { ...vertices[vertex] }, rule: "side change" as const, vertex })),
-  ];
   // Fallback, not a rule: a closed loop needs 2 ends at least. None: vertex 0 and the opposite one
   // (half the loop on, the vertices being evenly spaced); one: the opposite of it.
-  if (breaks.length === 0) breaks.push({ point: { ...vertices[0] }, rule: "fallback", vertex: 0 });
+  if (breaks.length === 0) breaks.push({ point: { ...vertices[0] }, rule: "fallback", vertex: 0, turn_degrees: corner_turn[0] });
   if (breaks.length === 1) {
     const vertex = (breaks[0].vertex + Math.floor(n / 2)) % n;
-    breaks.push({ point: { ...vertices[vertex] }, rule: "fallback", vertex });
+    breaks.push({ point: { ...vertices[vertex] }, rule: "fallback", vertex, turn_degrees: corner_turn[vertex] });
+  }
+  for (const each of breaks) if (!accepted.includes(each.vertex)) accepted.push(each.vertex);
+  breaks.sort((a, b) => a.vertex - b.vertex);
+
+  const stretch_points = (from: number, to: number) => {
+    const count = ((to - from + n) % n) || n;
+    const points: V2[] = [];
+    for (let k = 0; k <= count; k++) points.push(at(from + k));
+    return points;
+  };
+  // Rule 2, no S: fit each stretch between corners; where the fit changes side, the cubic's tangent
+  // turn before and after that place (measured on the cubic, as Khoa's back-turns were read on his
+  // own cubics). Split only when the weaker side (the smaller turn in size) turns at least the S
+  // limit, at the outline vertex nearest the change, if that is the smallest stroke from every
+  // join. One pass: the parts are not tested again.
+  const corner_breaks = [...breaks];
+  const stretches: RuleStretch[] = corner_breaks.map((from, b) => {
+    const to = corner_breaks[(b + 1) % corner_breaks.length];
+    const points = stretch_points(from.vertex, to.vertex);
+    const fitted = cubic_fitted_with_ends(points);
+    const stretch: RuleStretch = { from_vertex: from.vertex, to_vertex: to.vertex, change_vertex: null, turn_before_degrees: 0, turn_after_degrees: 0, weaker_degrees: 0, is_split: false };
+    // A cubic may change side twice: the change whose weaker side is largest.
+    for (const t of hand_curve_side_changes(fitted)) {
+      const place = point_on_hand_curve(fitted, t);
+      let nearest = 1;
+      for (let k = 1; k < points.length - 1; k++) if (Math.hypot(points[k].x - place.x, points[k].y - place.y) < Math.hypot(points[nearest].x - place.x, points[nearest].y - place.y)) nearest = k;
+      const vertex = (from.vertex + nearest) % n;
+      const before = hand_curve_tangent_turn(fitted, 0, t), after = hand_curve_tangent_turn(fitted, t, 1);
+      // With two changes of side, one side holds the middle bend too and may net either way.
+      const weaker = before * after < 0 ? Math.min(Math.abs(before), Math.abs(after)) : 0;
+      if (stretch.change_vertex === null || weaker > stretch.weaker_degrees) {
+        Object.assign(stretch, { change_vertex: vertex, turn_before_degrees: before, turn_after_degrees: after, weaker_degrees: weaker });
+      }
+    }
+    return stretch;
+  });
+  for (const stretch of stretches) {
+    const vertex = stretch.change_vertex;
+    if (vertex === null || stretch.weaker_degrees <= 0 || stretch.weaker_degrees < settings.s_limit_degrees || !far_enough(vertex)) continue;
+    stretch.is_split = true;
+    accepted.push(vertex);
+    breaks.push({ point: { ...vertices[vertex] }, rule: "S split", vertex, turn_degrees: stretch.weaker_degrees });
   }
   breaks.sort((a, b) => a.vertex - b.vertex);
 
-  const curves = breaks.map((from, b) => {
-    const to = breaks[(b + 1) % breaks.length];
-    const count = ((to.vertex - from.vertex + n) % n) || n;
-    const points: V2[] = [];
-    for (let k = 0; k <= count; k++) points.push(at(from.vertex + k));
-    return cubic_fitted_with_ends(points);
-  });
-  return { curves, is_s: curves.map(hand_curve_is_s), breaks };
+  const curves = breaks.map((from, b) => cubic_fitted_with_ends(stretch_points(from.vertex, breaks[(b + 1) % breaks.length].vertex)));
+  return { curves, is_s: curves.map(hand_curve_is_s), breaks, stretches };
 }
 
 // The score on both sides, exact: a measured point inside the kept region is as far from its
