@@ -26,6 +26,8 @@ import {
   distance_to_hand_curves_2d,
   distance_to_kept_region_2d,
   hand_curves_segments,
+  CurvesByRules,
+  curves_by_rules_2d,
   hand_cut_as_curved_cut,
   is_inside_union,
   largest_vertex_beyond_cuts,
@@ -88,6 +90,8 @@ const HAND_LINE_FIRST: SplitLine = { angle_degrees: 0, offset_mm: 0 };
 const HAND_CURVES_LARGEST = 16;
 const HAND_CURVE_COLOUR = "#ff963c";
 const HAND_CURVE_SNAP_PX = 8;
+// The curves by the two rules and their breaks.
+const RULE_CURVE_COLOUR = "#b98cff";
 // Two curve end points (or their copies in storage) closer than this (mm) are one joined point.
 const JOINED_MM = 1e-9;
 
@@ -138,6 +142,10 @@ const hand_curve_controls = document.getElementById("hand_curve_controls") as HT
 const add_hand_curve_button = document.getElementById("add_hand_curve") as HTMLButtonElement;
 const delete_hand_curve_button = document.getElementById("delete_hand_curve") as HTMLButtonElement;
 const clear_hand_curves_button = document.getElementById("clear_hand_curves") as HTMLButtonElement;
+const show_rule_curves_box = document.getElementById("show_rule_curves") as HTMLInputElement;
+const rule_smoothing_slider = document.getElementById("rule_smoothing") as HTMLInputElement;
+const rule_smoothing_shown = document.getElementById("rule_smoothing_shown") as HTMLSpanElement;
+const rules_readout = document.getElementById("rules_readout") as HTMLParagraphElement;
 const hand_in_label = document.getElementById("hand_in_label") as HTMLLabelElement;
 const hand_in_slider = document.getElementById("hand_in_slider") as HTMLInputElement;
 const hand_in_number = document.getElementById("hand_in_number") as HTMLInputElement;
@@ -180,6 +188,18 @@ let adding_hand_curve = false;
 // handles kept at thirds of the straight line.
 type CurveDrag = { start_point: V2; grabbed: { curve: number; point: number; from: V2 }[]; new_curve: number | null };
 let curve_drag: CurveDrag | null = null;
+// Curves by the two rules (plan Q18), kept per curve name and smoothing length (milliseconds each);
+// their own state: never stored, never in hand_curves.
+const rule_curves_made = new Map<string, CurvesByRules>();
+function rule_curves_of(state: CurveState, smoothing_mm: number): CurvesByRules {
+  const key = `${state.curve.name} ${smoothing_mm}`;
+  let made = rule_curves_made.get(key);
+  if (made === undefined) {
+    made = curves_by_rules_2d(state.curve.vertices, smoothing_mm);
+    rule_curves_made.set(key, made);
+  }
+  return made;
+}
 
 function set_status(text: string, is_error = false): void {
   status_line.textContent = text;
@@ -609,6 +629,8 @@ function draw(): void {
   }
   context.setTransform(device_pixel_ratio, 0, 0, device_pixel_ratio, 0, 0);
   context.clearRect(0, 0, width, height);
+  // Shown again by the curves mode's drawing only.
+  rules_readout.hidden = true;
   if (shown === null) return;
   if (two_pieces_box.checked && shown.two_pieces !== null) {
     draw_two_pieces(context, shown, shown.two_pieces);
@@ -711,6 +733,28 @@ function draw_with_hand_curves(context: CanvasRenderingContext2D, state: CurveSt
   const program_distance = program.distance_after_cuts[program_count];
   const hand_distance = distance_to_hand_curves_2d(problem, hand_curves);
   if (shows_program) draw_worst_point(context, frame, program_distance, "#4fa3ff");
+  // The curves by the two rules, under the hand curves: an S dashed; breaks square (corner), round
+  // (side change), a cross for a fallback end (not a rule).
+  const rules = show_rule_curves_box.checked ? rule_curves_of(state, Number(rule_smoothing_slider.value)) : null;
+  if (rules !== null) {
+    context.strokeStyle = RULE_CURVE_COLOUR;
+    context.lineWidth = 2;
+    rules.curves.forEach((curve, k) => {
+      const [p0, p1, p2, p3] = hand_curve_screen_points(frame, curve);
+      context.setLineDash(rules.is_s[k] ? [6, 4] : []);
+      context.beginPath(); context.moveTo(p0.x, p0.y); context.bezierCurveTo(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y); context.stroke();
+    });
+    context.setLineDash([]);
+    context.fillStyle = RULE_CURVE_COLOUR;
+    for (const each of rules.breaks) {
+      const at = to_screen(frame, each.point);
+      context.beginPath();
+      if (each.rule === "corner") context.rect(at.x - 4, at.y - 4, 8, 8);
+      else if (each.rule === "side change") context.arc(at.x, at.y, 4.5, 0, 2 * Math.PI);
+      else { context.moveTo(at.x - 5, at.y - 5); context.lineTo(at.x + 5, at.y + 5); context.moveTo(at.x + 5, at.y - 5); context.lineTo(at.x - 5, at.y + 5); context.stroke(); continue; }
+      context.fill();
+    }
+  }
   if (shows_hand) {
     // The curves, then each end point as a small square; the selected curve's handles round, with
     // thin lines to their end points.
@@ -755,6 +799,15 @@ function draw_with_hand_curves(context: CanvasRenderingContext2D, state: CurveSt
     const same = program_distance_at(state, program, count), twice = program_distance_at(state, program, 2 * count);
     hand_readout.textContent =
       `by hand, ${count} curves (${6 * count} numbers): ${distance_text(hand_distance)}   against   ${same.name}, ${count} cuts: ${distance_text(same.distance)}   and   ${twice.name}, ${2 * count} cuts: ${distance_text(twice.distance)}`;
+  }
+  rules_readout.hidden = rules === null;
+  if (rules !== null) {
+    const rules_distance = distance_to_hand_curves_2d(problem, rules.curves);
+    const count_of = (rule: string) => rules.breaks.filter((each) => each.rule === rule).length;
+    const fallbacks = count_of("fallback"), s_count = rules.is_s.filter((is_s) => is_s).length;
+    rules_readout.textContent =
+      `by rules, ${rules.curves.length} curves (${6 * rules.curves.length} numbers): ${distance_text(rules_distance)} (${count_of("corner")} corners, ${count_of("side change")} side changes` +
+      (fallbacks > 0 ? `, ${fallbacks} fallback ends` : "") + (s_count > 0 ? `; ${s_count} S, dashed` : "") + ")";
   }
   hand_check.textContent = "";
   hand_check.classList.remove("is_error");
@@ -1439,6 +1492,12 @@ clear_hand_curves_button.addEventListener("click", () => {
   selected_hand_curve = null;
   curve_drag = null;
   save_hand_curves();
+  draw();
+});
+
+show_rule_curves_box.addEventListener("change", draw);
+rule_smoothing_slider.addEventListener("input", () => {
+  rule_smoothing_shown.textContent = rule_smoothing_slider.value;
   draw();
 });
 

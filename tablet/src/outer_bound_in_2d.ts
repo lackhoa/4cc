@@ -527,6 +527,170 @@ export function distance_to_hand_curves_2d(problem: OuterBoundProblem2d, curves:
   return { mean: sum / problem.measured_points.length, largest, furthest_point, nearest_bound_point };
 }
 
+// ---- curves by Khoa's two rules (plan Q18) ----
+//
+// Khoa drew curves by hand on the lengthwise phalanx and named two rules: (1) a curve ends at a
+// corner of the outline, (2) no S curves (a curve bends to one side only, so it ends where the
+// outline changes side). This places curves by those two rules alone, to see whether they give
+// his drawing: break the outline at its corners and side changes, then fit one cubic between each
+// two breaks. Nothing splits a curve where it fits badly: a bad fit is meant to be seen.
+
+// A corner: the turn summed over one smoothing length of outline (along it, in mm) is a local
+// largest above this.
+export const RULE_CORNER_TURN_DEGREES = 35;
+// Rounds of moving each outline point's curve parameter to its nearest place on the fitted cubic.
+const RULE_FIT_ROUNDS = 4;
+
+// `fallback`: not a rule; a loop with fewer than 2 breaks needs some ends for its curves.
+export type RuleBreak = { point: V2; rule: "corner" | "side change" | "fallback"; vertex: number };
+// `is_s`: the fitted cubic's control polygon turns both ways (the fit itself broke rule 2).
+export type CurvesByRules = { curves: HandCurve[]; is_s: boolean[]; breaks: RuleBreak[] };
+
+// The cubic with end points `points[0]` and the last fixed, nearest to `points` in least squares,
+// the parameters by chord length first, then moved to each point's nearest place a few rounds.
+// Too few points for the handles: the straight line, handles at thirds.
+export function cubic_fitted_with_ends(points: V2[]): HandCurve {
+  const first = points[0], last = points[points.length - 1];
+  const straight: HandCurve = { points: [first, { x: first.x + (last.x - first.x) / 3, y: first.y + (last.y - first.y) / 3 }, { x: first.x + (2 * (last.x - first.x)) / 3, y: first.y + (2 * (last.y - first.y)) / 3 }, last] };
+  if (points.length < 4) return straight;
+  const along = [0];
+  for (let k = 1; k < points.length; k++) along.push(along[k - 1] + Math.hypot(points[k].x - points[k - 1].x, points[k].y - points[k - 1].y));
+  const total = along[along.length - 1];
+  if (total <= 0) return straight;
+  const t = along.map((length) => length / total);
+  let curve = straight;
+  for (let round = 0; round <= RULE_FIT_ROUNDS; round++) {
+    // Normal equations for the two handles (x and y apart, the same 2 x 2 matrix).
+    let a11 = 0, a12 = 0, a22 = 0, r1x = 0, r1y = 0, r2x = 0, r2y = 0;
+    t.forEach((tk, k) => {
+      const s = 1 - tk, b0 = s * s * s, b1 = 3 * s * s * tk, b2 = 3 * s * tk * tk, b3 = tk * tk * tk;
+      const rx = points[k].x - b0 * first.x - b3 * last.x, ry = points[k].y - b0 * first.y - b3 * last.y;
+      a11 += b1 * b1; a12 += b1 * b2; a22 += b2 * b2;
+      r1x += b1 * rx; r1y += b1 * ry; r2x += b2 * rx; r2y += b2 * ry;
+    });
+    const determinant = a11 * a22 - a12 * a12;
+    if (Math.abs(determinant) < 1e-12 * Math.max(1, a11 * a22)) return curve;
+    curve = {
+      points: [
+        first,
+        { x: (a22 * r1x - a12 * r2x) / determinant, y: (a22 * r1y - a12 * r2y) / determinant },
+        { x: (a11 * r2x - a12 * r1x) / determinant, y: (a11 * r2y - a12 * r1y) / determinant },
+        last,
+      ],
+    };
+    if (round === RULE_FIT_ROUNDS) break;
+    // One Newton step per inner point towards its nearest place on the curve; the ends stay at 0, 1.
+    const [p0, p1, p2, p3] = curve.points;
+    for (let k = 1; k < t.length - 1; k++) {
+      const tk = t[k], s = 1 - tk;
+      const at = point_on_hand_curve(curve, tk);
+      const d1 = { x: 3 * s * s * (p1.x - p0.x) + 6 * s * tk * (p2.x - p1.x) + 3 * tk * tk * (p3.x - p2.x), y: 3 * s * s * (p1.y - p0.y) + 6 * s * tk * (p2.y - p1.y) + 3 * tk * tk * (p3.y - p2.y) };
+      const d2 = { x: 6 * s * (p2.x - 2 * p1.x + p0.x) + 6 * tk * (p3.x - 2 * p2.x + p1.x), y: 6 * s * (p2.y - 2 * p1.y + p0.y) + 6 * tk * (p3.y - 2 * p2.y + p1.y) };
+      const off = { x: at.x - points[k].x, y: at.y - points[k].y };
+      const denominator = d1.x * d1.x + d1.y * d1.y + off.x * d2.x + off.y * d2.y;
+      if (Math.abs(denominator) > 1e-12) t[k] = Math.max(0, Math.min(1, tk - (off.x * d1.x + off.y * d1.y) / denominator));
+    }
+  }
+  return curve;
+}
+
+// The control polygon turns both ways: the cubic may be an S (a polygon turning one way only
+// means the cubic does not).
+export function hand_curve_is_s(curve: HandCurve): boolean {
+  const [p0, p1, p2, p3] = curve.points;
+  const turn_1 = (p1.x - p0.x) * (p2.y - p1.y) - (p1.y - p0.y) * (p2.x - p1.x);
+  const turn_2 = (p2.x - p1.x) * (p3.y - p2.y) - (p2.y - p1.y) * (p3.x - p2.x);
+  return turn_1 * turn_2 < 0;
+}
+
+// The breaks of the closed outline `vertices` by the two rules, with `smoothing_mm` the length of
+// outline the turn is summed over, then a cubic between each two neighbouring breaks.
+export function curves_by_rules_2d(vertices: V2[], smoothing_mm: number): CurvesByRules {
+  const n = vertices.length;
+  const at = (k: number) => vertices[((k % n) + n) % n];
+  // Arc length from vertex 0 to each vertex, and the whole loop.
+  const along = [0];
+  for (let k = 1; k <= n; k++) along.push(along[k - 1] + Math.hypot(at(k).x - at(k - 1).x, at(k).y - at(k - 1).y));
+  const loop_mm = along[n];
+  const forward_mm = (from: number, to: number) => (((along[((to % n) + n) % n] - along[((from % n) + n) % n]) % loop_mm) + loop_mm) % loop_mm;
+  const apart_mm = (a: number, b: number) => Math.min(forward_mm(a, b), forward_mm(b, a));
+  // The turn at each vertex (radians, positive to the left), then summed over the vertices within
+  // half a smoothing length either way along the outline.
+  const turn = vertices.map((vertex, k) => {
+    const before = at(k - 1), after = at(k + 1);
+    const ax = vertex.x - before.x, ay = vertex.y - before.y, bx = after.x - vertex.x, by = after.y - vertex.y;
+    return Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+  });
+  const half_mm = smoothing_mm / 2;
+  const window_of = (k: number) => {
+    const inside = [k];
+    for (let j = k + 1; j < k + n && forward_mm(k, j) <= half_mm; j++) inside.push(j);
+    for (let j = k - 1; j > k - n && forward_mm(j, k) <= half_mm && !inside.includes(j + n); j--) inside.push(j);
+    return inside;
+  };
+  const windows = vertices.map((_, k) => window_of(k));
+  const turn_summed = windows.map((inside) => inside.reduce((sum, j) => sum + turn[((j % n) + n) % n], 0));
+
+  // Rule 1, corners: the summed turn (either way) above the threshold and the largest within half a
+  // smoothing length; on a tie the first along the outline.
+  const threshold = (RULE_CORNER_TURN_DEGREES * Math.PI) / 180;
+  const corners: number[] = [];
+  for (let k = 0; k < n; k++) {
+    const size = Math.abs(turn_summed[k]);
+    if (size <= threshold) continue;
+    const is_largest = windows[k].every((j) => {
+      const other = Math.abs(turn_summed[((j % n) + n) % n]);
+      return other < size || (other === size && j >= k);
+    });
+    if (is_largest) corners.push(k);
+  }
+
+  // Rule 2, side changes: where the smoothed curvature (the summed turn) changes sign. A stretch of
+  // one sign shorter than a smoothing length is wobble: the shortest is merged into its neighbours
+  // until every stretch is at least that long, so each change left has its sign held a smoothing
+  // length on both sides.
+  const sign = turn_summed.map((value) => (value >= 0 ? 1 : -1));
+  let run_starts: number[] = [];
+  for (let k = 0; k < n; k++) if (sign[k] !== sign[(k + n - 1) % n]) run_starts.push(k);
+  const run_mm = (r: number) => forward_mm(run_starts[r], run_starts[(r + 1) % run_starts.length]) || loop_mm;
+  while (run_starts.length >= 2) {
+    let shortest = 0;
+    for (let r = 1; r < run_starts.length; r++) if (run_mm(r) < run_mm(shortest)) shortest = r;
+    if (run_mm(shortest) >= smoothing_mm) break;
+    if (run_starts.length === 2) { run_starts = []; break; }
+    // The shortest stretch and the start of the one after it go: the stretches either side (one sign) join.
+    const next = (shortest + 1) % run_starts.length;
+    run_starts = run_starts.filter((_, r) => r !== shortest && r !== next);
+  }
+  // At each change, the vertex of the two with the summed turn nearer zero; dropped within a
+  // smoothing length of a corner (the corner wins).
+  const side_changes = run_starts
+    .map((k) => (Math.abs(turn_summed[k]) <= Math.abs(turn_summed[(k + n - 1) % n]) ? k : (k + n - 1) % n))
+    .filter((k) => corners.every((corner) => apart_mm(k, corner) >= smoothing_mm));
+
+  const breaks: RuleBreak[] = [
+    ...corners.map((vertex) => ({ point: { ...vertices[vertex] }, rule: "corner" as const, vertex })),
+    ...side_changes.map((vertex) => ({ point: { ...vertices[vertex] }, rule: "side change" as const, vertex })),
+  ];
+  // Fallback, not a rule: a closed loop needs 2 ends at least. None: vertex 0 and the opposite one
+  // (half the loop on, the vertices being evenly spaced); one: the opposite of it.
+  if (breaks.length === 0) breaks.push({ point: { ...vertices[0] }, rule: "fallback", vertex: 0 });
+  if (breaks.length === 1) {
+    const vertex = (breaks[0].vertex + Math.floor(n / 2)) % n;
+    breaks.push({ point: { ...vertices[vertex] }, rule: "fallback", vertex });
+  }
+  breaks.sort((a, b) => a.vertex - b.vertex);
+
+  const curves = breaks.map((from, b) => {
+    const to = breaks[(b + 1) % breaks.length];
+    const count = ((to.vertex - from.vertex + n) % n) || n;
+    const points: V2[] = [];
+    for (let k = 0; k <= count; k++) points.push(at(from.vertex + k));
+    return cubic_fitted_with_ends(points);
+  });
+  return { curves, is_s: curves.map(hand_curve_is_s), breaks };
+}
+
 // The score on both sides, exact: a measured point inside the kept region is as far from its
 // border as from the nearest of the sides and cuts (the region is their intersection: leaving it
 // means leaving one of them), the closed form of distance_to_bound_2d, so resting cuts score as
