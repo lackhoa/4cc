@@ -243,6 +243,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // vertices (for debug_frame_vertex_hash).
   let uploaded_reference_meshes: ReferenceMesh[] = [];
   let uploaded_reference_vertices: Float32Array = new Float32Array(0);
+  // The edit overlay's line and triangle vertices last sent to the GPU
+  // (upload_edit_overlay), for debug_frame_vertex_hash.
+  let uploaded_overlay_line_vertices: Float32Array = new Float32Array(0);
+  let uploaded_overlay_triangle_vertices: Float32Array = new Float32Array(0);
   // Clipping plane (Q5): one plane cutting both the reference and the drawing,
   // sagittal (x > offset cut away). Driven by the page's optional `#clip_offset`
   // slider; parked at its max it cuts nothing.
@@ -1696,8 +1700,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // or end markers (its own width tint on the line stays).
     if (edit_state === null || style_mode_is_on()) {
       // Empty unless the page has a comparison overlay (no editor line is added above).
-      set_overlay_lines(renderer, new Float32Array(line_vertices));
-      set_overlay_triangles(renderer, new Float32Array(triangle_vertices));
+      upload_edit_overlay(line_vertices, triangle_vertices);
       return;
     }
     const selected_stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
@@ -1749,8 +1752,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     };
     push_marker(points.p0, anchor_half, anchor_color(selected_stroke.p0_vertex), is_hot_vertex(selected_stroke.p0_vertex));
     push_marker(points.p3, anchor_half, anchor_color(selected_stroke.p3_vertex), is_hot_vertex(selected_stroke.p3_vertex));
-    set_overlay_lines(renderer, new Float32Array(line_vertices));
-    set_overlay_triangles(renderer, new Float32Array(triangle_vertices));
+    upload_edit_overlay(line_vertices, triangle_vertices);
+  }
+
+  function upload_edit_overlay(line_vertices: number[], triangle_vertices: number[]): void {
+    uploaded_overlay_line_vertices = new Float32Array(line_vertices);
+    uploaded_overlay_triangle_vertices = new Float32Array(triangle_vertices);
+    set_overlay_lines(renderer, uploaded_overlay_line_vertices);
+    set_overlay_triangles(renderer, uploaded_overlay_triangle_vertices);
   }
 
   // TOUR pen-stroke-to-ribbon/rubber-band-preview
@@ -5030,7 +5039,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       strokes: vertex_sink_hash(stroke_sink),
       surfaces: vertex_sink_hash(surface_sink),
       reference: float_array_hash(uploaded_reference_vertices),
+      overlay_lines: float_array_hash(uploaded_overlay_line_vertices),
+      overlay_triangles: float_array_hash(uploaded_overlay_triangle_vertices),
     }),
+    // The item under the pen as the last frame resolved it (null on a camera-only frame).
+    debug_hot_item: () => hot_item,
     // The next surface mesh goes up whole (so a check can compare a frame drawn from the
     // buffer kept slice by slice with one drawn from a whole upload).
     debug_forget_uploaded_surface_slices: () => {
