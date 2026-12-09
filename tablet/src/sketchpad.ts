@@ -42,7 +42,7 @@ import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
 import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main_model_bone_part";
-import { bones_changed_by_edit, set_bone_making } from "./bone_making_record";
+import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
 import { BACKGROUND_COLOR, ClipPlane, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_eyeball_stroke_meshes, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
@@ -899,6 +899,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }));
     timed("frame.stroke_labels", rebuild_stroke_labels);
     timed("frame.selection_readout", refresh_selection_readout);
+    timed("frame.bone_panel", refresh_bone_panel);
     add_frame_timing("frame.total", frame_started_ms);
   }
 
@@ -981,6 +982,104 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     selection_readout.classList.add(flash);
     window.setTimeout(() => selection_readout.classList.remove(flash), 600);
   });
+
+  // Bone panel (bottom middle; plan-which-bone-each-drawn-piece-belongs-to.md step 2), on the
+  // main model file only (editing_main_model_file): the bone names of the selected lines and
+  // patch (converted_from_reference_bone), one row per name with how the bone was last made
+  // (bone_making_text), and on each a button that selects every line of that bone. A selection
+  // with unnamed pieces has a "no bone name" row. Lines only: the sketchpad selects one patch at
+  // most. Hidden when nothing is selected. Refreshed per frame like the selection readout; the
+  // rows are built again only when their text changes.
+  const bone_panel_style = document.createElement("style");
+  bone_panel_style.textContent = `
+    #bone_panel {
+      position: absolute; left: 50%; transform: translateX(-50%); bottom: max(12px, env(safe-area-inset-bottom));
+      z-index: 20; display: flex; flex-direction: column; gap: 6px; padding: 10px;
+      color: #ccc; font-size: 14px; background: #222228; border: 1px solid #444; border-radius: 8px;
+    }
+    #bone_panel[hidden] { display: none; }
+    #bone_panel .bone_row { display: flex; align-items: center; gap: 8px; }
+    #bone_panel .bone_making { color: #888; }
+    #bone_panel .empty { color: #666; }
+    #bone_panel button, #bone_panel select { padding: 4px 10px; font-size: 14px; color: #ccc;
+      background: #2a2a30; border: 1px solid #444; border-radius: 6px; }
+    #bone_panel button:hover { color: #fff; border-color: #888; background: #3a3a42; }`;
+  document.head.appendChild(bone_panel_style);
+  const bone_panel = document.createElement("div");
+  bone_panel.id = "bone_panel";
+  bone_panel.hidden = true;
+  const bone_panel_rows = document.createElement("div");
+  bone_panel_rows.style.display = "contents";
+  bone_panel.append(bone_panel_rows);
+  (canvas.offsetParent ?? document.body).append(bone_panel);
+  // The bone names of the selected lines and patch, in document order, with null for an
+  // unnamed piece (once, last); empty when no line or patch is selected.
+  function selected_bone_names(): (string | null)[] {
+    const names: (string | null)[] = [];
+    let has_unnamed = false;
+    const add_name = (name: string | undefined): void => {
+      if (name === undefined) has_unnamed = true;
+      else if (!names.includes(name)) names.push(name);
+    };
+    if (edit_state !== null) {
+      const selected_ids = new Set(selected_strokes());
+      for (const stroke of tablet_document.strokes) if (selected_ids.has(stroke.id)) add_name(stroke.converted_from_reference_bone);
+    }
+    if (selected_patch !== null) add_name(tablet_document.patches[selected_patch].converted_from_reference_bone);
+    if (has_unnamed) names.push(null);
+    return names;
+  }
+  // The panel's rows as text, one per line; "" = the panel is hidden.
+  function bone_panel_text(): string {
+    if (!editing_main_model_file()) return "";
+    return selected_bone_names().map((name) => name === null ? "no bone name" : `bone name: ${name} (${bone_making_text(tablet_document, name)})`).join("\n");
+  }
+  let bone_panel_shown_text = "";
+  function refresh_bone_panel(): void {
+    const text = bone_panel_text();
+    if (text === bone_panel_shown_text) return;
+    bone_panel_shown_text = text;
+    bone_panel.hidden = text === "";
+    if (text === "") return;
+    const rows = selected_bone_names().map((name) => {
+      const row = document.createElement("div");
+      row.className = "bone_row";
+      if (name === null) {
+        const empty = document.createElement("span");
+        empty.className = "empty";
+        empty.textContent = "no bone name";
+        row.append(empty);
+        return row;
+      }
+      const label = document.createElement("span");
+      label.textContent = `bone name: ${name}`;
+      const making = document.createElement("span");
+      making.className = "bone_making";
+      making.textContent = bone_making_text(tablet_document, name);
+      const select_button = document.createElement("button");
+      select_button.textContent = "select the whole bone";
+      select_button.title = `select every line named ${name}`;
+      select_button.addEventListener("click", () => {
+        select_whole_bone(name);
+        select_button.blur();
+      });
+      row.append(label, making, select_button);
+      return row;
+    });
+    bone_panel_rows.replaceChildren(...rows);
+  }
+  // Selects every line named `bone_name`, in document order (the first is the primary); no
+  // patch, no vertex. The side the selection is shown on stays.
+  function select_whole_bone(bone_name: string): void {
+    const stroke_ids = tablet_document.strokes.filter((stroke) => stroke.converted_from_reference_bone === bone_name).map((stroke) => stroke.id);
+    if (stroke_ids.length === 0) return;
+    selected_patch = null;
+    selected_vertex = null;
+    extra_vertex = null;
+    edit_state = begin_edit_state(stroke_ids[0]);
+    extra_selection = stroke_ids.slice(1);
+    request_render();
+  }
 
   function resize_canvas_to_display(): void {
     const dpr = window.devicePixelRatio;
@@ -5135,6 +5234,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     debug_what_is_drawn_at,
   });
   (window as unknown as { debug_selection_text: unknown }).debug_selection_text = selection_readout_text;
+  // The bone panel's rows as text ("" = hidden), as refresh_bone_panel shows them.
+  (window as unknown as { debug_bone_panel_text: unknown }).debug_bone_panel_text = bone_panel_text;
   // A link to this page that opens on the view it shows now (src/view_link.ts).
   (window as unknown as { debug_view_link: unknown }).debug_view_link = current_view_link;
   // The user whose saved view this tab reads and writes (setup.view_state); null when the
@@ -5149,6 +5250,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // function, not stored.
   Object.assign(window, {
     debug_edit_state: () => edit_state,
+    // The selected lines, the primary first.
+    debug_selected_stroke_ids: selected_strokes,
     debug_select_stroke: (stroke_id: StrokeId, handle: "p1" | "p2" | null = null) => {
       edit_state = begin_edit_state(stroke_id);
       edit_state.selected_handle = handle;
