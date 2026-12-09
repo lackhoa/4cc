@@ -4745,7 +4745,22 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     selected_patch = null;
     set_armed_tool(null);
     clear_history(history); // history is per-document (Q5)
-    await switch_document(persistence, tablet_document, camera, name);
+    // Same as at startup: no input while the new file is on its way. An edit made then went
+    // into the cleared drawing with an undo entry holding that empty drawing, so an undo
+    // after the fetch brought it back and the autosave wrote it over the new file
+    // (reproduced 2026-12-09, tmp/edit_during_document_switch_check.mjs). The gate also
+    // keeps a second switch from starting while this one runs.
+    document_is_loading = true;
+    try {
+      await switch_document(persistence, tablet_document, camera, name);
+      // The switched-to document is where undo stops.
+      clear_history(history);
+    } finally {
+      // A switch that fails (the file could not be fetched or applied) still gives the page
+      // back: it shows the cleared drawing with autosave OFF (switch_document says so), so
+      // edits from then on are never written; the docs panel can switch again.
+      document_is_loading = false;
+    }
     request_render();
   }
 
@@ -4955,6 +4970,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     setup.on_document_edited?.(tablet_document);
     const saved_view_state_entry = await saved_view_state_entry_request;
     apply_opening_view(saved_view_state_entry);
+  }).finally(() => {
+    // A load that threw (not one that failed: that resolves with autosave OFF) still gives
+    // the page back; `ready` stays false, so nothing typed from then on is saved.
+    document_is_loading = false;
   });
   void setup.load_reference_mesh().then((mesh) => {
     reference_mesh = mesh;
