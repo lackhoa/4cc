@@ -57,6 +57,13 @@ export function push_vertex_components(sink: VertexSink, x: number, y: number, z
   sink.length = cursor;
 }
 
+// Appends vertices already laid out as this sink's (a copy of what an earlier frame wrote).
+export function push_vertex_floats(sink: VertexSink, floats: Float32Array): void {
+  ensure_room_for(sink, floats.length);
+  sink.data.set(floats, sink.length);
+  sink.length += floats.length;
+}
+
 // The shaded-surface layout: interleaved [x,y,z, r,g,b, nx,ny,nz], the base color
 // unshaded and the unit surface normal; the shader lights it from the camera. A zero
 // normal means unlit (drawn in the base color as is).
