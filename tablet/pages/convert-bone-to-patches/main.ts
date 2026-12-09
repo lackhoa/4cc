@@ -27,7 +27,7 @@ import {
 } from "../../src/convert_reference_bone_meshes_to_patches";
 import { Layer, TabletDocument, empty_document } from "../../src/document";
 import { bone_making_of, set_bone_making } from "../../src/bone_making_record";
-import { bone_list_order_of_limb } from "../../src/limb_bone_names";
+import { BONE_BLOCKS, bone_list_order_of_limb } from "../../src/limb_bone_names";
 import { MIRRORED_SIDE_OBJECT_SUFFIX, STORED_SIDE_OBJECT_SUFFIX, is_arm_bone_name, is_leg_bone_name, load_body_skeleton_obj_world } from "../../src/drawing_page_meshes";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "../../src/gestures";
 import { HeadMeshes, SURFACE_COLOR, create_head_meshes, draw_head_meshes, update_head_meshes } from "../../src/head_meshes";
@@ -57,18 +57,8 @@ const CONTEXT_SORT_DELAY_MS = 200;
 // A row of the bone list: one bone, or a block of bones converted as one.
 type BonePick = { name: string; object_names: string[]; layer: Layer };
 
-const BLOCKS: { name: string; object_names: string[]; layer: Layer }[] = [
-  {
-    name: "wrist_block",
-    object_names: ["Scaphoid bone", "Lunate bone", "Triquetrum bone", "Pisiform bone", "Trapezium bone", "Trapezoid bone", "Capitate bone", "Hamate bone"].map((name) => name + STORED_SIDE_OBJECT_SUFFIX),
-    layer: "arm",
-  },
-  {
-    name: "midfoot_block",
-    object_names: ["Navicular bone", "Cuboid bone", "Medial cuneiform bone", "Intermediate cuneiform bone", "Lateral cuneiform bone"].map((name) => name + STORED_SIDE_OBJECT_SUFFIX),
-    layer: "leg",
-  },
-];
+// The two blocks (src/limb_bone_names.ts BONE_BLOCKS, shared with the bone list page).
+const BLOCKS: { name: string; object_names: string[]; layer: Layer }[] = BONE_BLOCKS.map((block) => ({ name: block.name, object_names: block.member_object_names, layer: block.limb }));
 
 // What the page shows: the picked bone's mesh, its conversion, and the conversion as a
 // document of its own for the head meshes to draw.
