@@ -964,7 +964,7 @@ export function append_patch_geometry_mesh_with_normals(geometry: PatchGeometry,
 }
 
 // Locks (plan-patch-subcurve-boundary.md Q3/Q7): a patch owns its boundary.
-// While a patch lists a stroke, the stroke can't be deleted or joined; while
+// While a patch lists a stroke, the stroke can't be deleted or merged; while
 // the resolved loop passes through a pinned vertex, that vertex can't be
 // unpinned (the sub-curve would lose its end). Both derived per query, never
 // stored: delete the patch and the lock is gone.
@@ -997,7 +997,7 @@ export function patches_with_junction_at_vertex(tablet_document: TabletDocument,
 }
 
 // A patch without a fill locks nothing: it can't be seen or tapped, so the
-// lock could never be lifted. Deleting or joining its stroke removes it.
+// lock could never be lifted. Deleting or merging its stroke removes it.
 export function stroke_bounds_a_patch(tablet_document: TabletDocument, stroke_id: StrokeId): boolean {
   return tablet_document.patches.some((patch) => patch.strokes.includes(stroke_id) && resolve_patch_fill(patch, tablet_document) !== null);
 }

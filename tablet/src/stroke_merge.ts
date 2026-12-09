@@ -1,10 +1,10 @@
-// Join two strokes that share a vertex into one stroke spanning their outer
+// Merge two strokes that share a vertex into one stroke spanning their outer
 // endpoints: a single cubic, least-squares-fitted to the combined sampled
 // shape and forced through the shared vertex (a sharp corner there gets
 // smoothed, that's the point). The shared vertex is never deleted: it stays
-// as a pin on the joined stroke (replacing its surface pin, if it had one), so the other strokes ending on it and the
+// as a pin on the merged stroke (replacing its surface pin, if it had one), so the other strokes ending on it and the
 // patches cornered on it keep their junction. Patches, pins and far-end
-// smooth knots of stroke B carry over to the joined stroke
+// smooth knots of stroke B carry over to the merged stroke
 // (plan-join-lines-through-patches.html).
 
 import { DEFAULT_STROKE_WIDTHS, StrokeId, StrokeProfileKind, StrokeWidths, TabletDocument, VertexId, bezier_point, clear_vertex_junction_values, delete_stroke, drop_surface_pins_of_missing_patches, enforce_smooth_knots_of_stroke, nearest_point_on_stroke_world, pin_by_vertex, set_stroke_world_handle_offsets, store_stroke_middle_values, stroke_by_id, stroke_control_points, stroke_handles_from_control_points, stroke_fade_profile, stroke_width_at, stroke_width_profile, vertex_by_id, vertex_position } from "./document";
@@ -123,7 +123,7 @@ export function fit_stroke_handles_through_point(
   return { ...stroke_handles_from_control_points(p0, p1, p2, p3), through_t };
 }
 
-// Least-squares fit of one width (or fade) profile to values sampled along the joined
+// Least-squares fit of one width (or fade) profile to values sampled along the merged
 // path: the two end values are kept, the two middle control values are fitted.
 function fit_stroke_widths(widths: number[], parameters: number[]): StrokeWidths {
   const first = widths[0], last = widths[widths.length - 1];
@@ -145,7 +145,7 @@ function fit_stroke_widths(widths: number[], parameters: number[]): StrokeWidths
 }
 
 // The one endpoint vertex two strokes have in common, or null when they share
-// none or both (a closed two-stroke loop — joining that would collapse the loop
+// none or both (a closed two-stroke loop — merging that would collapse the loop
 // into a degenerate stroke).
 function single_shared_vertex(tablet_document: TabletDocument, stroke_a_id: StrokeId, stroke_b_id: StrokeId): VertexId | null {
   const stroke_a = stroke_by_id(tablet_document, stroke_a_id);
@@ -155,21 +155,21 @@ function single_shared_vertex(tablet_document: TabletDocument, stroke_a_id: Stro
   return shared.length === 1 ? shared[0] : null;
 }
 
-// Why the shared vertex cannot become a pin on the joined stroke, or null when it can.
+// Why the shared vertex cannot become a pin on the merged stroke, or null when it can.
 function shared_vertex_pin_refusal_reason(
   tablet_document: TabletDocument, stroke_a_id: StrokeId, stroke_b_id: StrokeId, shared_vertex: VertexId,
 ): string | null {
   // A vertex is pinned at most once.
   const existing_pin = pin_by_vertex(tablet_document, shared_vertex);
   if (existing_pin !== null) return `the point where these lines meet is pinned to line ${existing_pin.host_stroke}, unpin it first`;
-  // A surface pin there does not refuse: the join drops it (merge_adjacent_strokes).
+  // A surface pin there does not refuse: the merge drops it (merge_adjacent_strokes).
   // A midline stroke ending on the vertex holds it on the midline; the pin would pull it off.
-  const joined_is_midline = stroke_by_id(tablet_document, stroke_a_id).midline === true && stroke_by_id(tablet_document, stroke_b_id).midline === true;
+  const merged_is_midline =stroke_by_id(tablet_document, stroke_a_id).midline === true && stroke_by_id(tablet_document, stroke_b_id).midline === true;
   const held_on_midline = tablet_document.strokes.some(
     (stroke) => stroke.midline === true && stroke.id !== stroke_a_id && stroke.id !== stroke_b_id
       && (stroke.p0_vertex === shared_vertex || stroke.p3_vertex === shared_vertex),
   );
-  if (held_on_midline && !joined_is_midline) return "a midline line ends where these lines meet";
+  if (held_on_midline && !merged_is_midline) return "a midline line ends where these lines meet";
   return null;
 }
 
@@ -189,7 +189,7 @@ export function replace_stroke_in_patches(tablet_document: TabletDocument, repla
 // null when the strokes don't share exactly one vertex (not adjacent, or a
 // closed two-stroke loop — merging that would collapse the loop into a
 // degenerate stroke), or when that vertex cannot become a pin (see
-// join_refusal_reason). A keeps its id, name and layer.
+// stroke_merge_refusal_reason). A keeps its id, name and layer.
 export function merge_adjacent_strokes(
   tablet_document: TabletDocument, stroke_a_id: StrokeId, stroke_b_id: StrokeId,
 ): StrokeId | null {
@@ -211,13 +211,13 @@ export function merge_adjacent_strokes(
   const p3 = vertex_position(tablet_document, b_far_vertex);
   const fit = fit_stroke_handles_through_point(path, parameters, MERGE_SAMPLES_PER_STROKE, p0, p3);
 
-  // Where each vertex riding either stroke is now, to re-pin it at the nearest point of the joined curve.
+  // Where each vertex riding either stroke is now, to re-pin it at the nearest point of the merged curve.
   const riding_pins = tablet_document.vertex_pins
     .filter((pin) => pin.host_stroke === stroke_a_id || pin.host_stroke === stroke_b_id)
     .map((pin) => ({ pin, world_position: vertex_position(tablet_document, pin.vertex) }));
 
   // One width profile and one fade profile across both strokes, fitted by length
-  // fraction along the two drawn lines, so the join sits at the first stroke's drawn length
+  // fraction along the two drawn lines, so the shared vertex sits at the first stroke's drawn length
   // over both drawn lengths. The ends are the far vertices' own numbers already, so only the
   // fitted middles are kept (stored below, once A's ends are the far vertices). Two strokes
   // flat at the default width (or with no fade) keep no middles of that kind.
@@ -247,7 +247,7 @@ export function merge_adjacent_strokes(
   stroke_a.p3_vertex = b_far_vertex;
   // The fit is world-space; stored in the merged stroke's handle space, now that its ends are set.
   set_stroke_world_handle_offsets(stroke_a, tablet_document, { d0: fit.d0, d3: fit.d3 });
-  // A's own middles described A alone: the joined stroke has the fitted ones, or none.
+  // A's own middles described A alone: the merged stroke has the fitted ones, or none.
   delete stroke_a.width_middle_offsets;
   delete stroke_a.fade_middle_offsets;
   delete stroke_a.is_inhibited;
@@ -260,7 +260,7 @@ export function merge_adjacent_strokes(
   delete stroke_a.has_one_handle;
   // The picture view's limit (drawn_whole_facing_within_turns) is the larger of the two, so
   // always drawn if either part was (plan-head-picture-from-contours-and-chosen-lines):
-  // joining a picture line to a construction line must not drop it from the picture.
+  // merging a picture line with a construction line must not drop it from the picture.
   const merged_facing_within_turns = Math.max(stroke_a.drawn_whole_facing_within_turns ?? 0, stroke_b.drawn_whole_facing_within_turns ?? 0);
   if (merged_facing_within_turns > 0) stroke_a.drawn_whole_facing_within_turns = merged_facing_within_turns;
 
@@ -268,24 +268,24 @@ export function merge_adjacent_strokes(
     pin.host_stroke = stroke_a_id;
     pin.t = nearest_point_on_stroke_world(stroke_a, tablet_document, world_position).t;
   }
-  // The shared vertex rides the joined stroke where the fit passes through it
+  // The shared vertex rides the merged stroke where the fit passes through it
   // (its own midline flag goes: the pin wins the position, as in pin_vertex_to_stroke). Its
-  // own width and fade go too: the other strokes ending there now read the joined
+  // own width and fade go too: the other strokes ending there now read the merged
   // stroke's profile at the pin (vertex_junction_value), as at any pin.
   delete vertex_by_id(tablet_document, shared_vertex).midline;
   clear_vertex_junction_values(vertex_by_id(tablet_document, shared_vertex));
-  // A vertex is pinned at most once: its surface pin goes, so it follows the joined
-  // stroke and no longer the surface (Khoa, 2026-11-15: joining a hairline drawn as
+  // A vertex is pinned at most once: its surface pin goes, so it follows the merged
+  // stroke and no longer the surface (Khoa, 2026-11-15: merging a hairline drawn as
   // strokes between surface-pinned points was refused at every point).
   tablet_document.vertex_surface_pins = tablet_document.vertex_surface_pins.filter((pin) => pin.vertex !== shared_vertex);
   tablet_document.vertex_pins.push({ vertex: shared_vertex, host_stroke: stroke_a_id, t: fit.through_t });
 
-  // Smooth knots: the joined stroke passes straight through the shared vertex,
+  // Smooth knots: the merged stroke passes straight through the shared vertex,
   // so a knot of A or B there (with each other or with a third stroke) has no
-  // end to lock and goes. B's knot at its far end becomes the joined stroke's.
+  // end to lock and goes. B's knot at its far end becomes the merged stroke's.
   tablet_document.smooth_knots = tablet_document.smooth_knots.filter((knot) => {
-    const involves_joined = [stroke_a_id, stroke_b_id].includes(knot.stroke_a) || [stroke_a_id, stroke_b_id].includes(knot.stroke_b);
-    return !(knot.vertex === shared_vertex && involves_joined);
+    const involves_merged = [stroke_a_id, stroke_b_id].includes(knot.stroke_a) || [stroke_a_id, stroke_b_id].includes(knot.stroke_b);
+    return !(knot.vertex === shared_vertex && involves_merged);
   });
   for (const knot of tablet_document.smooth_knots) {
     if (knot.stroke_a === stroke_b_id) knot.stroke_a = stroke_a_id;
@@ -302,11 +302,11 @@ export function merge_adjacent_strokes(
   return stroke_a_id;
 }
 
-// Why the join button refuses these two strokes, or null when the join may
-// run. Besides the selection not being joinable, a join is refused when a
-// patch that has a fill would lose it: the join runs on a copy of the document
+// Why the merge button refuses these two strokes, or null when the merge may
+// run. Besides the selection not being mergeable, a merge is refused when a
+// patch that has a fill would lose it: the merge runs on a copy of the document
 // first and every filled patch is checked there.
-export function join_refusal_reason(tablet_document: TabletDocument, stroke_a_id: StrokeId, stroke_b_id: StrokeId): string | null {
+export function stroke_merge_refusal_reason(tablet_document: TabletDocument, stroke_a_id: StrokeId, stroke_b_id: StrokeId): string | null {
   const shared_vertex = single_shared_vertex(tablet_document, stroke_a_id, stroke_b_id);
   if (shared_vertex === null) return "these two lines do not meet at exactly one end";
   const pin_refusal = shared_vertex_pin_refusal_reason(tablet_document, stroke_a_id, stroke_b_id, shared_vertex);
@@ -316,7 +316,7 @@ export function join_refusal_reason(tablet_document: TabletDocument, stroke_a_id
   const trial_patches = [...trial_document.patches];
   const has_fill = trial_patches.map((patch) => resolve_patch_fill(patch, trial_document) !== null);
   const lines_of_patch = trial_patches.map((patch) => patch.strokes.join(", "));
-  if (merge_adjacent_strokes(trial_document, stroke_a_id, stroke_b_id) === null) return "these two lines have no length to join";
+  if (merge_adjacent_strokes(trial_document, stroke_a_id, stroke_b_id) === null) return "these two lines have no length to merge";
   for (let i = 0; i < trial_patches.length; i++) {
     if (!has_fill[i]) continue;
     const keeps_fill = trial_document.patches.includes(trial_patches[i]) && resolve_patch_fill(trial_patches[i], trial_document) !== null;

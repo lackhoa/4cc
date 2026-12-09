@@ -118,9 +118,9 @@ export type NamedAfterBones = { stroke_ids: number[]; patch_ids: number[] };
 // ends, so the names are in the step's snapshot and undo and redo carry them.
 // An unnamed line is named (bone_of_line) when it is new in this edit, or when it was there,
 // did not start or end on a bone point before the edit, and this edit moved one of its ends
-// onto one (its end vertex was welded into a bone point, or a join gave it a new end). A line
+// onto one (its end vertex was merged into a bone point, or a line merge gave it a new end). A line
 // whose ends this edit did not change is left alone, even when a named line now ends on the
-// same vertex (a femur line's end welded onto a point of an unnamed line names nothing: the
+// same vertex (a femur line's end merged into a point of an unnamed line names nothing: the
 // unnamed line did not move). An unnamed line that already touched a bone point before the
 // edit is left alone too: this names what an edit does, it never renames what was there when
 // the page opened. Chains: a new line from the far end of a new line named in this same edit is named
@@ -138,7 +138,7 @@ export function name_lines_of_edit_after_bones(after_edit: TabletDocument, befor
   const stroke_before_by_id = new Map(before_edit.strokes.map((stroke) => [stroke.id, stroke]));
   const touched_bone_before = (stroke: Stroke): boolean => points_before.has(stroke.p0_vertex) || points_before.has(stroke.p3_vertex);
 
-  // Bone points now, before this naming: a weld or join may have moved named lines' ends.
+  // Bone points now, before this naming: a point merge or line merge may have moved named lines' ends.
   const points = bone_names_by_point(after_edit);
   const name_line = (stroke: Stroke, bone_name: string): void => {
     stroke.converted_from_reference_bone = bone_name;
