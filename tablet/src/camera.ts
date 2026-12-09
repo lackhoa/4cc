@@ -68,33 +68,66 @@ export function camera_basis(camera: OrbitCamera): { right: V3; up: V3; forward:
   return { right, up: v3_cross(right, forward), forward };
 }
 
+// One snap view: yaw a quarter turn in [0, 2pi), pitch 0 (level), PITCH_LIMIT (top-down)
+// or -PITCH_LIMIT (bottom-up). Top and bottom are PITCH_LIMIT rather than pi/2 because
+// the camera's look_at uses world up and would flip at the pole.
+export type CameraSnapView = { yaw: number; pitch: number };
+
 // Snap-to-axis-view state (desktop `snap_camera`, key A): the last two snap
-// yaws, so snapping while already snapped toggles back to the previous view.
-export type CameraSnapState = { previous_snap_yaw: number; current_snap_yaw: number };
+// views, so snapping while already snapped toggles back to the previous view.
+export type CameraSnapState = { previous_snap_view: CameraSnapView; current_snap_view: CameraSnapView };
 
 const QUARTER_TURN = Math.PI / 2;
+// Past this pitch (up or down) the nearest snap view is top-down / bottom-up.
+const TOP_OR_BOTTOM_SNAP_PITCH = Math.PI / 4;
 
 function wrap_yaw_to_full_turn(yaw: number): number {
   const full_turn = 2 * Math.PI;
   return ((yaw % full_turn) + full_turn) % full_turn;
 }
 
-// Snap yaw to the nearest quarter turn (frontal/profile/back) and level the
-// pitch. Already at a snap point -> jump to the previous snap; nearest snap is
-// the one we're on (drifted but still rounds home) -> step one quarter turn in
-// the drift direction. Ported from the desktop app's `snap_camera`.
+// `yaw - from_yaw` the short way round, in [-pi, pi): yaw 6.2 is a small step
+// below 0, not most of a turn above it.
+function yaw_difference(yaw: number, from_yaw: number): number {
+  return wrap_yaw_to_full_turn(yaw - from_yaw + Math.PI) - Math.PI;
+}
+
+// Snap yaw to the nearest quarter turn (frontal/profile/back) and pitch to the
+// nearest of level, top-down and bottom-up. Already at a snap view -> jump to the
+// previous snap view; nearest snap view is the one we're on (drifted but still
+// rounds home) -> step one view in the direction of the larger drift: a quarter
+// turn of yaw, or for pitch from top / bottom back to level (from level a larger
+// pitch drift just re-levels). Ported from the desktop app's `snap_camera` (which snapped yaw only).
 export function camera_snap_to_axis_view(camera: OrbitCamera, snap_state: CameraSnapState): void {
   const yaw = wrap_yaw_to_full_turn(camera.yaw);
-  let new_yaw = wrap_yaw_to_full_turn(Math.round(yaw / QUARTER_TURN) * QUARTER_TURN);
-  if (yaw === snap_state.current_snap_yaw && camera.pitch === 0) {
-    new_yaw = snap_state.previous_snap_yaw;
-  } else if (new_yaw === snap_state.current_snap_yaw) {
-    new_yaw = wrap_yaw_to_full_turn(new_yaw + QUARTER_TURN * Math.sign(yaw - new_yaw));
+  const current = snap_state.current_snap_view;
+  const target_pitch = camera.pitch > TOP_OR_BOTTOM_SNAP_PITCH ? PITCH_LIMIT
+    : camera.pitch < -TOP_OR_BOTTOM_SNAP_PITCH ? -PITCH_LIMIT : 0;
+  let new_view: CameraSnapView = {
+    yaw: wrap_yaw_to_full_turn(Math.round(yaw / QUARTER_TURN) * QUARTER_TURN),
+    pitch: target_pitch,
+  };
+  if (yaw === current.yaw && camera.pitch === current.pitch) {
+    new_view = { ...snap_state.previous_snap_view };
+  } else if (new_view.yaw === current.yaw && new_view.pitch === current.pitch) {
+    const yaw_drift = yaw_difference(yaw, current.yaw);
+    const pitch_drift = camera.pitch - current.pitch;
+    if (Math.abs(yaw_drift) >= Math.abs(pitch_drift)) {
+      new_view = { yaw: wrap_yaw_to_full_turn(current.yaw + QUARTER_TURN * Math.sign(yaw_drift)), pitch: current.pitch };
+    } else if (current.pitch === 0) {
+      // From level a pitch drift only re-levels (new_view is the target): top and bottom
+      // are reached from level only by pitching past TOP_OR_BOTTOM_SNAP_PITCH, so A from a
+      // camera tilted a little (the default camera) gives the level view, as before.
+    } else {
+      // At top the pitch can only drift down (it is clamped at PITCH_LIMIT), at bottom
+      // only up: either way the next view is level.
+      new_view = { yaw: current.yaw, pitch: 0 };
+    }
   }
-  snap_state.previous_snap_yaw = snap_state.current_snap_yaw;
-  snap_state.current_snap_yaw = new_yaw;
-  camera.yaw = new_yaw;
-  camera.pitch = 0;
+  snap_state.previous_snap_view = current;
+  snap_state.current_snap_view = new_view;
+  camera.yaw = new_view.yaw;
+  camera.pitch = new_view.pitch;
 }
 
 export type Ray = { origin: V3; direction: V3 };

@@ -2415,7 +2415,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (!vertex_can_weld_into(tablet_document, selected_vertex, extra_vertex)) return null;
     return { vertex: selected_vertex, target_vertex: extra_vertex };
   }
-  weld_button.addEventListener("click", () => {
+  // The weld button and key W share this, so the two never weld differently;
+  // W welds exactly when the button is shown (selected_weld_pair, refresh_lock_buttons).
+  function weld_selected_pair(): void {
     const pair = selected_weld_pair();
     if (pair === null) return;
     reset_blink_before_edit();
@@ -2425,7 +2427,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     selected_vertex = pair.target_vertex;
     extra_vertex = null;
     request_render();
-  });
+  }
+  weld_button.addEventListener("click", weld_selected_pair);
   // Patch: fill the selected strokes (primary + extras, 2 or more). Which fill
   // they get is derived per frame from their corners (patch.ts).
   patch_button.addEventListener("click", () => {
@@ -3906,10 +3909,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // NOTE(kv): the toolbar "clear" button was removed on 2026-09-28 (Khoa: one tap next to
   // ref/surf must not be able to erase a document); delete strokes one by one, or undo.
 
-  // Snap the camera to the nearest frontal/profile/back view (desktop key A);
-  // snapping again toggles back to the previous view. previous starts at
-  // profile so the very first snap from frontal has somewhere to toggle to.
-  const camera_snap_state: CameraSnapState = { previous_snap_yaw: Math.PI / 2, current_snap_yaw: 0 };
+  // Snap the camera to the nearest frontal/profile/back view, level, top-down or
+  // bottom-up (desktop key A); snapping again toggles back to the previous view.
+  // previous starts at profile so the very first snap from frontal has somewhere
+  // to toggle to.
+  const camera_snap_state: CameraSnapState = {
+    previous_snap_view: { yaw: Math.PI / 2, pitch: 0 },
+    current_snap_view: { yaw: 0, pitch: 0 },
+  };
 
   const view_button = document.getElementById("view_button") as HTMLButtonElement;
   view_button.addEventListener("click", () => {
@@ -4025,7 +4032,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (event.key === "v") toggle_picture_view();
     if (event.key === "m") toggle_mirrored_side_shown(); // nothing while the document is not mirrored
     if (event.key === "k") document_toggle_always_drawn();
-    if (event.key === "w") style_button.click(); // style mode on / off, as the "style" button
+    // W welds while the weld button is shown (a weldable pair of vertices is selected, in
+    // style mode too); otherwise it turns style mode on / off, as the "style" button.
+    if (event.key === "w") {
+      if (selected_weld_pair() !== null) weld_selected_pair();
+      else style_button.click();
+    }
   });
   // Eyeballs with the reference (Q9): the mesh is fetched on the first arm only.
   const eyeball_button = document.getElementById("eyeball_button") as HTMLButtonElement | null;
