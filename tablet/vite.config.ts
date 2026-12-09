@@ -46,6 +46,7 @@ import checker from "vite-plugin-checker";
 import { default_document_backup_root, document_backup } from "./document_backup";
 import type { TabletDocument } from "./src/document";
 import { is_left_limb_bone_name } from "./src/limb_bone_names";
+import { local_day_text, set_bone_making } from "./src/bone_making_record";
 import { BonePartRefused, MAIN_MODEL_DOCUMENT_NAME, bone_part_of_main_model, replace_bone_part_of_main_model } from "./src/main_model_bone_part";
 
 const documents_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "documents");
@@ -219,11 +220,6 @@ function bone_part_revision(part: TabletDocument): string {
   return crypto.createHash("sha256").update(JSON.stringify(part)).digest("hex");
 }
 
-// Local date, as the backup folders: "2026-12-09".
-function local_day_text(now: Date): string {
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
-
 // GET: the part as a document file, `camera` the main model's (the page keeps its own view).
 // HEAD: the revision alone (the page's poll).
 function handle_main_model_bone_load(bone_name: string, request: IncomingMessage, response: ServerResponse): void {
@@ -296,6 +292,11 @@ function handle_main_model_bone_save(bone_name: string, request: IncomingMessage
       return;
     }
     if (left_out.length > 0) console.warn(`putting ${bone_name} into ${MAIN_MODEL_DOCUMENT_NAME} left out: ${left_out.join("; ")}`);
+    // A put that really changes the part makes the bone "edited by hand" today
+    // (bone_making_record.ts); a put of the part as it was leaves the record alone.
+    const new_part = bone_part_of_main_model(file.document, bone_name);
+    const new_part_revision = bone_part_revision(new_part);
+    if (new_part_revision !== old_part_revision) set_bone_making(file.document, bone_name, "edited by hand", new Date());
     // Before the first put of each day: the main model as it was, beside it (not git-tracked,
     // not listed, not in the backups).
     const safety_copy_path = path.join(documents_directory, `${MAIN_MODEL_DOCUMENT_NAME}.before-puts-${local_day_text(new Date())}.json`);
@@ -319,9 +320,8 @@ function handle_main_model_bone_save(bone_name: string, request: IncomingMessage
       send_json(response, 500, { error: `writing ${MAIN_MODEL_DOCUMENT_NAME} failed: ${error}` });
       return;
     }
-    const new_part = bone_part_of_main_model(file.document, bone_name);
-    console.log(`put ${bone_name} into ${MAIN_MODEL_DOCUMENT_NAME}: ${old_part.strokes.length} -> ${new_part.strokes.length} lines, ${old_part.patches.length} -> ${new_part.patches.length} patches`);
-    response.setHeader("X-Revision", bone_part_revision(new_part));
+    console.log(`put ${bone_name} into ${MAIN_MODEL_DOCUMENT_NAME}: ${old_part.strokes.length} -> ${new_part.strokes.length} lines, ${old_part.patches.length} -> ${new_part.patches.length} patches${new_part_revision === old_part_revision ? ", part unchanged" : ""}`);
+    response.setHeader("X-Revision", new_part_revision);
     send_json(response, 200, { ok: true, mtime_ms: fs.statSync(main_model_file_path).mtimeMs });
   });
 }

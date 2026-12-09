@@ -143,10 +143,15 @@ export type Stroke = {
   closes_onto_stroke?: StrokeId;
   // The reference-model bone or block this stroke was made from by the convert-bone-to-patches
   // page (its picker's name, e.g. `Femur.l`, `wrist_block`); a second write of that bone
-  // replaces every stroke and patch carrying it. Shown nowhere. Both halves of a split keep
+  // replaces every stroke and patch carrying it. The "bone name": shown in the main model's
+  // bone name panel (sketchpad.ts refresh_bone_name_panel). Both halves of a split keep
   // it; a duplicate or a layer copy does not carry it (a copy is hand-made). Absent = made
   // by hand.
   converted_from_reference_bone?: string;
+  // Set to "no bone" on the main model page's bone panel ("set bone"): the automatic naming
+  // after bones (name_lines_of_edit_after_bones) never names it again. Never together with
+  // converted_from_reference_bone: "set bone" to a name removes it. Both halves of a split keep it.
+  is_set_to_no_bone?: true;
 };
 
 export const ALWAYS_DRAWN_FACING_WITHIN_TURNS = 0.25;
@@ -439,6 +444,8 @@ export type Patch = {
   is_one_sided?: boolean; // not drawn on the mirrored side of a document mirrored across the midline
   // As Stroke.converted_from_reference_bone; a layer copy does not carry it.
   converted_from_reference_bone?: string;
+  // As Stroke.is_set_to_no_bone.
+  is_set_to_no_bone?: true;
 };
 
 // A vertex permanently constrained to ride a host stroke's curve
@@ -500,7 +507,18 @@ export type TabletDocument = {
   // The document stores one side plus the midline; the app draws the other side as the
   // mirror image across x = 0. Absent = both sides are stored.
   is_mirrored_across_midline?: boolean;
+  // How each bone named on lines and patches (converted_from_reference_bone) was last made,
+  // by bone name (src/bone_making_record.ts). A bone with no entry is "not known". Files
+  // saved before the field carry no key and load as before, so the format version is
+  // unchanged.
+  bone_making_by_name?: Record<string, BoneMaking>;
 };
+
+// How a bone was last made (plan-which-bone-each-drawn-piece-belongs-to.md Q9): written by
+// the convert-bone-to-patches page ("by program"), or changed by hand on the main model page
+// or on the bone's own page ("edited by hand"); `changed_on` is that day, local, "2026-12-09".
+export type BoneMakingKind = "by program" | "edited by hand";
+export type BoneMaking = { made: BoneMakingKind; changed_on: string };
 
 export function skull_bone(): Bone {
   return { id: SKULL_BONE_ID, parent_id: "", parent_from_bone: Array.from(mat4_identity()) };
@@ -1099,6 +1117,7 @@ export function split_stroke(
   if (stroke.is_hidden === true) stroke_by_id(tablet_document, second_stroke).is_hidden = true;
   if (stroke.is_one_sided === true) stroke_by_id(tablet_document, second_stroke).is_one_sided = true;
   if (stroke.converted_from_reference_bone !== undefined) stroke_by_id(tablet_document, second_stroke).converted_from_reference_bone = stroke.converted_from_reference_bone;
+  if (stroke.is_set_to_no_bone === true) stroke_by_id(tablet_document, second_stroke).is_set_to_no_bone = true;
   if (stroke.drawn_whole_facing_within_turns !== undefined) stroke_by_id(tablet_document, second_stroke).drawn_whole_facing_within_turns = stroke.drawn_whole_facing_within_turns;
   if (stroke.line_color !== undefined) stroke_by_id(tablet_document, second_stroke).line_color = { ...stroke.line_color };
   // A patch bounded by the split stroke is now bounded by both halves.

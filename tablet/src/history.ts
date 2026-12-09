@@ -57,6 +57,8 @@ function restore_document_in_place(tablet_document: TabletDocument, snapshot: st
   tablet_document.spheres.push(...(parsed.spheres ?? []));
   tablet_document.animations.push(...parsed.animations);
   if (parsed.is_mirrored_across_midline === true) tablet_document.is_mirrored_across_midline = true;
+  // An undo takes the record back with the pieces it describes.
+  if (parsed.bone_making_by_name !== undefined) tablet_document.bone_making_by_name = parsed.bone_making_by_name;
 }
 
 // TOUR pen-stroke-to-ribbon/one-drag-one-undo-entry

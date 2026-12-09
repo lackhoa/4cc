@@ -128,7 +128,8 @@ export type NamedAfterBones = { stroke_ids: number[]; patch_ids: number[] };
 // bone points before this edit's naming, so naming never spreads through old lines.
 // A patch, new or one whose lines were not all of one bone before the edit, is named after the
 // bone when all its lines now carry that one name. A patch of mixed or unnamed lines stays
-// unnamed. A name already on a line or patch is never changed.
+// unnamed. A name already on a line or patch is never changed, and a line or patch set to "no
+// bone" (is_set_to_no_bone, the bone panel's "set bone") is never named.
 // Lines on layer copies (copy_layer_strokes) start on fresh vertices, so they are never on a
 // bone point and stay unnamed, as do duplicates (duplicate_strokes).
 export function name_lines_of_edit_after_bones(after_edit: TabletDocument, before_edit: TabletDocument): NamedAfterBones {
@@ -148,7 +149,7 @@ export function name_lines_of_edit_after_bones(after_edit: TabletDocument, befor
   // Lines that were there: once, against the bone points before this naming.
   const old_lines_to_name: [Stroke, string][] = [];
   for (const stroke of after_edit.strokes) {
-    if (stroke.converted_from_reference_bone !== undefined) continue;
+    if (stroke.converted_from_reference_bone !== undefined || stroke.is_set_to_no_bone === true) continue;
     const stroke_before = stroke_before_by_id.get(stroke.id);
     if (stroke_before === undefined || touched_bone_before(stroke_before)) continue;
     if (stroke_before.p0_vertex === stroke.p0_vertex && stroke_before.p3_vertex === stroke.p3_vertex) continue;
@@ -159,7 +160,7 @@ export function name_lines_of_edit_after_bones(after_edit: TabletDocument, befor
 
   // New lines: until nothing changes, so a chain of new lines from a bone point is named
   // through. In document order each round, so the result does not depend on anything else.
-  const new_unnamed = after_edit.strokes.filter((stroke) => !stroke_before_by_id.has(stroke.id) && stroke.converted_from_reference_bone === undefined);
+  const new_unnamed = after_edit.strokes.filter((stroke) => !stroke_before_by_id.has(stroke.id) && stroke.converted_from_reference_bone === undefined && stroke.is_set_to_no_bone !== true);
   let named_one = true;
   while (named_one) {
     named_one = false;
@@ -180,7 +181,7 @@ export function name_lines_of_edit_after_bones(after_edit: TabletDocument, befor
   };
   const patch_before_by_id = new Map(before_edit.patches.map((patch) => [patch.id, patch]));
   for (const patch of after_edit.patches) {
-    if (patch.converted_from_reference_bone !== undefined) continue;
+    if (patch.converted_from_reference_bone !== undefined || patch.is_set_to_no_bone === true) continue;
     const patch_before = patch_before_by_id.get(patch.id);
     if (patch_before !== undefined && one_bone_of(patch_before, (stroke_id) => stroke_before_by_id.get(stroke_id)?.converted_from_reference_bone) !== undefined) continue;
     const bone_name = one_bone_of(patch, (stroke_id) => stroke_by_id.get(stroke_id)?.converted_from_reference_bone);

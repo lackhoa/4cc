@@ -1,6 +1,6 @@
 // Raw-WebGL renderer: reference model, stroke ribbons, fills and the edit overlay.
 
-import { DEFAULT_LINE_HALF_WIDTH, LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES, SURFACE_DEPTH_PUSH_FIXED } from "./line_depth";
+import { DEFAULT_LINE_HALF_WIDTH, LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES, OUTLINE_LINE_DEPTH_PULL, SURFACE_DEPTH_PUSH_FIXED } from "./line_depth";
 import { Mat4, V3 } from "./math";
 import { FLOATS_PER_REFERENCE_VERTEX, REFERENCE_AMBIENT } from "./reference";
 import { FLOATS_PER_SHADED_VERTEX, UNLIT_NORMAL_WITH_DIRECTION_LENGTH } from "./vertex_sink";
@@ -36,6 +36,110 @@ varying vec3 v_world_position;
 ${CLIP_SHADER_UNIFORMS}
 void main() {${CLIP_SHADER_DISCARD}
   gl_FragColor = vec4(v_color, 1.0);
+}`;
+
+// The drawn strokes' ribbons finished on the graphics card (ribbon.ts "Ribbons finished on
+// the graphics card" has the vertex layout and the camera-free half; card_stroke_ribbons.ts
+// keeps the buffers' contents per stroke side). Per vertex: the sample's center and tangent,
+// its shape (a band side or a cap's rim angle, and the half-width), two patch sides for the
+// outline pull; the color in a buffer of its own. The shader is append_polyline_ribbon's
+// camera half, the same formulas in the same order: the offset in the screen plane, the
+// wide-line pull, the outline pull of each patch side (outline_pull_of_border_at), and the
+// push along the view ray (push_vertex_pulled_toward_camera).
+export const CARD_RIBBON_FLOATS_PER_VERTEX = 22;
+export const CARD_RIBBON_BORDER_SLOTS = 2;
+// Attribute name, float count and float offset in the geometry buffer, in location order;
+// the color (location CARD_RIBBON_COLOR_LOCATION) is read from the color buffer.
+const CARD_RIBBON_GEOMETRY_ATTRIBUTES: { name: string; size: number; offset: number }[] = [
+  { name: "a_center", size: 3, offset: 0 },
+  { name: "a_tangent", size: 3, offset: 3 },
+  { name: "a_shape", size: 4, offset: 6 },
+  { name: "a_border_normal_0", size: 3, offset: 10 },
+  { name: "a_border_inward_0", size: 3, offset: 13 },
+  { name: "a_border_normal_1", size: 3, offset: 16 },
+  { name: "a_border_inward_1", size: 3, offset: 19 },
+];
+const CARD_RIBBON_COLOR_LOCATION = CARD_RIBBON_GEOMETRY_ATTRIBUTES.length;
+
+// A number as a GLSL float literal, to the float's own precision.
+function glsl_float(value: number): string {
+  return value.toPrecision(9);
+}
+
+// As ribbon.ts: the steepest tilt the fills' push covers, its cosine and tangent.
+const CARD_STEEPEST_PUSHED_TILT_RADIANS = (LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES * Math.PI) / 180;
+const CARD_SMALLEST_OUTLINE_TILT_COSINE = 1e-6;
+
+const CARD_RIBBON_VERTEX_SHADER = `
+attribute vec3 a_center;
+attribute vec3 a_tangent;
+attribute vec4 a_shape;
+attribute vec3 a_border_normal_0;
+attribute vec3 a_border_inward_0;
+attribute vec3 a_border_normal_1;
+attribute vec3 a_border_inward_1;
+attribute vec3 a_color;
+uniform mat4 u_view_projection;
+uniform vec3 u_right;
+uniform vec3 u_up;
+uniform vec3 u_forward;
+uniform vec3 u_eye;
+uniform float u_is_orthographic;
+varying vec3 v_color;
+varying vec3 v_world_position;
+// ribbon.ts outline_line_depth_pull.
+float outline_line_depth_pull(float half_width, float tilt_cosine) {
+  if (tilt_cosine >= ${glsl_float(Math.cos(CARD_STEEPEST_PUSHED_TILT_RADIANS))}) return 0.0;
+  float cosine = max(tilt_cosine, ${glsl_float(CARD_SMALLEST_OUTLINE_TILT_COSINE)});
+  float tilt_tangent = sqrt(1.0 - cosine * cosine) / cosine;
+  float pull = half_width * (tilt_tangent - ${glsl_float(Math.tan(CARD_STEEPEST_PUSHED_TILT_RADIANS))});
+  return min(pull, ${glsl_float(OUTLINE_LINE_DEPTH_PULL)} * sqrt(half_width / ${glsl_float(DEFAULT_LINE_HALF_WIDTH)}));
+}
+// ribbon.ts outline_pull_of_border_at, from the side's normal and inward direction at the sample.
+float border_outline_pull(vec3 normal, vec3 inward, vec3 toward_eye, float half_width) {
+  float rise_toward_eye = dot(inward, toward_eye);
+  if (rise_toward_eye <= 0.0) return 0.0;
+  float normal_length = length(normal);
+  if (normal_length == 0.0) return 0.0;
+  float tilt_cosine = abs(dot(normal, toward_eye)) / (normal_length * length(toward_eye));
+  return outline_line_depth_pull(half_width, tilt_cosine);
+}
+void main() {
+  float half_width = a_shape.w;
+  vec3 position;
+  if (a_shape.z > 0.5) {
+    // A cap vertex: its rim point, or the center (cos and sin 0).
+    position = a_center + (u_right * (a_shape.x * half_width) + u_up * (a_shape.y * half_width));
+  } else {
+    // A band vertex: the tangent projected onto the screen plane, its 2D perpendicular there.
+    float screen_x = dot(a_tangent, u_right);
+    float screen_y = dot(a_tangent, u_up);
+    float screen_length = length(vec2(screen_x, screen_y));
+    vec3 offset;
+    if (screen_length < ${glsl_float(1e-10)}) {
+      offset = u_right * half_width;
+    } else {
+      offset = u_right * ((-screen_y / screen_length) * half_width) + u_up * ((screen_x / screen_length) * half_width);
+    }
+    position = a_center + a_shape.x * offset;
+  }
+  vec3 toward_eye = u_is_orthographic > 0.5 ? -u_forward : u_eye - a_center;
+  float outline_pull = max(0.0, max(
+    border_outline_pull(a_border_normal_0, a_border_inward_0, toward_eye, half_width),
+    border_outline_pull(a_border_normal_1, a_border_inward_1, toward_eye, half_width)));
+  float depth_pull = max(0.0, half_width - ${glsl_float(DEFAULT_LINE_HALF_WIDTH)}) * ${glsl_float(Math.tan(CARD_STEEPEST_PUSHED_TILT_RADIANS))} + outline_pull;
+  if (depth_pull != 0.0) {
+    if (u_is_orthographic > 0.5) {
+      position = position - u_forward * depth_pull;
+    } else {
+      vec3 from_eye = position - u_eye;
+      float kept = 1.0 - depth_pull / dot(from_eye, u_forward);
+      position = u_eye + from_eye * kept;
+    }
+  }
+  gl_Position = u_view_projection * vec4(position, 1.0);
+  v_color = a_color;
+  v_world_position = position;
 }`;
 
 // Desktop app background: tweaks->background_rgb = gray 0.12 linear -> 0.384 sRGB.
@@ -167,6 +271,39 @@ export type LineRenderer = {
   overlay_line_vertex_count: number;
   overlay_triangle_buffer: WebGLBuffer; // edit-mode anchor/handle squares, depth-test-off
   overlay_triangle_vertex_count: number;
+  // The drawn strokes' ribbons finished on the card, drawn right before stroke_buffer.
+  card: CardRibbons;
+  // Whether render_frame leaves out every line (the stroke ribbons, the card ribbons, the
+  // eyeball lines and the preview): the debug picture without lines (sketchpad
+  // debug_draw_without_lines).
+  lines_are_hidden: boolean;
+};
+
+// The card ribbons (CARD_RIBBON_VERTEX_SHADER): their program, the geometry and color
+// buffers by vertex, the index buffer of the triangles drawn, and the camera they are
+// finished for.
+export type CardRibbonCamera = { right: V3; up: V3; forward: V3; eye: V3; is_orthographic: boolean };
+type CardRibbons = {
+  program: WebGLProgram;
+  u_view_projection: WebGLUniformLocation;
+  u_clip_plane: WebGLUniformLocation;
+  u_clip_enabled: WebGLUniformLocation;
+  u_right: WebGLUniformLocation;
+  u_up: WebGLUniformLocation;
+  u_forward: WebGLUniformLocation;
+  u_eye: WebGLUniformLocation;
+  u_is_orthographic: WebGLUniformLocation;
+  geometry_buffer: WebGLBuffer;
+  geometry_capacity_bytes: number;
+  color_buffer: WebGLBuffer;
+  color_capacity_bytes: number;
+  index_buffer: WebGLBuffer;
+  index_capacity_bytes: number;
+  index_count: number;
+  camera: CardRibbonCamera;
+  // Off for a frame whose strokes all went into stroke_buffer (sketchpad
+  // debug_what_is_drawn_at tags each line's vertices there).
+  is_drawn: boolean;
 };
 
 function compile_shader(gl: WebGLRenderingContext, type: number, source: string): WebGLShader {
@@ -179,10 +316,12 @@ function compile_shader(gl: WebGLRenderingContext, type: number, source: string)
   return shader;
 }
 
-function link_program(gl: WebGLRenderingContext, vertex_source: string, fragment_source: string): WebGLProgram {
+// `attribute_locations`: attribute names bound to locations 0, 1, ... before linking.
+function link_program(gl: WebGLRenderingContext, vertex_source: string, fragment_source: string, attribute_locations: string[] = []): WebGLProgram {
   const program = gl.createProgram()!;
   gl.attachShader(program, compile_shader(gl, gl.VERTEX_SHADER, vertex_source));
   gl.attachShader(program, compile_shader(gl, gl.FRAGMENT_SHADER, fragment_source));
+  attribute_locations.forEach((name, location) => gl.bindAttribLocation(program, location, name));
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     throw new Error(`program link failed: ${gl.getProgramInfoLog(program)}`);
@@ -232,6 +371,34 @@ export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
     overlay_line_vertex_count: 0,
     overlay_triangle_buffer: gl.createBuffer()!,
     overlay_triangle_vertex_count: 0,
+    card: create_card_ribbons(gl),
+    lines_are_hidden: false,
+  };
+}
+
+function create_card_ribbons(gl: WebGLRenderingContext): CardRibbons {
+  const attribute_locations = [...CARD_RIBBON_GEOMETRY_ATTRIBUTES.map((attribute) => attribute.name), "a_color"];
+  const program = link_program(gl, CARD_RIBBON_VERTEX_SHADER, FRAGMENT_SHADER, attribute_locations);
+  const uniform = (name: string): WebGLUniformLocation => gl.getUniformLocation(program, name)!;
+  return {
+    program,
+    u_view_projection: uniform("u_view_projection"),
+    u_clip_plane: uniform("u_clip_plane"),
+    u_clip_enabled: uniform("u_clip_enabled"),
+    u_right: uniform("u_right"),
+    u_up: uniform("u_up"),
+    u_forward: uniform("u_forward"),
+    u_eye: uniform("u_eye"),
+    u_is_orthographic: uniform("u_is_orthographic"),
+    geometry_buffer: gl.createBuffer()!,
+    geometry_capacity_bytes: 0,
+    color_buffer: gl.createBuffer()!,
+    color_capacity_bytes: 0,
+    index_buffer: gl.createBuffer()!,
+    index_capacity_bytes: 0,
+    index_count: 0,
+    camera: { right: { x: 1, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 }, forward: { x: 0, y: 0, z: -1 }, eye: { x: 0, y: 0, z: 0 }, is_orthographic: false },
+    is_drawn: true,
   };
 }
 
@@ -540,6 +707,100 @@ export function set_eyeball_stroke_meshes(renderer: LineRenderer, pulled_vertice
   renderer.eyeball_unpulled_stroke_vertex_count = unpulled_vertices.length / 6;
 }
 
+// Writes the vertices of `changed_ranges` of `data` (`floats_per_vertex` floats each, the
+// first `vertex_count` of them in use) into `buffer`, whose storage only grows; when the
+// vertices in use outgrow it, the storage is reallocated (at least doubled) and all of them
+// go in. Returns the buffer's capacity afterwards.
+function upload_vertex_ranges_into_growing_buffer(
+  gl: WebGLRenderingContext, buffer: WebGLBuffer, capacity_bytes: number, data: Float32Array, floats_per_vertex: number,
+  vertex_count: number, changed_ranges: readonly VertexRange[],
+): number {
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  const used_bytes = vertex_count * floats_per_vertex * Float32Array.BYTES_PER_ELEMENT;
+  if (used_bytes > capacity_bytes) {
+    const capacity_after = Math.max(used_bytes, 2 * capacity_bytes);
+    gl.bufferData(gl.ARRAY_BUFFER, capacity_after, gl.DYNAMIC_DRAW);
+    if (vertex_count > 0) gl.bufferSubData(gl.ARRAY_BUFFER, 0, data.subarray(0, vertex_count * floats_per_vertex));
+    return capacity_after;
+  }
+  for (const range of changed_ranges) {
+    if (range.count <= 0) continue;
+    const start = range.first * floats_per_vertex;
+    gl.bufferSubData(gl.ARRAY_BUFFER, start * Float32Array.BYTES_PER_ELEMENT, data.subarray(start, start + range.count * floats_per_vertex));
+  }
+  return capacity_bytes;
+}
+
+// The card ribbons' vertices (CARD_RIBBON_FLOATS_PER_VERTEX floats each in `geometry`, 3 in
+// `colors`), the first `vertex_count` in use: the vertices of `changed_geometry_ranges` and
+// `changed_color_ranges` differ from what the buffers hold, the rest is kept.
+export function set_card_ribbon_vertices(
+  renderer: LineRenderer, geometry: Float32Array, colors: Float32Array, vertex_count: number,
+  changed_geometry_ranges: readonly VertexRange[], changed_color_ranges: readonly VertexRange[],
+): void {
+  const gl = renderer.gl;
+  const card = renderer.card;
+  card.geometry_capacity_bytes = upload_vertex_ranges_into_growing_buffer(gl, card.geometry_buffer, card.geometry_capacity_bytes, geometry, CARD_RIBBON_FLOATS_PER_VERTEX, vertex_count, changed_geometry_ranges);
+  card.color_capacity_bytes = upload_vertex_ranges_into_growing_buffer(gl, card.color_buffer, card.color_capacity_bytes, colors, 3, vertex_count, changed_color_ranges);
+}
+
+// The card ribbons' triangles drawn, the first `index_count` of `indices`, kept until the
+// next call.
+export function set_card_ribbon_indices(renderer: LineRenderer, indices: Uint32Array, index_count: number): void {
+  const gl = renderer.gl;
+  const card = renderer.card;
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, card.index_buffer);
+  const used_bytes = index_count * Uint32Array.BYTES_PER_ELEMENT;
+  if (used_bytes > card.index_capacity_bytes) {
+    card.index_capacity_bytes = Math.max(used_bytes, 2 * card.index_capacity_bytes);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, card.index_capacity_bytes, gl.DYNAMIC_DRAW);
+  }
+  if (index_count > 0) gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, indices.subarray(0, index_count));
+  card.index_count = index_count;
+}
+
+// The camera the card ribbons are finished for in the next render_frame (ribbon.ts
+// ribbon_camera_basis), and whether they are drawn in it.
+export function set_card_ribbon_camera(renderer: LineRenderer, camera: CardRibbonCamera, is_drawn: boolean): void {
+  renderer.card.camera = camera;
+  renderer.card.is_drawn = is_drawn;
+}
+
+// Whether render_frame leaves out every line (LineRenderer lines_are_hidden).
+export function set_lines_hidden(renderer: LineRenderer, lines_are_hidden: boolean): void {
+  renderer.lines_are_hidden = lines_are_hidden;
+}
+
+// The card ribbons, with their program; leaves `program` in use and none of the card's
+// attribute arrays enabled.
+function draw_card_ribbons(renderer: LineRenderer, view_projection: Mat4, clip: ClipPlane | null): void {
+  const gl = renderer.gl;
+  const card = renderer.card;
+  const { right, up, forward, eye } = card.camera;
+  gl.useProgram(card.program);
+  gl.uniformMatrix4fv(card.u_view_projection, false, view_projection);
+  set_clip_plane_uniforms(gl, card.u_clip_plane, card.u_clip_enabled, clip);
+  gl.uniform3f(card.u_right, right.x, right.y, right.z);
+  gl.uniform3f(card.u_up, up.x, up.y, up.z);
+  gl.uniform3f(card.u_forward, forward.x, forward.y, forward.z);
+  gl.uniform3f(card.u_eye, eye.x, eye.y, eye.z);
+  gl.uniform1f(card.u_is_orthographic, card.camera.is_orthographic ? 1 : 0);
+  const stride = CARD_RIBBON_FLOATS_PER_VERTEX * Float32Array.BYTES_PER_ELEMENT;
+  gl.bindBuffer(gl.ARRAY_BUFFER, card.geometry_buffer);
+  CARD_RIBBON_GEOMETRY_ATTRIBUTES.forEach((attribute, location) => {
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, attribute.size, gl.FLOAT, false, stride, attribute.offset * Float32Array.BYTES_PER_ELEMENT);
+  });
+  gl.bindBuffer(gl.ARRAY_BUFFER, card.color_buffer);
+  gl.enableVertexAttribArray(CARD_RIBBON_COLOR_LOCATION);
+  gl.vertexAttribPointer(CARD_RIBBON_COLOR_LOCATION, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, card.index_buffer);
+  gl.drawElements(gl.TRIANGLES, card.index_count, gl.UNSIGNED_INT, 0);
+  // The other programs enable the arrays they read: leave none of ours enabled behind them.
+  for (let location = 0; location <= CARD_RIBBON_COLOR_LOCATION; location++) gl.disableVertexAttribArray(location);
+  gl.useProgram(renderer.program);
+}
+
 // The camera forward the fills are lit from in the next render_frame.
 export function set_surface_camera_forward(renderer: LineRenderer, camera_forward: V3): void {
   renderer.surface_camera_forward = camera_forward;
@@ -708,11 +969,17 @@ export function render_frame(renderer: LineRenderer, view_projection: Mat4, clip
     draw_shaded_surfaces(renderer, view_projection, clip);
     gl.useProgram(renderer.program);
   }
-  if (renderer.stroke_vertex_count > 0) {
+  const lines_are_drawn = !renderer.lines_are_hidden;
+  // The card ribbons are the drawn strokes the stroke mesh leaves out, in their order before
+  // the rest of it (the strokes the card cannot draw, the sphere outlines, the contours).
+  if (lines_are_drawn && renderer.card.is_drawn && renderer.card.index_count > 0) {
+    draw_card_ribbons(renderer, view_projection, clip);
+  }
+  if (lines_are_drawn && renderer.stroke_vertex_count > 0) {
     bind_interleaved_buffer(renderer, renderer.stroke_buffer);
     gl.drawArrays(gl.TRIANGLES, 0, renderer.stroke_vertex_count);
   }
-  if (renderer.eyeball_stroke_vertex_count > 0) {
+  if (lines_are_drawn && renderer.eyeball_stroke_vertex_count > 0) {
     if (has_eyeball_line_pass(renderer)) {
       draw_eyeball_lines(renderer, view_projection, clip);
     } else {
@@ -720,7 +987,7 @@ export function render_frame(renderer: LineRenderer, view_projection: Mat4, clip
       gl.drawArrays(gl.TRIANGLES, 0, renderer.eyeball_stroke_vertex_count);
     }
   }
-  if (renderer.preview_vertex_count > 1) {
+  if (lines_are_drawn && renderer.preview_vertex_count > 1) {
     bind_interleaved_buffer(renderer, renderer.preview_buffer);
     gl.drawArrays(gl.LINE_STRIP, 0, renderer.preview_vertex_count);
   }

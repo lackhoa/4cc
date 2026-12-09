@@ -32,20 +32,23 @@ import {
 } from "./boundary_contour";
 import { append_contour_ribbons_with_blend, cached_contour_width_blend, create_contour_width_blend_cache } from "./contour_width";
 import { describe_selection } from "./selection_readout";
-import { ViewPose, empty_view_pose, encode_view_link, view_pose_has_any_field } from "./view_link";
+import { LinkedSelection, ViewPose, empty_view_pose, encode_view_link, view_pose_has_any_field } from "./view_link";
 import { PageViewSettings, PageViewSettingsWriter, SavedPageViewSettings, create_page_view_settings_writer, default_page_view_settings, flush_page_view_settings_write, schedule_page_view_settings_write } from "./page_view_settings";
 import { VIEW_STATE_WRITE_INTERVAL_MS, ViewStateEntry, fetch_view_state_entry, post_view_state_entry, view_state_device_name } from "./view_state";
 import { ALWAYS_DRAWN_FACING_WITHIN_TURNS, DEFAULT_JUNCTION_WIDTH, stroke_is_always_drawn, stroke_is_drawn_whole_in_picture } from "./document";
-import { V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
+import { Mat4, V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
 import { WORLD_PER_MM } from "./reference_skull_view";
-import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_fractions, ribbon_milliseconds, stroke_length_fraction_at } from "./ribbon";
+import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_fractions, ribbon_camera_basis, ribbon_milliseconds, stroke_length_fraction_at } from "./ribbon";
+import { add_card_ribbon, begin_card_ribbon_frame, create_card_stroke_ribbons, finish_card_ribbon_frame } from "./card_stroke_ribbons";
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
 import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main_model_bone_part";
+import { SET_BONE_NAMES } from "./limb_bone_names";
+import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
-import { BACKGROUND_COLOR, ClipPlane, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_eyeball_stroke_meshes, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
+import { BACKGROUND_COLOR, ClipPlane, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_eyeball_stroke_meshes, set_lines_hidden, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
 // One vertex moved by wrap_skull_onto_skin: how it reached the mesh and how far it went.
 type WrapRow = { vertex: VertexId; method: MeshProjectionMethod; push_mm: number };
@@ -743,9 +746,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // (name_lines_of_edit_after_bones), against the document as the step began, so the names are
   // in the step's snapshot and undo and redo carry them. Every edit ends through here; only
   // a load that is not an edit ("changed elsewhere") calls end_history_step itself.
+  // Then marks every bone the edit touched "edited by hand" + today in the document's record
+  // (bone_making_record.ts), also in the step's snapshot: an undo takes the record back with
+  // the pieces.
   function end_edit_step(label: string, merge_into_same_label = false): void {
     if (history.pending !== null && editing_main_model_file()) {
-      name_lines_of_edit_after_bones(tablet_document, JSON.parse(history.pending) as TabletDocument);
+      const before_edit = JSON.parse(history.pending) as TabletDocument;
+      name_lines_of_edit_after_bones(tablet_document, before_edit);
+      const now = new Date();
+      for (const bone_name of bones_changed_by_edit(before_edit, tablet_document)) set_bone_making(tablet_document, bone_name, "edited by hand", now);
     }
     end_history_step(history, tablet_document, label, merge_into_same_label);
   }
@@ -888,11 +897,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     timed("frame.edit_overlay", rebuild_edit_overlay);
     const view_projection = camera_view_projection(camera, canvas.width / canvas.height);
     const clip = clip_plane.enabled ? clip_plane : null;
+    const eye = camera_eye(camera);
+    last_frame_drawn = { view_projection, clip, eye };
     timed("frame.draw", () => render_frame(renderer, view_projection, clip, () => {
-      draw_reference_model_translucent(renderer, view_projection, camera_eye(camera), clip);
+      draw_reference_model_translucent(renderer, view_projection, eye, clip);
     }));
     timed("frame.stroke_labels", rebuild_stroke_labels);
     timed("frame.selection_readout", refresh_selection_readout);
+    timed("frame.bone_name_panel", refresh_bone_name_panel);
     add_frame_timing("frame.total", frame_started_ms);
   }
 
@@ -976,6 +988,153 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     window.setTimeout(() => selection_readout.classList.remove(flash), 600);
   });
 
+  // Bone panel (bottom middle; plan-which-bone-each-drawn-piece-belongs-to.md step 2), on the
+  // main model file only (editing_main_model_file): the bone names of the selected lines and
+  // patch (converted_from_reference_bone), one row per name with how the bone was last made
+  // (bone_making_text), and on each a button that selects every line of that bone. A selection
+  // with unnamed pieces has a "no bone name" row. Lines only: the sketchpad selects one patch at
+  // most. Hidden when nothing is selected. Refreshed per frame like the selection readout; the
+  // rows are built again only when their text changes.
+  const bone_name_panel_style = document.createElement("style");
+  bone_name_panel_style.textContent = `
+    #bone_name_panel {
+      position: absolute; left: 50%; transform: translateX(-50%); bottom: max(12px, env(safe-area-inset-bottom));
+      z-index: 20; display: flex; flex-direction: column; gap: 6px; padding: 10px;
+      color: #ccc; font-size: 14px; background: #222228; border: 1px solid #444; border-radius: 8px;
+    }
+    #bone_name_panel[hidden] { display: none; }
+    #bone_name_panel .bone_row { display: flex; align-items: center; gap: 8px; }
+    #bone_name_panel .bone_making { color: #888; }
+    #bone_name_panel .empty { color: #666; }
+    #bone_name_panel button, #bone_name_panel select { padding: 4px 10px; font-size: 14px; color: #ccc;
+      background: #2a2a30; border: 1px solid #444; border-radius: 6px; }
+    #bone_name_panel select { align-self: flex-start; }
+    #bone_name_panel button:hover { color: #fff; border-color: #888; background: #3a3a42; }`;
+  document.head.appendChild(bone_name_panel_style);
+  const bone_name_panel = document.createElement("div");
+  bone_name_panel.id = "bone_name_panel";
+  bone_name_panel.hidden = true;
+  const bone_name_panel_rows = document.createElement("div");
+  bone_name_panel_rows.style.display = "contents";
+  // "set bone" (step 3): picks a name from SET_BONE_NAMES or "no bone" for the selection
+  // (set_bone_of_selection); shows "set bone" again after each pick.
+  const SET_BONE_PROMPT = "set bone";
+  const NO_BONE = "no bone";
+  const set_bone_select = document.createElement("select");
+  set_bone_select.title = "give the selected lines and patch this bone name, or no bone name (they then stay unnamed when edited)";
+  for (const name of [SET_BONE_PROMPT, NO_BONE, ...SET_BONE_NAMES]) set_bone_select.append(new Option(name, name));
+  set_bone_select.addEventListener("change", () => {
+    const picked = set_bone_select.value;
+    set_bone_select.value = SET_BONE_PROMPT;
+    // Off the select, so the keys (ctrl+z) go to the canvas again.
+    set_bone_select.blur();
+    if (picked === SET_BONE_PROMPT) return;
+    set_bone_of_selection(picked === NO_BONE ? null : picked);
+  });
+  bone_name_panel.append(bone_name_panel_rows, set_bone_select);
+  (canvas.offsetParent ?? document.body).append(bone_name_panel);
+  // The bone names of the selected lines and patch, in document order, with null for an
+  // unnamed piece (once, last); empty when no line or patch is selected.
+  function selected_bone_names(): (string | null)[] {
+    const names: (string | null)[] = [];
+    let has_unnamed = false;
+    const add_name = (name: string | undefined): void => {
+      if (name === undefined) has_unnamed = true;
+      else if (!names.includes(name)) names.push(name);
+    };
+    if (edit_state !== null) {
+      const selected_ids = new Set(selected_strokes());
+      for (const stroke of tablet_document.strokes) if (selected_ids.has(stroke.id)) add_name(stroke.converted_from_reference_bone);
+    }
+    if (selected_patch !== null) add_name(tablet_document.patches[selected_patch].converted_from_reference_bone);
+    if (has_unnamed) names.push(null);
+    return names;
+  }
+  // The panel's rows as text, one per line; "" = the panel is hidden.
+  function bone_name_panel_text(): string {
+    if (!editing_main_model_file()) return "";
+    return selected_bone_names().map((name) => name === null ? "no bone name" : `bone name: ${name} (${bone_making_text(tablet_document, name)})`).join("\n");
+  }
+  let bone_name_panel_shown_text = "";
+  function refresh_bone_name_panel(): void {
+    const text = bone_name_panel_text();
+    if (text === bone_name_panel_shown_text) return;
+    bone_name_panel_shown_text = text;
+    bone_name_panel.hidden = text === "";
+    if (text === "") return;
+    const rows = selected_bone_names().map((name) => {
+      const row = document.createElement("div");
+      row.className = "bone_row";
+      if (name === null) {
+        const empty = document.createElement("span");
+        empty.className = "empty";
+        empty.textContent = "no bone name";
+        row.append(empty);
+        return row;
+      }
+      const label = document.createElement("span");
+      label.textContent = `bone name: ${name}`;
+      const making = document.createElement("span");
+      making.className = "bone_making";
+      making.textContent = bone_making_text(tablet_document, name);
+      const select_button = document.createElement("button");
+      select_button.textContent = "select the whole bone";
+      select_button.title = `select every line named ${name}`;
+      select_button.addEventListener("click", () => {
+        select_whole_bone(name);
+        select_button.blur();
+      });
+      row.append(label, making, select_button);
+      return row;
+    });
+    bone_name_panel_rows.replaceChildren(...rows);
+  }
+  // Selects every line named `bone_name`, in document order (the first is the primary); no
+  // patch, no vertex. The side the selection is shown on stays.
+  function select_whole_bone(bone_name: string): void {
+    const stroke_ids = tablet_document.strokes.filter((stroke) => stroke.converted_from_reference_bone === bone_name).map((stroke) => stroke.id);
+    if (stroke_ids.length === 0) return;
+    selected_patch = null;
+    selected_vertex = null;
+    extra_vertex = null;
+    edit_state = begin_edit_state(stroke_ids[0]);
+    extra_selection = stroke_ids.slice(1);
+    request_render();
+  }
+  // Gives the selected lines and patch the bone name `bone_name`, or with null no bone name
+  // and is_set_to_no_bone (the automatic naming then leaves them alone). One undo step; its end
+  // (end_edit_step) marks the bones that lost or gained a piece "edited by hand".
+  // A patch that lists a changed line, not itself selected, follows its lines: it gets the
+  // name when all its lines now carry that one name, and "no bone" when all its lines are set
+  // to no bone. A patch whose lines are mixed keeps what it had.
+  function set_bone_of_selection(bone_name: string | null): void {
+    const set_piece = (piece: { converted_from_reference_bone?: string; is_set_to_no_bone?: true }): void => {
+      if (bone_name === null) {
+        delete piece.converted_from_reference_bone;
+        piece.is_set_to_no_bone = true;
+      } else {
+        piece.converted_from_reference_bone = bone_name;
+        delete piece.is_set_to_no_bone;
+      }
+    };
+    const stroke_ids = new Set(selected_strokes());
+    const patch = selected_patch === null ? null : tablet_document.patches[selected_patch];
+    begin_history_step(history, tablet_document);
+    for (const stroke of tablet_document.strokes) if (stroke_ids.has(stroke.id)) set_piece(stroke);
+    if (patch !== null) set_piece(patch);
+    const stroke_by_id_now = new Map(tablet_document.strokes.map((stroke) => [stroke.id, stroke]));
+    for (const other_patch of tablet_document.patches) {
+      if (other_patch === patch || !other_patch.strokes.some((stroke_id) => stroke_ids.has(stroke_id))) continue;
+      const lines = other_patch.strokes.map((stroke_id) => stroke_by_id_now.get(stroke_id)!);
+      const all_carry_the_name = bone_name !== null && lines.every((line) => line.converted_from_reference_bone === bone_name);
+      const all_set_to_no_bone = bone_name === null && lines.every((line) => line.is_set_to_no_bone === true);
+      if (all_carry_the_name || all_set_to_no_bone) set_piece(other_patch);
+    }
+    const pieces = [...[...stroke_ids].map((stroke_id) => `stroke ${stroke_id}`), ...(patch === null ? [] : [`patch ${patch.id}`])];
+    end_edit_step(`set bone ${bone_name ?? NO_BONE} on ${pieces.join(" ")}`);
+    request_render();
+  }
+
   function resize_canvas_to_display(): void {
     const dpr = window.devicePixelRatio;
     canvas.width = Math.round(canvas.clientWidth * dpr);
@@ -992,6 +1151,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const eyeball_stroke_sink = create_vertex_sink(1 << 12);
   const eyeball_unpulled_stroke_sink = create_vertex_sink(1 << 12);
   const surface_sink = create_vertex_sink(1 << 15);
+  // The drawn strokes' ribbons the graphics card finishes (card_stroke_ribbons.ts): every
+  // stroke side the card can draw, kept across frames; the stroke sink gets the rest.
+  const card_stroke_ribbons = create_card_stroke_ribbons();
+  // What render_now last drew with, for debug_draw_without_lines.
+  let last_frame_drawn: { view_projection: Mat4; clip: ClipPlane | null; eye: V3 } | null = null;
   // The run of vertices each drawn thing puts in the sinks, kept only while
   // debug_what_is_drawn_at builds its frame (what_is_drawn.ts); null on every other frame.
   let drawn_thing_tags: DrawnThingTag[] | null = null;
@@ -1061,6 +1225,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     strokes_drawn_on_stored_side.clear();
     strokes_drawn_on_mirrored_side.clear();
     const eye = camera_eye(camera);
+    // The card draws the stroke sides it can, except on debug_what_is_drawn_at's frame,
+    // which tags each line's vertices in the stroke sink: there every stroke goes in it.
+    const card_draws_strokes = drawn_thing_tags === null;
+    if (card_draws_strokes) begin_card_ribbon_frame(card_stroke_ribbons);
+    set_card_ribbon_camera(renderer, ribbon_camera_basis(camera), card_draws_strokes);
     add_frame_timing("strokes.setup", setup_started_ms);
     const pull_borders = timed("frame.outline_pull_borders", () => current_outline_pull_borders());
     // The lowest width the edit view draws: the default width, or in style mode the width
@@ -1203,7 +1372,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         const stored_side_pull_borders = outline_pull_borders_of_stroke(pull_borders, stroke.id, /* is_mirrored_side */ false);
         const ribbon_started_ms = performance.now();
         pull_borders_of_stroke_ms += ribbon_started_ms - phase_started_ms;
-        append_stroke_ribbon(stroke, tablet_document, camera, stored_side_color, stored_side_widths, stored_side_fades, tint, /* is_mirrored_side */ false, line_sink, stored_side_pull_borders);
+        const is_drawn_by_card = card_draws_strokes && !is_on_eyeball_bone
+          && add_card_ribbon(card_stroke_ribbons, stroke, tablet_document, /* is_mirrored_side */ false, stored_side_color, stored_side_widths, stored_side_fades, tint, stored_side_pull_borders);
+        if (!is_drawn_by_card) append_stroke_ribbon(stroke, tablet_document, camera, stored_side_color, stored_side_widths, stored_side_fades, tint, /* is_mirrored_side */ false, line_sink, stored_side_pull_borders);
         if (is_on_eyeball_bone) {
           append_stroke_ribbon(stroke, tablet_document, camera, stored_side_color, stored_side_widths, stored_side_fades, tint, /* is_mirrored_side */ false, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
         }
@@ -1218,7 +1389,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         const mirrored_side_pull_borders = outline_pull_borders_of_stroke(pull_borders, stroke.id, /* is_mirrored_side */ true);
         const ribbon_started_ms = performance.now();
         pull_borders_of_stroke_ms += ribbon_started_ms - phase_started_ms;
-        append_stroke_ribbon(stroke, tablet_document, camera, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, /* is_mirrored_side */ true, line_sink, mirrored_side_pull_borders);
+        const is_drawn_by_card = card_draws_strokes && !is_on_eyeball_bone
+          && add_card_ribbon(card_stroke_ribbons, stroke, tablet_document, /* is_mirrored_side */ true, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, mirrored_side_pull_borders);
+        if (!is_drawn_by_card) append_stroke_ribbon(stroke, tablet_document, camera, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, /* is_mirrored_side */ true, line_sink, mirrored_side_pull_borders);
         if (is_on_eyeball_bone) {
           append_stroke_ribbon(stroke, tablet_document, camera, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, /* is_mirrored_side */ true, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
         }
@@ -1266,6 +1439,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     add_frame_timing("strokes.spheres", spheres_started_ms);
     timed("frame.contours", () => append_contour_ribbons(pull_borders, vertices));
     timed("frame.upload", () => {
+      if (card_draws_strokes) finish_card_ribbon_frame(card_stroke_ribbons, renderer);
       set_stroke_mesh(renderer, vertex_sink_view(vertices));
       set_eyeball_stroke_meshes(renderer, vertex_sink_view(eyeball_stroke_sink), vertex_sink_view(eyeball_unpulled_stroke_sink));
     });
@@ -4679,7 +4853,36 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         selection_is_on_mirrored_side = view_pose.selected_stroke_is_on_mirrored_side && mirrored_side_is_drawn_now();
       }
     }
+    if (view_pose.linked_selection !== undefined) apply_linked_selection(view_pose.linked_selection, pose_source);
     request_render();
+  }
+  // The pieces a link selects (view_link.ts LinkedSelection; the bone list page's problem
+  // links): their layer becomes the active one (which drops the selection), then they become
+  // the selection, the first line the primary. A piece no longer in the document, or not on
+  // that layer, is left out with a warning.
+  function apply_linked_selection(linked_selection: LinkedSelection, pose_source: string): void {
+    if (linked_selection.layer !== active_layer) switch_active_layer(linked_selection.layer);
+    const stroke_ids = linked_selection.stroke_ids.filter((stroke_id) => {
+      const stroke = tablet_document.strokes.find((candidate) => candidate.id === stroke_id);
+      if (stroke !== undefined && stroke.layer === active_layer) return true;
+      console.warn(`${pose_source}: stroke ${stroke_id} is not in the document or not on the ${active_layer} layer`);
+      return false;
+    });
+    edit_state = stroke_ids.length === 0 ? null : begin_edit_state(stroke_ids[0]);
+    extra_selection = stroke_ids.slice(1);
+    selected_patch = null;
+    if (linked_selection.patch_id !== null) {
+      const patch_index = tablet_document.patches.findIndex((patch) => patch.id === linked_selection.patch_id);
+      if (patch_index >= 0 && patch_layer(tablet_document.patches[patch_index], tablet_document) === active_layer) selected_patch = patch_index;
+      else console.warn(`${pose_source}: patch ${linked_selection.patch_id} is not in the document or not on the ${active_layer} layer`);
+    }
+    const vertex_ids = linked_selection.vertex_ids.filter((vertex_id) => {
+      if (tablet_document.vertices.some((vertex) => vertex.id === vertex_id)) return true;
+      console.warn(`${pose_source}: no vertex ${vertex_id} in the document`);
+      return false;
+    });
+    selected_vertex = vertex_ids[0] ?? null;
+    extra_vertex = vertex_ids[1] ?? null;
   }
 
   // Layer panel (plan-skin-over-skull-study.md): the page's optional `#layer_panel`, a
@@ -5194,8 +5397,23 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       uploaded_surface_slices = null;
     },
     debug_what_is_drawn_at,
+    // The last frame's card ribbon work (card_stroke_ribbons.ts CardRibbonFrameStats).
+    debug_card_ribbon_stats: () => ({ ...card_stroke_ribbons.frame_stats }),
+    // Draws the last frame again without its lines (render.ts set_lines_hidden), left on the
+    // canvas until the next frame: where a picture differs from it, a line is drawn.
+    debug_draw_without_lines: () => {
+      if (last_frame_drawn === null) return;
+      const { view_projection, clip, eye } = last_frame_drawn;
+      set_lines_hidden(renderer, true);
+      render_frame(renderer, view_projection, clip, () => {
+        draw_reference_model_translucent(renderer, view_projection, eye, clip);
+      });
+      set_lines_hidden(renderer, false);
+    },
   });
   (window as unknown as { debug_selection_text: unknown }).debug_selection_text = selection_readout_text;
+  // The bone panel's rows as text ("" = hidden), as refresh_bone_name_panel shows them.
+  (window as unknown as { debug_bone_name_panel_text: unknown }).debug_bone_name_panel_text = bone_name_panel_text;
   // A link to this page that opens on the view it shows now (src/view_link.ts).
   (window as unknown as { debug_view_link: unknown }).debug_view_link = current_view_link;
   // The user whose saved view this tab reads and writes (setup.view_state); null when the
@@ -5210,6 +5428,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // function, not stored.
   Object.assign(window, {
     debug_edit_state: () => edit_state,
+    // The selected lines, the primary first.
+    debug_selected_stroke_ids: selected_strokes,
     debug_select_stroke: (stroke_id: StrokeId, handle: "p1" | "p2" | null = null) => {
       edit_state = begin_edit_state(stroke_id);
       edit_state.selected_handle = handle;
@@ -5218,6 +5438,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       extra_vertex = null;
       // Selected on its stored side, so debug_nudge_selected_handle moves it the stored way.
       selection_is_on_mirrored_side = false;
+      request_render();
+    },
+    // Selects one or two vertices (tap, ctrl-tap), keeping the selected lines, for the buttons
+    // that take a vertex (detach end, weld).
+    debug_select_vertices: (vertex: VertexId | null, other_vertex: VertexId | null = null) => {
+      selected_vertex = vertex;
+      extra_vertex = other_vertex;
       request_render();
     },
     debug_nudge_selected_handle: nudge_selected_handle,

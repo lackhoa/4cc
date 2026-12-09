@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bone list</title>
+<style>
+  #load_status.is_error { color: #ff7b7b; font-weight: bold; }
+  table.bone_table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .bone_table th { text-align: left; color: var(--muted); font-weight: normal; font-size: 13px; padding: 4px 8px; border-bottom: 1px solid var(--faded); }
+  .bone_table td { color: var(--ink); padding: 3px 8px; border-bottom: 1px solid #262a36; vertical-align: top; }
+  .bone_table td.number, .bone_table th.number { text-align: right; }
+  .bone_table tr.limb_heading td { color: var(--accent); font-weight: bold; padding-top: 14px; border-bottom: 1px solid var(--faded); }
+  /* A bone the drawing has nothing of: there, but faded. */
+  .bone_table tr.is_empty td { color: var(--muted); opacity: 0.6; }
+  .bone_table tr.block_members td { color: var(--muted); font-size: 13px; padding-left: 28px; }
+  .bone_table .made_by_hand { color: var(--orange); }
+  .bone_table .made_by_program { color: var(--teal); }
+  .bone_table .not_known { color: var(--muted); }
+  .bone_table td.problem_count { width: 4em; }
+  .bone_table td.has_problems { color: var(--yellow); font-weight: bold; }
+  .problem_links a { margin-right: 14px; white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Bone list</h1>
+  <p class="sub">Every bone of the reference skeleton's left arm and leg, in the order of the convert-bone-to-patches page, and what the main model holds of it: how many lines and patches carry its name, whether it was made by the program or edited by hand, and the day it last changed. "Not known" is a bone that was in the model before this was recorded. Under each block, the bones it stands for. This page only reads the drawing; it never changes it. <a href="/">main menu</a></p>
+
+  <section>
+    <!-- Filled by main.ts: which drawing, then the counts. -->
+    <p id="load_status">reading the drawing ...</p>
+    <table class="bone_table" id="bone_table" hidden>
+      <thead>
+        <tr><th>bone</th><th class="number">lines</th><th class="number">patches</th><th>made</th><th>last changed</th><th>its own page</th></tr>
+      </thead>
+      <tbody id="bone_table_body"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Problems</h2>
+    <p class="hint">What is out of order in the bone names. Each link opens the drawing with those pieces selected, on their layer. Lines set to "no bone" are never a problem; skull and skin lines need no name.</p>
+    <!-- Filled by main.ts: one row per kind, its count and its links. -->
+    <p id="problems_summary"></p>
+    <table class="bone_table" id="problem_table" hidden>
+      <tbody id="problem_table_body"></tbody>
+    </table>
+  </section>
+</main>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>
