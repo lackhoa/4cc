@@ -512,7 +512,22 @@ export type TabletDocument = {
   // saved before the field carry no key and load as before, so the format version is
   // unchanged.
   bone_making_by_name?: Record<string, BoneMaking>;
+  // The imported meshes (ImportedMesh): bones brought in from a reference file as they
+  // are, by pointer. Absent = none; files saved before the field carry no key and load as
+  // before, so the format version is unchanged.
+  imported_meshes?: ImportedMesh[];
 };
+
+// An imported mesh (plan-bones-as-imported-meshes.md): a triangle mesh that is an object of
+// the model and lives in a reference file; the model keeps only the pointer to it, which
+// file and which object in it (Q3). `reference_file` is a file name in
+// data/reference-models/ ("z-anatomy-body-skeleton.obj"), `object_name` the name on the
+// object's `o` line ("Femur.l"). Only the stored side is listed, by its `.l` object
+// (STORED_SIDE_OBJECT_SUFFIX); the other side is drawn as its mirror image across x = 0,
+// like the mirror picture of the lines (Q5). An object with no side suffix lies on the
+// midline and has no mirror image. The draw page draws it with the reference bones and
+// leaves the same object (and its `.r` partner) out of them (drawing_page_meshes.ts).
+export type ImportedMesh = { reference_file: string; object_name: string };
 
 // How a bone was last made (plan-which-bone-each-drawn-piece-belongs-to.md Q9): written by
 // the convert-bone-to-patches page ("by program"), or changed by hand on the main model page
