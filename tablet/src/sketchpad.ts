@@ -3875,8 +3875,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (selected_patch === null && selected_vertex === null && delete_is_locked()) {
       delete_lock_reason = `the selected line bounds ${patches_label(patch_ids_deleted_with_selected_strokes())}: del asks, then deletes that too`;
     }
-    if (selected_patch === null && selected_vertex !== null && pin_is_locked(tablet_document, selected_vertex)) {
-      delete_lock_reason = `this vertex is a corner of ${patches_label(patch_ids_with_corner_at_vertex(selected_vertex))}: del asks, then deletes that too`;
+    if (selected_patch === null && selected_vertex !== null) {
+      // The vertex is locked (pin_is_locked) when it is a corner of any patch: one walk over
+      // the patches answers both (each resolves the patch's fill, ~9 ms on ~950 patches).
+      const corner_patch_ids = patch_ids_with_corner_at_vertex(selected_vertex);
+      if (corner_patch_ids.length > 0) delete_lock_reason = `this vertex is a corner of ${patches_label(corner_patch_ids)}: del asks, then deletes that too`;
     }
     // del does nothing while two kinds are selected together: a vertex and a
     // line (line plan Q2), or a patch with either (surface plan Q2).
