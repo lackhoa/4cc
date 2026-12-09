@@ -29,6 +29,10 @@ type CardRibbonSide = {
   fades: Float64Array;
   tint_color: Rgb;
   tint_width_index: number;
+  // Whether the fields above hold what it was last built from (false for a new side). Not
+  // sample_count > 0: a side the card does not draw never gets a sample count, and was then
+  // prepared again every frame.
+  is_built: boolean;
   // Whether the card draws it (prepare_card_ribbon gave samples); if not the caller draws it.
   is_drawn_by_card: boolean;
   first_vertex: number;
@@ -122,11 +126,12 @@ export function add_card_ribbon(
     side = new_side();
     sides.set(stroke.id, side);
   }
-  const is_geometry_same = side.sample_count > 0 && shape_is_same(side, shape) && values_are_same(side.widths, widths) && borders_are_same(side.borders, borders);
+  const is_geometry_same = side.is_built && shape_is_same(side, shape) && values_are_same(side.widths, widths) && borders_are_same(side.borders, borders);
   const is_look_same = is_geometry_same && look_is_same(side, color, fades, tint);
   if (!is_look_same) {
     const sample_count = prepare_card_ribbon(shape, is_mirrored_side, color, widths, fades, tint, outline_pull_borders);
     remember_build(side, shape, widths, borders, color, fades, tint);
+    side.is_built = true;
     side.is_drawn_by_card = sample_count !== null;
     if (sample_count !== null) {
       if (sample_count !== side.sample_count) move_side_to_new_place(card, side, sample_count);
@@ -155,6 +160,7 @@ function new_side(): CardRibbonSide {
     fades: new Float64Array(4),
     tint_color: { r: 0, g: 0, b: 0 },
     tint_width_index: -1,
+    is_built: false,
     is_drawn_by_card: false,
     first_vertex: 0,
     vertex_count: 0,
