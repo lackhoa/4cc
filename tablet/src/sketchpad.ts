@@ -21,6 +21,7 @@ import { begin_history_step, cancel_history_step, clear_history, create_history_
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
 import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
 import { join_refusal_reason, merge_adjacent_strokes } from "./stroke_merge";
+import { merge_patches_across_lines, merge_patches_refusal_reason } from "./patch_merge";
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
 import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, pick_patch, patch_junction_vertices, resolve_patch_fill, pin_is_locked, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
@@ -2142,7 +2143,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
 
   const line_button = document.getElementById("line_button") as HTMLButtonElement;
   const patch_button = document.getElementById("patch_button") as HTMLButtonElement;
-  const join_button = document.getElementById("join_button") as HTMLButtonElement;
+  const merge_patches_button = document.getElementById("merge_patches_button") as HTMLButtonElement;
   const split_button = document.getElementById("split_button") as HTMLButtonElement;
   const smooth_button = document.getElementById("smooth_button") as HTMLButtonElement;
   const pin_button = document.getElementById("pin_button") as HTMLButtonElement;
@@ -2510,16 +2511,18 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_armed_tool("line");
     line_start_vertex = selected_vertex;
   });
+  // Merge (W) (plan-merge-patches-and-one-word-merge.md): one button for the two merges,
+  // whichever the selection is. Two points: weld. Two lines: join.
   // Weld: with two vertices selected (tap A, ctrl-tap B), A is welded into B:
   // A's stroke ends move onto B, B stays where it is and takes the selection.
   // Hidden when the pair is refused (see vertex_can_weld_into).
-  const weld_button = document.getElementById("weld_button") as HTMLButtonElement;
+  const merge_button = document.getElementById("merge_button") as HTMLButtonElement;
   function selected_weld_pair(): { vertex: VertexId; target_vertex: VertexId } | null {
     if (selected_vertex === null || extra_vertex === null) return null;
     if (!vertex_can_weld_into(tablet_document, selected_vertex, extra_vertex)) return null;
     return { vertex: selected_vertex, target_vertex: extra_vertex };
   }
-  // The weld button and key W share this, so the two never weld differently;
+  // The merge button and key W share this, so the two never weld differently;
   // W welds exactly when the button is shown (selected_weld_pair, refresh_lock_buttons).
   function weld_selected_pair(): void {
     const pair = selected_weld_pair();
@@ -2527,12 +2530,30 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     reset_blink_before_edit();
     begin_history_step(history, tablet_document);
     weld_vertex_into(tablet_document, pair.vertex, pair.target_vertex);
-    end_edit_step(`weld vertex ${pair.vertex} into ${pair.target_vertex}`);
+    end_edit_step(`merge point ${pair.vertex} into ${pair.target_vertex}`);
     selected_vertex = pair.target_vertex;
     extra_vertex = null;
     request_render();
   }
-  weld_button.addEventListener("click", weld_selected_pair);
+  // The merge button shows for a weldable pair of points or for two lines (refresh_lock_buttons).
+  function merge_fits_selection(): boolean {
+    return selected_weld_pair() !== null || single_extra_stroke() !== null;
+  }
+  // The merge button and key W: weld the two points, else join the two lines. A refused
+  // join says why (the greyed button's tooltip, and a notice for W).
+  function merge_selected(): void {
+    if (selected_weld_pair() !== null) {
+      weld_selected_pair();
+      return;
+    }
+    const refusal = selected_join_refusal_reason();
+    if (refusal !== null) {
+      show_change_notice(`no merge: ${refusal}`);
+      return;
+    }
+    join_selected_lines();
+  }
+  merge_button.addEventListener("click", merge_selected);
   // Patch: fill the selected strokes (primary + extras, 2 or more). Which fill
   // they get is derived per frame from their corners (patch.ts).
   patch_button.addEventListener("click", () => {
@@ -2560,16 +2581,61 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
 
   // Join: the primary and the one extra merge into one cubic (they must share
   // a vertex); the merged stroke keeps the primary's id and stays selected.
-  join_button.addEventListener("click", () => {
+  function join_selected_lines(): void {
     const other = single_extra_stroke();
     if (edit_state === null || other === null || join_refusal_reason(tablet_document, edit_state.stroke_id, other) !== null) return;
     reset_blink_before_edit(); // the merged curve is fitted to the two drawn curves
     begin_history_step(history, tablet_document);
     const merged_id = merge_adjacent_strokes(tablet_document, edit_state.stroke_id, other);
-    end_edit_step(`join strokes ${edit_state.stroke_id} ${other}`);
+    end_edit_step(`merge lines ${edit_state.stroke_id} ${other}`);
     if (merged_id === null) return; // not adjacent (or a closed loop): selection kept
     edit_state = begin_edit_state(merged_id);
     extra_selection = [];
+    request_render();
+  }
+
+  // Merge patches (plan-merge-patches-and-one-word-merge.md): the selected lines between
+  // two patches go, the patches beside each become one, and the outline lines through the
+  // removed lines' ends join where they run on (patch_merge.ts). One undo step. Greyed out
+  // with the reason when refused.
+  function merge_patches_fits_selection(): boolean {
+    if (selected_vertex !== null || selected_patch !== null) return false;
+    const lines = selected_strokes();
+    return lines.some((line_id) => tablet_document.patches.some((patch) => patch.strokes.includes(line_id)));
+  }
+  // The refusal costs a copy of the document and a trial merge (~0.2 s on the main model),
+  // and the buttons refresh on every render: kept until the selection or the document
+  // changes. While a gesture is under way (history.pending) the last answer stands.
+  let merge_patches_refusal_cache: { key: string; snapshot: string | undefined; reason: string | null } | null = null;
+  function selected_merge_patches_refusal_reason(): string | null {
+    const key = [
+      selected_strokes().join(","), history.position, history.entries.length,
+      tablet_document.next_stroke_id, tablet_document.next_patch_id, tablet_document.strokes.length, tablet_document.patches.length,
+    ].join("|");
+    const snapshot = history.entries[history.position]?.snapshot;
+    const cache = merge_patches_refusal_cache;
+    if (cache !== null && cache.key === key && (history.pending !== null || cache.snapshot === snapshot)) return cache.reason;
+    const reason = merge_patches_refusal_reason(tablet_document, selected_strokes());
+    merge_patches_refusal_cache = { key, snapshot, reason };
+    return reason;
+  }
+  merge_patches_button.addEventListener("click", () => {
+    if (!merge_patches_fits_selection()) return;
+    const lines = selected_strokes();
+    const refusal = selected_merge_patches_refusal_reason();
+    if (refusal !== null) {
+      show_change_notice(`no merge: ${refusal}`);
+      return;
+    }
+    reset_blink_before_edit();
+    begin_history_step(history, tablet_document);
+    const merged = merge_patches_across_lines(tablet_document, lines);
+    end_edit_step(`merge patches across lines ${lines.join(" ")}`);
+    if (merged === null) return;
+    // The selected lines are gone, and lines joined in step 2 were renamed.
+    edit_state = null;
+    extra_selection = [];
+    selected_patch = null;
     request_render();
   });
 
@@ -3936,15 +4002,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_button_availability(
       delete_button, !patch_and_other_selected && (selected_patch !== null || (line_or_vertex_selected && !vertex_and_line_selected)), delete_lock_reason, true,
     );
-    set_button_availability(weld_button, selected_weld_pair() !== null, null);
+    // Merge: two points weld (never refused while shown), two lines join (greyed when refused).
+    const merges_points = selected_weld_pair() !== null;
+    set_button_availability(merge_button, merge_fits_selection(), merges_points ? null : selected_join_refusal_reason());
+    const merge_patches_fits = merge_patches_fits_selection();
+    set_button_availability(merge_patches_button, merge_patches_fits, merge_patches_fits ? selected_merge_patches_refusal_reason() : null);
     const detach_end_pair = selected_detach_end_pair();
     set_button_availability(
       detach_end_button, detach_end_pair !== null,
       detach_end_pair !== null && stroke_bounds_a_patch(tablet_document, detach_end_pair.stroke_id)
         ? `the selected line bounds a patch, ${DELETE_PATCH_FIRST}` : null,
-    );
-    set_button_availability(
-      join_button, two_lines_selected, selected_join_refusal_reason(),
     );
     // The pin button pins the selected vertex + line / patch pair when there is one;
     // the unpin lock only matters when it would unpin.
@@ -4141,10 +4208,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (event.key === "v") toggle_picture_view();
     if (event.key === "m") toggle_mirrored_side_shown(); // nothing while the document is not mirrored
     if (event.key === "k") document_toggle_always_drawn();
-    // W welds while the weld button is shown (a weldable pair of vertices is selected, in
-    // style mode too); otherwise it turns style mode on / off, as the "style" button.
+    // W merges while the merge button is shown (a weldable pair of vertices or two lines
+    // are selected, in style mode too; a refused join says why); otherwise it turns style
+    // mode on / off, as the "style" button.
     if (event.key === "w") {
-      if (selected_weld_pair() !== null) weld_selected_pair();
+      if (merge_fits_selection()) merge_selected();
       else style_button.click();
     }
   });
