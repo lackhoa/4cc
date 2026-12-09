@@ -26,6 +26,8 @@ import {
   reference_bone_in_document, reference_bone_is_held, remove_reference_bone_from_document,
 } from "../../src/convert_reference_bone_meshes_to_patches";
 import { Layer, TabletDocument, empty_document } from "../../src/document";
+import { bone_making_of, set_bone_making } from "../../src/bone_making_record";
+import { bone_list_order_of_limb } from "../../src/limb_bone_names";
 import { MIRRORED_SIDE_OBJECT_SUFFIX, STORED_SIDE_OBJECT_SUFFIX, is_arm_bone_name, is_leg_bone_name, load_body_skeleton_obj_world } from "../../src/drawing_page_meshes";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "../../src/gestures";
 import { HeadMeshes, SURFACE_COLOR, create_head_meshes, draw_head_meshes, update_head_meshes } from "../../src/head_meshes";
@@ -100,6 +102,11 @@ const start_empty_label = document.getElementById("start_empty_label") as HTMLLa
 const start_empty_checkbox = document.getElementById("start_empty") as HTMLInputElement;
 const write_button = document.getElementById("write_button") as HTMLButtonElement;
 const write_message = document.getElementById("write_message") as HTMLParagraphElement;
+// Shown after "write" refused a bone recorded "edited by hand" or "not known"; its text says
+// what it removes. Hidden again when the pick or the drawing changes (hide_write_over_offer).
+const write_over_hand_edits_button = document.getElementById("write_over_hand_edits_button") as HTMLButtonElement;
+// The bone and the drawing the shown write-over button is for; null while it is hidden.
+let write_over_offer: { bone_name: string; drawing_name: string } | null = null;
 
 const camera: OrbitCamera = default_camera();
 const gl = canvas.getContext("webgl");
@@ -158,28 +165,6 @@ function triangle_positions_of_pick(skeleton: RawObjMesh, pick: BonePick): V3[] 
     for (const index of triangle_indices_by_object_name.get(object_name) ?? []) positions.push(skeleton.positions[index]);
   }
   return positions;
-}
-
-// The order of a limb's rows in the bone list, from the body outward. Names the file does
-// not have (the thumb and the big toe have no middle phalanx) are simply never matched.
-function bone_list_order_of_limb(limb: "arm" | "leg"): string[] {
-  const ordinals = ["first", "second", "third", "fourth", "fifth"];
-  const capitalized_ordinals = ordinals.map((ordinal) => ordinal[0].toUpperCase() + ordinal.slice(1));
-  const phalanx_segments = ["Proximal", "Middle", "Distal"];
-  let names: string[] = [];
-  if (limb === "arm") {
-    const metacarpals = capitalized_ordinals.map((ordinal) => `${ordinal} metacarpal bone`);
-    const finger_phalanges = ordinals.flatMap((ordinal) => phalanx_segments.map((segment) => `${segment} phalanx of ${ordinal} finger of hand`));
-    names = ["Scapula", "Humerus", "Radius", "Ulna", "wrist_block", ...metacarpals, ...finger_phalanges];
-  } else {
-    const metatarsals = capitalized_ordinals.map((ordinal) => `${ordinal} metatarsal bone`);
-    const toe_phalanges = ordinals.flatMap((ordinal) => phalanx_segments.map((segment) => `${segment} phalanx of ${ordinal} finger of foot`));
-    names = ["Femur", "Patella", "Tibia", "Fibula", "Talus", "Calcaneus", "midfoot_block", ...metatarsals, "Sesamoid bones of foot", ...toe_phalanges];
-  }
-  return names.map((name) => {
-    if (name.endsWith("_block")) return name;
-    return name + STORED_SIDE_OBJECT_SUFFIX;
-  });
 }
 
 // The rows of one limb in list order: its block and every bone of the stored side that is
@@ -271,7 +256,13 @@ function scroll_bone_list_to_row(name: string): void {
   bone_list.scrollTop = row_top - bone_list.clientHeight / 2;
 }
 
+function hide_write_over_offer(): void {
+  write_over_offer = null;
+  write_over_hand_edits_button.hidden = true;
+}
+
 function pick_bone(name: string): void {
+  if (name !== picked_bone_name) hide_write_over_offer();
   picked_bone_name = name;
   update_bone_list_marks();
   scroll_bone_list_to_row(name);
@@ -594,7 +585,11 @@ function hanging_piece_text(piece: HangingPiece): string {
 // already holds the bone has it replaced, after a yes, unless something hangs on it. After
 // a saved write the drawing is read again for the done rows, and the next row that is not
 // done is picked; a write that is not saved stays on the bone.
-async function write_converted_bone(): Promise<void> {
+// A held bone the drawing records as "edited by hand", or has no record of ("not known"), is
+// not replaced: the write stops and shows the write-over button, which calls this with
+// `is_writing_over_hand_edits` (and then asks nothing more: its text said what it removes).
+async function write_converted_bone(is_writing_over_hand_edits: boolean): Promise<void> {
+  hide_write_over_offer();
   if (shown === null) return;
   const drawing_name = drawing_name_input.value.trim();
   if (drawing_name === "") {
@@ -641,14 +636,27 @@ async function write_converted_bone(): Promise<void> {
         show_write_message(`${new Date().toLocaleTimeString()}: not written: ${written.pick.name} is already in "${drawing_name}", and something drawn there by hand hangs on it (${hanging.length}): ${hanging.map(hanging_piece_text).join(", ")}. Delete that on the draw page first, then write again.`, true, null);
         return;
       }
-      const question = `${written.pick.name} is already in the drawing: ${existing_bone.patch_ids.length} patches, ${existing_bone.stroke_ids.length} lines. Replace it? Changes you made to it by hand are lost.`;
-      if (!window.confirm(question)) {
-        show_write_message(`${new Date().toLocaleTimeString()}: not written: ${written.pick.name} is already in "${drawing_name}" and was kept as it is.`, false, null);
+      const making = bone_making_of(target_document, written.pick.name);
+      const is_made_by_program = making !== null && making.made === "by program";
+      if (!is_made_by_program && !is_writing_over_hand_edits) {
+        const making_text = making === null ? "not known" : `${making.made}, ${making.changed_on}`;
+        show_write_message(`${new Date().toLocaleTimeString()}: not written: ${written.pick.name} in "${drawing_name}" is recorded as ${making_text}, not as made by program, so "write" keeps it. The second button writes over it.`, true, null);
+        write_over_offer = { bone_name: written.pick.name, drawing_name };
+        write_over_hand_edits_button.textContent = `write over the hand edits: removes ${existing_bone.stroke_ids.length} lines, ${existing_bone.patch_ids.length} patches of ${written.pick.name}`;
+        write_over_hand_edits_button.hidden = false;
         return;
+      }
+      if (!is_writing_over_hand_edits) {
+        const question = `${written.pick.name} is already in the drawing: ${existing_bone.patch_ids.length} patches, ${existing_bone.stroke_ids.length} lines. Replace it? Changes you made to it by hand are lost.`;
+        if (!window.confirm(question)) {
+          show_write_message(`${new Date().toLocaleTimeString()}: not written: ${written.pick.name} is already in "${drawing_name}" and was kept as it is.`, false, null);
+          return;
+        }
       }
       remove_reference_bone_from_document(target_document, existing_bone);
     }
     const new_patch_ids = add_converted_bone_to_document(target_document, written.converted, written.pick.name);
+    set_bone_making(target_document, written.pick.name, "by program", new Date());
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     // No base revision = a new file: the server refuses to replace a file without one.
     if (base_revision !== null) headers["X-Base-Revision"] = base_revision;
@@ -709,10 +717,22 @@ points_per_ring_slider.addEventListener("input", update_conversion);
 for (const checkbox of [bone_checkbox, surfaces_checkbox, lines_checkbox, skeleton_checkbox, done_bones_checkbox]) checkbox.addEventListener("change", draw);
 whole_body_button.addEventListener("click", frame_camera_on_whole_body);
 this_bone_button.addEventListener("click", frame_camera_on_picked_bone);
-drawing_name_input.addEventListener("input", update_start_empty_visibility);
+drawing_name_input.addEventListener("input", () => {
+  hide_write_over_offer();
+  update_start_empty_visibility();
+});
 // On leaving the field (or enter), not on every key: each read fetches the whole drawing.
 drawing_name_input.addEventListener("change", () => void read_done_bone_names());
-write_button.addEventListener("click", () => void write_converted_bone());
+write_button.addEventListener("click", () => void write_converted_bone(false));
+write_over_hand_edits_button.addEventListener("click", () => {
+  // NOTE: the offer is for one bone of one drawing; anything else picked since does not get it.
+  const offer = write_over_offer;
+  if (offer === null || offer.bone_name !== shown?.pick.name || offer.drawing_name !== drawing_name_input.value.trim()) {
+    hide_write_over_offer();
+    return;
+  }
+  void write_converted_bone(true);
+});
 window.addEventListener("resize", draw);
 attach_camera_controls();
 update_start_empty_visibility();

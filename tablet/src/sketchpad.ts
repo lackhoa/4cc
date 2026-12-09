@@ -42,6 +42,9 @@ import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_
 import { add_card_ribbon, begin_card_ribbon_frame, create_card_stroke_ribbons, finish_card_ribbon_frame } from "./card_stroke_ribbons";
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
+import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main_model_bone_part";
+import { SET_BONE_NAMES } from "./limb_bone_names";
+import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
 import { BACKGROUND_COLOR, ClipPlane, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_eyeball_stroke_meshes, set_lines_hidden, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
@@ -222,6 +225,26 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const renderer = create_line_renderer(gl);
   const persistence = create_persistence_state(setup.default_document_name, setup.storage_key_prefix, setup.document_url ?? null);
   const history = create_history_state();
+  // Until the startup load below has finished, the page takes no input but the menu button:
+  // no pen, mouse, keys, buttons, sliders, undo or redo. An edit made before the load went
+  // into the empty drawing, and its undo entry outlived the load, so an undo after the load
+  // brought the empty drawing back and the autosave wrote it over the file (reproduced
+  // 2026-12-09, tmp/edit_before_document_load_check.mjs). Capture phase on the window:
+  // before every other handler, which then does not run. Autosave itself waits for the
+  // load too (persistence.ts `ready`).
+  let document_is_loading = true;
+  for (const type of ["pointerdown", "keydown", "click", "input", "change"] as const) {
+    window.addEventListener(type, (event) => {
+      if (!document_is_loading) return;
+      if (event.target instanceof Element && event.target.closest("#pages_button") !== null) return;
+      event.stopImmediatePropagation();
+      // A browser chord (Ctrl+R) or an F key still does what the browser does, as during an extrude.
+      const is_browser_key = event instanceof KeyboardEvent && (event.ctrlKey || event.metaKey || event.altKey || /^F\d+$/.test(event.key));
+      if (!is_browser_key) event.preventDefault();
+      // A pen that went down on the canvas now and comes up after the load is no tap.
+      if (event.type === "pointerdown" && event.target === canvas) pen_gesture_is_swallowed = true;
+    }, true);
+  }
   // The view settings the page opens on (src/page_view_settings.ts): the saved ones, or the
   // defaults of a page that saves none. The states below start from them;
   // current_page_view_settings reads them back for the write.
@@ -707,6 +730,34 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     return history.position >= 0 ? history.entries[history.position].snapshot : null;
   }
 
+  // Whether the document open is the main model at its own file (any page editing
+  // `skull-zanatomy` there edits the main model: skull-draw, skin-draw, /draw/?document=...),
+  // not a part of it at another address (the one-bone page, document_address). Asked per edit:
+  // the document switcher can change the document under the page.
+  function editing_main_model_file(): boolean {
+    if (persistence.current_document_name !== MAIN_MODEL_DOCUMENT_NAME) return false;
+    const address = persistence.document_address;
+    return address === null || address.name !== persistence.current_document_name;
+  }
+
+  // Ends an edit's history step (end_history_step). On the main model, first names the lines
+  // and patches the edit made or brought onto a bone after that bone
+  // (name_lines_of_edit_after_bones), against the document as the step began, so the names are
+  // in the step's snapshot and undo and redo carry them. Every edit ends through here; only
+  // a load that is not an edit ("changed elsewhere") calls end_history_step itself.
+  // Then marks every bone the edit touched "edited by hand" + today in the document's record
+  // (bone_making_record.ts), also in the step's snapshot: an undo takes the record back with
+  // the pieces.
+  function end_edit_step(label: string, merge_into_same_label = false): void {
+    if (history.pending !== null && editing_main_model_file()) {
+      const before_edit = JSON.parse(history.pending) as TabletDocument;
+      name_lines_of_edit_after_bones(tablet_document, before_edit);
+      const now = new Date();
+      for (const bone_name of bones_changed_by_edit(before_edit, tablet_document)) set_bone_making(tablet_document, bone_name, "edited by hand", now);
+    }
+    end_history_step(history, tablet_document, label, merge_into_same_label);
+  }
+
   // TOUR pen-stroke-to-ribbon/render-request-to-frame
   // Pen down, every move of the line tool and pen up all end here. What must
   // see each change runs now, synchronously: the derived data (midline, pins),
@@ -852,6 +903,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }));
     timed("frame.stroke_labels", rebuild_stroke_labels);
     timed("frame.selection_readout", refresh_selection_readout);
+    timed("frame.bone_name_panel", refresh_bone_name_panel);
     add_frame_timing("frame.total", frame_started_ms);
   }
 
@@ -934,6 +986,153 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     selection_readout.classList.add(flash);
     window.setTimeout(() => selection_readout.classList.remove(flash), 600);
   });
+
+  // Bone panel (bottom middle; plan-which-bone-each-drawn-piece-belongs-to.md step 2), on the
+  // main model file only (editing_main_model_file): the bone names of the selected lines and
+  // patch (converted_from_reference_bone), one row per name with how the bone was last made
+  // (bone_making_text), and on each a button that selects every line of that bone. A selection
+  // with unnamed pieces has a "no bone name" row. Lines only: the sketchpad selects one patch at
+  // most. Hidden when nothing is selected. Refreshed per frame like the selection readout; the
+  // rows are built again only when their text changes.
+  const bone_name_panel_style = document.createElement("style");
+  bone_name_panel_style.textContent = `
+    #bone_name_panel {
+      position: absolute; left: 50%; transform: translateX(-50%); bottom: max(12px, env(safe-area-inset-bottom));
+      z-index: 20; display: flex; flex-direction: column; gap: 6px; padding: 10px;
+      color: #ccc; font-size: 14px; background: #222228; border: 1px solid #444; border-radius: 8px;
+    }
+    #bone_name_panel[hidden] { display: none; }
+    #bone_name_panel .bone_row { display: flex; align-items: center; gap: 8px; }
+    #bone_name_panel .bone_making { color: #888; }
+    #bone_name_panel .empty { color: #666; }
+    #bone_name_panel button, #bone_name_panel select { padding: 4px 10px; font-size: 14px; color: #ccc;
+      background: #2a2a30; border: 1px solid #444; border-radius: 6px; }
+    #bone_name_panel select { align-self: flex-start; }
+    #bone_name_panel button:hover { color: #fff; border-color: #888; background: #3a3a42; }`;
+  document.head.appendChild(bone_name_panel_style);
+  const bone_name_panel = document.createElement("div");
+  bone_name_panel.id = "bone_name_panel";
+  bone_name_panel.hidden = true;
+  const bone_name_panel_rows = document.createElement("div");
+  bone_name_panel_rows.style.display = "contents";
+  // "set bone" (step 3): picks a name from SET_BONE_NAMES or "no bone" for the selection
+  // (set_bone_of_selection); shows "set bone" again after each pick.
+  const SET_BONE_PROMPT = "set bone";
+  const NO_BONE = "no bone";
+  const set_bone_select = document.createElement("select");
+  set_bone_select.title = "give the selected lines and patch this bone name, or no bone name (they then stay unnamed when edited)";
+  for (const name of [SET_BONE_PROMPT, NO_BONE, ...SET_BONE_NAMES]) set_bone_select.append(new Option(name, name));
+  set_bone_select.addEventListener("change", () => {
+    const picked = set_bone_select.value;
+    set_bone_select.value = SET_BONE_PROMPT;
+    // Off the select, so the keys (ctrl+z) go to the canvas again.
+    set_bone_select.blur();
+    if (picked === SET_BONE_PROMPT) return;
+    set_bone_of_selection(picked === NO_BONE ? null : picked);
+  });
+  bone_name_panel.append(bone_name_panel_rows, set_bone_select);
+  (canvas.offsetParent ?? document.body).append(bone_name_panel);
+  // The bone names of the selected lines and patch, in document order, with null for an
+  // unnamed piece (once, last); empty when no line or patch is selected.
+  function selected_bone_names(): (string | null)[] {
+    const names: (string | null)[] = [];
+    let has_unnamed = false;
+    const add_name = (name: string | undefined): void => {
+      if (name === undefined) has_unnamed = true;
+      else if (!names.includes(name)) names.push(name);
+    };
+    if (edit_state !== null) {
+      const selected_ids = new Set(selected_strokes());
+      for (const stroke of tablet_document.strokes) if (selected_ids.has(stroke.id)) add_name(stroke.converted_from_reference_bone);
+    }
+    if (selected_patch !== null) add_name(tablet_document.patches[selected_patch].converted_from_reference_bone);
+    if (has_unnamed) names.push(null);
+    return names;
+  }
+  // The panel's rows as text, one per line; "" = the panel is hidden.
+  function bone_name_panel_text(): string {
+    if (!editing_main_model_file()) return "";
+    return selected_bone_names().map((name) => name === null ? "no bone name" : `bone name: ${name} (${bone_making_text(tablet_document, name)})`).join("\n");
+  }
+  let bone_name_panel_shown_text = "";
+  function refresh_bone_name_panel(): void {
+    const text = bone_name_panel_text();
+    if (text === bone_name_panel_shown_text) return;
+    bone_name_panel_shown_text = text;
+    bone_name_panel.hidden = text === "";
+    if (text === "") return;
+    const rows = selected_bone_names().map((name) => {
+      const row = document.createElement("div");
+      row.className = "bone_row";
+      if (name === null) {
+        const empty = document.createElement("span");
+        empty.className = "empty";
+        empty.textContent = "no bone name";
+        row.append(empty);
+        return row;
+      }
+      const label = document.createElement("span");
+      label.textContent = `bone name: ${name}`;
+      const making = document.createElement("span");
+      making.className = "bone_making";
+      making.textContent = bone_making_text(tablet_document, name);
+      const select_button = document.createElement("button");
+      select_button.textContent = "select the whole bone";
+      select_button.title = `select every line named ${name}`;
+      select_button.addEventListener("click", () => {
+        select_whole_bone(name);
+        select_button.blur();
+      });
+      row.append(label, making, select_button);
+      return row;
+    });
+    bone_name_panel_rows.replaceChildren(...rows);
+  }
+  // Selects every line named `bone_name`, in document order (the first is the primary); no
+  // patch, no vertex. The side the selection is shown on stays.
+  function select_whole_bone(bone_name: string): void {
+    const stroke_ids = tablet_document.strokes.filter((stroke) => stroke.converted_from_reference_bone === bone_name).map((stroke) => stroke.id);
+    if (stroke_ids.length === 0) return;
+    selected_patch = null;
+    selected_vertex = null;
+    extra_vertex = null;
+    edit_state = begin_edit_state(stroke_ids[0]);
+    extra_selection = stroke_ids.slice(1);
+    request_render();
+  }
+  // Gives the selected lines and patch the bone name `bone_name`, or with null no bone name
+  // and is_set_to_no_bone (the automatic naming then leaves them alone). One undo step; its end
+  // (end_edit_step) marks the bones that lost or gained a piece "edited by hand".
+  // A patch that lists a changed line, not itself selected, follows its lines: it gets the
+  // name when all its lines now carry that one name, and "no bone" when all its lines are set
+  // to no bone. A patch whose lines are mixed keeps what it had.
+  function set_bone_of_selection(bone_name: string | null): void {
+    const set_piece = (piece: { converted_from_reference_bone?: string; is_set_to_no_bone?: true }): void => {
+      if (bone_name === null) {
+        delete piece.converted_from_reference_bone;
+        piece.is_set_to_no_bone = true;
+      } else {
+        piece.converted_from_reference_bone = bone_name;
+        delete piece.is_set_to_no_bone;
+      }
+    };
+    const stroke_ids = new Set(selected_strokes());
+    const patch = selected_patch === null ? null : tablet_document.patches[selected_patch];
+    begin_history_step(history, tablet_document);
+    for (const stroke of tablet_document.strokes) if (stroke_ids.has(stroke.id)) set_piece(stroke);
+    if (patch !== null) set_piece(patch);
+    const stroke_by_id_now = new Map(tablet_document.strokes.map((stroke) => [stroke.id, stroke]));
+    for (const other_patch of tablet_document.patches) {
+      if (other_patch === patch || !other_patch.strokes.some((stroke_id) => stroke_ids.has(stroke_id))) continue;
+      const lines = other_patch.strokes.map((stroke_id) => stroke_by_id_now.get(stroke_id)!);
+      const all_carry_the_name = bone_name !== null && lines.every((line) => line.converted_from_reference_bone === bone_name);
+      const all_set_to_no_bone = bone_name === null && lines.every((line) => line.is_set_to_no_bone === true);
+      if (all_carry_the_name || all_set_to_no_bone) set_piece(other_patch);
+    }
+    const pieces = [...[...stroke_ids].map((stroke_id) => `stroke ${stroke_id}`), ...(patch === null ? [] : [`patch ${patch.id}`])];
+    end_edit_step(`set bone ${bone_name ?? NO_BONE} on ${pieces.join(" ")}`);
+    request_render();
+  }
 
   function resize_canvas_to_display(): void {
     const dpr = window.devicePixelRatio;
@@ -2154,7 +2353,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       else delete stroke.on_surface;
     }
     refit_on_surface_stroke_control_points(tablet_document, switched_on);
-    end_history_step(history, tablet_document, `${turn_on ? "set" : "clear"} on surface strokes ${strokes.join(" ")}`);
+    end_edit_step(`${turn_on ? "set" : "clear"} on surface strokes ${strokes.join(" ")}`);
     request_render();
   });
   const one_handle_button = document.getElementById("one_handle_button") as HTMLButtonElement;
@@ -2171,7 +2370,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     reset_blink_before_edit(); // the smooth knots it re-aims read the lines' ends
     begin_history_step(history, tablet_document);
     set_strokes_have_one_handle(tablet_document, strokes, turn_on);
-    end_history_step(history, tablet_document, `${turn_on ? "one handle" : "two handles"} on strokes ${strokes.join(" ")}`);
+    end_edit_step(`${turn_on ? "one handle" : "two handles"} on strokes ${strokes.join(" ")}`);
     request_render();
   });
   const duplicate_button = document.getElementById("duplicate_button") as HTMLButtonElement;
@@ -2196,7 +2395,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const world_shift = v3_scale(world_right, DUPLICATE_SHIFT_PIXELS * camera_world_units_per_pixel(camera, canvas.clientHeight));
     begin_history_step(history, tablet_document);
     const copies = duplicate_strokes(tablet_document, strokes, world_shift);
-    end_history_step(history, tablet_document, `duplicate strokes ${strokes.join(" ")}`);
+    end_edit_step(`duplicate strokes ${strokes.join(" ")}`);
     selected_patch = null;
     selected_vertex = null;
     extra_vertex = null;
@@ -2364,7 +2563,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (!wait.has_moved) return;
     extrude_wait = null;
     extrude_button?.classList.remove("armed");
-    end_history_step(history, tablet_document, "extrude");
+    end_edit_step("extrude");
   }
   extrude_button?.addEventListener("click", begin_extrude);
   // While extrude waits, any other button press only gives it up (capture phase: before
@@ -2413,7 +2612,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const turn_on = !stroke_is_always_drawn(stroke_by_id(tablet_document, edit_state.stroke_id));
     begin_history_step(history, tablet_document);
     set_strokes_always_drawn(tablet_document, strokes, turn_on);
-    end_history_step(history, tablet_document, `${turn_on ? "always drawn" : "construction"} on strokes ${strokes.join(" ")}`);
+    end_edit_step(`${turn_on ? "always drawn" : "construction"} on strokes ${strokes.join(" ")}`);
     refresh_always_drawn_button_armed();
     refresh_style_panel(); // its facing within row shows the same limit
     request_render();
@@ -2475,7 +2674,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       reset_blink_before_edit();
       begin_history_step(history, tablet_document);
       const stroke_id = add_straight_stroke(tablet_document, selected_vertex, extra_vertex, active_layer);
-      end_history_step(history, tablet_document, `add line ${stroke_id}`);
+      end_edit_step(`add line ${stroke_id}`);
       selected_vertex = null;
       extra_vertex = null;
       edit_state = begin_edit_state(stroke_id);
@@ -2502,7 +2701,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     reset_blink_before_edit();
     begin_history_step(history, tablet_document);
     weld_vertex_into(tablet_document, pair.vertex, pair.target_vertex);
-    end_history_step(history, tablet_document, `weld vertex ${pair.vertex} into ${pair.target_vertex}`);
+    end_edit_step(`weld vertex ${pair.vertex} into ${pair.target_vertex}`);
     selected_vertex = pair.target_vertex;
     extra_vertex = null;
     request_render();
@@ -2521,7 +2720,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     begin_history_step(history, tablet_document);
     add_patch(tablet_document, [edit_state.stroke_id, ...extra_selection]);
-    end_history_step(history, tablet_document, `make patch [${[edit_state.stroke_id, ...extra_selection].join(" ")}]`);
+    end_edit_step(`make patch [${[edit_state.stroke_id, ...extra_selection].join(" ")}]`);
     edit_state = null;
     extra_selection = [];
     request_render();
@@ -2541,7 +2740,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     reset_blink_before_edit(); // the merged curve is fitted to the two drawn curves
     begin_history_step(history, tablet_document);
     const merged_id = merge_adjacent_strokes(tablet_document, edit_state.stroke_id, other);
-    end_history_step(history, tablet_document, `join strokes ${edit_state.stroke_id} ${other}`);
+    end_edit_step(`join strokes ${edit_state.stroke_id} ${other}`);
     if (merged_id === null) return; // not adjacent (or a closed loop): selection kept
     edit_state = begin_edit_state(merged_id);
     extra_selection = [];
@@ -2575,7 +2774,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       smooth_strokes(tablet_document, edit_state.stroke_id, other); // no shared vertex: nothing
       label = `smooth strokes ${edit_state.stroke_id} ${other}`;
     }
-    end_history_step(history, tablet_document, label);
+    end_edit_step(label);
     request_render();
   });
 
@@ -2587,7 +2786,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     reset_blink_before_edit();
     begin_history_step(history, tablet_document);
     straighten_strokes(tablet_document, selected_strokes());
-    end_history_step(history, tablet_document, `straighten strokes ${selected_strokes().join(" ")}`);
+    end_edit_step(`straighten strokes ${selected_strokes().join(" ")}`);
     request_render();
   });
 
@@ -2610,7 +2809,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const new_stroke = split_stroke(tablet_document, stroke_id, pin.t, vertex, cut_length_fraction);
     if (new_stroke === null) return; // pin within the end guard: nothing to record
     drop_unused_patch_strokes(tablet_document); // a patch that used one side of the cut keeps only that half
-    end_history_step(history, tablet_document, `split stroke ${stroke_id} at vertex ${vertex}`);
+    end_edit_step(`split stroke ${stroke_id} at vertex ${vertex}`);
     request_render();
   });
 
@@ -2629,7 +2828,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       reset_blink_before_edit(); // the vertex stays where it is stored, so it is shown there first
       begin_history_step(history, tablet_document);
       unpin_vertices(tablet_document, [unpinned_vertex]);
-      end_history_step(history, tablet_document, `unpin vertex ${unpinned_vertex}`);
+      end_edit_step(`unpin vertex ${unpinned_vertex}`);
       request_render();
       return;
     }
@@ -2654,7 +2853,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     reset_blink_before_edit(); // the new vertex is placed where the old one is drawn
     begin_history_step(history, tablet_document);
     selected_vertex = detach_stroke_end_from_weld(tablet_document, pair.stroke_id, pair.vertex);
-    end_history_step(history, tablet_document, `detach line ${pair.stroke_id} from vertex ${pair.vertex}`);
+    end_edit_step(`detach line ${pair.stroke_id} from vertex ${pair.vertex}`);
     request_render();
   });
 
@@ -2676,7 +2875,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     reset_blink_before_edit(); // the pin goes to the nearest point of the drawn line
     begin_history_step(history, tablet_document);
     pin_vertex_to_stroke(tablet_document, pair.vertex, pair.stroke_id);
-    end_history_step(history, tablet_document, `pin vertex ${pair.vertex} to line ${pair.stroke_id}`);
+    end_edit_step(`pin vertex ${pair.vertex} to line ${pair.stroke_id}`);
     request_render();
   }
 
@@ -2703,7 +2902,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     begin_history_step(history, tablet_document);
     pin_vertex_to_surface(tablet_document, pair.vertex, patch, nearest.u, nearest.v);
     // The label says the patch's list position, as the selection readout does.
-    end_history_step(history, tablet_document, `pin vertex ${pair.vertex} to surface ${pair.patch_index}`);
+    end_edit_step(`pin vertex ${pair.vertex} to surface ${pair.patch_index}`);
     request_render();
   }
 
@@ -2744,7 +2943,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       flagged.midline = true;
       unpin_vertices(tablet_document, claimed_vertices);
     }
-    end_history_step(history, tablet_document, label);
+    end_edit_step(label);
     request_render();
   });
 
@@ -2847,7 +3046,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (!stroke_is_touched(stroke)) return;
     begin_history_step(history, tablet_document);
     make_stroke_untouched(stroke);
-    end_history_step(history, tablet_document, `make untouched stroke ${stroke.id}`);
+    end_edit_step(`make untouched stroke ${stroke.id}`);
     request_render();
   });
   // Transfer style: the first selected line (the one this panel shows) gives its width
@@ -2859,7 +3058,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (edit_state === null || extra_selection.length === 0) return;
     begin_history_step(history, tablet_document);
     transfer_stroke_style(tablet_document, edit_state.stroke_id, extra_selection);
-    end_history_step(history, tablet_document, `transfer style of stroke ${edit_state.stroke_id} to ${extra_selection.join(" ")}`);
+    end_edit_step(`transfer style of stroke ${edit_state.stroke_id} to ${extra_selection.join(" ")}`);
     request_render();
   });
   style_panel.append(style_panel_empty, style_panel_controls);
@@ -2995,7 +3194,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function commit_widths_edit(label: string): void {
     if (!width_edit_pending || edit_state === null) return;
     width_edit_pending = false;
-    end_history_step(history, tablet_document, label, true);
+    end_edit_step(label, true);
     request_render();
   }
   // After a width edit of the selected line: new lines get the width the panel's width
@@ -3066,7 +3265,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function commit_facing_within_edit(): void {
     if (!facing_within_edit_pending || edit_state === null) return;
     facing_within_edit_pending = false;
-    end_history_step(history, tablet_document, `set facing within stroke ${edit_state.stroke_id}`, true);
+    end_edit_step(`set facing within stroke ${edit_state.stroke_id}`, true);
     request_render();
   }
   facing_within_slider.addEventListener("input", () => apply_facing_within_to_selected_stroke(Number(facing_within_slider.value)));
@@ -3438,7 +3637,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     reset_blink_before_edit(); // the step is added to the vertex's drawn position
     begin_history_step(history, tablet_document);
     move_vertex(tablet_document, selected_vertex, v3_add(vertex_position(tablet_document, selected_vertex), delta));
-    end_history_step(history, tablet_document, `nudge vertex ${selected_vertex}`, true); // a run of nudges = one entry
+    end_edit_step(`nudge vertex ${selected_vertex}`, true); // a run of nudges = one entry
     request_render();
   }
   // Keyboard nudge of the selected handle (plan-sketchpad-selection-revamp.md
@@ -3472,7 +3671,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (JSON.stringify([nudged_stroke.d0, nudged_stroke.d3]) !== offsets_before) {
       refit_on_surface_stroke_control_points(tablet_document, [nudged_stroke.id]);
     }
-    end_history_step(history, tablet_document, `nudge handle ${handle} of stroke ${edit_state.stroke_id}`, true);
+    end_edit_step(`nudge handle ${handle} of stroke ${edit_state.stroke_id}`, true);
     request_render();
   }
   window.addEventListener("keydown", (event) => {
@@ -3781,7 +3980,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       pen_orbit_last_screen = null;
       selected_vertex_drag_last_screen = null;
       hover_screen = position;
-      end_history_step(history, tablet_document, pen_history_label, pen_history_merge);
+      end_edit_step(pen_history_label, pen_history_merge);
       // A loop paused by an edit plays again ANIMATION_RESUME_DELAY_MS after this.
       animation_playback_pen_or_slider_up(animation_playback, performance.now());
       request_render();
@@ -3809,7 +4008,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     begin_history_step(history, tablet_document);
     if (name.trim() === "") delete named.name;
     else named.name = name.trim();
-    end_history_step(history, tablet_document, `name ${what.toLowerCase()} ${named.id} "${name.trim()}"`);
+    end_edit_step(`name ${what.toLowerCase()} ${named.id} "${name.trim()}"`);
     request_render();
   });
 
@@ -3946,7 +4145,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       const deleted = tablet_document.patches[selected_patch];
       tablet_document.patches.splice(selected_patch, 1);
       drop_surface_pins_of_missing_patches(tablet_document); // its points on surface become free vertices
-      end_history_step(history, tablet_document, `delete patch [${deleted.strokes.join(" ")}]`);
+      end_edit_step(`delete patch [${deleted.strokes.join(" ")}]`);
       selected_patch = null;
       request_render();
       return;
@@ -3967,7 +4166,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       unpin_vertices(tablet_document, [deleted_vertex]);
       delete vertex_by_id(tablet_document, selected_vertex).name;
       garbage_collect_vertices(tablet_document);
-      end_history_step(history, tablet_document, `delete vertex ${selected_vertex}`);
+      end_edit_step(`delete vertex ${selected_vertex}`);
       selected_vertex = null;
       extra_vertex = null;
       request_render();
@@ -3981,7 +4180,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     begin_history_step(history, tablet_document);
     for (const stroke_id of deleted_strokes) delete_stroke(tablet_document, stroke_id);
-    end_history_step(history, tablet_document, `delete strokes [${deleted_strokes.join(" ")}]`);
+    end_edit_step(`delete strokes [${deleted_strokes.join(" ")}]`);
     edit_state = null;
     extra_selection = [];
     selected_vertex = null;
@@ -4720,7 +4919,22 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     selected_patch = null;
     set_armed_tool(null);
     clear_history(history); // history is per-document (Q5)
-    await switch_document(persistence, tablet_document, camera, name);
+    // Same as at startup: no input while the new file is on its way. An edit made then went
+    // into the cleared drawing with an undo entry holding that empty drawing, so an undo
+    // after the fetch brought it back and the autosave wrote it over the new file
+    // (reproduced 2026-12-09, tmp/edit_during_document_switch_check.mjs). The gate also
+    // keeps a second switch from starting while this one runs.
+    document_is_loading = true;
+    try {
+      await switch_document(persistence, tablet_document, camera, name);
+      // The switched-to document is where undo stops.
+      clear_history(history);
+    } finally {
+      // A switch that fails (the file could not be fetched or applied) still gives the page
+      // back: it shows the cleared drawing with autosave OFF (switch_document says so), so
+      // edits from then on are never written; the docs panel can switch again.
+      document_is_loading = false;
+    }
     request_render();
   }
 
@@ -4841,6 +5055,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       history.pending = null;
       return false;
     }
+    // Not an edit of this page: what was saved elsewhere is taken as it is, never named here.
     end_history_step(history, tablet_document, "changed elsewhere");
     // Before the render request: the new entry is what the server has, not an edit to save.
     persistence.history_snapshot = current_history_snapshot();
@@ -4914,6 +5129,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   if (setup.view_state !== undefined) saved_view_state_entry_request = fetch_view_state_entry(setup.view_state.page_name, setup.view_state.user_name);
   const missing_document_is_expected = setup.missing_document_is_expected === true;
   void load_current_document_on_startup(persistence, tablet_document, camera, missing_document_is_expected).then(async () => {
+    // The loaded document is where undo stops: nothing from before the load can be undone
+    // back into the tab (the input gate at the top of start_sketchpad keeps edits out anyway).
+    clear_history(history);
+    document_is_loading = false;
     if (active_layer_waits_for_document) {
       active_layer = first_layer_with_strokes(tablet_document);
       active_layer_waits_for_document = false;
@@ -4925,6 +5144,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     setup.on_document_edited?.(tablet_document);
     const saved_view_state_entry = await saved_view_state_entry_request;
     apply_opening_view(saved_view_state_entry);
+  }).finally(() => {
+    // A load that threw (not one that failed: that resolves with autosave OFF) still gives
+    // the page back; `ready` stays false, so nothing typed from then on is saved.
+    document_is_loading = false;
   });
   void setup.load_reference_mesh().then((mesh) => {
     reference_mesh = mesh;
@@ -4963,7 +5186,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       move_vertex(tablet_document, vertex_id, projection.position);
       rows.push({ vertex: vertex_id, method: projection.method, push_mm: v3_length(v3_sub(projection.position, position)) / WORLD_PER_MM });
     }
-    end_history_step(history, tablet_document, "wrap");
+    end_edit_step("wrap");
     request_render();
     return rows;
   }
@@ -5092,6 +5315,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     },
   });
   (window as unknown as { debug_selection_text: unknown }).debug_selection_text = selection_readout_text;
+  // The bone panel's rows as text ("" = hidden), as refresh_bone_name_panel shows them.
+  (window as unknown as { debug_bone_name_panel_text: unknown }).debug_bone_name_panel_text = bone_name_panel_text;
   // A link to this page that opens on the view it shows now (src/view_link.ts).
   (window as unknown as { debug_view_link: unknown }).debug_view_link = current_view_link;
   // The user whose saved view this tab reads and writes (setup.view_state); null when the
@@ -5106,6 +5331,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // function, not stored.
   Object.assign(window, {
     debug_edit_state: () => edit_state,
+    // The selected lines, the primary first.
+    debug_selected_stroke_ids: selected_strokes,
     debug_select_stroke: (stroke_id: StrokeId, handle: "p1" | "p2" | null = null) => {
       edit_state = begin_edit_state(stroke_id);
       edit_state.selected_handle = handle;
@@ -5114,6 +5341,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       extra_vertex = null;
       // Selected on its stored side, so debug_nudge_selected_handle moves it the stored way.
       selection_is_on_mirrored_side = false;
+      request_render();
+    },
+    // Selects one or two vertices (tap, ctrl-tap), keeping the selected lines, for the buttons
+    // that take a vertex (detach end, weld).
+    debug_select_vertices: (vertex: VertexId | null, other_vertex: VertexId | null = null) => {
+      selected_vertex = vertex;
+      extra_vertex = other_vertex;
       request_render();
     },
     debug_nudge_selected_handle: nudge_selected_handle,

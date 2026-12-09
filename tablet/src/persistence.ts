@@ -156,6 +156,7 @@ export function clear_document_in_place(tablet_document: TabletDocument): void {
   tablet_document.patches.length = 0;
   tablet_document.animations.length = 0;
   delete tablet_document.is_mirrored_across_midline;
+  delete tablet_document.bone_making_by_name;
 }
 
 // v1 stroke: d0 a free V3 defining the plane, d3 in the (u2 = p3 - p1, v)
@@ -430,6 +431,8 @@ export function apply_document_state(json: string, tablet_document: TabletDocume
     else tablet_document.patches.push(patch);
   }
   if (parsed.document.is_mirrored_across_midline === true) tablet_document.is_mirrored_across_midline = true;
+  // Files saved before the bone making record carry no key: every bone is "not known".
+  if (parsed.document.bone_making_by_name !== undefined) tablet_document.bone_making_by_name = parsed.document.bone_making_by_name;
   // Files saved before spheres carry no `spheres` key: no spheres.
   tablet_document.spheres.push(...(parsed.document.spheres ?? []));
   // Files saved before animations carry no `animations` key: no loops.
