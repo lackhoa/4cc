@@ -222,6 +222,24 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const renderer = create_line_renderer(gl);
   const persistence = create_persistence_state(setup.default_document_name, setup.storage_key_prefix, setup.document_url ?? null);
   const history = create_history_state();
+  // Until the startup load below has finished, the page takes no input but the menu button:
+  // no pen, mouse, keys, buttons, sliders, undo or redo. An edit made before the load went
+  // into the empty drawing, and its undo entry outlived the load, so an undo after the load
+  // brought the empty drawing back and the autosave wrote it over the file (reproduced
+  // 2026-12-09, tmp/edit_before_document_load_check.mjs). Capture phase on the window:
+  // before every other handler, which then does not run. Autosave itself waits for the
+  // load too (persistence.ts `ready`).
+  let document_is_loading = true;
+  for (const type of ["pointerdown", "keydown", "click", "input", "change"] as const) {
+    window.addEventListener(type, (event) => {
+      if (!document_is_loading) return;
+      if (event.target instanceof Element && event.target.closest("#pages_button") !== null) return;
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      // A pen that went down on the canvas now and comes up after the load is no tap.
+      if (event.type === "pointerdown" && event.target === canvas) pen_gesture_is_swallowed = true;
+    }, true);
+  }
   // The view settings the page opens on (src/page_view_settings.ts): the saved ones, or the
   // defaults of a page that saves none. The states below start from them;
   // current_page_view_settings reads them back for the write.
@@ -4920,6 +4938,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   if (setup.view_state !== undefined) saved_view_state_entry_request = fetch_view_state_entry(setup.view_state.page_name, setup.view_state.user_name);
   const missing_document_is_expected = setup.missing_document_is_expected === true;
   void load_current_document_on_startup(persistence, tablet_document, camera, missing_document_is_expected).then(async () => {
+    // The loaded document is where undo stops: nothing from before the load can be undone
+    // back into the tab (the input gate at the top of start_sketchpad keeps edits out anyway).
+    clear_history(history);
+    document_is_loading = false;
     if (active_layer_waits_for_document) {
       active_layer = first_layer_with_strokes(tablet_document);
       active_layer_waits_for_document = false;
