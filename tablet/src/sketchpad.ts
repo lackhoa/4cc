@@ -5504,7 +5504,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       kept_contour_ribbons = new WeakMap();
     },
     // The lock buttons find a vertex's patches by resolving every patch's fill, as before
-    // step 7g (a check compares the buttons both ways).
+    // step 7g (to compare by hand; tmp/check_corner_patches_7g.ts compares the two walks).
     debug_set_lock_buttons_use_resolved_fills: (use_resolved_fills: boolean) => {
       debug_lock_buttons_use_resolved_fills = use_resolved_fills;
     },

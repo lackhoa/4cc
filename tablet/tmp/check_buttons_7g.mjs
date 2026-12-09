@@ -146,9 +146,19 @@ try {
       ...pick_spread(ends_of_patch_strokes, 40), ...pick_spread(ends_of_other_strokes, 15), ...pick_spread([...pinned], 15),
       ...pick_spread(tablet_document.vertices.filter((vertex) => vertex.name !== undefined).map((vertex) => vertex.id), 5),
     ];
+    // panels.buttons of one render request with the selection as it is (after it is recorded).
+    const refresh_timing = () => {
+      window.debug_reset_frame_timings();
+      window.debug_request_render();
+      return buttons_milliseconds()["panels.buttons"] ?? 0;
+    };
+    timings.selected_pinned_vertex = [];
+    timings.selected_vertex = [];
+    timings.selected_line = [];
     for (const vertex of vertices) {
       window.debug_select_vertices(vertex, null);
       record(`vertex ${vertex}`);
+      (pinned.has(vertex) ? timings.selected_pinned_vertex : timings.selected_vertex).push(refresh_timing());
     }
     window.debug_select_vertices(null, null);
     // Lines, alone and with a vertex.
@@ -157,6 +167,7 @@ try {
     for (const stroke_id of strokes) {
       window.debug_select_stroke(stroke_id);
       record(`line ${stroke_id}`);
+      timings.selected_line.push(refresh_timing());
       const stroke = tablet_document.strokes.find((candidate) => candidate.id === stroke_id);
       window.debug_select_vertices(stroke.p0_vertex, null);
       record(`line ${stroke_id} + its vertex ${stroke.p0_vertex}`);
@@ -250,6 +261,10 @@ try {
   const with_lock_reason = result.states.filter((state) => state.buttons.some((button) => button.lock_reason !== null)).length;
   console.log(`${label}: ${result.states.length} states (${with_lock_reason} with a lock reason), corner drag ${result.corner_vertex}, free drag ${result.free_vertex}, handle drag ${result.handle_dragged}, blocked ${[...new Set(blocked_requests)].join(", ")}`);
   for (const [name, t] of Object.entries(result.timings)) {
+    if (Array.isArray(t)) {
+      console.log(`${name}: panels.buttons per render request median ${median(t).toFixed(2)} ms, max ${Math.max(...t).toFixed(2)} (n=${t.length})`);
+      continue;
+    }
     console.log(`${name} (ms)\tpen down\tmove median (n=${t.move.length})\tpen up`);
     const parts = [...new Set([...Object.keys(t.pen_down), ...t.move.flatMap((move) => Object.keys(move)), ...Object.keys(t.pen_up)])].sort();
     for (const part of parts) {

@@ -1024,8 +1024,10 @@ export function drop_unused_patch_strokes(tablet_document: TabletDocument): numb
   return repaired_count;
 }
 
+// Whether some patch's patch_junction_vertices include `vertex` (asked by the pin buttons on
+// every render request; patches_with_junction_at_vertex resolves only the candidate fills).
 export function pin_is_locked(tablet_document: TabletDocument, vertex: VertexId): boolean {
-  return tablet_document.patches.some((patch) => patch_junction_vertices(patch, tablet_document).includes(vertex));
+  return patches_with_junction_at_vertex(tablet_document, vertex).length > 0;
 }
 
 export function patch_by_id(tablet_document: TabletDocument, patch_id: PatchId): Patch | null {
