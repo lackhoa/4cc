@@ -46,11 +46,13 @@ for (const name_without_side of BONE_NAMES_WITHOUT_SIDE) {
     });
   }
   let largest_distance_to_nearest = 0;
+  let vertices_within_a_hundredth_mm = 0;
   for (const p of mirrored_vertices) {
     let nearest = Infinity;
     for (const q of other_side_vertices) nearest = Math.min(nearest, v3_length(v3_sub(p, q)));
     largest_distance_to_nearest = Math.max(largest_distance_to_nearest, nearest);
+    if (nearest < 0.01) vertices_within_a_hundredth_mm++;
   }
   const mean_x = stored_side_vertices.reduce((sum, p) => sum + p.x, 0) / stored_side_vertices.length;
-  console.log(`${name_without_side}: ${stored_side_vertices.length} / ${other_side_vertices.length} vertices, mean x of .l ${mean_x.toFixed(1)} mm; largest distance mirror(.l) to .r: by vertex order ${largest_distance_by_order.toFixed(2)} mm, to nearest .r vertex ${largest_distance_to_nearest.toFixed(2)} mm`);
+  console.log(`${name_without_side}: ${stored_side_vertices.length} / ${other_side_vertices.length} vertices, mean x of .l ${mean_x.toFixed(1)} mm; largest distance mirror(.l) to .r: by vertex order ${largest_distance_by_order.toFixed(2)} mm, to nearest .r vertex ${largest_distance_to_nearest.toFixed(2)} mm; ${vertices_within_a_hundredth_mm} vertices within 0.01 mm of a .r vertex`);
 }

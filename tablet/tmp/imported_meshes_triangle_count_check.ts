@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs";
 import { ImportedMesh, Layer } from "../src/document";
 import { find_drawing_page } from "../src/drawing_pages";
+import { load_body_skeleton_obj_world } from "../src/drawing_page_meshes";
 import { ReferenceMesh } from "../src/reference";
 
 const REFERENCE_MODELS_DIRECTORY = `${import.meta.dirname}/../../data/reference-models`;
@@ -134,6 +135,46 @@ const stored_side_triangle_keys = new Set(triangle_centre_and_normal_keys(with_l
 const mirrored_side_triangle_keys = triangle_centre_and_normal_keys(with_list.layer_sides.get("skull mirrored side")!, /* is_mirrored */ true);
 const matching_triangle_count = mirrored_side_triangle_keys.filter((key) => stored_side_triangle_keys.has(key)).length;
 check(matching_triangle_count === mirrored_side_triangle_keys.length, `each mirrored triangle's normal is its stored triangle's normal mirrored (${matching_triangle_count}/${mirrored_side_triangle_keys.length})`);
+
+// The limb bones: a limb side's count stays the same (the `.l` and `.r` halves have as many
+// triangles), so check what is drawn. The imported bones come last in each limb side's mesh:
+// its tail is the listed objects' triangles as the file has them, on the mirrored side with
+// x negated; without the list it is not.
+const obj_world = (await load_body_skeleton_obj_world(PAGE_NAME))!;
+function triangle_centre_keys_of_objects_in_file(object_names: string[], is_mirrored: boolean): string[] {
+  let sign_of_x = 1;
+  if (is_mirrored) sign_of_x = -1;
+  const keys: string[] = [];
+  obj_world.triangle_object_names.forEach((object_name, triangle) => {
+    if (!object_names.includes(object_name)) return;
+    const [a, b, c] = [0, 1, 2].map((corner) => obj_world.positions[obj_world.triangle_indices[3 * triangle + corner]]);
+    keys.push(position_key(sign_of_x * (a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3));
+  });
+  return keys.sort();
+}
+function tail_triangle_centre_keys(mesh: ReferenceMesh, triangle_count_of_tail: number): string[] {
+  const keys: string[] = [];
+  for (let triangle = triangle_count(mesh) - triangle_count_of_tail; triangle < triangle_count(mesh); triangle++) {
+    const a = mesh.triangle_positions[3 * triangle];
+    const b = mesh.triangle_positions[3 * triangle + 1];
+    const c = mesh.triangle_positions[3 * triangle + 2];
+    keys.push(position_key((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3));
+  }
+  return keys.sort();
+}
+const imported_bones_of_limb: Record<string, string[]> = { arm: ["Humerus.l"], leg: ["Femur.l", "Tibia.l"] };
+for (const [layer, object_names] of Object.entries(imported_bones_of_limb)) {
+  for (const is_mirrored of [false, true]) {
+    let side = "stored side";
+    if (is_mirrored) side = "mirrored side";
+    const expected_keys = triangle_centre_keys_of_objects_in_file(object_names, is_mirrored);
+    const tail_with_list = tail_triangle_centre_keys(with_list.layer_sides.get(`${layer} ${side}`)!, expected_keys.length);
+    const tail_without_list = tail_triangle_centre_keys(without_list.layer_sides.get(`${layer} ${side}`)!, expected_keys.length);
+    const what_is_drawn = is_mirrored ? `the mirror image of ${object_names.join(" + ")}` : object_names.join(" + ");
+    check(JSON.stringify(tail_with_list) === JSON.stringify(expected_keys), `${layer} ${side} with the list ends in ${what_is_drawn} (${expected_keys.length} triangles)`);
+    check(JSON.stringify(tail_without_list) !== JSON.stringify(expected_keys), `${layer} ${side} without the list does not`);
+  }
+}
 
 console.log(failed_check_count === 0 ? "all checks passed" : `${failed_check_count} check(s) FAILED`);
 process.exit(failed_check_count === 0 ? 0 : 1);
