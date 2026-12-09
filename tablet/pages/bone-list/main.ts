@@ -6,12 +6,16 @@
 //                                         things on
 import "../../pages.css";
 import { default_camera } from "../../src/camera";
-import { empty_document } from "../../src/document";
-import { BoneListRow, bone_list_rows } from "../../src/bone_list";
+import { TabletDocument, empty_document } from "../../src/document";
+import { BoneListProblemKind, BoneListRow, bone_list_problems, bone_list_rows, problem_piece_count, problem_selections } from "../../src/bone_list";
 import { MAIN_MODEL_DOCUMENT_NAME } from "../../src/main_model_bone_part";
 import { apply_document_state } from "../../src/persistence";
+import { empty_view_pose, encode_view_link } from "../../src/view_link";
 
 const PAGE_NAME = "bone-list";
+// The drawing page the problem links open the main model on (src/drawing_pages.ts).
+const MAIN_MODEL_DRAWING_PAGE_NAME = "skull-draw";
+const MAX_LINKS_PER_PROBLEM_KIND = 30;
 const DOCUMENT_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/; // mirrors is_safe_document_name in vite.config.ts
 // The bone's own page (src/test_bone_shape_cuts_page.ts), a window onto the main model.
 const BONE_PAGE_PATH = "/pages/test-bone-shape-cuts/";
@@ -19,6 +23,9 @@ const BONE_PAGE_PATH = "/pages/test-bone-shape-cuts/";
 const load_status = document.getElementById("load_status") as HTMLParagraphElement;
 const bone_table = document.getElementById("bone_table") as HTMLTableElement;
 const bone_table_body = document.getElementById("bone_table_body") as HTMLTableSectionElement;
+const problems_summary = document.getElementById("problems_summary") as HTMLParagraphElement;
+const problem_table = document.getElementById("problem_table") as HTMLTableElement;
+const problem_table_body = document.getElementById("problem_table_body") as HTMLTableSectionElement;
 
 function show_status(text: string, is_error: boolean): void {
   load_status.textContent = text;
@@ -110,6 +117,61 @@ async function start(): Promise<void> {
   show_status(`In ${drawing_label}: ${rows_with_pieces.length} of ${rows.length} bones have pieces, ${line_total} lines and ${patch_total} patches in all.`, false);
   console.log(`${PAGE_NAME}: read "${document_name}": ${rows_with_pieces.length} of ${rows.length} bones with pieces, ${line_total} lines, ${patch_total} patches`);
   show_bone_table(rows);
+  show_problems(loaded_document, document_name);
+}
+
+// The drawing on its drawing page: the main model on skull-draw (the page with the arm and leg
+// bones behind the drawing), another drawing on its document link (draw/main.ts).
+function drawing_page_url(document_name: string): string {
+  const url = new URL("/draw/", window.location.origin);
+  if (document_name === MAIN_MODEL_DOCUMENT_NAME) url.searchParams.set("page", MAIN_MODEL_DRAWING_PAGE_NAME);
+  else url.searchParams.set("document", document_name);
+  return url.toString();
+}
+
+const PROBLEM_TEXT_BY_KIND: Record<BoneListProblemKind, string> = {
+  name_without_row: "lines and patches with a name this list has no row for (misspelt, or not a left arm or leg bone)",
+  line_without_name: "lines on the arm or leg layer with no bone name",
+  patch_of_two_bones: "patches whose lines are of two bones",
+  line_on_other_layer: "named lines on a layer their bone does not belong to",
+  point_of_two_bones: "points shared by two bones (allowed, only listed)",
+};
+
+function show_problems(loaded_document: TabletDocument, document_name: string): void {
+  const problems = bone_list_problems(loaded_document);
+  const table_rows = problems.map((problem) => {
+    const piece_count = problem_piece_count(problem);
+    const table_row = document.createElement("tr");
+    const count_cell = cell(String(piece_count), piece_count === 0 ? "number problem_count" : "number problem_count has_problems");
+    const what_cell = document.createElement("td");
+    let what_text = PROBLEM_TEXT_BY_KIND[problem.kind];
+    if (problem.names_without_row.length > 0) what_text += `: ${problem.names_without_row.join(", ")}`;
+    what_cell.append(what_text);
+    if (piece_count > 0) {
+      const links = document.createElement("div");
+      links.className = "problem_links";
+      // A patch or a point is a link of its own, so a kind with very many would bury the page;
+      // the first ones are shown and the rest counted.
+      const selections = problem_selections(problem, loaded_document);
+      for (const problem_selection of selections.slice(0, MAX_LINKS_PER_PROBLEM_KIND)) {
+        const view_pose = empty_view_pose();
+        view_pose.linked_selection = problem_selection.selection;
+        const link = document.createElement("a");
+        link.href = encode_view_link(drawing_page_url(document_name), view_pose);
+        link.textContent = `select ${problem_selection.label}`;
+        links.append(link, " ");
+      }
+      if (selections.length > MAX_LINKS_PER_PROBLEM_KIND) links.append(`and ${selections.length - MAX_LINKS_PER_PROBLEM_KIND} more`);
+      what_cell.append(links);
+    }
+    table_row.append(count_cell, what_cell);
+    return table_row;
+  });
+  problem_table_body.replaceChildren(...table_rows);
+  problem_table.hidden = false;
+  const problem_total = problems.reduce((sum, problem) => sum + problem_piece_count(problem), 0);
+  problems_summary.textContent = problem_total === 0 ? "No problems found." : `${problem_total} pieces found with a problem.`;
+  console.log(`${PAGE_NAME}: problems: ${problems.map((problem) => `${problem.kind} ${problem_piece_count(problem)}`).join(", ")}`);
 }
 
 void start().catch((error: unknown) => {

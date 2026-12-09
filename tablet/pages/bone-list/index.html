@@ -17,6 +17,9 @@
   .bone_table .made_by_hand { color: var(--orange); }
   .bone_table .made_by_program { color: var(--teal); }
   .bone_table .not_known { color: var(--muted); }
+  .bone_table td.problem_count { width: 4em; }
+  .bone_table td.has_problems { color: var(--yellow); font-weight: bold; }
+  .problem_links a { margin-right: 14px; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -32,6 +35,16 @@
         <tr><th>bone</th><th class="number">lines</th><th class="number">patches</th><th>made</th><th>last changed</th><th>its own page</th></tr>
       </thead>
       <tbody id="bone_table_body"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Problems</h2>
+    <p class="hint">What is out of order in the bone names. Each link opens the drawing with those pieces selected, on their layer. Lines set to "no bone" are never a problem; skull and skin lines need no name.</p>
+    <!-- Filled by main.ts: one row per kind, its count and its links. -->
+    <p id="problems_summary"></p>
+    <table class="bone_table" id="problem_table" hidden>
+      <tbody id="problem_table_body"></tbody>
     </table>
   </section>
 </main>
