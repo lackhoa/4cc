@@ -36,7 +36,7 @@ import { LinkedSelection, ViewPose, empty_view_pose, encode_view_link, view_pose
 import { PageViewSettings, PageViewSettingsWriter, SavedPageViewSettings, create_page_view_settings_writer, default_page_view_settings, flush_page_view_settings_write, schedule_page_view_settings_write } from "./page_view_settings";
 import { VIEW_STATE_WRITE_INTERVAL_MS, ViewStateEntry, fetch_view_state_entry, post_view_state_entry, view_state_device_name } from "./view_state";
 import { ALWAYS_DRAWN_FACING_WITHIN_TURNS, DEFAULT_JUNCTION_WIDTH, stroke_is_always_drawn, stroke_is_drawn_whole_in_picture } from "./document";
-import { ImportedMesh } from "./document";
+import { ImportedMesh, LandmarkFit } from "./document";
 import { Mat4, V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
 import { WORLD_PER_MM } from "./reference_skull_view";
@@ -76,10 +76,11 @@ type WrapRow = { vertex: VertexId; method: MeshProjectionMethod; push_mm: number
 
 // The loads of one layer's reference bones, one mesh per side: the stored side (+x, the side a
 // mirrored document stores) and the mirrored side. Each takes the document's imported meshes
-// (ImportedMesh), which it draws in place of the reference bones they name.
+// (ImportedMesh), which it draws in place of the reference bones they name, and the
+// document's landmark fits (LandmarkFit), whose warps move the imported meshes.
 export type LayerReferenceMeshLoads = {
-  stored_side: (imported_meshes: readonly ImportedMesh[]) => Promise<ReferenceMesh | null>;
-  mirrored_side: (imported_meshes: readonly ImportedMesh[]) => Promise<ReferenceMesh | null>;
+  stored_side: (imported_meshes: readonly ImportedMesh[], landmark_fits: readonly LandmarkFit[]) => Promise<ReferenceMesh | null>;
+  mirrored_side: (imported_meshes: readonly ImportedMesh[], landmark_fits: readonly LandmarkFit[]) => Promise<ReferenceMesh | null>;
 };
 
 // What differs between the pages that run the sketchpad.
@@ -88,8 +89,9 @@ export type SketchpadSetup = {
   load_reference_mesh: () => Promise<ReferenceMesh | null>;
   // The rest of the body (plan-body-reference-model.md step 3), shown whenever the reference
   // is; undefined = the page has none. Its own mesh, so `reference_mesh` stays the head
-  // alone for wrap_skull_onto_skin. Takes the document's imported meshes, which it leaves out.
-  load_body_mesh?: (imported_meshes: readonly ImportedMesh[]) => Promise<ReferenceMesh | null>;
+  // alone for wrap_skull_onto_skin. Takes the document's imported meshes, which it leaves out,
+  // and its landmark fits (as LayerReferenceMeshLoads).
+  load_body_mesh?: (imported_meshes: readonly ImportedMesh[], landmark_fits: readonly LandmarkFit[]) => Promise<ReferenceMesh | null>;
   // A second mesh shown with the reference while the page's optional `#eyeball_button`
   // is armed (plan-skin-over-skull-study.md Q9); undefined = the page has none.
   load_eyeball_mesh?: () => Promise<ReferenceMesh | null>;
@@ -287,9 +289,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const layer_reference_mesh_loads_started = new Set<Layer>();
   const layer_reference_meshes_of_stored_side = new Map<Layer, ReferenceMesh>();
   const layer_reference_meshes_of_mirrored_side = new Map<Layer, ReferenceMesh>();
-  // The document's imported meshes the body mesh and the layer meshes were loaded with
-  // (JSON of tablet_document.imported_meshes, none = []), and a count of the reloads, so a
-  // load started for an older list drops its mesh (reload_reference_meshes_when_imported_meshes_change).
+  // The document's imported meshes and landmark fits the body mesh and the layer meshes were
+  // loaded with (imported_meshes_key_of_document, none = []), and a count of the reloads, so
+  // a load started for an older list drops its mesh (reload_reference_meshes_when_imported_meshes_change).
   let imported_meshes_of_loaded_meshes = "[]";
   let reference_mesh_reload_count = 0;
   // Reference opacity (plan-skin-over-skull-study.md Q6): the page's optional
@@ -428,12 +430,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       layer_reference_mesh_loads_started.add(layer);
       const reload_count_at_start = reference_mesh_reload_count;
       const imported_meshes = tablet_document.imported_meshes ?? [];
-      void layer_reference_mesh_loads.stored_side(imported_meshes).then((mesh) => {
+      const landmark_fits = tablet_document.landmark_fits ?? [];
+      void layer_reference_mesh_loads.stored_side(imported_meshes, landmark_fits).then((mesh) => {
         if (reload_count_at_start !== reference_mesh_reload_count) return;
         if (mesh !== null) layer_reference_meshes_of_stored_side.set(layer, mesh);
         request_render();
       });
-      void layer_reference_mesh_loads.mirrored_side(imported_meshes).then((mesh) => {
+      void layer_reference_mesh_loads.mirrored_side(imported_meshes, landmark_fits).then((mesh) => {
         if (reload_count_at_start !== reference_mesh_reload_count) return;
         if (mesh !== null) layer_reference_meshes_of_mirrored_side.set(layer, mesh);
         request_render();
@@ -443,7 +446,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function load_body_mesh_with_imported_meshes_of_document(): void {
     if (setup.load_body_mesh === undefined) return;
     const reload_count_at_start = reference_mesh_reload_count;
-    void setup.load_body_mesh(tablet_document.imported_meshes ?? []).then((mesh) => {
+    void setup.load_body_mesh(tablet_document.imported_meshes ?? [], tablet_document.landmark_fits ?? []).then((mesh) => {
       if (reload_count_at_start !== reference_mesh_reload_count) return;
       body_mesh = mesh;
       request_render();
@@ -451,10 +454,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
   // The imported meshes are drawn by the body mesh and the layer meshes; when the document's
   // list differs from the one they were loaded with (a document loaded or taken over, an
-  // undo), they load again. Until then the old meshes stay on screen. A document without
-  // imported meshes never reloads.
+  // undo), they load again; so do they when its landmark fits differ, which move them. Until
+  // then the old meshes stay on screen. A document without imported meshes never reloads.
+  // The warps are solved in the loads, so once per reload, never per frame.
+  function imported_meshes_key_of_document(): string {
+    const imported_meshes = tablet_document.imported_meshes ?? [];
+    if (imported_meshes.length === 0) return "[]";
+    return JSON.stringify({ imported_meshes: imported_meshes, landmark_fits: tablet_document.landmark_fits ?? [] });
+  }
   function reload_reference_meshes_when_imported_meshes_change(): void {
-    const imported_meshes_of_document = JSON.stringify(tablet_document.imported_meshes ?? []);
+    const imported_meshes_of_document = imported_meshes_key_of_document();
     if (imported_meshes_of_document === imported_meshes_of_loaded_meshes) return;
     imported_meshes_of_loaded_meshes = imported_meshes_of_document;
     reference_mesh_reload_count++;

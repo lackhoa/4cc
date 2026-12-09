@@ -2,7 +2,7 @@
 // layer setup. One record per page; the page itself is the generic `/draw/?page=<page_name>`
 // (draw/main.ts), and the front page (index.html, src/front_page_drawing_list.ts) lists
 // every record. Adding a drawing page = adding a record here.
-import { ImportedMesh, Layer } from "./document";
+import { ImportedMesh, LandmarkFit, Layer } from "./document";
 import { ReferenceMesh } from "./reference";
 import { load_body_skeleton_arms_mesh_of_mirrored_side, load_body_skeleton_arms_mesh_of_stored_side, load_body_skeleton_legs_mesh_of_mirrored_side, load_body_skeleton_legs_mesh_of_stored_side, load_body_skeleton_trunk_imported_meshes_of_mirrored_side, load_body_skeleton_trunk_imported_meshes_of_stored_side, load_body_skeleton_trunk_mesh, load_body_skin_mesh, load_eyeball_mesh_in_skull_frame, load_skin_reference_mesh, load_skull_mandible_teeth_mesh } from "./drawing_page_meshes";
 
@@ -11,9 +11,10 @@ import { load_body_skeleton_arms_mesh_of_mirrored_side, load_body_skeleton_arms_
 export type ReferenceMeshLoader = (page_name: string) => Promise<ReferenceMesh | null>;
 
 // A ReferenceMeshLoader that also takes the document's imported meshes (ImportedMesh): it
-// draws those it has in place of the reference bones they name, and leaves those out.
+// draws those it has in place of the reference bones they name, and leaves those out. The
+// document's landmark fits (LandmarkFit) move the imported meshes it draws.
 // A loader without imported meshes of its own just takes the page name.
-export type ReferenceMeshWithImportedMeshesLoader = (page_name: string, imported_meshes: readonly ImportedMesh[]) => Promise<ReferenceMesh | null>;
+export type ReferenceMeshWithImportedMeshesLoader = (page_name: string, imported_meshes: readonly ImportedMesh[], landmark_fits: readonly LandmarkFit[]) => Promise<ReferenceMesh | null>;
 
 // The reference bones of one layer, one mesh per side of the midline: the stored side
 // (+x, the side a mirrored document stores) and the mirrored side, which the sketchpad

@@ -516,7 +516,24 @@ export type TabletDocument = {
   // are, by pointer. Absent = none; files saved before the field carry no key and load as
   // before, so the format version is unchanged.
   imported_meshes?: ImportedMesh[];
+  // The landmark fits this document came out of (LandmarkFit), the first fit first: a
+  // fitted document carries its own copy of each, so the imported meshes, which the
+  // document only points to, are moved by the same warps when it is opened. Absent = never
+  // fitted; files saved before the field carry no key and load as before, so the format
+  // version is unchanged.
+  landmark_fits?: LandmarkFit[];
 };
+
+// One landmark of a fit: a point of the template and where it must land, both world
+// positions.
+export type LandmarkPair = { template_position: V3; target_position: V3 };
+
+// One landmark fit as it was made (plan-bones-as-imported-meshes.md Q9, src/landmark_fit.ts):
+// the pairs exactly as the warp was solved from them (both sides, midline points already
+// put on x = 0, in the order solved) and the stiffness. Solving them again gives the same
+// warp, bit for bit; the warp is solved in the template's world space, which for this
+// fit is the space the document had before it (the previous fit's result).
+export type LandmarkFit = { landmark_pairs: LandmarkPair[]; stiffness: number };
 
 // An imported mesh (plan-bones-as-imported-meshes.md): a triangle mesh that is an object of
 // the model and lives in a reference file; the model keeps only the pointer to it, which

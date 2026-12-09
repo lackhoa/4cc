@@ -10,16 +10,20 @@
 //
 // The warp is applied to every vertex; every stroke becomes the cubic closest to its warped
 // self (warped_stroke_control_points).
+//
+// The fitted document carries a copy of each fit it came out of (TabletDocument.landmark_fits):
+// the draw page solves the warps again from it and moves the imported meshes with them
+// (imported_mesh_vertex_placement_of_landmark_fits).
 import {
-  StrokeControlPoints, TabletDocument, average_stroke_handle_offsets, bezier_point, enforce_midline, stroke_control_points, stroke_handles_from_control_points,
+  LandmarkFit, LandmarkPair, StrokeControlPoints, TabletDocument, average_stroke_handle_offsets, bezier_point, enforce_midline, stroke_control_points, stroke_handles_from_control_points,
 } from "./document";
 import { update_pinned_vertex_positions } from "./patch";
 import { FitLandmarksFile, fit_landmark_mark_world_position, template_point_world_position, template_position_is_on_midline } from "./loomis_girl_plate";
 import { V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 
-// One landmark of a fit: a point of the template and where it must land, both world
-// positions. The girl pages build these through fitted_document_from_landmarks.
-export type LandmarkPair = { template_position: V3; target_position: V3 };
+// One landmark of a fit (in document.ts, which stores fits). The girl pages build these
+// through fitted_document_from_landmarks.
+export type { LandmarkPair };
 
 // Solves a * x = b in place by Gaussian elimination with partial pivoting; b holds one
 // column per right-hand side. Null when the system has no single solution.
@@ -50,7 +54,7 @@ function solve_linear_system(a: number[][], b: number[][]): number[][] | null {
 
 // weights[i] = the three weights of landmark i (x, y, z axis). affine[0] = shift,
 // affine[1..3] = what one unit of x, y, z adds to the result.
-type ThinPlateWarp = { landmark_positions: V3[]; weights: V3[]; affine: V3[] };
+export type ThinPlateWarp = { landmark_positions: V3[]; weights: V3[]; affine: V3[] };
 
 function thin_plate_kernel(distance: number): number {
   return distance;
@@ -62,7 +66,7 @@ function thin_plate_kernel(distance: number): number {
 // NOTE: the stiffness is SUBTRACTED from the diagonal. With U(r) = r the kernel block is
 // negative on the weights the 4 side equations allow, so subtracting moves it away from
 // singular; adding would move it toward singular.
-function thin_plate_warp_from_landmarks(pairs: LandmarkPair[], stiffness: number): ThinPlateWarp | null {
+export function thin_plate_warp_from_landmarks(pairs: LandmarkPair[], stiffness: number): ThinPlateWarp | null {
   const n = pairs.length;
   const size = n + 4;
   const a: number[][] = Array.from({ length: size }, () => new Array<number>(size).fill(0));
@@ -88,7 +92,7 @@ function thin_plate_warp_from_landmarks(pairs: LandmarkPair[], stiffness: number
   };
 }
 
-function thin_plate_warp_point(warp: ThinPlateWarp, p: V3): V3 {
+export function thin_plate_warp_point(warp: ThinPlateWarp, p: V3): V3 {
   const affine_terms = [1, p.x, p.y, p.z];
   const result = v3(0, 0, 0);
   for (let k = 0; k < 4; k++) {
@@ -219,7 +223,42 @@ export function fitted_document_from_landmark_pairs(template_document: TabletDoc
   update_pinned_vertex_positions(fitted_document);
   update_pinned_vertex_positions(fitted_document);
   enforce_midline(fitted_document);
+  // The fit as solved, after any the template came out of. A copy: the caller's pairs may
+  // share positions with the template.
+  const fit: LandmarkFit = { landmark_pairs: structuredClone(pairs), stiffness: stiffness };
+  fitted_document.landmark_fits = [...(template_document.landmark_fits ?? []), fit];
   return fitted_document;
+}
+
+// The warps of a document's landmark fits (TabletDocument.landmark_fits), solved again
+// from the stored pairs, first fit first. Throws when a stored fit has no warp: the fit
+// was solved once, so the file is broken, and drawing its imported meshes unmoved would
+// put them where the document's lines are not.
+export function thin_plate_warps_of_landmark_fits(landmark_fits: readonly LandmarkFit[]): ThinPlateWarp[] {
+  return landmark_fits.map((fit, fit_index) => {
+    const warp = thin_plate_warp_from_landmarks(fit.landmark_pairs, fit.stiffness);
+    if (warp === null) throw new Error(`landmark fit ${fit_index + 1} of ${landmark_fits.length}: no warp exists for its ${fit.landmark_pairs.length} stored pairs`);
+    return warp;
+  });
+}
+
+// Where a point of the template lands after every fit, in order: each fit's warp was
+// solved in the space the previous one left.
+export function point_moved_by_thin_plate_warps(warps: readonly ThinPlateWarp[], p: V3): V3 {
+  let moved = p;
+  for (const warp of warps) moved = thin_plate_warp_point(warp, moved);
+  return moved;
+}
+
+// Where an imported mesh's vertex is drawn in a document with these landmark fits: the
+// point of the reference file moved by every fit's warp, in order (none: where the file has
+// it). The warps are solved here, once; the returned function only applies them.
+// NOTE: the draw page mirrors the placed stored side for the other side. That equals
+// placing the other side's points only because every fit's pairs are mirror-symmetric
+// (mirrored_landmark_pairs), so each warp is: warp(mirror p) = mirror(warp p).
+export function imported_mesh_vertex_placement_of_landmark_fits(landmark_fits: readonly LandmarkFit[]): (position_in_reference_file: V3) => V3 {
+  const warps = thin_plate_warps_of_landmark_fits(landmark_fits);
+  return (position_in_reference_file) => point_moved_by_thin_plate_warps(warps, position_in_reference_file);
 }
 
 // The largest distance between a vertex of `a` and the vertex of `b` with the same id, in
