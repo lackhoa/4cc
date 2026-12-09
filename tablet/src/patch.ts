@@ -1615,11 +1615,14 @@ function pick_patch_grid_triangle(
   let best: { index: number; u: number; v: number; is_mirrored_side: boolean } | null = null;
   let best_distance = Infinity;
   const test_grid = (grid: SurfaceGrid, index: number, is_mirrored_side: boolean): void => {
+    // Each grid point projected once, not once per triangle it is a corner of (up to six):
+    // `project` is a pure function of the point, so the results are the same.
+    const projected_positions = grid.positions.map((column) => column.map((position) => project(position)));
     // Corners as grid indices (i, j); the weights of the tap are the opposite
     // edges' signed areas, normalized.
     const test = (i0: number, j0: number, i1: number, j1: number, i2: number, j2: number): void => {
       const p = grid.positions[i0][j0], q = grid.positions[i1][j1], r = grid.positions[i2][j2];
-      const a = project(p), b = project(q), c = project(r);
+      const a = projected_positions[i0][j0], b = projected_positions[i1][j1], c = projected_positions[i2][j2];
       if (a === null || b === null || c === null) return;
       const ab = side(a, b), bc = side(b, c), ca = side(c, a);
       const inside = (ab >= 0 && bc >= 0 && ca >= 0) || (ab <= 0 && bc <= 0 && ca <= 0);

@@ -248,6 +248,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // vertices (for debug_frame_vertex_hash).
   let uploaded_reference_meshes: ReferenceMesh[] = [];
   let uploaded_reference_vertices: Float32Array = new Float32Array(0);
+  // The edit overlay's line and triangle vertices last sent to the GPU
+  // (upload_edit_overlay), for debug_frame_vertex_hash.
+  let uploaded_overlay_line_vertices: Float32Array = new Float32Array(0);
+  let uploaded_overlay_triangle_vertices: Float32Array = new Float32Array(0);
   // Clipping plane (Q5): one plane cutting both the reference and the drawing,
   // sagittal (x > offset cut away). Driven by the page's optional `#clip_offset`
   // slider; parked at its max it cuts nothing.
@@ -1676,10 +1680,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const hot_vertex_is_on_mirrored_side = hot_item !== null && hot_item.kind === "vertex" && hot_item.is_mirrored_side;
     const vertices_started_ms = performance.now();
     for (const vertex of tablet_document.vertices) {
-      if (!vertex_is_on_layers(tablet_document, vertex.id, drawn_layers)) continue;
       const hot = hot_item !== null && hot_item.kind === "vertex" && hot_item.vertex === vertex.id;
       const is_selected = vertex.id === selected_vertex || vertex.id === extra_vertex;
       if (!hot && !is_selected) continue;
+      // NOTE: asked only for the hot and selected vertices: it walks every stroke.
+      if (!vertex_is_on_layers(tablet_document, vertex.id, drawn_layers)) continue;
       const stored_position = vertex_world_position(tablet_document, vertex);
       const mirrored_position = mirrored_positions.get(vertex.id);
       const selected_side_is_mirrored = selected_vertex_is_shown_mirrored(vertex.id, mirrored_positions);
@@ -1701,8 +1706,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // or end markers (its own width tint on the line stays).
     if (edit_state === null || style_mode_is_on()) {
       // Empty unless the page has a comparison overlay (no editor line is added above).
-      set_overlay_lines(renderer, new Float32Array(line_vertices));
-      set_overlay_triangles(renderer, new Float32Array(triangle_vertices));
+      upload_edit_overlay(line_vertices, triangle_vertices);
       return;
     }
     const selected_stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
@@ -1754,8 +1758,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     };
     push_marker(points.p0, anchor_half, anchor_color(selected_stroke.p0_vertex), is_hot_vertex(selected_stroke.p0_vertex));
     push_marker(points.p3, anchor_half, anchor_color(selected_stroke.p3_vertex), is_hot_vertex(selected_stroke.p3_vertex));
-    set_overlay_lines(renderer, new Float32Array(line_vertices));
-    set_overlay_triangles(renderer, new Float32Array(triangle_vertices));
+    upload_edit_overlay(line_vertices, triangle_vertices);
+  }
+
+  function upload_edit_overlay(line_vertices: number[], triangle_vertices: number[]): void {
+    uploaded_overlay_line_vertices = new Float32Array(line_vertices);
+    uploaded_overlay_triangle_vertices = new Float32Array(triangle_vertices);
+    set_overlay_lines(renderer, uploaded_overlay_line_vertices);
+    set_overlay_triangles(renderer, uploaded_overlay_triangle_vertices);
   }
 
   // TOUR pen-stroke-to-ribbon/rubber-band-preview
@@ -3870,8 +3880,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (selected_patch === null && selected_vertex === null && delete_is_locked()) {
       delete_lock_reason = `the selected line bounds ${patches_label(patch_ids_deleted_with_selected_strokes())}: del asks, then deletes that too`;
     }
-    if (selected_patch === null && selected_vertex !== null && pin_is_locked(tablet_document, selected_vertex)) {
-      delete_lock_reason = `this vertex is a corner of ${patches_label(patch_ids_with_corner_at_vertex(selected_vertex))}: del asks, then deletes that too`;
+    if (selected_patch === null && selected_vertex !== null) {
+      // The vertex is locked (pin_is_locked) when it is a corner of any patch: one walk over
+      // the patches answers both (each resolves the patch's fill, ~9 ms on ~950 patches).
+      const corner_patch_ids = patch_ids_with_corner_at_vertex(selected_vertex);
+      if (corner_patch_ids.length > 0) delete_lock_reason = `this vertex is a corner of ${patches_label(corner_patch_ids)}: del asks, then deletes that too`;
     }
     // del does nothing while two kinds are selected together: a vertex and a
     // line (line plan Q2), or a patch with either (surface plan Q2).
@@ -5035,7 +5048,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       strokes: vertex_sink_hash(stroke_sink),
       surfaces: vertex_sink_hash(surface_sink),
       reference: float_array_hash(uploaded_reference_vertices),
+      overlay_lines: float_array_hash(uploaded_overlay_line_vertices),
+      overlay_triangles: float_array_hash(uploaded_overlay_triangle_vertices),
     }),
+    // The item under the pen as the last frame resolved it (null on a camera-only frame).
+    debug_hot_item: () => hot_item,
     // The next surface mesh goes up whole (so a check can compare a frame drawn from the
     // buffer kept slice by slice with one drawn from a whole upload).
     debug_forget_uploaded_surface_slices: () => {

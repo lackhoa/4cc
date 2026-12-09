@@ -90,8 +90,39 @@ export function border_contours_of(surfaces: BorderSurface[], tablet_document: T
     if (use.is_mirrored_side) bordered.mirrored_uses.push(use);
     else bordered.stored_uses.push(use);
   };
-  for (const surface of surfaces) append_surface_uses(surface, add_use);
+  for (const surface of surfaces) {
+    for (const stroke_use of surface_uses(surface).stroke_uses) add_use(stroke_use.stroke, stroke_use.use);
+  }
   return { bordered_strokes: [...bordered_by_stroke.values()] };
+}
+
+// One surface's uses, in the order append_surface_uses gives them, what they were built
+// from, and their outline pull pieces (outline_pull_border_of_use, made when first asked for).
+type SurfaceUses = {
+  fill: PatchFill;
+  partials: SurfacePartials;
+  is_mirrored_side: boolean;
+  stroke_uses: { stroke: Stroke; use: BorderUse }[];
+  outline_pull_borders: OutlinePullBorder[] | null;
+};
+// Kept per grid: a drag changes the grids of the few patches it moves, and finding the uses
+// of every drawn surface again was ~65 ms a frame on the leg (~40 of it in
+// outline_pull_borders_of, ~24 in border_contours_of). A use reads the grid through its fill
+// and partials only, so the same grid, fill, partials and side give the same uses. Sharing a
+// use between builds is safe: of its fields only knot_values is written, and
+// append_drawn_parts writes it for this eye before reading it.
+const surface_uses_by_grid = new WeakMap<SurfaceGrid, SurfaceUses>();
+
+function surface_uses(surface: BorderSurface): SurfaceUses {
+  const known = surface_uses_by_grid.get(surface.grid);
+  if (known !== undefined && known.fill === surface.fill && known.partials === surface.partials && known.is_mirrored_side === surface.is_mirrored_side) {
+    return known;
+  }
+  const stroke_uses: SurfaceUses["stroke_uses"] = [];
+  append_surface_uses(surface, (stroke, use) => stroke_uses.push({ stroke, use }));
+  const built: SurfaceUses = { fill: surface.fill, partials: surface.partials, is_mirrored_side: surface.is_mirrored_side, stroke_uses, outline_pull_borders: null };
+  surface_uses_by_grid.set(surface.grid, built);
+  return built;
 }
 
 // The uses of every side of the surface's patch.
@@ -201,17 +232,22 @@ export type OutlinePullBorders = { stored_side: Map<StrokeId, OutlinePullBorder[
 // the eye: build it again when a grid changes.
 export function outline_pull_borders_of(surfaces: BorderSurface[]): OutlinePullBorders {
   const borders: OutlinePullBorders = { stored_side: new Map(), mirrored_side: new Map() };
-  const add_use = (stroke: Stroke, use: BorderUse): void => {
-    let by_stroke = borders.stored_side;
-    if (use.is_mirrored_side && stroke.midline !== true) by_stroke = borders.mirrored_side;
-    let stroke_borders = by_stroke.get(stroke.id);
-    if (stroke_borders === undefined) {
-      stroke_borders = [];
-      by_stroke.set(stroke.id, stroke_borders);
+  for (const surface of surfaces) {
+    const uses = surface_uses(surface);
+    // NOTE: the pieces are shared between builds; ribbon.ts only reads them.
+    if (uses.outline_pull_borders === null) uses.outline_pull_borders = uses.stroke_uses.map((stroke_use) => outline_pull_border_of_use(stroke_use.use));
+    for (let index = 0; index < uses.stroke_uses.length; index++) {
+      const stroke = uses.stroke_uses[index].stroke;
+      let by_stroke = borders.stored_side;
+      if (surface.is_mirrored_side && stroke.midline !== true) by_stroke = borders.mirrored_side;
+      let stroke_borders = by_stroke.get(stroke.id);
+      if (stroke_borders === undefined) {
+        stroke_borders = [];
+        by_stroke.set(stroke.id, stroke_borders);
+      }
+      stroke_borders.push(uses.outline_pull_borders[index]);
     }
-    stroke_borders.push(outline_pull_border_of_use(use));
-  };
-  for (const surface of surfaces) append_surface_uses(surface, add_use);
+  }
   return borders;
 }
 
