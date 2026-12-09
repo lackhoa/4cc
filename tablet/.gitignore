@@ -11,5 +11,7 @@ view_state/
 page_view_settings/
 # The remarks sent from the test-bone-merge-rules page, one file per send (POST /api/bone-merge-remarks, vite.config.ts): per machine.
 bone_merge_remarks/
+# The main model's safety copy before the first put of each day from the one-bone page (POST /api/main-model-bone, vite.config.ts).
+documents/*.before-puts-*.json
 # Scratch: one-off scripts, logs, backups. A script worth keeping does not live in tmp/.
 tmp/

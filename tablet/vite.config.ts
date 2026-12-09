@@ -9,6 +9,17 @@
 //                                    (after document_backup, see document_backup.ts);
 //                                    header X-Base-Revision in, X-Revision out; 409 when
 //                                    the file on disk is not the revision the save is based on
+//   GET|HEAD /api/main-model-bone?bone=<exact bone name> -> the bone's part of the main model
+//                                    (documents/skull-zanatomy.json, src/main_model_bone_part.ts)
+//                                    as a document file, header X-Revision (of the part); left
+//                                    arm and leg bones only (src/limb_bone_names.ts). The one-bone
+//                                    page (src/test_bone_shape_cuts_page.ts) loads and polls it.
+//   POST /api/main-model-bone?bone=<name> -> body = the page's document file; its document
+//                                    replaces the bone's part in the main model's file (after the
+//                                    day's safety copy and document_backup). X-Base-Revision in
+//                                    (the part's), X-Revision out; 409 when the bone's part is not
+//                                    the revision the save is based on, 422 when the main model
+//                                    cannot take the part (main_model_bone_part.ts says why)
 //   GET  /api/fit-landmarks/<name> -> fit-landmarks/<name>.json (src/loomis_girl_plate.ts), 404 when there is none
 //   POST /api/fit-landmarks/<name> -> write body to fit-landmarks/<name>.json (after document_backup)
 //   GET  /api/view-state/<page>    -> view_state/<page>.json, {} when there is none (src/view_state.ts)
@@ -21,7 +32,8 @@
 //                                    bone_merge_remarks/<date and time>-<bone>.json; answers
 //                                    { file_name }
 // A document's `revision` is the SHA-256 of its file's bytes: computed here only, never
-// written to disk, and compared for equality only.
+// written to disk, and compared for equality only. A bone part's revision is the SHA-256 of
+// the part's document as JSON (the camera left out: the main model's camera is not the page's).
 
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -32,6 +44,9 @@ import { IncomingMessage, ServerResponse } from "node:http";
 import { Plugin, defineConfig } from "vite";
 import checker from "vite-plugin-checker";
 import { default_document_backup_root, document_backup } from "./document_backup";
+import type { TabletDocument } from "./src/document";
+import { is_left_limb_bone_name } from "./src/limb_bone_names";
+import { BonePartRefused, MAIN_MODEL_DOCUMENT_NAME, bone_part_of_main_model, replace_bone_part_of_main_model } from "./src/main_model_bone_part";
 
 const documents_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "documents");
 const fit_landmarks_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "fit-landmarks");
@@ -98,8 +113,9 @@ const listed_revision_by_document_name = new Map<string, ListedDocumentRevision>
 
 function handle_document_list(response: ServerResponse): void {
   if (!fs.existsSync(documents_directory)) fs.mkdirSync(documents_directory);
+  // Only names a page can open: not the main model's safety copies ("skull-zanatomy.before-puts-<day>").
   const entries = fs.readdirSync(documents_directory)
-    .filter((file_name) => file_name.endsWith(".json"))
+    .filter((file_name) => file_name.endsWith(".json") && is_safe_document_name(file_name.slice(0, -".json".length)))
     .map((file_name) => {
       const name = file_name.slice(0, -".json".length);
       const file_path = path.join(documents_directory, file_name);
@@ -177,6 +193,137 @@ function handle_document_delete(name: string, response: ServerResponse): void {
   }
   fs.unlinkSync(file_path);
   send_json(response, 200, { ok: true });
+}
+
+// ---- the one-bone page's window onto the main model (plan-put-a-bone-drawing-into-the-main-model.md Q7)
+
+const main_model_file_path = path.join(documents_directory, `${MAIN_MODEL_DOCUMENT_NAME}.json`);
+
+// The main model's file as stored: { version, camera, document }.
+type MainModelFile = { version: number; camera: unknown; document: TabletDocument };
+
+// The parsed main model, kept while its modified time and size are unchanged: each open
+// one-bone page asks for its part every 2 s. Never changed in place (a put parses the file
+// again).
+let main_model_read: { mtime_ms: number; size: number; file: MainModelFile } | null = null;
+
+function main_model_file(): MainModelFile {
+  const stat = fs.statSync(main_model_file_path);
+  if (main_model_read === null || main_model_read.mtime_ms !== stat.mtimeMs || main_model_read.size !== stat.size) {
+    main_model_read = { mtime_ms: stat.mtimeMs, size: stat.size, file: JSON.parse(fs.readFileSync(main_model_file_path, "utf8")) };
+  }
+  return main_model_read.file;
+}
+
+function bone_part_revision(part: TabletDocument): string {
+  return crypto.createHash("sha256").update(JSON.stringify(part)).digest("hex");
+}
+
+// Local date, as the backup folders: "2026-12-09".
+function local_day_text(now: Date): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+// GET: the part as a document file, `camera` the main model's (the page keeps its own view).
+// HEAD: the revision alone (the page's poll).
+function handle_main_model_bone_load(bone_name: string, request: IncomingMessage, response: ServerResponse): void {
+  if (!fs.existsSync(main_model_file_path)) {
+    send_json(response, 404, { error: `no main model (documents/${MAIN_MODEL_DOCUMENT_NAME}.json)` });
+    return;
+  }
+  const file = main_model_file();
+  const part = bone_part_of_main_model(file.document, bone_name);
+  response.setHeader("X-Revision", bone_part_revision(part));
+  response.setHeader("Content-Type", "application/json");
+  if (request.method === "HEAD") {
+    response.end();
+    return;
+  }
+  response.end(JSON.stringify({ version: file.version, camera: file.camera, document: part }, null, 1));
+}
+
+// The body's document replaces the bone's part of the main model. Synchronous from the
+// revision check to the rename, so no other put of this server comes in between.
+function handle_main_model_bone_save(bone_name: string, request: IncomingMessage, response: ServerResponse): void {
+  const chunks: Buffer[] = [];
+  request.on("data", (chunk: Buffer) => chunks.push(chunk));
+  request.on("end", () => {
+    let page_part: TabletDocument;
+    try {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      page_part = body.document;
+      const lists = [page_part.vertices, page_part.vertex_pins, page_part.vertex_surface_pins, page_part.smooth_knots, page_part.strokes, page_part.patches];
+      const counters = [page_part.next_vertex_id, page_part.next_stroke_id, page_part.next_patch_id];
+      if (body.version !== 7 || !lists.every(Array.isArray) || !counters.every(Number.isInteger)) throw new Error("not a version 7 document file");
+      page_part.spheres ??= [];
+      page_part.animations ??= [];
+    } catch (error) {
+      send_json(response, 400, { error: `body is not a document file: ${error}` });
+      return;
+    }
+    if (!fs.existsSync(main_model_file_path)) {
+      send_json(response, 404, { error: `no main model (documents/${MAIN_MODEL_DOCUMENT_NAME}.json)` });
+      return;
+    }
+    const main_model_bytes = fs.readFileSync(main_model_file_path);
+    let file: MainModelFile;
+    try {
+      file = JSON.parse(main_model_bytes.toString("utf8"));
+    } catch (error) {
+      console.error(`${MAIN_MODEL_DOCUMENT_NAME} is not JSON, nothing put`, error);
+      send_json(response, 500, { error: `${MAIN_MODEL_DOCUMENT_NAME} is not JSON: ${error}` });
+      return;
+    }
+    const old_part = bone_part_of_main_model(file.document, bone_name);
+    const old_part_revision = bone_part_revision(old_part);
+    // As handle_document_save: the page names the part it loaded (or last saved). Another part
+    // means the bone changed elsewhere, or the main model's counters moved (the main model
+    // page added something), so the page's new ids might be taken.
+    if (request.headers["x-base-revision"] !== old_part_revision) {
+      console.error(`refused to put ${bone_name} into ${MAIN_MODEL_DOCUMENT_NAME}: based on part revision ${request.headers["x-base-revision"]}, the part is ${old_part_revision}`);
+      send_json(response, 409, { error: `${bone_name} in the main model changed since this save's base revision`, revision: old_part_revision });
+      return;
+    }
+    let left_out: string[];
+    try {
+      left_out = replace_bone_part_of_main_model(file.document, bone_name, page_part).left_out;
+    } catch (error) {
+      // Anything else is a part the checks above let through malformed: refused alike,
+      // and the server keeps running.
+      const message = error instanceof BonePartRefused ? error.message : `the part could not be put: ${error}`;
+      console.error(`refused to put ${bone_name} into ${MAIN_MODEL_DOCUMENT_NAME}: ${message}`);
+      send_json(response, 422, { error: message });
+      return;
+    }
+    if (left_out.length > 0) console.warn(`putting ${bone_name} into ${MAIN_MODEL_DOCUMENT_NAME} left out: ${left_out.join("; ")}`);
+    // Before the first put of each day: the main model as it was, beside it (not git-tracked,
+    // not listed, not in the backups).
+    const safety_copy_path = path.join(documents_directory, `${MAIN_MODEL_DOCUMENT_NAME}.before-puts-${local_day_text(new Date())}.json`);
+    try {
+      if (!fs.existsSync(safety_copy_path)) {
+        fs.writeFileSync(safety_copy_path, main_model_bytes);
+        console.log(`main model safety copy: ${safety_copy_path}`);
+      }
+    } catch (error) {
+      console.error(`writing the main model's safety copy failed, nothing put`, error);
+      send_json(response, 500, { error: `writing the main model's safety copy failed: ${error}` });
+      return;
+    }
+    document_backup(documents_directory, fit_landmarks_directory, default_document_backup_root());
+    const temporary_path = `${main_model_file_path}.tmp-${process.pid}`;
+    try {
+      fs.writeFileSync(temporary_path, JSON.stringify(file, null, 1));
+      fs.renameSync(temporary_path, main_model_file_path);
+    } catch (error) {
+      console.error(`writing ${MAIN_MODEL_DOCUMENT_NAME} failed`, error);
+      send_json(response, 500, { error: `writing ${MAIN_MODEL_DOCUMENT_NAME} failed: ${error}` });
+      return;
+    }
+    const new_part = bone_part_of_main_model(file.document, bone_name);
+    console.log(`put ${bone_name} into ${MAIN_MODEL_DOCUMENT_NAME}: ${old_part.strokes.length} -> ${new_part.strokes.length} lines, ${old_part.patches.length} -> ${new_part.patches.length} patches`);
+    response.setHeader("X-Revision", bone_part_revision(new_part));
+    send_json(response, 200, { ok: true, mtime_ms: fs.statSync(main_model_file_path).mtimeMs });
+  });
 }
 
 function handle_fit_landmarks_load(name: string, response: ServerResponse): void {
@@ -435,6 +582,22 @@ function tablet_api_middleware(request: IncomingMessage, response: ServerRespons
   if (url === "/api/documents" && request.method === "GET") {
     handle_document_list(response);
     return;
+  }
+  if (url.startsWith("/api/main-model-bone?")) {
+    const bone_name = new URL(url, "http://localhost").searchParams.get("bone") ?? "";
+    if (!is_left_limb_bone_name(bone_name)) {
+      console.error(`refused main model bone request ${request.method} ${url}: not a left arm or leg bone`);
+      send_json(response, 400, { error: "not a left arm or leg bone (?bone=<exact name>, ending .l)" });
+      return;
+    }
+    if (request.method === "GET" || request.method === "HEAD") {
+      handle_main_model_bone_load(bone_name, request, response);
+      return;
+    }
+    if (request.method === "POST") {
+      handle_main_model_bone_save(bone_name, request, response);
+      return;
+    }
   }
   if (url.startsWith("/api/fit-landmarks/")) {
     const name = decodeURIComponent(url.slice("/api/fit-landmarks/".length));

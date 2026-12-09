@@ -80,8 +80,11 @@ function prune_over_size_cap(root: string, max_bytes: number): void {
   }
 }
 
+// Only files named as the server names documents (letters, digits, - and _): not the main
+// model's daily safety copies ("skull-zanatomy.before-puts-<day>.json", vite.config.ts),
+// which are backups already.
 function json_file_names(directory: string): string[] {
-  return fs.existsSync(directory) ? fs.readdirSync(directory).filter((file_name) => file_name.endsWith(".json")) : [];
+  return fs.existsSync(directory) ? fs.readdirSync(directory).filter((file_name) => /^[A-Za-z0-9_-]+\.json$/.test(file_name)) : [];
 }
 
 // Copy every documents/*.json and fit-landmarks/*.json into this slot's folder unless the

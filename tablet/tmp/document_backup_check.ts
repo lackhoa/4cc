@@ -16,6 +16,8 @@ fs.mkdirSync(root);
 fs.writeFileSync(path.join(documents, "a.json"), "x".repeat(1000));
 fs.writeFileSync(path.join(documents, "b.json"), "y".repeat(1000));
 fs.writeFileSync(path.join(documents, "notes.txt"), "not a document");
+// The main model's daily safety copy (vite.config.ts): a backup already, not copied.
+fs.writeFileSync(path.join(documents, "a.before-puts-2026-10-01.json"), "w".repeat(1000));
 
 let failures = 0;
 function expect(label: string, actual: unknown, wanted: unknown): void {
