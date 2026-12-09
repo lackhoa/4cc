@@ -195,6 +195,27 @@ const femur = "Femur.l";
   // lines (list_with_part_replaced), while the test put it at the end.
   const by_id_order = (tablet_document: TabletDocument): string => JSON.stringify({ ...tablet_document, strokes: [...tablet_document.strokes].sort((a, b) => a.id - b.id) });
   expect("... and gives the main model as it was (lines in id order)", by_id_order(main_model) === by_id_order(JSON.parse(taken_out) as TabletDocument), true);
+
+  // The same delete, then the tibia point is moved elsewhere (the main page or the tibia page;
+  // the femur part's revision does not change), then undo on the femur page: its copy of the
+  // point is stale, and the main model's moved one stays.
+  {
+    const stale_model = JSON.parse(taken_out) as TabletDocument;
+    const deleted_part = bone_part_of_main_model(stale_model, femur);
+    deleted_part.strokes = deleted_part.strokes.filter((stroke) => stroke.id !== cross_line_id);
+    deleted_part.vertices = deleted_part.vertices.filter((vertex) => vertex.id !== tibia_point);
+    replace_bone_part_of_main_model(stale_model, femur, deleted_part);
+    const point = stale_model.vertices.find((vertex) => vertex.id === tibia_point)!;
+    point.position = { x: point.position.x + 0.03, y: point.position.y, z: point.position.z };
+    const moved_point = JSON.stringify(point);
+    const stale_undo_part = bone_part_of_main_model(JSON.parse(taken_out) as TabletDocument, femur);
+    let stale_left_out: string[] = [];
+    expect("point moved after the femur let go of it, then undo on the femur page: taken", refusal_of(() => { stale_left_out = replace_bone_part_of_main_model(stale_model, femur, stale_undo_part).left_out; }), null);
+    expect("... the moved point keeps its moved copy", JSON.stringify(stale_model.vertices.find((vertex) => vertex.id === tibia_point)), moved_point);
+    const line_back = stale_model.strokes.find((stroke) => stroke.id === cross_line_id);
+    expect("... the line is back, ending on that point", line_back === undefined ? null : [line_back.p0_vertex, line_back.p3_vertex], [femur_point, tibia_point]);
+    expect("... and the report says the page's copy was not used", stale_left_out.some((line) => line.startsWith(`vertex ${tibia_point}:`)), true);
+  }
 }
 
 // Pins inside the bone travel with it.

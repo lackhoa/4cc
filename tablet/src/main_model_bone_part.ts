@@ -354,9 +354,11 @@ function vertex_ids_used_outside_part(tablet_document: TabletDocument, ids: Bone
 // keeping the ids `page_part` has. Every stroke and patch put in carries `bone_name`, so a line
 // drawn on the one-bone page belongs to the bone. The counters become the larger of the main
 // model's and the part's (and above every id put in).
-// Vertices: a vertex the part holds is replaced by the part's, where it stands, also when it is
-// shared with something outside the bone (a point where the femur meets the tibia moved on the
-// femur page moves in the main model). A vertex of the old part that the part no longer holds
+// Vertices: a vertex of the old part that the part holds is replaced by the part's, where it
+// stands, also when it is shared with something outside the bone (a point where the femur meets
+// the tibia moved on the femur page moves in the main model). A vertex the part holds that the
+// main model has but not in the old part keeps the main model's copy (the page's may be stale;
+// noted in `left_out` when the two differ). A vertex of the old part that the part no longer holds
 // goes, unless something outside the bone still uses it (vertex_ids_used_outside_part): then it
 // stays as it is (the femur page deleted its line ending on a tibia point; the tibia keeps it).
 // Throws BonePartRefused, with `main_model` unchanged, when a line or patch id of the part is
@@ -380,14 +382,24 @@ export function replace_bone_part_of_main_model(main_model: TabletDocument, bone
   taken_by_other("line", old.stroke_ids, main_model.strokes, part.strokes);
   taken_by_other("patch", old.patch_ids, main_model.patches, part.patches);
 
-  const part_vertex_ids = new Set(part.vertices.map((vertex) => vertex.id));
+  // Such a vertex (in the main model, not in the old part) keeps the main model's copy: the
+  // page's copy can be stale, because the revision checked is the bone part's only, and the
+  // point may have moved on the main page or another bone's page since the bone let go of it.
+  const main_model_vertex_by_id = new Map(main_model.vertices.map((vertex) => [vertex.id, vertex]));
+  const part_vertices = part.vertices.filter((vertex) => {
+    const main_model_copy = main_model_vertex_by_id.get(vertex.id);
+    if (main_model_copy === undefined || old.vertex_ids.has(vertex.id)) return true;
+    if (JSON.stringify(main_model_copy) !== JSON.stringify(vertex)) left_out.push(`vertex ${vertex.id}: not the bone's in the main model, kept the main model's copy`);
+    return false;
+  });
+  const part_vertex_ids = new Set(part_vertices.map((vertex) => vertex.id));
   const used_outside = vertex_ids_used_outside_part(main_model, old);
   const vertex_is_replaced = (vertex: Vertex): boolean => part_vertex_ids.has(vertex.id) || (old.vertex_ids.has(vertex.id) && !used_outside.has(vertex.id));
 
   const by_id = (item: { id: number }): string => `${item.id}`;
   const result: TabletDocument = {
     ...main_model,
-    vertices: list_with_part_replaced<Vertex>(main_model.vertices, vertex_is_replaced, part.vertices, by_id),
+    vertices: list_with_part_replaced<Vertex>(main_model.vertices, vertex_is_replaced, part_vertices, by_id),
     vertex_pins: list_with_part_replaced<VertexPin>(main_model.vertex_pins, (pin) => vertex_pin_is_in_part(pin, old), part.vertex_pins, (pin) => `${pin.vertex}`),
     vertex_surface_pins: list_with_part_replaced<VertexSurfacePin>(main_model.vertex_surface_pins, (pin) => surface_pin_is_in_part(pin, old), part.vertex_surface_pins, (pin) => `${pin.vertex}`),
     smooth_knots: list_with_part_replaced<SmoothKnot>(main_model.smooth_knots, (knot) => knot_is_in_part(knot, old), part.smooth_knots, (knot) => `${knot.vertex} ${knot.stroke_a} ${knot.stroke_b}`),
