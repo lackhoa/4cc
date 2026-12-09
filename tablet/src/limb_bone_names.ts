@@ -88,6 +88,23 @@ export function bone_list_order_of_limb(limb: "arm" | "leg"): string[] {
   });
 }
 
+// The two blocks: one drawn shape that stands for several small bones of the stored side
+// (plan-which-bone-each-drawn-piece-belongs-to.md Q8), by .obj object name with its `.l`
+// (STORED_SIDE_OBJECT_SUFFIX). Moved here from the convert-bone-to-patches page, which converts
+// each as one row, so the bone list page shows under each block the bones it stands for.
+export const BONE_BLOCKS: { name: string; member_object_names: string[]; limb: "arm" | "leg" }[] = [
+  {
+    name: "wrist_block",
+    member_object_names: ["Scaphoid bone", "Lunate bone", "Triquetrum bone", "Pisiform bone", "Trapezium bone", "Trapezoid bone", "Capitate bone", "Hamate bone"].map((name) => name + ".l"),
+    limb: "arm",
+  },
+  {
+    name: "midfoot_block",
+    member_object_names: ["Navicular bone", "Cuboid bone", "Medial cuneiform bone", "Intermediate cuneiform bone", "Lateral cuneiform bone"].map((name) => name + ".l"),
+    limb: "leg",
+  },
+];
+
 // The bone names the main model page's "set bone" offers
 // (plan-which-bone-each-drawn-piece-belongs-to.md step 3): the converter's rows of both limbs in
 // its order, 24 arm and 27 leg, without the two middle phalanges the body skeleton does not have.

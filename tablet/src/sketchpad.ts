@@ -31,7 +31,7 @@ import {
 } from "./boundary_contour";
 import { ContourWidthBlend, append_contour_ribbons_with_blend, cached_contour_width_blend, create_contour_width_blend_cache } from "./contour_width";
 import { describe_selection } from "./selection_readout";
-import { ViewPose, empty_view_pose, encode_view_link, view_pose_has_any_field } from "./view_link";
+import { LinkedSelection, ViewPose, empty_view_pose, encode_view_link, view_pose_has_any_field } from "./view_link";
 import { PageViewSettings, PageViewSettingsWriter, SavedPageViewSettings, create_page_view_settings_writer, default_page_view_settings, flush_page_view_settings_write, schedule_page_view_settings_write } from "./page_view_settings";
 import { VIEW_STATE_WRITE_INTERVAL_MS, ViewStateEntry, fetch_view_state_entry, post_view_state_entry, view_state_device_name } from "./view_state";
 import { ALWAYS_DRAWN_FACING_WITHIN_TURNS, DEFAULT_JUNCTION_WIDTH, stroke_is_always_drawn, stroke_is_drawn_whole_in_picture } from "./document";
@@ -4836,7 +4836,36 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         selection_is_on_mirrored_side = view_pose.selected_stroke_is_on_mirrored_side && mirrored_side_is_drawn_now();
       }
     }
+    if (view_pose.linked_selection !== undefined) apply_linked_selection(view_pose.linked_selection, pose_source);
     request_render();
+  }
+  // The pieces a link selects (view_link.ts LinkedSelection; the bone list page's problem
+  // links): their layer becomes the active one (which drops the selection), then they become
+  // the selection, the first line the primary. A piece no longer in the document, or not on
+  // that layer, is left out with a warning.
+  function apply_linked_selection(linked_selection: LinkedSelection, pose_source: string): void {
+    if (linked_selection.layer !== active_layer) switch_active_layer(linked_selection.layer);
+    const stroke_ids = linked_selection.stroke_ids.filter((stroke_id) => {
+      const stroke = tablet_document.strokes.find((candidate) => candidate.id === stroke_id);
+      if (stroke !== undefined && stroke.layer === active_layer) return true;
+      console.warn(`${pose_source}: stroke ${stroke_id} is not in the document or not on the ${active_layer} layer`);
+      return false;
+    });
+    edit_state = stroke_ids.length === 0 ? null : begin_edit_state(stroke_ids[0]);
+    extra_selection = stroke_ids.slice(1);
+    selected_patch = null;
+    if (linked_selection.patch_id !== null) {
+      const patch_index = tablet_document.patches.findIndex((patch) => patch.id === linked_selection.patch_id);
+      if (patch_index >= 0 && patch_layer(tablet_document.patches[patch_index], tablet_document) === active_layer) selected_patch = patch_index;
+      else console.warn(`${pose_source}: patch ${linked_selection.patch_id} is not in the document or not on the ${active_layer} layer`);
+    }
+    const vertex_ids = linked_selection.vertex_ids.filter((vertex_id) => {
+      if (tablet_document.vertices.some((vertex) => vertex.id === vertex_id)) return true;
+      console.warn(`${pose_source}: no vertex ${vertex_id} in the document`);
+      return false;
+    });
+    selected_vertex = vertex_ids[0] ?? null;
+    extra_vertex = vertex_ids[1] ?? null;
   }
 
   // Layer panel (plan-skin-over-skull-study.md): the page's optional `#layer_panel`, a

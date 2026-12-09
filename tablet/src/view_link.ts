@@ -14,9 +14,23 @@
 //   view            "picture" or "edit"
 //   stroke          id of the one selected stroke
 //   side            "mirrored" when that stroke is selected on its mirrored picture
+//   select_layer    with strokes, patch, points: the pieces a link selects (LinkedSelection,
+//                   the bone list page's problem links); the page makes this layer active
+//   strokes=a,b,c   ids of the selected strokes
+//   patch           id of the one selected patch
+//   points=a,b      ids of at most two selected vertices
 // Numbers are written to 4 significant digits.
 
+import { ALL_LAYERS, Layer } from "./document";
+
 export type ViewMode = "picture" | "edit";
+
+// Pieces a link selects (pages/bone-list/, plan-which-bone-each-drawn-piece-belongs-to.md step
+// 6): lines, at most one patch and at most two points (the sketchpad's selection holds no
+// more), all on `layer`, which the page makes its active layer first: only the active layer's
+// pieces can be selected. Never written by the page itself (current_view_pose), so a saved
+// view never carries it.
+export type LinkedSelection = { layer: Layer; stroke_ids: number[]; patch_id: number | null; vertex_ids: number[] };
 
 export type CameraPivot = { x: number; y: number; z: number };
 
@@ -31,6 +45,8 @@ export type ViewPose = {
   view_mode: ViewMode | null;
   selected_stroke_id: number | null;
   selected_stroke_is_on_mirrored_side: boolean;
+  // Optional, so the saved views (ViewStateEntry) need not carry it; absent = none.
+  linked_selection?: LinkedSelection;
 };
 
 export type ViewPoseParseResult =
@@ -39,7 +55,7 @@ export type ViewPoseParseResult =
 
 // Every parameter name above: removed from the URL before the current view's are written,
 // so a link copied after a deselect carries no stale `stroke`.
-const VIEW_PARAMETER_NAMES = ["pivot", "yaw", "pitch", "dist", "eye_yaw", "eye_pitch", "blink", "view", "stroke", "side"];
+const VIEW_PARAMETER_NAMES = ["pivot", "yaw", "pitch", "dist", "eye_yaw", "eye_pitch", "blink", "view", "stroke", "side", "select_layer", "strokes", "patch", "points"];
 
 const SIGNIFICANT_DIGITS = 4;
 
@@ -70,6 +86,7 @@ export function view_pose_has_any_field(view_pose: ViewPose): boolean {
   if (view_pose.blink_weight !== null) return true;
   if (view_pose.view_mode !== null) return true;
   if (view_pose.selected_stroke_id !== null) return true;
+  if (view_pose.linked_selection !== undefined) return true;
   return false;
 }
 
@@ -98,6 +115,13 @@ export function encode_view_link(page_url: string, view_pose: ViewPose): string 
   if (view_pose.view_mode !== null) view_parameters.push(`view=${view_pose.view_mode}`);
   if (view_pose.selected_stroke_id !== null) view_parameters.push(`stroke=${view_pose.selected_stroke_id}`);
   if (view_pose.selected_stroke_id !== null && view_pose.selected_stroke_is_on_mirrored_side) view_parameters.push("side=mirrored");
+  const linked_selection = view_pose.linked_selection;
+  if (linked_selection !== undefined) {
+    view_parameters.push(`select_layer=${linked_selection.layer}`);
+    if (linked_selection.stroke_ids.length > 0) view_parameters.push(`strokes=${linked_selection.stroke_ids.join(",")}`);
+    if (linked_selection.patch_id !== null) view_parameters.push(`patch=${linked_selection.patch_id}`);
+    if (linked_selection.vertex_ids.length > 0) view_parameters.push(`points=${linked_selection.vertex_ids.join(",")}`);
+  }
   // Written by hand, not through searchParams, so the commas of `pivot` stay readable
   // (searchParams would write %2C). The values are numbers and fixed words: nothing to escape.
   const other_parameters_text = url.searchParams.toString();
@@ -174,5 +198,40 @@ export function parse_view_pose(search: string): ViewPoseParseResult {
     view_pose.selected_stroke_is_on_mirrored_side = true;
   }
 
+  const linked_selection = parse_linked_selection(parameters);
+  if (typeof linked_selection === "string") return { kind: "bad_view_parameter", message: linked_selection };
+  if (linked_selection !== null) view_pose.linked_selection = linked_selection;
+
   return { kind: "view_pose", view_pose };
+}
+
+// A list of ids "a,b,c": null when absent, a message when an item is not an integer.
+function parse_id_list_parameter(parameters: URLSearchParams, name: string): number[] | null | string {
+  const text = parameters.get(name);
+  if (text === null) return null;
+  const ids = text.split(",").map((item) => (item.trim() === "" ? NaN : Number(item)));
+  if (!ids.every(Number.isInteger)) return `View parameter ${name}=${text} is not a list of ids a,b,c.`;
+  return ids;
+}
+
+// select_layer with strokes, patch, points (LinkedSelection): null when none of them is there,
+// a message when one is wrong or comes without the others it needs.
+function parse_linked_selection(parameters: URLSearchParams): LinkedSelection | null | string {
+  const layer_text = parameters.get("select_layer");
+  const stroke_ids = parse_id_list_parameter(parameters, "strokes");
+  if (typeof stroke_ids === "string") return stroke_ids;
+  const vertex_ids = parse_id_list_parameter(parameters, "points");
+  if (typeof vertex_ids === "string") return vertex_ids;
+  const patch_text = parameters.get("patch");
+  let patch_id: number | null = null;
+  if (patch_text !== null) {
+    patch_id = Number(patch_text);
+    if (patch_text.trim() === "" || !Number.isInteger(patch_id)) return `View parameter patch=${patch_text} is not a patch id.`;
+  }
+  const has_pieces = stroke_ids !== null || vertex_ids !== null || patch_id !== null;
+  if (layer_text === null) return has_pieces ? "View parameters strokes, patch and points need select_layer=<layer> with them." : null;
+  const layer = ALL_LAYERS.find((candidate) => candidate === layer_text);
+  if (layer === undefined) return `View parameter select_layer=${layer_text}: the layers are ${ALL_LAYERS.join(", ")}.`;
+  if (vertex_ids !== null && vertex_ids.length > 2) return `View parameter points=${parameters.get("points")}: two points at most can be selected.`;
+  return { layer, stroke_ids: stroke_ids ?? [], patch_id, vertex_ids: vertex_ids ?? [] };
 }
