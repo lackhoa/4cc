@@ -67,7 +67,17 @@ export type PersistenceState = {
   // changes are not in the history and never save.
   history_snapshot: string | null;
   last_saved_history_snapshot: string | null;
+  // Where the document named `name` is loaded from, saved to and polled at, when not at
+  // /api/documents/<name> (SketchpadSetup.document_url): the one-bone page's part of the main
+  // model (/api/main-model-bone, vite.config.ts). Any other name (a fork's copy) is a file.
+  document_address: { name: string; url: string } | null;
 };
+
+// The address of the document `name`: its file's, unless the state gives it another.
+function document_url_of(state: PersistenceState, name: string): string {
+  if (state.document_address !== null && state.document_address.name === name) return state.document_address.url;
+  return `/api/documents/${encodeURIComponent(name)}`;
+}
 
 // `last_saved_history_snapshot` of a tab that restored a crash buffer the server never
 // got: equal to no history snapshot, so the tab counts as unsaved until a save succeeds.
@@ -96,11 +106,13 @@ function show_save_status(state: PersistenceState, kind: SaveStatusKind, text: s
 type CrashBuffer = { name: string; json: string; server_saved: boolean; base_revision: string | null };
 
 // `default_document_name` is opened when localStorage remembers no current document.
-export function create_persistence_state(default_document_name: string, storage_key_prefix: string): PersistenceState {
+// `document_url` (SketchpadSetup.document_url): `default_document_name` is at that address
+// instead of its file, and is always the document opened.
+export function create_persistence_state(default_document_name: string, storage_key_prefix: string, document_url: string | null = null): PersistenceState {
   const current_name_storage_key = `${storage_key_prefix}_current_document`;
   let name = default_document_name;
   try {
-    name = localStorage.getItem(current_name_storage_key) ?? default_document_name;
+    if (document_url === null) name = localStorage.getItem(current_name_storage_key) ?? default_document_name;
   } catch { /* storage unavailable (private mode) — default name */ }
   return {
     current_document_name: name,
@@ -117,6 +129,7 @@ export function create_persistence_state(default_document_name: string, storage_
     save_status_element: document.getElementById("save_status"),
     history_snapshot: null,
     last_saved_history_snapshot: null,
+    document_address: document_url === null ? null : { name: default_document_name, url: document_url },
   };
 }
 
@@ -498,17 +511,17 @@ type SaveResult = { outcome: "saved" | "conflict" | "failed"; revision: string |
 // `base_revision` null = create the file (the server refuses when it already exists).
 // `keepalive` lets the request outlive the page (flush on pagehide); bodies are limited to
 // 64 KB then, so it stays off for ordinary saves.
-async function save_to_server(name: string, json: string, base_revision: string | null, keepalive: boolean = false): Promise<SaveResult> {
+async function save_to_server(state: PersistenceState, name: string, json: string, base_revision: string | null, keepalive: boolean = false): Promise<SaveResult> {
   try {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (base_revision !== null) headers["X-Base-Revision"] = base_revision;
-    const response = await fetch(`/api/documents/${encodeURIComponent(name)}`, { method: "POST", headers, body: json, keepalive });
+    const response = await fetch(document_url_of(state, name), { method: "POST", headers, body: json, keepalive });
     if (response.status === 409) {
       console.error(`document save refused: '${name}' on the server is not revision ${base_revision}`);
       return { outcome: "conflict", revision: null };
     }
     if (!response.ok) {
-      console.error(`document save failed: ${response.status}`);
+      console.error(`document save failed: ${response.status} ${await response.text()}`);
       return { outcome: "failed", revision: null };
     }
     return { outcome: "saved", revision: response.headers.get("X-Revision") };
@@ -529,7 +542,7 @@ async function save_now(state: PersistenceState, tablet_document: TabletDocument
   if (state.saving_json !== null) return;
   show_save_status(state, "saving", "saving…");
   state.saving_json = json;
-  const result = await save_to_server(name, json, state.base_revision, keepalive);
+  const result = await save_to_server(state, name, json, state.base_revision, keepalive);
   state.saving_json = null;
   if (result.outcome === "saved") {
     state.base_revision = result.revision;
@@ -605,20 +618,31 @@ export async function list_documents_from_server(): Promise<DocumentListEntry[] 
 
 // The revision the server lists for the current document. Null when it cannot be told:
 // server unreachable, file gone, or a server started before revisions existed.
+// A document at another address (document_address) is not in the list: asked for its
+// revision alone (HEAD).
 async function current_document_revision_on_server(state: PersistenceState): Promise<string | null> {
+  if (state.document_address !== null && state.document_address.name === state.current_document_name) {
+    try {
+      const response = await fetch(state.document_address.url, { method: "HEAD", cache: "no-store" });
+      return response.ok ? response.headers.get("X-Revision") : null;
+    } catch {
+      return null;
+    }
+  }
   const entries = await list_documents_from_server();
   const entry = entries?.find((candidate) => candidate.name === state.current_document_name);
   return entry?.revision ?? null;
 }
 
-// One file as the server holds it; `revision` is of exactly `json`.
+// One file as the server holds it; `revision` is of exactly `json` (for a document at
+// another address, document_address: of the part it holds, without the camera).
 export type FetchedDocument = { name: string; json: string; revision: string | null };
 
 // GET the document itself (never trust the list alone: a name absent from it may still
 // be a file on disk). "missing" only on a 404, "unreachable" when no response came.
-async function fetch_document_from_server(name: string): Promise<FetchedDocument | "missing" | "unreachable" | "failed"> {
+async function fetch_document_from_server(state: PersistenceState, name: string): Promise<FetchedDocument | "missing" | "unreachable" | "failed"> {
   try {
-    const response = await fetch(`/api/documents/${encodeURIComponent(name)}`, { cache: "no-store" });
+    const response = await fetch(document_url_of(state, name), { cache: "no-store" });
     if (response.status === 404) return "missing";
     if (!response.ok) {
       console.error(`loading document '${name}' failed: ${response.status}`);
@@ -648,7 +672,7 @@ export async function fetch_document_if_changed_elsewhere(state: PersistenceStat
     enter_conflict_state(state);
     return null;
   }
-  const fetched = await fetch_document_from_server(name);
+  const fetched = await fetch_document_from_server(state, name);
   if (typeof fetched === "string" || state.current_document_name !== name) return null;
   if (has_unsaved_edits(state)) { // an edit made during the fetch
     enter_conflict_state(state);
@@ -660,7 +684,7 @@ export async function fetch_document_if_changed_elsewhere(state: PersistenceStat
 // For the conflict bar's `load newer`: the current document's file, null when it cannot
 // be fetched.
 export async function fetch_current_document(state: PersistenceState): Promise<FetchedDocument | null> {
-  const fetched = await fetch_document_from_server(state.current_document_name);
+  const fetched = await fetch_document_from_server(state, state.current_document_name);
   return typeof fetched === "string" ? null : fetched;
 }
 
@@ -690,7 +714,7 @@ export async function fork_document_to_conflict_copy(state: PersistenceState, ta
   const conflict_copy_name = (number: number) => `${state.current_document_name}-conflict-${String(number).padStart(2, "0")}`;
   let number = 1;
   while (existing.some((entry) => entry.name === conflict_copy_name(number))) number += 1;
-  const result = await save_to_server(conflict_copy_name(number), serialize_document_state(tablet_document, camera), null);
+  const result = await save_to_server(state, conflict_copy_name(number), serialize_document_state(tablet_document, camera), null);
   return result.outcome === "saved" ? conflict_copy_name(number) : null;
 }
 
@@ -715,12 +739,37 @@ export async function load_current_document_on_startup(
   if (!known && !missing_document_is_expected) window.alert(`Document '${name}' could not be loaded (missing on the server, or the server is down). Autosave is OFF for this tab; reload to try again.`);
 }
 
+// Whether `buffer_json` (this tab's last save) is what the server now holds for `name`.
+// A file holds exactly what was sent. A document at another address (document_address: the
+// main model's bone part) comes back with the main model's camera, its strokes and patches
+// tagged with the bone, and keys in the server's order: compared as documents, without the
+// camera and the tags.
+function is_same_saved_document(state: PersistenceState, name: string, buffer_json: string, server_json: string | null): boolean {
+  if (buffer_json === server_json) return true;
+  if (server_json === null || state.document_address === null || state.document_address.name !== name) return false;
+  const comparable = (json: string): string | null => {
+    try {
+      const without_tags = (key: string, value: unknown): unknown => {
+        if (key === "converted_from_reference_bone") return undefined;
+        if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+        const record = value as Record<string, unknown>;
+        return Object.fromEntries(Object.keys(record).sort().map((sorted_key) => [sorted_key, record[sorted_key]]));
+      };
+      return JSON.stringify((JSON.parse(json) as { document?: unknown }).document, without_tags);
+    } catch {
+      return null;
+    }
+  };
+  const buffer_document = comparable(buffer_json);
+  return buffer_document !== null && buffer_document === comparable(server_json);
+}
+
 // Returns whether the document's state is known (loaded, or confirmed new).
 async function load_current_document_inner(
   state: PersistenceState, tablet_document: TabletDocument, camera: OrbitCamera, name: string,
 ): Promise<boolean> {
   const buffer = read_crash_buffer(state);
-  const fetched = await fetch_document_from_server(name);
+  const fetched = await fetch_document_from_server(state, name);
   if (fetched === "failed") return false;
   if (fetched === "unreachable") {
     console.error("document server unreachable at startup — using localStorage buffer");
@@ -736,7 +785,7 @@ async function load_current_document_inner(
   // An unconfirmed buffer equal to the file was saved after all (the exit flush's
   // response is never seen). Buffers written before base_revision existed cannot be
   // placed and are ignored.
-  if (buffer !== null && buffer.name === name && !buffer.server_saved && buffer.json !== server_json && buffer.base_revision !== undefined) {
+  if (buffer !== null && buffer.name === name && !buffer.server_saved && !is_same_saved_document(state, name, buffer.json, server_json) && buffer.base_revision !== undefined) {
     if (!apply_document_state(buffer.json, tablet_document, camera)) return false;
     restore_remembered_camera(state, camera);
     state.base_revision = buffer.base_revision;
@@ -789,7 +838,7 @@ export async function rename_document(
   }
   const json = serialize_document_state(tablet_document, camera);
   const history_snapshot = state.history_snapshot;
-  const result = await save_to_server(new_name, json, null);
+  const result = await save_to_server(state, new_name, json, null);
   if (result.outcome !== "saved") return false;
   state.current_document_name = new_name;
   state.base_revision = result.revision;
@@ -828,7 +877,7 @@ export async function switch_document(
   state.last_saved_history_snapshot = null;
   remember_current_name(state, name);
   clear_document_in_place(tablet_document);
-  const fetched = await fetch_document_from_server(name);
+  const fetched = await fetch_document_from_server(state, name);
   // Autosave comes back only when the document's state is known: the file is loaded
   // into the tab, or the server said it does not exist (a new document).
   let known = fetched === "missing";

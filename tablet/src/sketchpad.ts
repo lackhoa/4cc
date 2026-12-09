@@ -86,6 +86,11 @@ export type SketchpadSetup = {
   // file is still not a new document and autosave stays OFF, but it is logged instead of
   // alerted. Undefined = false: a document that does not load is alerted.
   missing_document_is_expected?: boolean;
+  // Where `default_document_name` is loaded from and saved to, instead of its file
+  // /api/documents/<name>: the one-bone page's part of the main model
+  // (/api/main-model-bone?bone=, vite.config.ts). The page then always opens that document.
+  // A fork from the conflict bar still goes to a file. Undefined = the file.
+  document_url?: string;
   // `patches_shaded_at_start`, `active_layer` and `hidden_layers` are what the page opens on
   // the first time: once it has saved view settings (`saved_page_view_settings`), the saved
   // values win.
@@ -214,7 +219,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const camera = default_camera();
   const tablet_document = empty_document();
   const renderer = create_line_renderer(gl);
-  const persistence = create_persistence_state(setup.default_document_name, setup.storage_key_prefix);
+  const persistence = create_persistence_state(setup.default_document_name, setup.storage_key_prefix, setup.document_url ?? null);
   const history = create_history_state();
   // The view settings the page opens on (src/page_view_settings.ts): the saved ones, or the
   // defaults of a page that saves none. The states below start from them;

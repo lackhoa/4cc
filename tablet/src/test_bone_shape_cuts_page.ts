@@ -12,6 +12,18 @@
 // framed on the bone, and reloads the page into the editor. Later openings keep the camera
 // the user left (localStorage `<prefix>_camera_meters` wins over the file's camera).
 //
+// A left-side arm or leg bone (is_left_limb_bone_name, plan-put-a-bone-drawing-into-the-main-model.md
+// Q7) has no file of its own: the page is a window onto the main model (`skull-zanatomy`).
+// The editor opens on the bone's part of it, the lines and patches carrying the bone's name
+// (GET /api/main-model-bone?bone=, vite.config.ts), and every save replaces exactly that part
+// in the main model, on the server (POST, same address; SketchpadSetup.document_url). A bone
+// the main model has nothing for opens as an empty drawing in the editor; nothing is written
+// until it has lines. The camera is framed on the bone until the user moves it (localStorage
+// `<prefix>_camera_meters`): the main model's own camera is of the whole body. The name
+// `bone-by-hand-<slug>` stays as the editor's document name (the docs label, a fork's
+// `-conflict-NN` file) and for the localStorage keys and view settings; its file, where an
+// older one exists, is neither read nor written.
+//
 // Without `?bone=`, or with a name the skeleton does not have, the page shows the list and
 // a line saying so, and starts no editor (it writes nothing).
 //
@@ -33,13 +45,16 @@
 //   whether the switch is on or off.
 // - "start from tube" writes the program's first shape into the user's drawing through the
 //   server, only while the drawing is empty; the editor takes it over as a change from
-//   another tab (its 2 s poll). Only shown once the drawing has a file.
+//   another tab (its 2 s poll). Only shown once the drawing has a file (always, for a bone
+//   that is part of the main model: it writes into that part).
 
 import { default_camera, OrbitCamera } from "./camera";
 import { ConvertedBone, PointsPerRing, add_converted_bone_to_document } from "./convert_reference_bone_meshes_to_patches";
 import { BoneShapePatches, bone_shape_patches_of_document, distances_between_bone_mesh_and_patches, tube_patches_of_bone_mesh } from "./cut_simple_shape_to_bone_mesh";
 import { Layer, TabletDocument, bezier_point, empty_document, stroke_control_points } from "./document";
 import { is_arm_bone_name, is_leg_bone_name, load_body_skeleton_obj_world } from "./drawing_page_meshes";
+import { is_left_limb_bone_name } from "./limb_bone_names";
+import { MAIN_MODEL_DOCUMENT_NAME } from "./main_model_bone_part";
 import { V3, v3, v3_length, v3_scale, v3_sub } from "./math";
 import { default_page_view_settings, load_page_view_settings, page_view_settings_name } from "./page_view_settings";
 import { append_patch_geometry_mesh_with_normals, cached_patch_geometry, create_patch_geometry_cache } from "./patch";
@@ -172,6 +187,11 @@ function view_pose_of_camera(camera: OrbitCamera): ViewPose {
 
 function document_url_of(drawing_name: string): string {
   return `/api/documents/${encodeURIComponent(drawing_name)}`;
+}
+
+// The address of the bone's part of the main model (vite.config.ts, /api/main-model-bone).
+function main_model_bone_url_of(bone_name: string): string {
+  return `/api/main-model-bone?bone=${encodeURIComponent(bone_name)}`;
 }
 
 // True when the server has the drawing's file, false on a 404; any other answer throws.
@@ -325,7 +345,9 @@ function show_program_status(text: string, look: "working" | "done" | "error"): 
 // The program's part of the page for one bone (`bone_positions`: 3 per triangle, world
 // units). Gives the editor's comparison_overlay and on_document_edited; `start` gets the
 // function start_sketchpad returned and starts the program after the first paint.
-function start_program_comparison(bone_name: string, bone_positions: V3[], layer: Layer, drawing_name: string, drawing_exists: boolean): {
+// `drawing_url`: where the drawing is loaded from and saved to (its file, or the bone's part
+// of the main model).
+function start_program_comparison(bone_name: string, bone_positions: V3[], layer: Layer, drawing_name: string, drawing_url: string, drawing_exists: boolean): {
   comparison_overlay: () => { line_vertices: number[]; triangle_vertices: number[] };
   on_document_edited: (tablet_document: TabletDocument) => void;
   start: (request_frame: () => void) => void;
@@ -521,8 +543,8 @@ function start_program_comparison(bone_name: string, bone_positions: V3[], layer
   }
 
   // ---- "start from tube" --------------------------------------------------------------------
-  // Writes the program's first shape for the settings now into the drawing's file, with the
-  // file's revision as the base, so a file changed meanwhile is not overwritten (409). The
+  // Writes the program's first shape for the settings now into the drawing's file (or the
+  // bone's part of the main model), with the file's (part's) revision as the base, so a file changed meanwhile is not overwritten (409). The
   // editor's poll then takes it over as a change from another tab.
   async function start_from_tube(): Promise<void> {
     const has_unsaved_edits = (window as unknown as { tablet_has_unsaved_edits?: () => boolean }).tablet_has_unsaved_edits?.() === true;
@@ -532,7 +554,7 @@ function start_program_comparison(bone_name: string, bone_positions: V3[], layer
     }
     start_from_tube_button.disabled = true;
     try {
-      const load_response = await fetch(document_url_of(drawing_name), { cache: "no-store" });
+      const load_response = await fetch(drawing_url, { cache: "no-store" });
       if (!load_response.ok) throw new Error(`loading "${drawing_name}" answered HTTP ${load_response.status}`);
       const base_revision = load_response.headers.get("X-Revision");
       if (base_revision === null) throw new Error(`loading "${drawing_name}" gave no revision`);
@@ -549,7 +571,7 @@ function start_program_comparison(bone_name: string, bone_positions: V3[], layer
       add_shape_to_document(drawing, tube, bone_name);
       console.log(`${PAGE_NAME}: writing the tube (${setting.ring_count} rings of ${setting.points_per_ring} points, ${tube.patches.length} patches) into "${drawing_name}" over revision ${base_revision}`);
       const headers = { "Content-Type": "application/json", "X-Base-Revision": base_revision };
-      const save_response = await fetch(document_url_of(drawing_name), { method: "POST", headers, body: serialize_document_state(drawing, camera) });
+      const save_response = await fetch(drawing_url, { method: "POST", headers, body: serialize_document_state(drawing, camera) });
       if (save_response.status === 409) {
         show_message(`${bone_name}: your drawing changed meanwhile, nothing written`, true);
         return;
@@ -619,22 +641,31 @@ async function start_page(): Promise<void> {
   });
   const bone_positions = bone_triangle_indices.map((index) => obj_world.positions[index]);
   const drawing_name = bone_drawing_name(picked_bone_name);
-  console.log(`${PAGE_NAME}: ${picked_bone_name}: ${bone_triangle_indices.length / 3} triangles, drawing "${drawing_name}"`);
-  show_message(`${picked_bone_name} (drawing ${drawing_name})`, false);
+  // A left arm or leg bone is its part of the main model (header): always there, maybe empty.
+  const is_part_of_main_model = is_left_limb_bone_name(picked_bone_name);
+  const drawing_url = is_part_of_main_model ? main_model_bone_url_of(picked_bone_name) : document_url_of(drawing_name);
+  const storage_key_prefix = `autodraw_${drawing_name.replace(/-/g, "_")}`;
 
   let drawing_exists = false;
-  try {
-    drawing_exists = await drawing_file_exists(drawing_name);
-  } catch (error) {
-    console.error(`${PAGE_NAME}: could not open "${drawing_name}"`, error);
-    const error_text = error instanceof Error ? error.message : String(error);
-    hide_editor_controls();
-    show_message(`could not open "${drawing_name}": ${error_text}`, true);
-    return;
+  if (is_part_of_main_model) {
+    console.log(`${PAGE_NAME}: ${picked_bone_name}: ${bone_triangle_indices.length / 3} triangles, its part of the main model "${MAIN_MODEL_DOCUMENT_NAME}" (${drawing_url})`);
+    show_message(`${picked_bone_name} (in the main model ${MAIN_MODEL_DOCUMENT_NAME})`, false);
+    drawing_exists = true;
+  } else {
+    console.log(`${PAGE_NAME}: ${picked_bone_name}: ${bone_triangle_indices.length / 3} triangles, drawing "${drawing_name}"`);
+    show_message(`${picked_bone_name} (drawing ${drawing_name})`, false);
+    try {
+      drawing_exists = await drawing_file_exists(drawing_name);
+    } catch (error) {
+      console.error(`${PAGE_NAME}: could not open "${drawing_name}"`, error);
+      const error_text = error instanceof Error ? error.message : String(error);
+      hide_editor_controls();
+      show_message(`could not open "${drawing_name}": ${error_text}`, true);
+      return;
+    }
   }
   const camera_on_bone = camera_framed_on(bone_positions);
 
-  const storage_key_prefix = `autodraw_${drawing_name.replace(/-/g, "_")}`;
   const active_layer = layer_of_bone(picked_bone_name);
   const hidden_layers: Layer[] = [];
   // Shaded patches, so a patch does not hide the bone behind it as background fill.
@@ -647,7 +678,16 @@ async function start_page(): Promise<void> {
   const saved_page_view_settings = { ...loaded_page_view_settings, saves_are_on: loaded_page_view_settings.saves_are_on && drawing_exists };
   // Without a drawing the camera has no file to come from: it is framed on the bone.
   let view_pose_from_link: ViewPose | undefined = undefined;
-  if (drawing_exists) {
+  if (is_part_of_main_model) {
+    console.log(`${PAGE_NAME}: starting the editor on ${picked_bone_name}'s part of the main model, layer ${active_layer}`);
+    // The main model's camera is of the whole body: framed on the bone until the user has
+    // moved the camera on this page (localStorage, restore_remembered_camera).
+    let has_remembered_camera = false;
+    try {
+      has_remembered_camera = localStorage.getItem(`${storage_key_prefix}_camera_meters`) !== null;
+    } catch { /* storage unavailable (private mode): framed on the bone */ }
+    if (!has_remembered_camera) view_pose_from_link = view_pose_of_camera(camera_on_bone);
+  } else if (drawing_exists) {
     console.log(`${PAGE_NAME}: "${drawing_name}" exists, starting the editor on it, layer ${active_layer}`);
   } else {
     console.log(`${PAGE_NAME}: "${drawing_name}" has no file yet: showing the bone alone, writing nothing, until "make the drawing"`);
@@ -657,11 +697,12 @@ async function start_page(): Promise<void> {
     make_drawing_button.hidden = false;
     make_drawing_button.addEventListener("click", () => void on_make_drawing_pressed(drawing_name, camera_on_bone));
   }
-  const program_comparison = start_program_comparison(picked_bone_name, bone_positions, active_layer, drawing_name, drawing_exists);
+  const program_comparison = start_program_comparison(picked_bone_name, bone_positions, active_layer, drawing_name, drawing_url, drawing_exists);
   const request_frame = start_sketchpad({
     load_reference_mesh: async () => reference_mesh_from_positions(obj_world.positions, bone_triangle_indices),
     reference_mesh_layer: null,
     default_document_name: drawing_name,
+    document_url: is_part_of_main_model ? drawing_url : undefined,
     storage_key_prefix,
     can_switch_documents: false,
     missing_document_is_expected: !drawing_exists,
