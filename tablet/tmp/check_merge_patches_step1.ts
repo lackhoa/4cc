@@ -1,7 +1,7 @@
 // Node check for "merge patches" step 1 (src/patch_merge.ts): the line goes and the two
 // patches beside it become one; each refusal; the bone name cases. Documents built in code.
 //   npx --no-install tsx tmp/check_merge_patches_step1.ts
-import { merge_patches_across_lines, merge_patches_refusal_reason } from "../src/patch_merge";
+import { merge_patches_across_lines, merge_patches_across_lines_unchecked, merge_patches_refusal_reason } from "../src/patch_merge";
 import { resolve_patch_fill } from "../src/patch";
 import { build_document, build_tube, counts, expect, expect_true, filled_patch_count, finish } from "./merge_patches_test_documents";
 
@@ -37,7 +37,8 @@ console.log("-- a ring around a tube (3 rings, 2 rows of 4 cells; the middle rin
   expect("before", counts(doc), { patches: 8, lines: 20, points: 12 });
   expect("filled before", filled_patch_count(doc), 8);
   expect("refusal", merge_patches_refusal_reason(doc, tube.ring_lines[1]), null);
-  const merged = merge_patches_across_lines(doc, tube.ring_lines[1]);
+  // Step 1 alone (merge_patches_across_lines also runs step 2: check_merge_patches_step2.ts).
+  const merged = merge_patches_across_lines_unchecked(doc, tube.ring_lines[1]);
   expect("after", counts(doc), { patches: 4, lines: 16, points: 12 });
   expect("filled after", filled_patch_count(doc), 4);
   expect("merged from (each cell with the one beyond the ring)", merged?.merged_from, [0, 1, 2, 3].map((k) => [tube.cell_patches[0][k], tube.cell_patches[1][k]]));
@@ -76,9 +77,10 @@ console.log("-- refusals (and nothing changes)");
   expect("point of another line on it", merge_patches_refusal_reason(t.doc, [t.diagonal]), `a point of line ${spur} sits on line ${t.diagonal}, which would go`);
 }
 {
-  // Two quads side by side, no smooth knots: the merged patch has 6 corners, no fill.
+  // Two quads side by side, no smooth knots, the outline bent by 45 degrees at both ends of
+  // the middle line (a corner, so step 2 leaves it): the merged patch has 6 corners, no fill.
   const built = build_document();
-  const p = [built.point(0, 0), built.point(1, 0), built.point(2, 0), built.point(2, 1), built.point(1, 1), built.point(0, 1)];
+  const p = [built.point(0, 0), built.point(1, 0), built.point(2, 1), built.point(2, 2), built.point(1, 1), built.point(0, 1)];
   const bottom_a = built.line(p[0], p[1]), bottom_b = built.line(p[1], p[2]), right = built.line(p[2], p[3]);
   const top_b = built.line(p[3], p[4]), top_a = built.line(p[4], p[5]), left = built.line(p[5], p[0]), middle = built.line(p[1], p[4]);
   const a = built.patch([bottom_a, middle, top_a, left]);

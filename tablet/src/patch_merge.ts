@@ -19,13 +19,16 @@
 // has its stored patch on one side and that patch's own mirror image on the other: there
 // is no second patch to merge with, and it is refused as such.
 
-import { Patch, PatchId, StrokeId, TabletDocument, VertexId, add_patch, delete_stroke, drop_surface_pins_of_missing_patches, pins_on_stroke, stroke_by_id } from "./document";
+import { Patch, PatchId, Stroke, StrokeId, TabletDocument, VertexId, add_patch, delete_stroke, drop_surface_pins_of_missing_patches, garbage_collect_vertices, pin_by_vertex, pins_on_stroke, stroke_by_id, stroke_control_points, vertex_is_on_midline } from "./document";
+import { V3, v3_dot, v3_length, v3_normalize, v3_sub } from "./math";
 import { resolve_patch_fill } from "./patch";
+import { merge_adjacent_strokes } from "./stroke_merge";
 
 export type PatchesMergedAcrossLines = {
   merged_patch_ids: PatchId[]; // one new patch per group, in document order
   merged_from: PatchId[][]; // the ids of the patches each new patch was made from
   removed_line_end_vertices: VertexId[]; // the end vertices of the removed lines, each once
+  merged_lines: LinesMergedThroughPoint[]; // step 2's joins (empty after step 1 alone)
 };
 
 function patches_listing_line(tablet_document: TabletDocument, line_id: StrokeId): Patch[] {
@@ -158,38 +161,169 @@ export function merge_patches_across_lines_unchecked(tablet_document: TabletDocu
   // No patch lists these lines any more, so delete_stroke removes the line alone (its
   // knots go with it, and an end vertex no line uses any more).
   for (const line_id of lines) delete_stroke(tablet_document, line_id);
-  return { merged_patch_ids, merged_from, removed_line_end_vertices };
+  return { merged_patch_ids, merged_from, removed_line_end_vertices, merged_lines: [] };
 }
 
-// Why "merge patches" refuses these lines, or null when it may run. The merge runs on a
-// copy of the document first: every merged patch must have a fill there, and every other
-// patch that has a fill now must keep it.
-export function merge_patches_refusal_reason(tablet_document: TabletDocument, line_ids: readonly StrokeId[]): string | null {
-  const lines = unique_line_ids(line_ids);
-  const selection_refusal = selection_refusal_reason(tablet_document, lines);
-  if (selection_refusal !== null) return selection_refusal;
+// Step 2 (Q2): where a removed line ended, two lines that are left and run on with a turn
+// under this many degrees become one line (merge_adjacent_strokes), so the merged patch
+// has fewer, longer sides. A sharper turn is a corner and stays a corner.
+export const MAX_TURN_DEGREES_TO_MERGE_LINES = 30;
 
-  const trial_document = structuredClone(tablet_document);
-  const trial_patches = [...trial_document.patches];
-  const has_fill = trial_patches.map((patch) => resolve_patch_fill(patch, trial_document) !== null);
-  const lines_of_patch = trial_patches.map((patch) => patch.strokes.join(", "));
-  const merged = merge_patches_across_lines_unchecked(trial_document, lines);
-  for (let i = 0; i < merged.merged_patch_ids.length; i++) {
-    const patch = trial_document.patches.find((candidate) => candidate.id === merged.merged_patch_ids[i])!;
-    if (resolve_patch_fill(patch, trial_document) === null) {
-      return `the patch made from patches ${merged.merged_from[i].join(", ")} would have no fill (a patch fills only with 2, 3 or 4 sides)`;
-    }
-  }
-  for (let i = 0; i < trial_patches.length; i++) {
-    if (!has_fill[i] || !trial_document.patches.includes(trial_patches[i])) continue;
-    if (resolve_patch_fill(trial_patches[i], trial_document) === null) return `the patch between lines ${lines_of_patch[i]} would lose its fill`;
+export type LinesMergedThroughPoint = { kept: StrokeId; removed: StrokeId; through_vertex: VertexId };
+
+// The direction a stroke leaves `vertex` (one of its ends) in, world space: toward its
+// nearer handle, or toward the next control point when that handle sits on the end.
+function direction_leaving_end(tablet_document: TabletDocument, stroke: Stroke, vertex: VertexId): V3 | null {
+  const { p0, p1, p2, p3 } = stroke_control_points(stroke, tablet_document);
+  const [end, ...onward] = stroke.p0_vertex === vertex ? [p0, p1, p2, p3] : [p3, p2, p1, p0];
+  for (const point of onward) {
+    const direction = v3_sub(point, end);
+    if (v3_length(direction) > 1e-9) return v3_normalize(direction);
   }
   return null;
 }
 
+// How far the line turns where `stroke_a` comes into `vertex` and `stroke_b` goes on, in
+// degrees: 0 when it runs straight through, 90 at a right-angle corner.
+export function turn_degrees_through_point(tablet_document: TabletDocument, stroke_a: Stroke, stroke_b: Stroke, vertex: VertexId): number | null {
+  const leaving_a = direction_leaving_end(tablet_document, stroke_a, vertex);
+  const leaving_b = direction_leaving_end(tablet_document, stroke_b, vertex);
+  if (leaving_a === null || leaving_b === null) return null;
+  const cosine = Math.max(-1, Math.min(1, -v3_dot(leaving_a, leaving_b)));
+  return (Math.acos(cosine) * 180) / Math.PI;
+}
+
+// Join the two lines through `vertex` (merge_adjacent_strokes) and let the point go: the
+// join leaves it pinned to the joined line, but no line ends there any more, and a point
+// left riding the line would be one more thing in the way of later edits (and of this
+// merge's own "a point sits on the line" refusal). A named point (a landmark) stays.
+function merge_lines_through_point(tablet_document: TabletDocument, kept: StrokeId, removed: StrokeId, vertex: VertexId): boolean {
+  if (merge_adjacent_strokes(tablet_document, kept, removed) === null) return false;
+  tablet_document.vertex_pins = tablet_document.vertex_pins.filter((pin) => pin.vertex !== vertex);
+  garbage_collect_vertices(tablet_document);
+  return true;
+}
+
+// Step 2: at each of `vertices` (the ends of the removed lines) where exactly two lines are
+// left and they turn by less than MAX_TURN_DEGREES_TO_MERGE_LINES, the two become one.
+// Left alone: corners, points with a third line (or with one line, or a pinned point),
+// two lines of two different bones, points on the midline of a mirrored document (the
+// mirror images of the lines end there too), and any join that would cost a patch its fill
+// (checked right after each join; such a join is undone by starting step 2 over from a copy
+// taken at its start, without that point). Returns the joins made.
+//
+// Starting over rather than trying each join on its own copy: a copy of the main model
+// costs ~17 ms and a join ~25 ms, so one copy for the common case where no join is skipped.
+export function merge_lines_through_removed_line_ends(tablet_document: TabletDocument, vertices: readonly VertexId[]): LinesMergedThroughPoint[] {
+  const document_before = structuredClone(tablet_document);
+  const skipped = new Set<VertexId>();
+  for (;;) {
+    const attempt = merge_lines_through_points_until_a_fill_is_lost(tablet_document, vertices, skipped);
+    if (attempt.costly_vertex === null) return attempt.merged;
+    skipped.add(attempt.costly_vertex);
+    copy_document_into(tablet_document, structuredClone(document_before));
+  }
+}
+
+// Make `target` the same document as `source`, keeping `target` (and its arrays) the same
+// objects, as undo does (history.ts restore_document_in_place): the sketchpad holds them.
+function copy_document_into(target: TabletDocument, source: TabletDocument): void {
+  const target_fields = target as unknown as Record<string, unknown>;
+  const source_fields = source as unknown as Record<string, unknown>;
+  for (const key of Object.keys(target_fields)) if (!(key in source_fields)) delete target_fields[key];
+  for (const [key, value] of Object.entries(source_fields)) {
+    const current = target_fields[key];
+    if (Array.isArray(current) && Array.isArray(value)) {
+      current.length = 0;
+      for (const item of value) current.push(item);
+    } else {
+      target_fields[key] = value;
+    }
+  }
+}
+
+// One pass of step 2. Stops at the first join that cost a patch its fill and names its
+// point (the document then has that join done: the caller starts over).
+function merge_lines_through_points_until_a_fill_is_lost(
+  tablet_document: TabletDocument, vertices: readonly VertexId[], skipped: ReadonlySet<VertexId>,
+): { merged: LinesMergedThroughPoint[]; costly_vertex: VertexId | null } {
+  const merged: LinesMergedThroughPoint[] = [];
+  for (const vertex of vertices) {
+    if (skipped.has(vertex)) continue;
+    if (!tablet_document.vertices.some((candidate) => candidate.id === vertex)) continue;
+    if (tablet_document.is_mirrored_across_midline === true && vertex_is_on_midline(tablet_document, vertex)) continue;
+    if (pin_by_vertex(tablet_document, vertex) !== null) continue;
+    // Counted afresh at each point: an earlier join here renamed or removed lines.
+    const ending = tablet_document.strokes.filter((stroke) => stroke.p0_vertex === vertex || stroke.p3_vertex === vertex);
+    if (ending.length !== 2) continue;
+    if (ending.some((stroke) => stroke.p0_vertex === stroke.p3_vertex)) continue;
+    if (ending[0].converted_from_reference_bone !== ending[1].converted_from_reference_bone) continue;
+    const turn = turn_degrees_through_point(tablet_document, ending[0], ending[1], vertex);
+    if (turn === null || turn >= MAX_TURN_DEGREES_TO_MERGE_LINES) continue;
+    // The joined line keeps the first line's id, name and layer: a named line first, else the older.
+    const [kept, removed] = [...ending].sort((a, b) => Number(b.name !== undefined) - Number(a.name !== undefined) || a.id - b.id);
+
+    // No patch that fills now may lose its fill (e.g. a 2-sided patch with a corner here
+    // would be left with one side). Only patches listing one of the two lines can change.
+    const patches_that_fill = tablet_document.patches
+      .filter((patch) => (patch.strokes.includes(kept.id) || patch.strokes.includes(removed.id)) && resolve_patch_fill(patch, tablet_document) !== null);
+    if (!merge_lines_through_point(tablet_document, kept.id, removed.id, vertex)) continue;
+    const costs_a_fill = patches_that_fill.some((patch) => !tablet_document.patches.includes(patch) || resolve_patch_fill(patch, tablet_document) === null);
+    if (costs_a_fill) return { merged, costly_vertex: vertex };
+    merged.push({ kept: kept.id, removed: removed.id, through_vertex: vertex });
+  }
+  return { merged, costly_vertex: null };
+}
+
+// Steps 1 and 2 with no checks (the caller has checked merge_patches_refusal_reason, or
+// runs this on a copy, as that does).
+function merge_patches_and_lines_unchecked(tablet_document: TabletDocument, line_ids: readonly StrokeId[]): PatchesMergedAcrossLines {
+  const merged = merge_patches_across_lines_unchecked(tablet_document, line_ids);
+  merged.merged_lines = merge_lines_through_removed_line_ends(tablet_document, merged.removed_line_end_vertices);
+  return merged;
+}
+
+// Why "merge patches" refuses these lines, or null when it may run. The merge (steps 1
+// and 2) runs on a copy of the document first: every merged patch must have a fill there,
+// and every other patch that has a fill now must keep it. The fill is judged after step 2:
+// two 4-sided patches across a line have 6 corners until the lines through the removed
+// line's ends become one.
+export function merge_patches_refusal_reason(tablet_document: TabletDocument, line_ids: readonly StrokeId[]): string | null {
+  return trial_merge(tablet_document, line_ids).refusal_reason;
+}
+
 // "merge patches": the merge, or null (and no change) when it is refused
-// (merge_patches_refusal_reason).
+// (merge_patches_refusal_reason). The trial copy becomes the document, so the merge is
+// not done twice.
 export function merge_patches_across_lines(tablet_document: TabletDocument, line_ids: readonly StrokeId[]): PatchesMergedAcrossLines | null {
-  if (merge_patches_refusal_reason(tablet_document, line_ids) !== null) return null;
-  return merge_patches_across_lines_unchecked(tablet_document, line_ids);
+  const trial = trial_merge(tablet_document, line_ids);
+  if (trial.refusal_reason !== null || trial.merged === null) return null;
+  copy_document_into(tablet_document, trial.trial_document);
+  return trial.merged;
+}
+
+type TrialMerge = { refusal_reason: string | null; trial_document: TabletDocument; merged: PatchesMergedAcrossLines | null };
+
+function trial_merge(tablet_document: TabletDocument, line_ids: readonly StrokeId[]): TrialMerge {
+  const lines = unique_line_ids(line_ids);
+  const selection_refusal = selection_refusal_reason(tablet_document, lines);
+  if (selection_refusal !== null) return { refusal_reason: selection_refusal, trial_document: tablet_document, merged: null };
+
+  const trial_document = structuredClone(tablet_document);
+  const refused = (refusal_reason: string): TrialMerge => ({ refusal_reason, trial_document, merged: null });
+  const trial_patches = [...trial_document.patches];
+  const has_fill = trial_patches.map((patch) => resolve_patch_fill(patch, trial_document) !== null);
+  const lines_of_patch = trial_patches.map((patch) => patch.strokes.join(", "));
+  const merged = merge_patches_and_lines_unchecked(trial_document, lines);
+  for (let i = 0; i < merged.merged_patch_ids.length; i++) {
+    const patch = trial_document.patches.find((candidate) => candidate.id === merged.merged_patch_ids[i])!;
+    if (resolve_patch_fill(patch, trial_document) === null) {
+      return refused(`the patch made from patches ${merged.merged_from[i].join(", ")} would have no fill (a patch fills only with 2, 3 or 4 sides)`);
+    }
+  }
+  for (let i = 0; i < trial_patches.length; i++) {
+    if (!has_fill[i] || !trial_document.patches.includes(trial_patches[i])) continue;
+    if (resolve_patch_fill(trial_patches[i], trial_document) === null) return refused(`the patch between lines ${lines_of_patch[i]} would lose its fill`);
+  }
+  return { refusal_reason: null, trial_document, merged };
 }
