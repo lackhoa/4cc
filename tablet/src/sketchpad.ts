@@ -3489,7 +3489,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_armed_tool(null);
     request_render();
   }
-  // While extrude waits for its drag, an undo (the two-finger tap, ctrl-z), a redo or a
+  // While extrude waits for its drag, an undo (ctrl-z or the undo button), a redo or a
   // jump in the history panel only gives the extrude up.
   function perform_undo(): void {
     if (extrude_wait !== null) return cancel_extrude();
@@ -3707,8 +3707,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       hover_screen = position;
       request_hover_render();
     },
-    on_undo_tap: perform_undo,
-    on_redo_tap: perform_redo,
   }, () => {
     request_camera_render();
   });
@@ -3932,8 +3930,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
   });
 
-  // Undo/redo buttons + desktop shortcuts (the iPad path is the two/three-finger
-  // tap in gestures.ts).
+  // Undo/redo buttons + desktop shortcuts (the two/three-finger taps went with
+  // touch editing: a tablet is a viewer).
   const undo_button = document.getElementById("undo_button") as HTMLButtonElement;
   const redo_button = document.getElementById("redo_button") as HTMLButtonElement;
   undo_button.addEventListener("click", perform_undo);

@@ -742,7 +742,8 @@ async function send_remarks(): Promise<void> {
 
 // ---- start -----------------------------------------------------------------------------------
 
-// The pen or the mouse orbits when it drags; a press let go without travelling is a click.
+// The mouse orbits when it drags; a press let go without travelling is a click. A pen or
+// fingers only move the view (attach_gestures): no click from them.
 let pen_orbit_last_screen: V2 | null = null;
 let pen_down_screen: V2 | null = null;
 let pen_travel_pixels = 0;
@@ -767,8 +768,6 @@ function attach_camera_controls(): void {
       pen_down_screen = null;
     },
     on_pen_hover: () => {},
-    on_undo_tap: () => {},
-    on_redo_tap: () => {},
   }, draw);
 }
 

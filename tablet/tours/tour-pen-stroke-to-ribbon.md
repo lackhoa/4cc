@@ -1,7 +1,9 @@
 # Tour: A pen stroke, from pointer event to ribbon on screen
 
-The line tool is armed and the pen drags across empty space. This tour follows
-that one drag: the browser event, the rubber-band preview while the pen moves,
+The line tool is armed and the mouse drags across empty space. Only the mouse
+edits; a pen or fingers on a tablet only move the view. The code still calls
+the mouse's handlers "pen" (`on_pen_down` and the others), and so does this
+tour. It follows that one drag: the browser event, the rubber-band preview while the pen moves,
 the new stroke entering the document at pen up, the undo entry, and the frame
 that turns the stroke into a camera-facing ribbon and draws it.
 
@@ -9,7 +11,7 @@ The prose of each stop lives in the source, right above the code it is about.
 Within a stop, the code blocks are in file order, which is not always call
 order.
 
-## The browser event is sorted into pen or finger
+## The browser event is sorted: the mouse edits, pen and fingers move the view
 `pen-or-finger` 351fefd4
 
 ## Pen down opens a history step and picks a mode

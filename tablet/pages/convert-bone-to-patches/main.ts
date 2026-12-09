@@ -683,7 +683,7 @@ async function write_converted_bone(): Promise<void> {
   }
 }
 
-// The pen or the mouse orbits, as on the draw page when it drags on empty space; fingers
+// The mouse orbits, as on the draw page when it drags on empty space; a pen or fingers
 // orbit, pan and zoom (attach_gestures).
 let pen_orbit_last_screen: V2 | null = null;
 function attach_camera_controls(): void {
@@ -701,8 +701,6 @@ function attach_camera_controls(): void {
       pen_orbit_last_screen = null;
     },
     on_pen_hover: () => {},
-    on_undo_tap: () => {},
-    on_redo_tap: () => {},
   }, draw);
 }
 

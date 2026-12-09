@@ -1,23 +1,17 @@
-// Finger gestures → camera (Q9: stylus draws, finger navigates).
-// 1-finger drag = orbit, 2-finger drag = pan, pinch = zoom. A multi-finger
-// *tap* (all fingers barely move and lift quickly) is undo (2 fingers) / redo
-// (3 fingers), Procreate-style. Pen (and mouse) events are forwarded to the caller
-// (drawing modes handle them in later steps). Mouse wheel = zoom, eased
-// toward a target distance over about 80 ms so notched wheels feel smooth;
-// alt+drag or middle-button drag with the pen/mouse = pan (never reaches the
-// pen handlers).
+// Pointer input → camera and the editing handlers. Only the mouse edits; a
+// tablet is a viewer: pen and fingers only move the view
+// (plan-tablet-app-drop-pen-and-touch-editing.md).
+// Pen and finger: 1-pointer drag = orbit, 2-pointer drag = pan, pinch = zoom.
+// Mouse events are forwarded to the caller's handlers (named "pen" for history:
+// "pen" here now means the mouse). Mouse wheel = zoom, eased toward a target
+// distance over about 80 ms so notched wheels feel smooth; alt+drag or
+// middle-button drag = pan, right-button drag = orbit (neither reaches the pen
+// handlers).
 
 import { OrbitCamera, camera_orbit, camera_pan, camera_world_units_per_pixel, camera_zoom } from "./camera";
 import { V2 } from "./math";
 
 export const ORBIT_RADIANS_PER_PIXEL = 0.006; // shared with pen-drag orbiting in sketchpad.ts
-
-// Tap thresholds (Q7, tune by feel): every finger stays within this
-// displacement of where it landed, and the last finger lifts within this time
-// of the first touch. The finger count is the gesture's PEAK concurrent
-// touches, read at release, so a late third finger still counts as 3.
-const FINGER_TAP_MAX_MOVEMENT_PIXELS = 12;
-const FINGER_TAP_MAX_DURATION_MS = 250;
 
 // Wheel zoom: one notch (deltaY ≈ 100) scales the target distance by e^0.15 ≈ 1.16x.
 // The camera closes the gap to the target by elapsed time, not by frame count,
@@ -27,22 +21,22 @@ const WHEEL_ZOOM_LOG_PER_DELTA = 0.0015;
 const WHEEL_ZOOM_EASE_TIME_CONSTANT_MS = 35;
 const WHEEL_ZOOM_SETTLE_RATIO = 1e-3;
 
+// The mouse's handlers. The names say "pen" from when the stylus drew; only the
+// mouse reaches them now.
 export type PenHandlers = {
   on_pen_down: (position: V2, event: PointerEvent) => void;
   on_pen_move: (position: V2, event: PointerEvent) => void;
   on_pen_up: (position: V2, event: PointerEvent) => void;
-  // Pen/mouse moving with no button down (a hovering pen counts); null when it
-  // leaves the canvas. Drives the "hot" item so the user sees what a tap hits.
+  // Mouse moving with no button down; null when it leaves the canvas. Drives the
+  // "hot" item so the user sees what a click hits.
   on_pen_hover: (position: V2 | null) => void;
-  on_undo_tap: () => void; // two-finger tap
-  on_redo_tap: () => void; // three-finger tap
 };
 
-// A mouse acts as the pen so the prototype is testable on a desktop (drags on
-// empty space still orbit, via the caller's pen handlers). Fingers navigate.
+// Only the mouse edits (drags on empty space still orbit, via the caller's pen
+// handlers). A pen is handled like a finger: it only moves the view.
 // TOUR pen-stroke-to-ribbon/pen-or-finger
-function is_pen_pointer(e: PointerEvent): boolean {
-  return e.pointerType === "pen" || e.pointerType === "mouse";
+function is_mouse_pointer(e: PointerEvent): boolean {
+  return e.pointerType === "mouse";
 }
 
 export function attach_gestures(
@@ -51,12 +45,7 @@ export function attach_gestures(
   pen: PenHandlers,
   on_camera_change: () => void,
 ): void {
-  const touch_positions = new Map<number, V2>(); // pointerId -> last position, CSS pixels
-  // Tap tracking for the whole touch gesture (first finger down -> last up).
-  const touch_down_positions = new Map<number, V2>(); // pointerId -> where the finger landed
-  let touch_gesture_start_ms = 0;
-  let touch_gesture_peak_fingers = 0;
-  let touch_gesture_is_tap = true; // falsified as soon as any finger moves too far
+  const touch_positions = new Map<number, V2>(); // pointerId -> last position, CSS pixels (fingers and pens)
 
   function touch_centroid_and_spread(): { centroid: V2; spread: number } {
     const points = [...touch_positions.values()];
@@ -68,9 +57,13 @@ export function attach_gestures(
     return { centroid, spread };
   }
 
-  // Alt+drag / middle-button pan: last position of the panning pen pointer,
-  // null when idle. Decided at pen-down, so releasing alt mid-drag keeps panning.
+  // Alt+drag / middle-button pan: last position of the panning mouse,
+  // null when idle. Decided at button-down, so releasing alt mid-drag keeps panning.
   let alt_pan_last_position: V2 | null = null;
+  // Right-button orbit: last position of the orbiting mouse, null when idle. Decided
+  // at button-down and kept here, so it never reaches a tool (also not one waiting
+  // for its drag, like extrude).
+  let right_orbit_last_position: V2 | null = null;
 
   // Every position handed out is in CSS pixels from the canvas's top left corner,
   // the same origin the caller projects into (camera_world_to_screen). The
@@ -81,41 +74,57 @@ export function attach_gestures(
     return { x: e.clientX - rectangle.left, y: e.clientY - rectangle.top };
   }
 
+  // The right button orbits, so its browser menu never opens on the canvas.
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
   // TOUR pen-stroke-to-ribbon/pen-or-finger
-  // Every pen stroke starts here, as a browser pointer event on the canvas. The
-  // pen and the mouse draw; fingers only move the camera, so the sketchpad never
-  // gets them as pen events. A pen down with alt or the middle button is a pan
-  // and stops here too. What reaches `on_pen_down` is a position in CSS pixels
-  // from the canvas corner, the space the camera projects into.
+  // Every stroke starts here, as a browser pointer event on the canvas. Only the
+  // mouse draws; pen and fingers only move the camera, so the sketchpad never
+  // gets them as pen events. A mouse down with alt or the middle button is a pan,
+  // with the right button an orbit, and stops here too. What reaches
+  // `on_pen_down` is a position in CSS pixels from the canvas corner, the space
+  // the camera projects into.
   canvas.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     // NOTE: throws NotFoundError for synthetic events (no active pointer) —
     // guard so dispatched test strokes still reach the handlers below.
     try { canvas.setPointerCapture(e.pointerId); } catch {}
     const position = canvas_local_position(e);
-    if (is_pen_pointer(e)) {
+    if (is_mouse_pointer(e)) {
+      if (e.button === 2) {
+        right_orbit_last_position = position;
+        return;
+      }
       if (e.altKey || e.button === 1) {
         alt_pan_last_position = position;
         return;
       }
       pen.on_pen_down(position, e);
     } else {
-      if (touch_positions.size === 0) {
-        touch_gesture_start_ms = performance.now();
-        touch_gesture_peak_fingers = 0;
-        touch_gesture_is_tap = true;
-        touch_down_positions.clear();
-      }
       touch_positions.set(e.pointerId, position);
-      touch_down_positions.set(e.pointerId, position);
-      touch_gesture_peak_fingers = Math.max(touch_gesture_peak_fingers, touch_positions.size);
     }
   });
+
+  // One pointer (finger, pen, or the right mouse button) dragged by `from` -> `to`
+  // turns the view, the same signs everywhere.
+  function orbit_by_drag(from: V2, to: V2): void {
+    camera_orbit(
+      camera,
+      -(to.x - from.x) * ORBIT_RADIANS_PER_PIXEL,
+      (to.y - from.y) * ORBIT_RADIANS_PER_PIXEL,
+    );
+    on_camera_change();
+  }
 
   canvas.addEventListener("pointermove", (e) => {
     e.preventDefault();
     const position = canvas_local_position(e);
-    if (is_pen_pointer(e)) {
+    if (is_mouse_pointer(e)) {
+      if (right_orbit_last_position !== null) {
+        orbit_by_drag(right_orbit_last_position, position);
+        right_orbit_last_position = position;
+        return;
+      }
       if (alt_pan_last_position !== null) {
         const units_per_pixel = camera_world_units_per_pixel(camera, canvas.clientHeight);
         camera_pan(
@@ -131,21 +140,13 @@ export function attach_gestures(
       else pen.on_pen_hover(position);
       return;
     }
+    // A hovering pen (no contact) is not in touch_positions and moves nothing.
     if (!touch_positions.has(e.pointerId)) return;
-    const down = touch_down_positions.get(e.pointerId)!;
-    if (Math.hypot(position.x - down.x, position.y - down.y) > FINGER_TAP_MAX_MOVEMENT_PIXELS) {
-      touch_gesture_is_tap = false;
-    }
 
     if (touch_positions.size === 1) {
       const previous = touch_positions.get(e.pointerId)!;
-      camera_orbit(
-        camera,
-        -(position.x - previous.x) * ORBIT_RADIANS_PER_PIXEL,
-        (position.y - previous.y) * ORBIT_RADIANS_PER_PIXEL,
-      );
       touch_positions.set(e.pointerId, position);
-      on_camera_change();
+      orbit_by_drag(previous, position);
     } else {
       const before = touch_centroid_and_spread();
       touch_positions.set(e.pointerId, position);
@@ -164,7 +165,7 @@ export function attach_gestures(
   });
 
   canvas.addEventListener("pointerleave", (e) => {
-    if (is_pen_pointer(e)) pen.on_pen_hover(null);
+    if (is_mouse_pointer(e)) pen.on_pen_hover(null);
   });
 
   // Wheel zoom animation state: target distance, and whether the easing loop
@@ -210,7 +211,11 @@ export function attach_gestures(
     canvas.addEventListener(type, (e) => {
       e.preventDefault();
       const position = canvas_local_position(e);
-      if (is_pen_pointer(e)) {
+      if (is_mouse_pointer(e)) {
+        if (right_orbit_last_position !== null) {
+          right_orbit_last_position = null;
+          return;
+        }
         if (alt_pan_last_position !== null) {
           alt_pan_last_position = null;
           return;
@@ -218,13 +223,6 @@ export function attach_gestures(
         pen.on_pen_up(position, e);
       } else {
         touch_positions.delete(e.pointerId);
-        if (touch_positions.size === 0 && touch_gesture_is_tap && type === "pointerup") {
-          const duration = performance.now() - touch_gesture_start_ms;
-          if (duration <= FINGER_TAP_MAX_DURATION_MS) {
-            if (touch_gesture_peak_fingers === 2) pen.on_undo_tap();
-            if (touch_gesture_peak_fingers === 3) pen.on_redo_tap();
-          }
-        }
       }
     });
   }
