@@ -235,7 +235,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (!document_is_loading) return;
       if (event.target instanceof Element && event.target.closest("#pages_button") !== null) return;
       event.stopImmediatePropagation();
-      event.preventDefault();
+      // A browser chord (Ctrl+R) or an F key still does what the browser does, as during an extrude.
+      const is_browser_key = event instanceof KeyboardEvent && (event.ctrlKey || event.metaKey || event.altKey || /^F\d+$/.test(event.key));
+      if (!is_browser_key) event.preventDefault();
       // A pen that went down on the canvas now and comes up after the load is no tap.
       if (event.type === "pointerdown" && event.target === canvas) pen_gesture_is_swallowed = true;
     }, true);
