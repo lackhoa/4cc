@@ -56,9 +56,10 @@
       <label>drawing <input type="text" id="drawing_name" value="skull-zanatomy" spellcheck="false"></label>
       <label id="start_empty_label"><input type="checkbox" id="start_empty"> start the drawing empty</label>
       <button id="write_button">write</button>
+      <button id="write_over_hand_edits_button" hidden></button>
     </div>
     <p id="write_message"></p>
-    <p class="hint">Pick a bone in the list; a check mark means the drawing already holds it. Drag to orbit, wheel or two fingers to zoom, alt or middle drag to pan; "whole body" and "this bone" frame the camera. "skeleton" shows the rest of the skeleton faint, "done bones" the bones the drawing already holds; neither is written. "write" adds the bone to the drawing, then picks the next bone not done; when the drawing already holds that bone, it asks and replaces it (refused while lines, patches or pins drawn by hand hang on it); "start the drawing empty" is offered for the drawing <code>converted-bone-trial</code> only.</p>
+    <p class="hint">Pick a bone in the list; a check mark means the drawing already holds it. Drag to orbit, wheel or two fingers to zoom, alt or middle drag to pan; "whole body" and "this bone" frame the camera. "skeleton" shows the rest of the skeleton faint, "done bones" the bones the drawing already holds; neither is written. "write" adds the bone to the drawing, then picks the next bone not done; when the drawing already holds that bone, it asks and replaces it (refused while lines, patches or pins drawn by hand hang on it); a bone the drawing records as "edited by hand" or "not known" is not replaced by "write": a second button, which says what it removes, writes over it; "start the drawing empty" is offered for the drawing <code>converted-bone-trial</code> only.</p>
   </section>
 </main>
 <script type="module" src="./main.ts"></script>
