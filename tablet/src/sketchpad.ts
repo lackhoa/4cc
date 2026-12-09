@@ -24,7 +24,7 @@ import { join_refusal_reason, merge_adjacent_strokes } from "./stroke_merge";
 import { merge_patches_across_lines, merge_patches_refusal_reason } from "./patch_merge";
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
-import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, pick_patch, patch_junction_vertices, resolve_patch_fill, pin_is_locked, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
+import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
   BorderContours, BorderPieceLook, BorderSurface, OutlinePullBorders, append_border_contour_ribbons, border_contours_of, outline_pull_borders_of,
@@ -625,6 +625,35 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     | { kind: "stroke"; stroke_id: StrokeId; is_mirrored_side: boolean }
     | { kind: "patch"; patch: number; is_mirrored_side: boolean } // index into tablet_document.patches
     | { kind: "nothing" };
+  // Each fill grid's points on the screen as the patch pick projects them (pick_patch's
+  // ProjectedGrid), kept while the camera and the canvas size stay (step 7g: projecting every
+  // grid was ~25 ms of a ~45 ms hover frame on the big model). Keyed by the grid object: an
+  // edit that changes a patch builds it a new grid (cached_patch_geometry), so its old
+  // projection is never read again. A camera move or a resize projects each grid afresh.
+  type KeptProjectedGrid = { camera: ContourCameraKey; width: number; height: number; projected: ProjectedGrid };
+  let kept_projected_grids = new WeakMap<SurfaceGrid, KeptProjectedGrid>();
+  // Since the page loaded: grids whose kept projection was used, and grids projected anew.
+  const kept_projected_grid_stats = { kept: 0, projected: 0 };
+  // The pick projects every grid each time, as before step 7g (debug_pick_tap_target_projecting_every_grid).
+  let debug_pick_projects_every_grid = false;
+  function kept_projected_grid_lookup(): (grid: SurfaceGrid) => ProjectedGrid {
+    const camera_key = contour_camera_key_of(camera);
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    // The projector pick_patch makes from the same camera and size: the same points.
+    const project = camera_screen_projector(camera, width, height);
+    return (grid) => {
+      const kept = kept_projected_grids.get(grid);
+      if (kept !== undefined && kept.width === width && kept.height === height && contour_camera_keys_equal(kept.camera, camera_key)) {
+        kept_projected_grid_stats.kept++;
+        return kept.projected;
+      }
+      const projected = project_grid(grid, project);
+      kept_projected_grids.set(grid, { camera: camera_key, width, height, projected });
+      kept_projected_grid_stats.projected++;
+      return projected;
+    };
+  }
   function pick_tap_target(screen: V2): TapTarget {
     // In style mode the handles are not drawn, so a tap does not pick them. Elsewhere they
     // are picked on the side they are drawn on (rebuild_edit_overlay).
@@ -670,7 +699,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     };
     let drawn_mirrored_grid_of_patch: ((patch: Patch) => SurfaceGrid | null) | null = null; // null = the mirrored side is not tested
     if (mirrored_side_is_drawn) drawn_mirrored_grid_of_patch = mirrored_grid_of_patch;
-    const patch = timed("pick.patch", () => pick_patch(tablet_document, camera, screen, canvas, pickable_layers(), grid_of_patch, drawn_mirrored_grid_of_patch)); // fill = last resort (Q10)
+    const projected_grid_of = debug_pick_projects_every_grid ? null : kept_projected_grid_lookup();
+    const patch = timed("pick.patch", () => pick_patch(tablet_document, camera, screen, canvas, pickable_layers(), grid_of_patch, drawn_mirrored_grid_of_patch, projected_grid_of)); // fill = last resort (Q10)
     if (patch === null) return { kind: "nothing" };
     return { kind: "patch", patch: patch.patch, is_mirrored_side: patch.is_mirrored_side };
   }
@@ -830,14 +860,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // (not a tap) is too.
     const selection_is_empty = edit_state === null && extra_selection.length === 0 && selected_vertex === null && extra_vertex === null && selected_patch === null;
     if (selection_is_empty) selection_is_on_mirrored_side = false;
-    refresh_pin_button_armed();
-    refresh_split_here_button();
-    refresh_lock_buttons();
-    refresh_midline_button_armed();
-    refresh_on_surface_button_armed();
-    refresh_one_handle_button_armed();
-    refresh_always_drawn_button_armed();
-    refresh_smooth_button_armed();
+    // Each refresh timed on its own too (step 7g): which button's question costs the time.
+    timed("buttons.pin_armed", refresh_pin_button_armed);
+    timed("buttons.split_here", refresh_split_here_button);
+    timed("buttons.lock", refresh_lock_buttons);
+    timed("buttons.midline_armed", refresh_midline_button_armed);
+    timed("buttons.on_surface_armed", refresh_on_surface_button_armed);
+    timed("buttons.one_handle_armed", refresh_one_handle_button_armed);
+    timed("buttons.always_drawn_armed", refresh_always_drawn_button_armed);
+    timed("buttons.smooth_armed", refresh_smooth_button_armed);
     add_frame_timing("panels.buttons", refresh_started_ms);
     timed("panels.history", refresh_history_panel);
     timed("panels.style", refresh_style_panel);
@@ -4158,6 +4189,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function patch_ids_with_corner_at_vertex(vertex: VertexId): number[] {
     return tablet_document.patches.filter((patch) => patch_junction_vertices(patch, tablet_document).includes(vertex)).map((patch) => patch.id);
   }
+  // The same patches for the lock buttons, which refresh on every render request (each drag
+  // move): resolves only the fills of patches that list a stroke ending at the vertex or
+  // carrying it as a pin (~15 ms per move, ~60 ms at pen up on the big model before, step 7g).
+  function patch_ids_with_corner_at_vertex_prefiltered(vertex: VertexId): number[] {
+    return patches_with_junction_at_vertex(tablet_document, vertex).map((patch) => patch.id);
+  }
+  let debug_lock_buttons_use_resolved_fills = false;
   function patches_label(patch_ids: number[]): string {
     return patch_ids.length === 1 ? `patch ${patch_ids[0]}` : `patches ${patch_ids.join(", ")}`;
   }
@@ -4213,13 +4251,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const two_lines_selected = single_extra_stroke() !== null;
 
     let delete_lock_reason: string | null = null;
-    if (selected_patch === null && selected_vertex === null && delete_is_locked()) {
+    if (selected_patch === null && selected_vertex === null && timed("buttons.lock.delete_is_locked", delete_is_locked)) {
       delete_lock_reason = `the selected line bounds ${patches_label(patch_ids_deleted_with_selected_strokes())}: del asks, then deletes that too`;
     }
     if (selected_patch === null && selected_vertex !== null) {
       // The vertex is locked (pin_is_locked) when it is a corner of any patch: one walk over
       // the patches answers both (each resolves the patch's fill, ~9 ms on ~950 patches).
-      const corner_patch_ids = patch_ids_with_corner_at_vertex(selected_vertex);
+      const vertex = selected_vertex;
+      const corner_patch_ids = timed("buttons.lock.corner_patches", () => (
+        debug_lock_buttons_use_resolved_fills ? patch_ids_with_corner_at_vertex(vertex) : patch_ids_with_corner_at_vertex_prefiltered(vertex)
+      ));
       if (corner_patch_ids.length > 0) delete_lock_reason = `this vertex is a corner of ${patches_label(corner_patch_ids)}: del asks, then deletes that too`;
     }
     // del does nothing while two kinds are selected together: a vertex and a
@@ -4230,10 +4271,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       delete_button, !patch_and_other_selected && (selected_patch !== null || (line_or_vertex_selected && !vertex_and_line_selected)), delete_lock_reason, true,
     );
     // Merge: two points weld (never refused while shown), two lines join (greyed when refused).
+    const merge_started_ms = performance.now();
     const merges_points = selected_weld_pair() !== null;
     set_button_availability(merge_button, merge_fits_selection(), merges_points ? null : selected_join_refusal_reason());
     const merge_patches_fits = merge_patches_fits_selection();
     set_button_availability(merge_patches_button, merge_patches_fits, merge_patches_fits ? selected_merge_patches_refusal_reason() : null);
+    add_frame_timing("buttons.lock.merge", merge_started_ms);
     const detach_end_pair = selected_detach_end_pair();
     set_button_availability(
       detach_end_button, detach_end_pair !== null,
@@ -4242,11 +4285,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     );
     // The pin button pins the selected vertex + line / patch pair when there is one;
     // the unpin lock only matters when it would unpin.
+    const pin_started_ms = performance.now();
     const pins_selected_pair = selected_pin_to_line_pair() !== null || selected_pin_to_surface_pair() !== null;
     set_button_availability(
       pin_button, pins_selected_pair || line_selected || selected_pinned_vertex() !== null,
       !pins_selected_pair && unpin_is_locked() ? `this vertex bounds a patch, ${DELETE_PATCH_FIRST}` : null,
     );
+    add_frame_timing("buttons.lock.pin", pin_started_ms);
     set_button_availability(split_button, line_selected, null);
     set_button_availability(smooth_button, two_lines_selected, null);
     set_button_availability(straighten_button, line_selected, null);
@@ -5457,6 +5502,27 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     debug_kept_contour_ribbon_stats: () => ({ ...kept_contour_ribbon_stats }),
     debug_forget_kept_contour_ribbons: () => {
       kept_contour_ribbons = new WeakMap();
+    },
+    // The lock buttons find a vertex's patches by resolving every patch's fill, as before
+    // step 7g (a check compares the buttons both ways).
+    debug_set_lock_buttons_use_resolved_fills: (use_resolved_fills: boolean) => {
+      debug_lock_buttons_use_resolved_fills = use_resolved_fills;
+    },
+    // What a tap at `screen` (canvas pixels) would pick now, as the hovering pen asks it: with
+    // the kept grid projections, or projecting every grid as before step 7g (that path
+    // neither reads nor fills what is kept). A check compares the two.
+    debug_pick_tap_target: (screen: V2) => pick_tap_target(screen),
+    debug_pick_tap_target_projecting_every_grid: (screen: V2) => {
+      debug_pick_projects_every_grid = true;
+      try {
+        return pick_tap_target(screen);
+      } finally {
+        debug_pick_projects_every_grid = false;
+      }
+    },
+    debug_kept_projected_grid_stats: () => ({ ...kept_projected_grid_stats }),
+    debug_forget_kept_projected_grids: () => {
+      kept_projected_grids = new WeakMap();
     },
     // Draws the last frame again without its lines (render.ts set_lines_hidden), left on the
     // canvas until the next frame: where a picture differs from it, a line is drawn.

@@ -980,6 +980,22 @@ export function patch_junction_vertices(patch: Patch, tablet_document: TabletDoc
   return vertices;
 }
 
+// The patches (in document order) whose patch_junction_vertices include `vertex`, without
+// resolving every patch's fill (step 7g: the lock buttons ask on every drag move, ~15 ms on
+// ~950 patches). Every junction of a fill is an end vertex of one of the patch's strokes or
+// a vertex pinned to one (stroke_junctions, whole_stroke), so only patches listing such a
+// stroke can have it; just those are resolved, and the answer is patch_junction_vertices'.
+export function patches_with_junction_at_vertex(tablet_document: TabletDocument, vertex: VertexId): Patch[] {
+  const stroke_ids = new Set<StrokeId>();
+  for (const stroke of tablet_document.strokes) {
+    if (stroke.p0_vertex === vertex || stroke.p3_vertex === vertex) stroke_ids.add(stroke.id);
+  }
+  for (const pin of tablet_document.vertex_pins) if (pin.vertex === vertex) stroke_ids.add(pin.host_stroke);
+  return tablet_document.patches.filter((patch) => (
+    patch.strokes.some((stroke_id) => stroke_ids.has(stroke_id)) && patch_junction_vertices(patch, tablet_document).includes(vertex)
+  ));
+}
+
 // A patch without a fill locks nothing: it can't be seen or tapped, so the
 // lock could never be lifted. Deleting or joining its stroke removes it.
 export function stroke_bounds_a_patch(tablet_document: TabletDocument, stroke_id: StrokeId): boolean {
@@ -1565,15 +1581,66 @@ export function refit_on_surface_stroke_control_points(tablet_document: TabletDo
 // (patch_has_mirrored_picture) is tested too, after the stored one: on an equal distance
 // the stored side wins. The hit says which picture it was.
 export type PatchPick = { patch: number; is_mirrored_side: boolean }; // patch: index into tablet_document.patches
+// With `projected_grid_of`, each grid's projected points come from it (the sketchpad keeps
+// them while the camera and the canvas size stay, step 7g) and a grid whose screen box the
+// tap is outside of is skipped (see ProjectedGrid); the pick is the same.
 export function pick_patch(
   tablet_document: TabletDocument, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement, layers: ReadonlySet<Layer>,
   grid_of_patch: (patch: Patch) => SurfaceGrid | null = (patch) => patch_surface_grid(patch, tablet_document),
   mirrored_grid_of_patch: ((patch: Patch) => SurfaceGrid | null) | null = null,
+  projected_grid_of: ((grid: SurfaceGrid) => ProjectedGrid) | null = null,
 ): PatchPick | null {
   const project = camera_screen_projector(camera, canvas.clientWidth, canvas.clientHeight);
-  const hit = pick_patch_grid_triangle(tablet_document, project, camera_eye(camera), screen, layers, grid_of_patch, mirrored_grid_of_patch);
+  const hit = pick_patch_grid_triangle(tablet_document, project, camera_eye(camera), screen, layers, grid_of_patch, mirrored_grid_of_patch, projected_grid_of);
   if (hit === null) return null;
   return { patch: hit.index, is_mirrored_side: hit.is_mirrored_side };
+}
+
+// A grid's points as `project` maps them (null = not projectable), and the box around the
+// projectable ones, padded so that no rounding in pick_patch_grid_triangle's inside test
+// can take a tap outside the box as inside a triangle. A triangle with (nearly) no area
+// lies along a line, and its inside test can pass anywhere near that line, far outside the
+// box: a grid with one is never skipped (`may_skip` false), and neither is one with a
+// point that is not a finite number.
+export type ProjectedGrid = {
+  positions: (V2 | null)[][];
+  may_skip: boolean;
+  min_x: number; min_y: number; max_x: number; max_y: number;
+};
+
+// Sine of the smallest angle below which a triangle counts as having no area: its two longer
+// sides' cross product is at most this times the longest side squared.
+const PROJECTED_TRIANGLE_MIN_SINE = 1e-6;
+
+export function project_grid(grid: SurfaceGrid, project: (world: V3) => V2 | null): ProjectedGrid {
+  const positions = grid.positions.map((column) => column.map((position) => project(position)));
+  let min_x = Infinity, min_y = Infinity, max_x = -Infinity, max_y = -Infinity;
+  let may_skip = true;
+  for (const column of positions) {
+    for (const point of column) {
+      if (point === null) continue;
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) may_skip = false;
+      min_x = Math.min(min_x, point.x); max_x = Math.max(max_x, point.x);
+      min_y = Math.min(min_y, point.y); max_y = Math.max(max_y, point.y);
+    }
+  }
+  // The triangles pick_patch_grid_triangle tests, each with all three corners projectable.
+  const check = (a: V2 | null, b: V2 | null, c: V2 | null): void => {
+    if (a === null || b === null || c === null) return;
+    const abx = b.x - a.x, aby = b.y - a.y, acx = c.x - a.x, acy = c.y - a.y, bcx = c.x - b.x, bcy = c.y - b.y;
+    const cross = Math.abs(abx * acy - aby * acx);
+    const longest_squared = Math.max(abx * abx + aby * aby, acx * acx + acy * acy, bcx * bcx + bcy * bcy);
+    if (!(cross > PROJECTED_TRIANGLE_MIN_SINE * longest_squared)) may_skip = false;
+  };
+  for (let j = 0; j < grid.rows && may_skip; j++) {
+    for (let i = 0; i < grid.columns; i++) {
+      check(positions[i][j], positions[i + 1][j], positions[i + 1][j + 1]);
+      check(positions[i][j], positions[i + 1][j + 1], positions[i][j + 1]);
+    }
+  }
+  // A millipixel, more far out where rounding is coarser.
+  const pad = 1e-3 + 1e-6 * Math.max(Math.abs(min_x), Math.abs(max_x), Math.abs(min_y), Math.abs(max_y));
+  return { positions, may_skip, min_x: min_x - pad, min_y: min_y - pad, max_x: max_x + pad, max_y: max_y + pad };
 }
 
 // The point of the surface under the tap (plan-hairline-drawn-on-surface Q5/Q8:
@@ -1610,6 +1677,8 @@ function pick_patch_grid_triangle(
   tablet_document: TabletDocument, project: (world: V3) => V2 | null, eye: V3, screen: V2, layers: ReadonlySet<Layer>,
   grid_of_patch: (patch: Patch) => SurfaceGrid | null,
   mirrored_grid_of_patch: ((patch: Patch) => SurfaceGrid | null) | null,
+  // pick_patch's: the caller's projections of the grids, made with `project`.
+  projected_grid_of: ((grid: SurfaceGrid) => ProjectedGrid) | null = null,
 ): { index: number; u: number; v: number; is_mirrored_side: boolean } | null {
   const side = (a: V2, b: V2): number => (b.x - a.x) * (screen.y - a.y) - (b.y - a.y) * (screen.x - a.x);
   let best: { index: number; u: number; v: number; is_mirrored_side: boolean } | null = null;
@@ -1617,7 +1686,16 @@ function pick_patch_grid_triangle(
   const test_grid = (grid: SurfaceGrid, index: number, is_mirrored_side: boolean): void => {
     // Each grid point projected once, not once per triangle it is a corner of (up to six):
     // `project` is a pure function of the point, so the results are the same.
-    const projected_positions = grid.positions.map((column) => column.map((position) => project(position)));
+    let projected_positions: (V2 | null)[][];
+    if (projected_grid_of === null) {
+      projected_positions = grid.positions.map((column) => column.map((position) => project(position)));
+    } else {
+      // The same points, projected by the caller under the same camera; no triangle of a grid
+      // whose box the tap is outside of passes the inside test, so it is skipped.
+      const projected = projected_grid_of(grid);
+      if (projected.may_skip && (screen.x < projected.min_x || screen.x > projected.max_x || screen.y < projected.min_y || screen.y > projected.max_y)) return;
+      projected_positions = projected.positions;
+    }
     // Corners as grid indices (i, j); the weights of the tap are the opposite
     // edges' signed areas, normalized.
     const test = (i0: number, j0: number, i1: number, j1: number, i2: number, j2: number): void => {
