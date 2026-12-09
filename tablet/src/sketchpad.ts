@@ -726,7 +726,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (history.pending !== null && editing_main_model_file()) {
       name_lines_of_edit_after_bones(tablet_document, JSON.parse(history.pending) as TabletDocument);
     }
-    end_edit_step(label, merge_into_same_label);
+    end_history_step(history, tablet_document, label, merge_into_same_label);
   }
 
   // TOUR pen-stroke-to-ribbon/render-request-to-frame
