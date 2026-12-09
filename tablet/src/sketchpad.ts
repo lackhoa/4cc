@@ -5471,6 +5471,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       overlay_lines: float_array_hash(uploaded_overlay_line_vertices),
       overlay_triangles: float_array_hash(uploaded_overlay_triangle_vertices),
     }),
+    // The triangle count of each reference mesh on the GPU now, in draw order (visible_reference_meshes).
+    debug_uploaded_reference_mesh_triangle_counts: () => uploaded_reference_meshes.map((mesh) => mesh.triangle_colors.length),
     // The item under the pen as the last frame resolved it (null on a camera-only frame).
     debug_hot_item: () => hot_item,
     // The next surface mesh goes up whole (so a check can compare a frame drawn from the
