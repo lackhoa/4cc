@@ -15,7 +15,7 @@
 // instead (Q35).
 
 import { OrbitCamera, Ray, camera_basis, camera_pen_ray, camera_screen_projector, camera_world_to_screen, camera_world_units_per_pixel } from "./camera";
-import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, mirrored_across_midline, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, translate_vertices, vertex_by_id, vertex_is_on_layers, vertex_position, vertex_world_position } from "./document";
+import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, mirrored_across_midline, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, translate_vertices, vertex_by_id, vertex_is_on_layers_check, vertex_position, vertex_world_position } from "./document";
 import { V2, V3, v3_add, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { drag_surface_pin, stroke_drawn_point, stroke_drawn_polyline_of_side } from "./patch";
 
@@ -375,8 +375,9 @@ export function pick_vertex(
     best_distance = distance;
     best = { vertex: vertex_id, is_mirrored_side };
   };
+  const vertex_is_on_layers = vertex_is_on_layers_check(tablet_document, layers);
   for (const vertex of tablet_document.vertices) {
-    if (!vertex_is_on_layers(tablet_document, vertex.id, layers)) continue;
+    if (!vertex_is_on_layers(vertex.id)) continue;
     test_position(vertex.id, vertex_world_position(tablet_document, vertex), false);
     const mirrored_position = mirrored_positions?.get(vertex.id);
     if (mirrored_position !== undefined) test_position(vertex.id, mirrored_position, true);
