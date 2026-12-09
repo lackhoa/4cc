@@ -15,7 +15,8 @@
 // to be renumbered. Arrays (not Maps) so the document stays plain JSON for
 // snapshots and autosave; lookups are linear scans, fine at dozens of
 // entries (put a derived Map behind the two lookup helpers if it ever shows
-// in a profile).
+// in a profile). It showed (2026-12-09, ~1900 strokes): stroke_by_id, vertex_by_id and
+// bone_by_id now go through item_by_id, a position-by-id map checked on every read.
 //
 // Bones (plan-skin-over-skull-study.md Q14, ported from the C++ app's `Bone` +
 // `make_bone`): a vertex belongs to a bone and stores its position in that
@@ -511,8 +512,36 @@ export function empty_document(): TabletDocument {
   };
 }
 
+// Where each id sits in its array, for the lookups by id: a linear find over ~1900 strokes,
+// thousands of times a frame, was a third of a frame (plan-tablet-leg-layer-fast-again).
+// Every read checks that the item at the remembered position still carries the id, and on
+// a mismatch or a miss the map is built again from the array, so any change to the array
+// (push, filter, splice, undo refilling it in place) needs no one to tell it. Keyed by the
+// array: a filter that replaces the array starts a new map, and the old one is let go.
+// NOTE: a miss builds the map again every time, so this suits the lookups that throw on a
+// miss, not the ones where a miss is the usual answer (pin_by_vertex).
+const position_by_id_of_array = new WeakMap<readonly { id: unknown }[], Map<unknown, number>>();
+
+// The first item carrying `id` (as `find` gives), or undefined.
+function item_by_id<Item extends { id: unknown }>(items: readonly Item[], id: Item["id"]): Item | undefined {
+  const known_position_by_id = position_by_id_of_array.get(items);
+  if (known_position_by_id !== undefined) {
+    const position = known_position_by_id.get(id);
+    if (position !== undefined && items[position]?.id === id) return items[position];
+  }
+  const position_by_id = new Map<unknown, number>();
+  for (let position = 0; position < items.length; position++) {
+    const item_id = items[position].id;
+    if (!position_by_id.has(item_id)) position_by_id.set(item_id, position);
+  }
+  position_by_id_of_array.set(items, position_by_id);
+  const position = position_by_id.get(id);
+  if (position === undefined) return undefined;
+  return items[position];
+}
+
 export function bone_by_id(tablet_document: TabletDocument, bone_id: BoneId): Bone {
-  const bone = tablet_document.bones.find((candidate) => candidate.id === bone_id);
+  const bone = item_by_id(tablet_document.bones, bone_id);
   if (bone === undefined) throw new Error(`no bone with id ${bone_id}`);
   return bone;
 }
@@ -804,7 +833,7 @@ function stroke_world_to_handle_space(stroke: Stroke, tablet_document: TabletDoc
 // A dangling id is a bug in whoever stored it (delete_stroke drops every
 // reference to what it removes), so lookups throw rather than return null.
 export function stroke_by_id(tablet_document: TabletDocument, stroke_id: StrokeId): Stroke {
-  const stroke = tablet_document.strokes.find((candidate) => candidate.id === stroke_id);
+  const stroke = item_by_id(tablet_document.strokes, stroke_id);
   if (stroke === undefined) throw new Error(`no stroke with id ${stroke_id}`);
   return stroke;
 }
@@ -830,7 +859,7 @@ function forget_closes_onto_stroke(tablet_document: TabletDocument, stroke_id: S
 }
 
 export function vertex_by_id(tablet_document: TabletDocument, vertex_id: VertexId): Vertex {
-  const vertex = tablet_document.vertices.find((candidate) => candidate.id === vertex_id);
+  const vertex = item_by_id(tablet_document.vertices, vertex_id);
   if (vertex === undefined) throw new Error(`no vertex with id ${vertex_id}`);
   return vertex;
 }
