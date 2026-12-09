@@ -500,7 +500,18 @@ export type TabletDocument = {
   // The document stores one side plus the midline; the app draws the other side as the
   // mirror image across x = 0. Absent = both sides are stored.
   is_mirrored_across_midline?: boolean;
+  // How each bone named on lines and patches (converted_from_reference_bone) was last made,
+  // by bone name (src/bone_making_record.ts). A bone with no entry is "not known". Files
+  // saved before the field carry no key and load as before, so the format version is
+  // unchanged.
+  bone_making_by_name?: Record<string, BoneMaking>;
 };
+
+// How a bone was last made (plan-which-bone-each-drawn-piece-belongs-to.md Q9): written by
+// the convert-bone-to-patches page ("by program"), or changed by hand on the main model page
+// or on the bone's own page ("edited by hand"); `changed_on` is that day, local, "2026-12-09".
+export type BoneMakingKind = "by program" | "edited by hand";
+export type BoneMaking = { made: BoneMakingKind; changed_on: string };
 
 export function skull_bone(): Bone {
   return { id: SKULL_BONE_ID, parent_id: "", parent_from_bone: Array.from(mat4_identity()) };

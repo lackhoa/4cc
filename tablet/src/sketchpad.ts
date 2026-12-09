@@ -42,6 +42,7 @@ import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
 import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main_model_bone_part";
+import { bones_changed_by_edit, set_bone_making } from "./bone_making_record";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
 import { BACKGROUND_COLOR, ClipPlane, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_eyeball_stroke_meshes, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
@@ -742,9 +743,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // (name_lines_of_edit_after_bones), against the document as the step began, so the names are
   // in the step's snapshot and undo and redo carry them. Every edit ends through here; only
   // a load that is not an edit ("changed elsewhere") calls end_history_step itself.
+  // Then marks every bone the edit touched "edited by hand" + today in the document's record
+  // (bone_making_record.ts), also in the step's snapshot: an undo takes the record back with
+  // the pieces.
   function end_edit_step(label: string, merge_into_same_label = false): void {
     if (history.pending !== null && editing_main_model_file()) {
-      name_lines_of_edit_after_bones(tablet_document, JSON.parse(history.pending) as TabletDocument);
+      const before_edit = JSON.parse(history.pending) as TabletDocument;
+      name_lines_of_edit_after_bones(tablet_document, before_edit);
+      const now = new Date();
+      for (const bone_name of bones_changed_by_edit(before_edit, tablet_document)) set_bone_making(tablet_document, bone_name, "edited by hand", now);
     }
     end_history_step(history, tablet_document, label, merge_into_same_label);
   }

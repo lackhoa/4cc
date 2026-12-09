@@ -26,6 +26,7 @@ import {
   reference_bone_in_document, reference_bone_is_held, remove_reference_bone_from_document,
 } from "../../src/convert_reference_bone_meshes_to_patches";
 import { Layer, TabletDocument, empty_document } from "../../src/document";
+import { set_bone_making } from "../../src/bone_making_record";
 import { MIRRORED_SIDE_OBJECT_SUFFIX, STORED_SIDE_OBJECT_SUFFIX, is_arm_bone_name, is_leg_bone_name, load_body_skeleton_obj_world } from "../../src/drawing_page_meshes";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "../../src/gestures";
 import { HeadMeshes, SURFACE_COLOR, create_head_meshes, draw_head_meshes, update_head_meshes } from "../../src/head_meshes";
@@ -649,6 +650,7 @@ async function write_converted_bone(): Promise<void> {
       remove_reference_bone_from_document(target_document, existing_bone);
     }
     const new_patch_ids = add_converted_bone_to_document(target_document, written.converted, written.pick.name);
+    set_bone_making(target_document, written.pick.name, "by program", new Date());
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     // No base revision = a new file: the server refuses to replace a file without one.
     if (base_revision !== null) headers["X-Base-Revision"] = base_revision;
