@@ -1378,8 +1378,19 @@ export function vertex_is_on_midline(tablet_document: TabletDocument, vertex_id:
 // keeps d0, d3, chord coplanar. x = 0 is the bone's sagittal plane (same as the
 // C++ app: midline = x = 0 in bone space).
 export function enforce_midline(tablet_document: TabletDocument): void {
+  // vertex_is_on_midline for every vertex, with the midline strokes' ends gathered once
+  // (asking it per vertex walked every stroke for every vertex, 20 ms a pen event).
+  // Moving a vertex changes no stroke's ends or flags, so the set holds for the loop.
+  const vertices_on_midline_strokes = new Set<VertexId>();
+  for (const stroke of tablet_document.strokes) {
+    if (stroke.midline !== true) continue;
+    vertices_on_midline_strokes.add(stroke.p0_vertex);
+    vertices_on_midline_strokes.add(stroke.p3_vertex);
+  }
   for (const vertex of tablet_document.vertices) {
-    if (vertex.position.x === 0 || !vertex_is_on_midline(tablet_document, vertex.id)) continue;
+    if (vertex.position.x === 0) continue;
+    const is_on_midline = vertex_by_id(tablet_document, vertex.id).midline === true || vertices_on_midline_strokes.has(vertex.id);
+    if (!is_on_midline) continue;
     const bone_to_world = world_from_bone(tablet_document, vertex.bone_id);
     move_vertex(tablet_document, vertex.id, mat4_transform_point(bone_to_world, v3(0, vertex.position.y, vertex.position.z)));
   }
