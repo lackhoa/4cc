@@ -1675,10 +1675,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const hot_vertex_is_on_mirrored_side = hot_item !== null && hot_item.kind === "vertex" && hot_item.is_mirrored_side;
     const vertices_started_ms = performance.now();
     for (const vertex of tablet_document.vertices) {
-      if (!vertex_is_on_layers(tablet_document, vertex.id, drawn_layers)) continue;
       const hot = hot_item !== null && hot_item.kind === "vertex" && hot_item.vertex === vertex.id;
       const is_selected = vertex.id === selected_vertex || vertex.id === extra_vertex;
       if (!hot && !is_selected) continue;
+      // NOTE: asked only for the hot and selected vertices: it walks every stroke.
+      if (!vertex_is_on_layers(tablet_document, vertex.id, drawn_layers)) continue;
       const stored_position = vertex_world_position(tablet_document, vertex);
       const mirrored_position = mirrored_positions.get(vertex.id);
       const selected_side_is_mirrored = selected_vertex_is_shown_mirrored(vertex.id, mirrored_positions);

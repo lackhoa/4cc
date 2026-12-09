@@ -880,6 +880,22 @@ export function vertex_is_on_layers(tablet_document: TabletDocument, vertex_id: 
   return !has_stroke;
 }
 
+// vertex_is_on_layers for many vertices at once: one walk over the strokes, then each
+// question is a set lookup. Build it per pass over the vertices (the document may change
+// between passes), not once for good.
+export function vertex_is_on_layers_check(tablet_document: TabletDocument, layers: ReadonlySet<Layer>): (vertex_id: VertexId) => boolean {
+  const vertices_with_a_stroke = new Set<VertexId>();
+  const vertices_on_layers = new Set<VertexId>();
+  for (const stroke of tablet_document.strokes) {
+    vertices_with_a_stroke.add(stroke.p0_vertex);
+    vertices_with_a_stroke.add(stroke.p3_vertex);
+    if (!layers.has(stroke.layer)) continue;
+    vertices_on_layers.add(stroke.p0_vertex);
+    vertices_on_layers.add(stroke.p3_vertex);
+  }
+  return (vertex_id) => vertices_on_layers.has(vertex_id) || !vertices_with_a_stroke.has(vertex_id);
+}
+
 // A patch is on the layer of its first boundary stroke (a patch across layers
 // is not expected; the layer panel's lock/hide act on whole patches).
 export function patch_layer(patch: Patch, tablet_document: TabletDocument): Layer {
