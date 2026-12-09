@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import { add_patch, add_straight_stroke, add_vertex, copy_layer_strokes, duplicate_strokes, extrude_loop, split_stroke } from "../src/document";
 import type { TabletDocument } from "../src/document";
-import { vertex_can_weld_into, weld_vertex_into } from "../src/edit_mode";
+import { vertex_can_merge_into, merge_vertex_into } from "../src/edit_mode";
 import { BonePartRefused, bone_names_by_point, bone_part_of_main_model, name_lines_of_edit_after_bones, replace_bone_part_of_main_model } from "../src/main_model_bone_part";
 import type { NamedAfterBones } from "../src/main_model_bone_part";
 
@@ -383,8 +383,8 @@ const unnamed_patches_of = (main_model: TabletDocument): number => main_model.pa
       line = add_straight_stroke(main_model, new_point(main_model, 0.31), loose_end, "leg");
     });
     expect("naming (weld): a line between new points is unnamed", name_of(main_model, line), undefined);
-    expect("naming (weld): the weld is allowed", vertex_can_weld_into(main_model, loose_end, femur_point), true);
-    edit_step(main_model, () => weld_vertex_into(main_model, loose_end, femur_point));
+    expect("naming (weld): the weld is allowed", vertex_can_merge_into(main_model, loose_end, femur_point), true);
+    edit_step(main_model, () => merge_vertex_into(main_model, loose_end, femur_point));
     expect("naming (weld): its end welded into a femur point names it femur", name_of(main_model, line), femur);
 
     let free_line = -1;
@@ -394,7 +394,7 @@ const unnamed_patches_of = (main_model: TabletDocument): number => main_model.pa
       free_line = add_straight_stroke(main_model, new_point(main_model, 0.51), free_end, "leg");
     });
     const femur_end = main_model.strokes.find((stroke) => stroke.id === line)!.p0_vertex;
-    edit_step(main_model, () => weld_vertex_into(main_model, femur_end, free_end));
+    edit_step(main_model, () => merge_vertex_into(main_model, femur_end, free_end));
     expect("naming (weld): a femur line's end welded into an unnamed line's end leaves that line unnamed", name_of(main_model, free_line), undefined);
     expect("naming (weld): ... and the femur line keeps its name", name_of(main_model, line), femur);
   }

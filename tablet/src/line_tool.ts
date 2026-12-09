@@ -1,8 +1,8 @@
 // Line tool (Q27): an armed tool — while armed, a pen drag places one cubic
 // stroke (down = p0, up = p3), always the straight segment between the two; it
 // is shown live while the pen is down. Each end the pen places is a new vertex
-// that snaps to no other vertex (join it to another afterwards by dragging it
-// onto that one). A tap (no drag) exits the tool.
+// that snaps to no other vertex (merge it into another afterwards with the
+// merge button). A tap (no drag) exits the tool.
 //
 // Where an end lands: with "surf" on and a fill of a pickable layer under the
 // pen, on the point of that fill nearest the eye (position only: the vertex is
