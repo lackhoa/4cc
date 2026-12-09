@@ -2,20 +2,25 @@
 // layer setup. One record per page; the page itself is the generic `/draw/?page=<page_name>`
 // (draw/main.ts), and the front page (index.html, src/front_page_drawing_list.ts) lists
 // every record. Adding a drawing page = adding a record here.
-import { Layer } from "./document";
+import { ImportedMesh, Layer } from "./document";
 import { ReferenceMesh } from "./reference";
-import { load_body_skeleton_arms_mesh_of_mirrored_side, load_body_skeleton_arms_mesh_of_stored_side, load_body_skeleton_legs_mesh_of_mirrored_side, load_body_skeleton_legs_mesh_of_stored_side, load_body_skeleton_trunk_mesh, load_body_skin_mesh, load_eyeball_mesh_in_skull_frame, load_skin_reference_mesh, load_skull_mandible_teeth_mesh } from "./drawing_page_meshes";
+import { load_body_skeleton_arms_mesh_of_mirrored_side, load_body_skeleton_arms_mesh_of_stored_side, load_body_skeleton_legs_mesh_of_mirrored_side, load_body_skeleton_legs_mesh_of_stored_side, load_body_skeleton_trunk_imported_meshes_of_mirrored_side, load_body_skeleton_trunk_imported_meshes_of_stored_side, load_body_skeleton_trunk_mesh, load_body_skin_mesh, load_eyeball_mesh_in_skull_frame, load_skin_reference_mesh, load_skull_mandible_teeth_mesh } from "./drawing_page_meshes";
 
 // Loads a mesh in world units; null = it could not be loaded. Called with the page name,
 // which only labels console errors.
 export type ReferenceMeshLoader = (page_name: string) => Promise<ReferenceMesh | null>;
 
+// A ReferenceMeshLoader that also takes the document's imported meshes (ImportedMesh): it
+// draws those it has in place of the reference bones they name, and leaves those out.
+// A loader without imported meshes of its own just takes the page name.
+export type ReferenceMeshWithImportedMeshesLoader = (page_name: string, imported_meshes: readonly ImportedMesh[]) => Promise<ReferenceMesh | null>;
+
 // The reference bones of one layer, one mesh per side of the midline: the stored side
 // (+x, the side a mirrored document stores) and the mirrored side, which the sketchpad
 // hides while its "mirror" switch is off.
 export type LayerReferenceMeshLoaders = {
-  stored_side: ReferenceMeshLoader;
-  mirrored_side: ReferenceMeshLoader;
+  stored_side: ReferenceMeshWithImportedMeshesLoader;
+  mirrored_side: ReferenceMeshWithImportedMeshesLoader;
 };
 
 export type DrawingPage = {
@@ -36,7 +41,7 @@ export type DrawingPage = {
   // The rest of the body, shown and hidden with the reference by the "ref" button
   // (plan-body-reference-model.md Q2). Kept apart from `load_reference_mesh`, which the
   // skin wrap projects onto (sketchpad.ts wrap_skull_onto_skin). null = the head alone.
-  load_body_mesh: ReferenceMeshLoader | null;
+  load_body_mesh: ReferenceMeshWithImportedMeshesLoader | null;
   load_eyeball_mesh: ReferenceMeshLoader | null; // non-null = the "eyes" button shows it with the reference
   // The reference bones of a layer: drawn with the reference while that layer's lines are
   // shown (the active layer, or a layer whose eye switch is on). {} = none.
@@ -63,6 +68,8 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_body_mesh: load_body_skeleton_trunk_mesh, // the bones below the skull, the arms and legs apart
     load_eyeball_mesh: null,
     layer_reference_meshes: {
+      // the document's imported trunk bones (the trunk's reference bones are the body mesh)
+      skull: { stored_side: load_body_skeleton_trunk_imported_meshes_of_stored_side, mirrored_side: load_body_skeleton_trunk_imported_meshes_of_mirrored_side },
       // scapula to hand, femur to foot; each side its own mesh
       arm: { stored_side: load_body_skeleton_arms_mesh_of_stored_side, mirrored_side: load_body_skeleton_arms_mesh_of_mirrored_side },
       leg: { stored_side: load_body_skeleton_legs_mesh_of_stored_side, mirrored_side: load_body_skeleton_legs_mesh_of_mirrored_side },

@@ -104,8 +104,8 @@ async function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_s
     const layer_reference_mesh_loaders = page.layer_reference_meshes[layer];
     if (layer_reference_mesh_loaders === undefined) continue;
     load_layer_reference_meshes[layer] = {
-      stored_side: () => layer_reference_mesh_loaders.stored_side(page.page_name),
-      mirrored_side: () => layer_reference_mesh_loaders.mirrored_side(page.page_name),
+      stored_side: (imported_meshes) => layer_reference_mesh_loaders.stored_side(page.page_name, imported_meshes),
+      mirrored_side: (imported_meshes) => layer_reference_mesh_loaders.mirrored_side(page.page_name, imported_meshes),
     };
   }
   const storage_key_prefix = drawing_page_storage_key_prefix(page);
@@ -121,7 +121,7 @@ async function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_s
       return load_reference_mesh(page.page_name);
     },
     reference_mesh_layer: page.reference_mesh_layer,
-    load_body_mesh: load_body_mesh === null ? undefined : () => load_body_mesh(page.page_name),
+    load_body_mesh: load_body_mesh === null ? undefined : (imported_meshes) => load_body_mesh(page.page_name, imported_meshes),
     load_eyeball_mesh: load_eyeball_mesh === null ? undefined : () => load_eyeball_mesh(page.page_name),
     load_layer_reference_meshes,
     default_document_name: page.document_name,

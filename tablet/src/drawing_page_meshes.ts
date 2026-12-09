@@ -3,7 +3,8 @@
 // the page name, which only labels the console errors of a missing mesh.
 import { RawObjMesh, ReferenceMesh, fetch_reference_text, frankfurt_coordinates, parse_obj_mesh_raw, reference_mesh_from_positions } from "./reference";
 import { Skull, WORLD_PER_MM, load_eyeball, load_mandible, load_skull, load_teeth_upper } from "./reference_skull_view";
-import { v3_scale } from "./math";
+import { V3, v3, v3_scale } from "./math";
+import { ImportedMesh } from "./document";
 
 export { load_skin_reference_mesh } from "./skin_reference_mesh";
 
@@ -66,17 +67,6 @@ export function load_body_skeleton_obj_world(page_name: string): Promise<RawObjM
   return body_skeleton_obj_world_promise;
 }
 
-// The trunk: every bone below the skull except the arms (is_arm_bone_name) and the legs
-// (is_leg_bone_name); the clavicle and the hip bone are in here.
-export async function load_body_skeleton_trunk_mesh(page_name: string): Promise<ReferenceMesh | null> {
-  const obj_world = await load_body_skeleton_obj_world(page_name);
-  if (obj_world === null) return null;
-  return reference_mesh_of_objects(obj_world, (object_name) => {
-    if (is_arm_bone_name(object_name)) return false;
-    return !is_leg_bone_name(object_name);
-  });
-}
-
 // The limb bones come in two meshes, one per side, so the sketchpad can hide the mirrored
 // side's (its "mirror" switch). In the skull's Frankfurt frame the `.l` objects lie at +x,
 // the side a mirrored document stores (checked 2026-12-03: every `.l` object of the file has
@@ -86,34 +76,176 @@ export async function load_body_skeleton_trunk_mesh(page_name: string): Promise<
 export const STORED_SIDE_OBJECT_SUFFIX = ".l";
 export const MIRRORED_SIDE_OBJECT_SUFFIX = ".r";
 
-// The bones of one limb on one side: the objects that pass `is_limb_bone_name` and end in
-// `side_suffix`. `limb_name` and `limb_bone_names_name` only label the console error.
-async function load_body_skeleton_limb_mesh_of_side(page_name: string, is_limb_bone_name: (object_name: string) => boolean, side_suffix: string, limb_name: string, limb_bone_names_name: string): Promise<ReferenceMesh | null> {
+// A trunk bone: every bone below the skull except the arms (is_arm_bone_name) and the legs
+// (is_leg_bone_name); the clavicle and the hip bone are in here.
+function is_trunk_bone_name(object_name: string): boolean {
+  if (is_arm_bone_name(object_name)) return false;
+  return !is_leg_bone_name(object_name);
+}
+
+// Imported meshes (ImportedMesh in document.ts, plan-bones-as-imported-meshes.md): the bones
+// of the document's list are drawn here with the reference bones of their body part, on
+// that part's layer, and are left out of the reference bones, both sides. The list's
+// `reference_file` for these bones:
+const BODY_SKELETON_FILE_NAME = `${BODY_SKELETON_NAME}.obj`;
+
+// Where an imported mesh's vertex is drawn, from where the reference file has it (world
+// units, the skull's Frankfurt frame, as load_body_obj_in_skull_frame gives it). This is
+// the one place that makes an imported mesh's positions: a landmark fit's warp goes here
+// (plan step 4). The mirrored side is the mirror image of the placed stored side.
+type ImportedMeshVertexPlacement = (position_in_reference_file: V3) => V3;
+
+function imported_mesh_vertex_where_the_reference_file_has_it(position_in_reference_file: V3): V3 {
+  return position_in_reference_file;
+}
+
+// The other side's object of a stored-side object ("Femur.l" -> "Femur.r"); null for a
+// midline object (no side suffix), which has no other side.
+function mirrored_side_object_name(object_name: string): string | null {
+  if (!object_name.endsWith(STORED_SIDE_OBJECT_SUFFIX)) return null;
+  return object_name.slice(0, -STORED_SIDE_OBJECT_SUFFIX.length) + MIRRORED_SIDE_OBJECT_SUFFIX;
+}
+
+// The document's imported meshes that are body-skeleton objects, by object name, and the
+// objects the reference bones leave out for them: each listed object and its other side.
+type BodySkeletonImportedObjects = {
+  imported_object_names: Set<string>;
+  object_names_left_out_of_reference_bones: Set<string>;
+};
+
+// A pointer that names another file, an object the file does not have, or a mirrored-side
+// object (only the stored side is listed) is reported on the console and not drawn; its
+// bone stays a reference bone.
+function body_skeleton_imported_objects(page_name: string, obj_world: RawObjMesh, imported_meshes: readonly ImportedMesh[]): BodySkeletonImportedObjects {
+  const object_names_of_file = new Set(obj_world.triangle_object_names);
+  const imported_objects: BodySkeletonImportedObjects = { imported_object_names: new Set(), object_names_left_out_of_reference_bones: new Set() };
+  for (const imported_mesh of imported_meshes) {
+    const object_name = imported_mesh.object_name;
+    if (imported_mesh.reference_file !== BODY_SKELETON_FILE_NAME) {
+      console.error(`${page_name}: imported mesh "${object_name}" is in "${imported_mesh.reference_file}"; only ${BODY_SKELETON_FILE_NAME} is drawn, left out`);
+      continue;
+    }
+    if (!object_names_of_file.has(object_name)) {
+      console.error(`${page_name}: imported mesh "${object_name}": ${BODY_SKELETON_FILE_NAME} has no such object, left out`);
+      continue;
+    }
+    if (object_name.endsWith(MIRRORED_SIDE_OBJECT_SUFFIX)) {
+      console.error(`${page_name}: imported mesh "${object_name}" is a mirrored-side object; the list names the stored side ("${STORED_SIDE_OBJECT_SUFFIX}"), left out`);
+      continue;
+    }
+    imported_objects.imported_object_names.add(object_name);
+    imported_objects.object_names_left_out_of_reference_bones.add(object_name);
+    const other_side_object_name = mirrored_side_object_name(object_name);
+    if (other_side_object_name !== null) imported_objects.object_names_left_out_of_reference_bones.add(other_side_object_name);
+  }
+  return imported_objects;
+}
+
+// The triangles of the objects named in `object_names`, as imported meshes of one side, one
+// mesh: on the stored side each vertex where `place_vertex` puts it; on the mirrored side
+// the mirror image across x = 0 of that (a midline object has none). Each vertex of the
+// file is placed once, shared by its triangles.
+function imported_meshes_of_side(obj_world: RawObjMesh, object_names: ReadonlySet<string>, is_mirrored_side: boolean, place_vertex: ImportedMeshVertexPlacement): ReferenceMesh {
+  const positions: V3[] = [];
+  const position_index_by_file_index = new Map<number, number>();
+  function position_index_of(file_index: number): number {
+    const known_position_index = position_index_by_file_index.get(file_index);
+    if (known_position_index !== undefined) return known_position_index;
+    const placed_position = place_vertex(obj_world.positions[file_index]);
+    if (is_mirrored_side) positions.push(v3(-placed_position.x, placed_position.y, placed_position.z));
+    else positions.push(placed_position);
+    position_index_by_file_index.set(file_index, positions.length - 1);
+    return positions.length - 1;
+  }
+  const triangle_indices: number[] = [];
+  obj_world.triangle_object_names.forEach((object_name, triangle) => {
+    if (!object_names.has(object_name)) return;
+    const corner_a = position_index_of(obj_world.triangle_indices[3 * triangle]);
+    const corner_b = position_index_of(obj_world.triangle_indices[3 * triangle + 1]);
+    const corner_c = position_index_of(obj_world.triangle_indices[3 * triangle + 2]);
+    // NOTE: a mirror image turns the corners' order around; swapping two corners keeps the
+    // triangle's normal pointing out of the bone.
+    if (is_mirrored_side) triangle_indices.push(corner_a, corner_c, corner_b);
+    else triangle_indices.push(corner_a, corner_b, corner_c);
+  });
+  return reference_mesh_from_positions(positions, triangle_indices);
+}
+
+// The names of `object_names` that pass `keeps_object_name` and, on the mirrored side, have
+// a mirror image (not on the midline).
+function imported_object_names_of_side(object_names: ReadonlySet<string>, keeps_object_name: (object_name: string) => boolean, is_mirrored_side: boolean): Set<string> {
+  const kept_object_names = new Set<string>();
+  for (const object_name of object_names) {
+    if (!keeps_object_name(object_name)) continue;
+    if (is_mirrored_side && mirrored_side_object_name(object_name) === null) continue;
+    kept_object_names.add(object_name);
+  }
+  return kept_object_names;
+}
+
+// The trunk's reference bones, both sides: every trunk bone (is_trunk_bone_name) but the
+// document's imported meshes and their other sides.
+export async function load_body_skeleton_trunk_mesh(page_name: string, imported_meshes: readonly ImportedMesh[]): Promise<ReferenceMesh | null> {
   const obj_world = await load_body_skeleton_obj_world(page_name);
   if (obj_world === null) return null;
-  const mesh = reference_mesh_of_objects(obj_world, (object_name) => is_limb_bone_name(object_name) && object_name.endsWith(side_suffix));
-  if (mesh.triangle_colors.length === 0) console.error(`${page_name}: ${BODY_SKELETON_NAME} has no ${limb_name} bones ending in "${side_suffix}" (${limb_bone_names_name} matched no object name)`);
-  return mesh;
+  const imported_objects = body_skeleton_imported_objects(page_name, obj_world, imported_meshes);
+  return reference_mesh_of_objects(obj_world, (object_name) => is_trunk_bone_name(object_name) && !imported_objects.object_names_left_out_of_reference_bones.has(object_name));
+}
+
+// The document's imported trunk bones on one side (the trunk's reference bones are in
+// load_body_skeleton_trunk_mesh, both sides in one mesh, which the "mirror" switch leaves).
+async function load_body_skeleton_trunk_imported_meshes_of_side(page_name: string, imported_meshes: readonly ImportedMesh[], is_mirrored_side: boolean): Promise<ReferenceMesh | null> {
+  const obj_world = await load_body_skeleton_obj_world(page_name);
+  if (obj_world === null) return null;
+  const imported_objects = body_skeleton_imported_objects(page_name, obj_world, imported_meshes);
+  const object_names = imported_object_names_of_side(imported_objects.imported_object_names, is_trunk_bone_name, is_mirrored_side);
+  return imported_meshes_of_side(obj_world, object_names, is_mirrored_side, imported_mesh_vertex_where_the_reference_file_has_it);
+}
+
+export function load_body_skeleton_trunk_imported_meshes_of_stored_side(page_name: string, imported_meshes: readonly ImportedMesh[]): Promise<ReferenceMesh | null> {
+  return load_body_skeleton_trunk_imported_meshes_of_side(page_name, imported_meshes, /* is_mirrored_side */ false);
+}
+
+export function load_body_skeleton_trunk_imported_meshes_of_mirrored_side(page_name: string, imported_meshes: readonly ImportedMesh[]): Promise<ReferenceMesh | null> {
+  return load_body_skeleton_trunk_imported_meshes_of_side(page_name, imported_meshes, /* is_mirrored_side */ true);
+}
+
+// The bones of one limb on one side, as one mesh: the reference bones that pass
+// `is_limb_bone_name` and end in the side's suffix, but the document's imported meshes and
+// their other sides; then the imported meshes of that limb on that side.
+// `limb_name` and `limb_bone_names_name` only label the console error.
+async function load_body_skeleton_limb_mesh_of_side(page_name: string, imported_meshes: readonly ImportedMesh[], is_limb_bone_name: (object_name: string) => boolean, is_mirrored_side: boolean, limb_name: string, limb_bone_names_name: string): Promise<ReferenceMesh | null> {
+  const obj_world = await load_body_skeleton_obj_world(page_name);
+  if (obj_world === null) return null;
+  let side_suffix = STORED_SIDE_OBJECT_SUFFIX;
+  if (is_mirrored_side) side_suffix = MIRRORED_SIDE_OBJECT_SUFFIX;
+  const is_limb_bone_of_side = (object_name: string): boolean => is_limb_bone_name(object_name) && object_name.endsWith(side_suffix);
+  if (!obj_world.triangle_object_names.some(is_limb_bone_of_side)) console.error(`${page_name}: ${BODY_SKELETON_NAME} has no ${limb_name} bones ending in "${side_suffix}" (${limb_bone_names_name} matched no object name)`);
+  const imported_objects = body_skeleton_imported_objects(page_name, obj_world, imported_meshes);
+  const reference_bones = reference_mesh_of_objects(obj_world, (object_name) => is_limb_bone_of_side(object_name) && !imported_objects.object_names_left_out_of_reference_bones.has(object_name));
+  const imported_object_names = imported_object_names_of_side(imported_objects.imported_object_names, is_limb_bone_name, is_mirrored_side);
+  const imported_bones = imported_meshes_of_side(obj_world, imported_object_names, is_mirrored_side, imported_mesh_vertex_where_the_reference_file_has_it);
+  return concatenate_reference_meshes([reference_bones, imported_bones]);
 }
 
 // The arm bones of the body skeleton on the stored side: scapula to hand (is_arm_bone_name).
-export function load_body_skeleton_arms_mesh_of_stored_side(page_name: string): Promise<ReferenceMesh | null> {
-  return load_body_skeleton_limb_mesh_of_side(page_name, is_arm_bone_name, STORED_SIDE_OBJECT_SUFFIX, "arm", "ARM_BONE_NAMES");
+export function load_body_skeleton_arms_mesh_of_stored_side(page_name: string, imported_meshes: readonly ImportedMesh[]): Promise<ReferenceMesh | null> {
+  return load_body_skeleton_limb_mesh_of_side(page_name, imported_meshes, is_arm_bone_name, /* is_mirrored_side */ false, "arm", "ARM_BONE_NAMES");
 }
 
 // The arm bones of the body skeleton on the mirrored side.
-export function load_body_skeleton_arms_mesh_of_mirrored_side(page_name: string): Promise<ReferenceMesh | null> {
-  return load_body_skeleton_limb_mesh_of_side(page_name, is_arm_bone_name, MIRRORED_SIDE_OBJECT_SUFFIX, "arm", "ARM_BONE_NAMES");
+export function load_body_skeleton_arms_mesh_of_mirrored_side(page_name: string, imported_meshes: readonly ImportedMesh[]): Promise<ReferenceMesh | null> {
+  return load_body_skeleton_limb_mesh_of_side(page_name, imported_meshes, is_arm_bone_name, /* is_mirrored_side */ true, "arm", "ARM_BONE_NAMES");
 }
 
 // The leg bones of the body skeleton on the stored side: femur to foot (is_leg_bone_name).
-export function load_body_skeleton_legs_mesh_of_stored_side(page_name: string): Promise<ReferenceMesh | null> {
-  return load_body_skeleton_limb_mesh_of_side(page_name, is_leg_bone_name, STORED_SIDE_OBJECT_SUFFIX, "leg", "LEG_BONE_NAMES");
+export function load_body_skeleton_legs_mesh_of_stored_side(page_name: string, imported_meshes: readonly ImportedMesh[]): Promise<ReferenceMesh | null> {
+  return load_body_skeleton_limb_mesh_of_side(page_name, imported_meshes, is_leg_bone_name, /* is_mirrored_side */ false, "leg", "LEG_BONE_NAMES");
 }
 
 // The leg bones of the body skeleton on the mirrored side.
-export function load_body_skeleton_legs_mesh_of_mirrored_side(page_name: string): Promise<ReferenceMesh | null> {
-  return load_body_skeleton_limb_mesh_of_side(page_name, is_leg_bone_name, MIRRORED_SIDE_OBJECT_SUFFIX, "leg", "LEG_BONE_NAMES");
+export function load_body_skeleton_legs_mesh_of_mirrored_side(page_name: string, imported_meshes: readonly ImportedMesh[]): Promise<ReferenceMesh | null> {
+  return load_body_skeleton_limb_mesh_of_side(page_name, imported_meshes, is_leg_bone_name, /* is_mirrored_side */ true, "leg", "LEG_BONE_NAMES");
 }
 
 export async function load_body_skin_mesh(page_name: string): Promise<ReferenceMesh | null> {
