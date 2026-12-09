@@ -14,7 +14,7 @@
 // drawing page of `src/drawing_pages.ts` (skull-draw: the same editor over the
 // Z-Anatomy skull). The page's HTML supplies the canvas and the toolbar buttons by id.
 
-import { CameraSnapState, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
+import { CameraSnapState, OrbitCamera, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
 import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_weld, stroke_end_can_detach_from_weld, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_weld_into, weld_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
@@ -29,7 +29,7 @@ import {
   BorderContours, BorderPieceLook, BorderSurface, OutlinePullBorders, append_border_contour_ribbons, border_contours_of, outline_pull_borders_of,
   outline_pull_borders_of_stroke,
 } from "./boundary_contour";
-import { append_contour_ribbons_with_blend, cached_contour_width_blend, create_contour_width_blend_cache } from "./contour_width";
+import { ContourWidthBlend, append_contour_ribbons_with_blend, cached_contour_width_blend, create_contour_width_blend_cache } from "./contour_width";
 import { describe_selection } from "./selection_readout";
 import { ViewPose, empty_view_pose, encode_view_link, view_pose_has_any_field } from "./view_link";
 import { PageViewSettings, PageViewSettingsWriter, SavedPageViewSettings, create_page_view_settings_writer, default_page_view_settings, flush_page_view_settings_write, schedule_page_view_settings_write } from "./page_view_settings";
@@ -40,7 +40,7 @@ import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projectio
 import { WORLD_PER_MM } from "./reference_skull_view";
 import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_fractions, ribbon_camera_basis, ribbon_milliseconds, stroke_length_fraction_at } from "./ribbon";
 import { add_card_ribbon, begin_card_ribbon_frame, create_card_stroke_ribbons, finish_card_ribbon_frame } from "./card_stroke_ribbons";
-import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
+import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, push_vertex_floats, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
 import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main_model_bone_part";
 import { SET_BONE_NAMES } from "./limb_bone_names";
@@ -48,6 +48,26 @@ import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
 import { BACKGROUND_COLOR, ClipPlane, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_eyeball_stroke_meshes, set_lines_hidden, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
+
+// The camera as the contour ribbons read it (the eye the chains are found from, the screen
+// plane they are widened in, the view rays they are pulled along), by value: the camera
+// object is changed in place.
+type ContourCameraKey = { pivot_x: number; pivot_y: number; pivot_z: number; yaw: number; pitch: number; distance: number; is_orthographic: boolean };
+
+function contour_camera_key_of(camera: OrbitCamera): ContourCameraKey {
+  return {
+    pivot_x: camera.pivot.x, pivot_y: camera.pivot.y, pivot_z: camera.pivot.z,
+    yaw: camera.yaw, pitch: camera.pitch, distance: camera.distance, is_orthographic: camera.is_orthographic === true,
+  };
+}
+
+function contour_camera_keys_equal(a: ContourCameraKey, b: ContourCameraKey): boolean {
+  return a.pivot_x === b.pivot_x && a.pivot_y === b.pivot_y && a.pivot_z === b.pivot_z
+    && a.yaw === b.yaw && a.pitch === b.pitch && a.distance === b.distance && a.is_orthographic === b.is_orthographic;
+}
+
+// One patch side's contour ribbons (the stroke sink's floats) and what they were drawn from.
+type KeptContourRibbons = { camera: ContourCameraKey; blend: ContourWidthBlend; color: Rgb; floats: Float32Array };
 
 // One vertex moved by wrap_skull_onto_skin: how it reached the mesh and how far it went.
 type WrapRow = { vertex: VertexId; method: MeshProjectionMethod; push_mm: number };
@@ -518,6 +538,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // This frame's patch geometries and mirroring, compared with the ones above.
   const frame_contour_geometries: (PatchGeometry | null)[] = [];
   const frame_contour_mirroring: boolean[] = [];
+  // Each patch side's contour ribbons as last drawn (plan-tablet-leg-layer-fast-again step
+  // 7f), kept by the side's grid (a changed patch gets a new grid) and drawn again as they
+  // are while the camera, the width blend and the color are the ones they were drawn with:
+  // on a hover frame all of them, on a drag frame all but the dragged patches'. The chains
+  // are found from the eye, so any camera move draws them all anew.
+  let kept_contour_ribbons = new WeakMap<SurfaceGrid, KeptContourRibbons>();
+  // How many patch sides the last frame took from kept_contour_ribbons, and drew anew.
+  const kept_contour_ribbon_stats = { kept: 0, drawn: 0 };
   // The outline pull (plan-line-not-hidden-by-own-patch): a line is drawn nearer the camera
   // where it lies on the outline of a drawn patch it bounds, and a contour chain all along.
   // The pieces of patch sides the pull reads (outline_pull_borders_of), over every patch drawn
@@ -1478,10 +1506,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
 
   // Computed contours share the stroke mesh so they get the same depth bias
-  // and draw order as drawn strokes; they are derived per frame, never stored.
+  // and draw order as drawn strokes; they are derived per frame, never stored in the
+  // document (a patch side's ribbons are kept between frames only while nothing they come
+  // from changed: kept_contour_ribbons).
   // `pull_borders`: this frame's outline pull pieces.
   function append_contour_ribbons(pull_borders: OutlinePullBorders, vertices: VertexSink): void {
     const eye = camera_eye(camera);
+    const camera_key = contour_camera_key_of(camera);
+    kept_contour_ribbon_stats.kept = 0;
+    kept_contour_ribbon_stats.drawn = 0;
     frame_contour_geometries.length = 0;
     frame_contour_mirroring.length = 0;
     for (const patch of tablet_document.patches) {
@@ -1500,15 +1533,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       const color = locked_layers.has(layer) ? LOCKED_LAYER_STROKE_COLOR : STROKE_COLOR;
       // Width and fade from the patch's boundary strokes (plan Q8), the same on both sides.
       const blend = timed("contours.widths", () => cached_contour_width_blend(contour_width_blends, geometry.fill, grid, tablet_document));
-      const chains = timed("contours.extract", () => extract_placed_contour_chains(grid, eye, cached_surface_partials(grid)));
       const contour_start = vertices.length;
-      timed("contours.ribbons", () => append_contour_ribbons_with_blend(chains, blend, /* has_fade */ true, camera, color, vertices, /* has_outline_pull */ true));
+      append_patch_side_contour_ribbons(grid, blend, color, eye, camera_key, vertices);
       if (drawn_thing_tags !== null) drawn_thing_tags.push(drawn_line_tag("patch_contour", patch.id, /* is_mirror_copy */ false, vertices, contour_start, null, 0));
       if (is_mirrored) {
         const mirrored_grid = timed("contours.grids", () => cached_mirrored_grid(geometry));
-        const mirrored_chains = timed("contours.extract", () => extract_placed_contour_chains(mirrored_grid, eye, cached_surface_partials(mirrored_grid)));
         const mirrored_contour_start = vertices.length;
-        timed("contours.ribbons", () => append_contour_ribbons_with_blend(mirrored_chains, blend, /* has_fade */ true, camera, color, vertices, /* has_outline_pull */ true));
+        append_patch_side_contour_ribbons(mirrored_grid, blend, color, eye, camera_key, vertices);
         if (drawn_thing_tags !== null) drawn_thing_tags.push(drawn_line_tag("patch_contour", patch.id, /* is_mirror_copy */ true, vertices, mirrored_contour_start, null, 0));
       }
     }
@@ -1522,6 +1553,26 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const built_border_contours = border_contours;
     timed("contours.borders", () => append_border_contour_ribbons(built_border_contours, tablet_document, camera, border_piece_look_of, vertices, pull_borders));
     close_border_piece_tag();
+  }
+  // One patch side's contour chains (from `grid`, seen from `eye`) drawn into `vertices`, or
+  // its ribbons as kept_contour_ribbons holds them when nothing they come from changed.
+  // The frame that keeps the tags (debug_what_is_drawn_at) draws them anew, so what it reports
+  // is never a kept copy.
+  function append_patch_side_contour_ribbons(
+    grid: SurfaceGrid, blend: ContourWidthBlend, color: Rgb, eye: V3, camera_key: ContourCameraKey, vertices: VertexSink,
+  ): void {
+    const kept = drawn_thing_tags === null ? kept_contour_ribbons.get(grid) : undefined;
+    if (kept !== undefined && kept.blend === blend && kept.color === color && contour_camera_keys_equal(kept.camera, camera_key)) {
+      timed("contours.kept", () => push_vertex_floats(vertices, kept.floats));
+      kept_contour_ribbon_stats.kept++;
+      return;
+    }
+    const chains = timed("contours.extract", () => extract_placed_contour_chains(grid, eye, cached_surface_partials(grid)));
+    const start = vertices.length;
+    timed("contours.ribbons", () => append_contour_ribbons_with_blend(chains, blend, /* has_fade */ true, camera, color, vertices, /* has_outline_pull */ true));
+    // A copy: the sink's array is replaced when it grows, and refilled every frame.
+    kept_contour_ribbons.set(grid, { camera: camera_key, blend, color, floats: vertices.data.slice(start, vertices.length) });
+    kept_contour_ribbon_stats.drawn++;
   }
   // Whether this frame's patch geometries and mirroring are the ones a cached build was made from.
   function patch_geometry_lists_match(
@@ -5302,6 +5353,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     debug_what_is_drawn_at,
     // The last frame's card ribbon work (card_stroke_ribbons.ts CardRibbonFrameStats).
     debug_card_ribbon_stats: () => ({ ...card_stroke_ribbons.frame_stats }),
+    // The last frame's patch contour sides taken as kept and drawn anew, and a way to drop
+    // what is kept (so a check can compare a frame drawn from it with one drawn fresh).
+    debug_kept_contour_ribbon_stats: () => ({ ...kept_contour_ribbon_stats }),
+    debug_forget_kept_contour_ribbons: () => {
+      kept_contour_ribbons = new WeakMap();
+    },
     // Draws the last frame again without its lines (render.ts set_lines_hidden), left on the
     // canvas until the next frame: where a picture differs from it, a line is drawn.
     debug_draw_without_lines: () => {
