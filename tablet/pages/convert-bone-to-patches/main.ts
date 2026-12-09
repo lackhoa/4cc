@@ -27,6 +27,7 @@ import {
 } from "../../src/convert_reference_bone_meshes_to_patches";
 import { Layer, TabletDocument, empty_document } from "../../src/document";
 import { set_bone_making } from "../../src/bone_making_record";
+import { bone_list_order_of_limb } from "../../src/limb_bone_names";
 import { MIRRORED_SIDE_OBJECT_SUFFIX, STORED_SIDE_OBJECT_SUFFIX, is_arm_bone_name, is_leg_bone_name, load_body_skeleton_obj_world } from "../../src/drawing_page_meshes";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "../../src/gestures";
 import { HeadMeshes, SURFACE_COLOR, create_head_meshes, draw_head_meshes, update_head_meshes } from "../../src/head_meshes";
@@ -159,28 +160,6 @@ function triangle_positions_of_pick(skeleton: RawObjMesh, pick: BonePick): V3[] 
     for (const index of triangle_indices_by_object_name.get(object_name) ?? []) positions.push(skeleton.positions[index]);
   }
   return positions;
-}
-
-// The order of a limb's rows in the bone list, from the body outward. Names the file does
-// not have (the thumb and the big toe have no middle phalanx) are simply never matched.
-function bone_list_order_of_limb(limb: "arm" | "leg"): string[] {
-  const ordinals = ["first", "second", "third", "fourth", "fifth"];
-  const capitalized_ordinals = ordinals.map((ordinal) => ordinal[0].toUpperCase() + ordinal.slice(1));
-  const phalanx_segments = ["Proximal", "Middle", "Distal"];
-  let names: string[] = [];
-  if (limb === "arm") {
-    const metacarpals = capitalized_ordinals.map((ordinal) => `${ordinal} metacarpal bone`);
-    const finger_phalanges = ordinals.flatMap((ordinal) => phalanx_segments.map((segment) => `${segment} phalanx of ${ordinal} finger of hand`));
-    names = ["Scapula", "Humerus", "Radius", "Ulna", "wrist_block", ...metacarpals, ...finger_phalanges];
-  } else {
-    const metatarsals = capitalized_ordinals.map((ordinal) => `${ordinal} metatarsal bone`);
-    const toe_phalanges = ordinals.flatMap((ordinal) => phalanx_segments.map((segment) => `${segment} phalanx of ${ordinal} finger of foot`));
-    names = ["Femur", "Patella", "Tibia", "Fibula", "Talus", "Calcaneus", "midfoot_block", ...metatarsals, "Sesamoid bones of foot", ...toe_phalanges];
-  }
-  return names.map((name) => {
-    if (name.endsWith("_block")) return name;
-    return name + STORED_SIDE_OBJECT_SUFFIX;
-  });
 }
 
 // The rows of one limb in list order: its block and every bone of the stored side that is

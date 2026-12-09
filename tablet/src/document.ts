@@ -148,6 +148,10 @@ export type Stroke = {
   // it; a duplicate or a layer copy does not carry it (a copy is hand-made). Absent = made
   // by hand.
   converted_from_reference_bone?: string;
+  // Set to "no bone" on the main model page's bone panel ("set bone"): the automatic naming
+  // after bones (name_lines_of_edit_after_bones) never names it again. Never together with
+  // converted_from_reference_bone: "set bone" to a name removes it. Both halves of a split keep it.
+  is_set_to_no_bone?: true;
 };
 
 export const ALWAYS_DRAWN_FACING_WITHIN_TURNS = 0.25;
@@ -440,6 +444,8 @@ export type Patch = {
   is_one_sided?: boolean; // not drawn on the mirrored side of a document mirrored across the midline
   // As Stroke.converted_from_reference_bone; a layer copy does not carry it.
   converted_from_reference_bone?: string;
+  // As Stroke.is_set_to_no_bone.
+  is_set_to_no_bone?: true;
 };
 
 // A vertex permanently constrained to ride a host stroke's curve
@@ -1111,6 +1117,7 @@ export function split_stroke(
   if (stroke.is_hidden === true) stroke_by_id(tablet_document, second_stroke).is_hidden = true;
   if (stroke.is_one_sided === true) stroke_by_id(tablet_document, second_stroke).is_one_sided = true;
   if (stroke.converted_from_reference_bone !== undefined) stroke_by_id(tablet_document, second_stroke).converted_from_reference_bone = stroke.converted_from_reference_bone;
+  if (stroke.is_set_to_no_bone === true) stroke_by_id(tablet_document, second_stroke).is_set_to_no_bone = true;
   if (stroke.drawn_whole_facing_within_turns !== undefined) stroke_by_id(tablet_document, second_stroke).drawn_whole_facing_within_turns = stroke.drawn_whole_facing_within_turns;
   if (stroke.line_color !== undefined) stroke_by_id(tablet_document, second_stroke).line_color = { ...stroke.line_color };
   // A patch bounded by the split stroke is now bounded by both halves.

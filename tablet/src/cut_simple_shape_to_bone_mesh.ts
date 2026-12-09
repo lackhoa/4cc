@@ -651,7 +651,7 @@ function split_profile(values: StrokeWidths, t: number): { left: StrokeWidths; r
 // the width and fade profiles (the new point gets the line's width and fade at the cut, each
 // half the middle numbers of its half of the profile), and the flags midline, on_surface,
 // is_inhibited, is_hidden, is_one_sided, has_one_handle, converted_from_reference_bone,
-// drawn_whole_facing_within_turns and line_color. Like split_stroke, closes_onto_stroke
+// is_set_to_no_bone, drawn_whole_facing_within_turns and line_color. Like split_stroke, closes_onto_stroke
 // naming the line (and its own) is dropped. Pins are not handled: ring_cut_plan refuses a
 // line that hosts pins.
 function split_line_onto_bone(scratch: TabletDocument, stroke: Stroke, t: number, frame: BoneFrame, slice: BoneSlice, ray_direction_centre: V2): SplitLine {
@@ -714,6 +714,7 @@ function split_line_onto_bone(scratch: TabletDocument, stroke: Stroke, t: number
   if (stroke.is_hidden === true) second.is_hidden = true;
   if (stroke.is_one_sided === true) second.is_one_sided = true;
   if (stroke.converted_from_reference_bone !== undefined) second.converted_from_reference_bone = stroke.converted_from_reference_bone;
+  if (stroke.is_set_to_no_bone === true) second.is_set_to_no_bone = true;
   if (stroke.drawn_whole_facing_within_turns !== undefined) second.drawn_whole_facing_within_turns = stroke.drawn_whole_facing_within_turns;
   if (stroke.line_color !== undefined) second.line_color = { ...stroke.line_color };
   // A knot at the far end now names the second half.

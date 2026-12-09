@@ -42,6 +42,7 @@ import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
 import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main_model_bone_part";
+import { SET_BONE_NAMES } from "./limb_bone_names";
 import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
@@ -1003,6 +1004,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     #bone_panel .empty { color: #666; }
     #bone_panel button, #bone_panel select { padding: 4px 10px; font-size: 14px; color: #ccc;
       background: #2a2a30; border: 1px solid #444; border-radius: 6px; }
+    #bone_panel select { align-self: flex-start; }
     #bone_panel button:hover { color: #fff; border-color: #888; background: #3a3a42; }`;
   document.head.appendChild(bone_panel_style);
   const bone_panel = document.createElement("div");
@@ -1010,7 +1012,22 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   bone_panel.hidden = true;
   const bone_panel_rows = document.createElement("div");
   bone_panel_rows.style.display = "contents";
-  bone_panel.append(bone_panel_rows);
+  // "set bone" (step 3): picks a name from SET_BONE_NAMES or "no bone" for the selection
+  // (set_bone_of_selection); shows "set bone" again after each pick.
+  const SET_BONE_PROMPT = "set bone";
+  const NO_BONE = "no bone";
+  const set_bone_select = document.createElement("select");
+  set_bone_select.title = "give the selected lines and patch this bone name, or no bone name (they then stay unnamed when edited)";
+  for (const name of [SET_BONE_PROMPT, NO_BONE, ...SET_BONE_NAMES]) set_bone_select.append(new Option(name, name));
+  set_bone_select.addEventListener("change", () => {
+    const picked = set_bone_select.value;
+    set_bone_select.value = SET_BONE_PROMPT;
+    // Off the select, so the keys (ctrl+z) go to the canvas again.
+    set_bone_select.blur();
+    if (picked === SET_BONE_PROMPT) return;
+    set_bone_of_selection(picked === NO_BONE ? null : picked);
+  });
+  bone_panel.append(bone_panel_rows, set_bone_select);
   (canvas.offsetParent ?? document.body).append(bone_panel);
   // The bone names of the selected lines and patch, in document order, with null for an
   // unnamed piece (once, last); empty when no line or patch is selected.
@@ -1078,6 +1095,39 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     extra_vertex = null;
     edit_state = begin_edit_state(stroke_ids[0]);
     extra_selection = stroke_ids.slice(1);
+    request_render();
+  }
+  // Gives the selected lines and patch the bone name `bone_name`, or with null no bone name
+  // and is_set_to_no_bone (the automatic naming then leaves them alone). One undo step; its end
+  // (end_edit_step) marks the bones that lost or gained a piece "edited by hand".
+  // A patch that lists a changed line, not itself selected, follows its lines: it gets the
+  // name when all its lines now carry that one name, and "no bone" when all its lines are set
+  // to no bone. A patch whose lines are mixed keeps what it had.
+  function set_bone_of_selection(bone_name: string | null): void {
+    const set_piece = (piece: { converted_from_reference_bone?: string; is_set_to_no_bone?: true }): void => {
+      if (bone_name === null) {
+        delete piece.converted_from_reference_bone;
+        piece.is_set_to_no_bone = true;
+      } else {
+        piece.converted_from_reference_bone = bone_name;
+        delete piece.is_set_to_no_bone;
+      }
+    };
+    const stroke_ids = new Set(selected_strokes());
+    const patch = selected_patch === null ? null : tablet_document.patches[selected_patch];
+    begin_history_step(history, tablet_document);
+    for (const stroke of tablet_document.strokes) if (stroke_ids.has(stroke.id)) set_piece(stroke);
+    if (patch !== null) set_piece(patch);
+    const stroke_by_id_now = new Map(tablet_document.strokes.map((stroke) => [stroke.id, stroke]));
+    for (const other_patch of tablet_document.patches) {
+      if (other_patch === patch || !other_patch.strokes.some((stroke_id) => stroke_ids.has(stroke_id))) continue;
+      const lines = other_patch.strokes.map((stroke_id) => stroke_by_id_now.get(stroke_id)!);
+      const all_carry_the_name = bone_name !== null && lines.every((line) => line.converted_from_reference_bone === bone_name);
+      const all_set_to_no_bone = bone_name === null && lines.every((line) => line.is_set_to_no_bone === true);
+      if (all_carry_the_name || all_set_to_no_bone) set_piece(other_patch);
+    }
+    const pieces = [...[...stroke_ids].map((stroke_id) => `stroke ${stroke_id}`), ...(patch === null ? [] : [`patch ${patch.id}`])];
+    end_edit_step(`set bone ${bone_name ?? NO_BONE} on ${pieces.join(" ")}`);
     request_render();
   }
 
@@ -5260,6 +5310,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       extra_vertex = null;
       // Selected on its stored side, so debug_nudge_selected_handle moves it the stored way.
       selection_is_on_mirrored_side = false;
+      request_render();
+    },
+    // Selects one or two vertices (tap, ctrl-tap), keeping the selected lines, for the buttons
+    // that take a vertex (detach end, weld).
+    debug_select_vertices: (vertex: VertexId | null, other_vertex: VertexId | null = null) => {
+      selected_vertex = vertex;
+      extra_vertex = other_vertex;
       request_render();
     },
     debug_nudge_selected_handle: nudge_selected_handle,
