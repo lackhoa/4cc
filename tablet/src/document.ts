@@ -144,7 +144,7 @@ export type Stroke = {
   // The reference-model bone or block this stroke was made from by the convert-bone-to-patches
   // page (its picker's name, e.g. `Femur.l`, `wrist_block`); a second write of that bone
   // replaces every stroke and patch carrying it. The "bone name": shown in the main model's
-  // bone panel (sketchpad.ts refresh_bone_panel). Both halves of a split keep
+  // bone name panel (sketchpad.ts refresh_bone_name_panel). Both halves of a split keep
   // it; a duplicate or a layer copy does not carry it (a copy is hand-made). Absent = made
   // by hand.
   converted_from_reference_bone?: string;

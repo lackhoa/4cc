@@ -900,7 +900,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }));
     timed("frame.stroke_labels", rebuild_stroke_labels);
     timed("frame.selection_readout", refresh_selection_readout);
-    timed("frame.bone_panel", refresh_bone_panel);
+    timed("frame.bone_name_panel", refresh_bone_name_panel);
     add_frame_timing("frame.total", frame_started_ms);
   }
 
@@ -991,27 +991,27 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // with unnamed pieces has a "no bone name" row. Lines only: the sketchpad selects one patch at
   // most. Hidden when nothing is selected. Refreshed per frame like the selection readout; the
   // rows are built again only when their text changes.
-  const bone_panel_style = document.createElement("style");
-  bone_panel_style.textContent = `
-    #bone_panel {
+  const bone_name_panel_style = document.createElement("style");
+  bone_name_panel_style.textContent = `
+    #bone_name_panel {
       position: absolute; left: 50%; transform: translateX(-50%); bottom: max(12px, env(safe-area-inset-bottom));
       z-index: 20; display: flex; flex-direction: column; gap: 6px; padding: 10px;
       color: #ccc; font-size: 14px; background: #222228; border: 1px solid #444; border-radius: 8px;
     }
-    #bone_panel[hidden] { display: none; }
-    #bone_panel .bone_row { display: flex; align-items: center; gap: 8px; }
-    #bone_panel .bone_making { color: #888; }
-    #bone_panel .empty { color: #666; }
-    #bone_panel button, #bone_panel select { padding: 4px 10px; font-size: 14px; color: #ccc;
+    #bone_name_panel[hidden] { display: none; }
+    #bone_name_panel .bone_row { display: flex; align-items: center; gap: 8px; }
+    #bone_name_panel .bone_making { color: #888; }
+    #bone_name_panel .empty { color: #666; }
+    #bone_name_panel button, #bone_name_panel select { padding: 4px 10px; font-size: 14px; color: #ccc;
       background: #2a2a30; border: 1px solid #444; border-radius: 6px; }
-    #bone_panel select { align-self: flex-start; }
-    #bone_panel button:hover { color: #fff; border-color: #888; background: #3a3a42; }`;
-  document.head.appendChild(bone_panel_style);
-  const bone_panel = document.createElement("div");
-  bone_panel.id = "bone_panel";
-  bone_panel.hidden = true;
-  const bone_panel_rows = document.createElement("div");
-  bone_panel_rows.style.display = "contents";
+    #bone_name_panel select { align-self: flex-start; }
+    #bone_name_panel button:hover { color: #fff; border-color: #888; background: #3a3a42; }`;
+  document.head.appendChild(bone_name_panel_style);
+  const bone_name_panel = document.createElement("div");
+  bone_name_panel.id = "bone_name_panel";
+  bone_name_panel.hidden = true;
+  const bone_name_panel_rows = document.createElement("div");
+  bone_name_panel_rows.style.display = "contents";
   // "set bone" (step 3): picks a name from SET_BONE_NAMES or "no bone" for the selection
   // (set_bone_of_selection); shows "set bone" again after each pick.
   const SET_BONE_PROMPT = "set bone";
@@ -1027,8 +1027,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (picked === SET_BONE_PROMPT) return;
     set_bone_of_selection(picked === NO_BONE ? null : picked);
   });
-  bone_panel.append(bone_panel_rows, set_bone_select);
-  (canvas.offsetParent ?? document.body).append(bone_panel);
+  bone_name_panel.append(bone_name_panel_rows, set_bone_select);
+  (canvas.offsetParent ?? document.body).append(bone_name_panel);
   // The bone names of the selected lines and patch, in document order, with null for an
   // unnamed piece (once, last); empty when no line or patch is selected.
   function selected_bone_names(): (string | null)[] {
@@ -1047,16 +1047,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     return names;
   }
   // The panel's rows as text, one per line; "" = the panel is hidden.
-  function bone_panel_text(): string {
+  function bone_name_panel_text(): string {
     if (!editing_main_model_file()) return "";
     return selected_bone_names().map((name) => name === null ? "no bone name" : `bone name: ${name} (${bone_making_text(tablet_document, name)})`).join("\n");
   }
-  let bone_panel_shown_text = "";
-  function refresh_bone_panel(): void {
-    const text = bone_panel_text();
-    if (text === bone_panel_shown_text) return;
-    bone_panel_shown_text = text;
-    bone_panel.hidden = text === "";
+  let bone_name_panel_shown_text = "";
+  function refresh_bone_name_panel(): void {
+    const text = bone_name_panel_text();
+    if (text === bone_name_panel_shown_text) return;
+    bone_name_panel_shown_text = text;
+    bone_name_panel.hidden = text === "";
     if (text === "") return;
     const rows = selected_bone_names().map((name) => {
       const row = document.createElement("div");
@@ -1083,7 +1083,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       row.append(label, making, select_button);
       return row;
     });
-    bone_panel_rows.replaceChildren(...rows);
+    bone_name_panel_rows.replaceChildren(...rows);
   }
   // Selects every line named `bone_name`, in document order (the first is the primary); no
   // patch, no vertex. The side the selection is shown on stays.
@@ -5284,8 +5284,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     debug_what_is_drawn_at,
   });
   (window as unknown as { debug_selection_text: unknown }).debug_selection_text = selection_readout_text;
-  // The bone panel's rows as text ("" = hidden), as refresh_bone_panel shows them.
-  (window as unknown as { debug_bone_panel_text: unknown }).debug_bone_panel_text = bone_panel_text;
+  // The bone panel's rows as text ("" = hidden), as refresh_bone_name_panel shows them.
+  (window as unknown as { debug_bone_name_panel_text: unknown }).debug_bone_name_panel_text = bone_name_panel_text;
   // A link to this page that opens on the view it shows now (src/view_link.ts).
   (window as unknown as { debug_view_link: unknown }).debug_view_link = current_view_link;
   // The user whose saved view this tab reads and writes (setup.view_state); null when the

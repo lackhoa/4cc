@@ -81,6 +81,8 @@ try {
   expect("bone page opened and left alone: the file is byte for byte the same", file_hash(), hash_before_opening);
 
   const bone_page_again = await open_page("/pages/test-bone-shape-cuts/?bone=Femur.l");
+  const stroke_count = () => bone_page_again.evaluate(() => window.tablet_document.strokes.length);
+  const strokes_before_line = await stroke_count();
   await bone_page_again.keyboard.press("l");
   const box = await (await bone_page_again.$("canvas")).boundingBox();
   const x = box.x + box.width / 2;
@@ -89,6 +91,7 @@ try {
   await bone_page_again.mouse.down();
   for (let step = 1; step <= 10; step++) await bone_page_again.mouse.move(x - 100 + step * 20, y + step * 5);
   await bone_page_again.mouse.up();
+  console.log(`  bone page lines: ${strokes_before_line} before the line tool drag, ${await stroke_count()} after`);
   await sleep(AUTOSAVE_WAIT_MS + 1000);
   console.log(`  bone page save status: "${await bone_page_again.$eval("#save_status", (element) => element.textContent)}"`);
   expect("bone page: a line drawn and saved", file_record(), { "Tibia.l": { made: "by program", changed_on: "2026-01-01" }, "Femur.l": { made: "edited by hand", changed_on: today } });

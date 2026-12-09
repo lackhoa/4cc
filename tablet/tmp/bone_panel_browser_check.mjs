@@ -63,8 +63,8 @@ async function press_undo(page) {
 // Picks `name` in the bone panel's "set bone" list as a person does: focus, pick (the change
 // event), then a frame.
 async function set_bone(page, name) {
-  await page.focus("#bone_panel select");
-  await page.select("#bone_panel select", name);
+  await page.focus("#bone_name_panel select");
+  await page.select("#bone_name_panel select", name);
   await page.evaluate(() => window.debug_render_now());
 }
 const file_document = () => JSON.parse(fs.readFileSync(main_model_path, "utf8")).document;
@@ -75,8 +75,8 @@ const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0"
 async function select_line(page, stroke_id) {
   await page.evaluate((id) => { window.debug_select_stroke(id, null); window.debug_render_now(); }, stroke_id);
 }
-const panel_text = (page) => page.evaluate(() => window.debug_bone_panel_text());
-const shown_panel_text = (page) => page.$eval("#bone_panel", (element) => element.hidden ? "" : `${element.firstElementChild.innerText} | list of ${element.querySelector("select").options.length}`);
+const panel_text = (page) => page.evaluate(() => window.debug_bone_name_panel_text());
+const shown_panel_text = (page) => page.$eval("#bone_name_panel", (element) => element.hidden ? "" : `${element.firstElementChild.innerText} | list of ${element.querySelector("select").options.length}`);
 
 try {
   const page = await open_page("/draw/?page=skull-draw");
@@ -86,7 +86,7 @@ try {
   const not_known_count = await page.evaluate((names) => names.filter((name) => {
     const stroke = window.tablet_document.strokes.find((each) => each.converted_from_reference_bone === name);
     window.debug_select_stroke(stroke.id, null);
-    return window.debug_bone_panel_text() === `bone name: ${name} (not known)`;
+    return window.debug_bone_name_panel_text() === `bone name: ${name} (not known)`;
   }).length, bone_names);
   expect(`test 2: an old file, bone names that read "not known" (of ${bone_names.length})`, not_known_count, bone_names.length);
 
@@ -95,7 +95,7 @@ try {
   await select_line(page, femur_ids[0]);
   expect(`test 3: femur line ${femur_ids[0]} selected, the panel`, await panel_text(page), "bone name: Femur.l (not known)");
   console.log(`  shown: ${JSON.stringify(await shown_panel_text(page))}`);
-  const buttons = await page.$$("#bone_panel button");
+  const buttons = await page.$$("#bone_name_panel button");
   expect("test 3: one select-the-whole-bone button", await Promise.all(buttons.map((button) => button.evaluate((element) => element.textContent))), ["select the whole bone"]);
   await buttons[0].click();
   await page.evaluate(() => window.debug_render_now());
