@@ -15,7 +15,7 @@ import {
 import { DEFAULT_LINE_HALF_WIDTH, LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES, OUTLINE_LINE_DEPTH_PULL } from "./line_depth";
 import { V3, v3_lerp } from "./math";
 import { on_surface_stroke_samples } from "./patch";
-import { BACKGROUND_COLOR } from "./render";
+import { BACKGROUND_COLOR, CARD_RIBBON_BORDER_SLOTS, CARD_RIBBON_FLOATS_PER_VERTEX } from "./render";
 import { Rgb, VertexSink, push_vertex_components } from "./vertex_sink";
 
 // Straight pieces a planar stroke's ribbon is drawn with. A line that bounds a curved patch
@@ -250,27 +250,10 @@ function outline_pull_along_borders(
 function outline_pull_of_border_at(
   border: OutlinePullBorder, t: number, x: number, y: number, z: number, half_width: number, basis: CameraBasis,
 ): number {
-  const knot_t = border.knot_t;
-  let knot_from = knot_t.length - 2;
-  let fraction = 1;
-  for (let knot = 0; knot + 1 < knot_t.length; knot++) {
-    const t_from = knot_t[knot];
-    const t_to = knot_t[knot + 1];
-    if ((t - t_from) * (t - t_to) > 0) continue;
-    knot_from = knot;
-    fraction = 0;
-    if (t_to !== t_from) fraction = (t - t_from) / (t_to - t_from);
-    break;
-  }
-  const k = 3 * knot_from;
-  const normals = border.knot_normals;
-  const inward = border.knot_inward_directions;
-  const normal_x = normals[k] + (normals[k + 3] - normals[k]) * fraction;
-  const normal_y = normals[k + 1] + (normals[k + 4] - normals[k + 1]) * fraction;
-  const normal_z = normals[k + 2] + (normals[k + 5] - normals[k + 2]) * fraction;
-  const inward_x = inward[k] + (inward[k + 3] - inward[k]) * fraction;
-  const inward_y = inward[k + 1] + (inward[k + 4] - inward[k + 1]) * fraction;
-  const inward_z = inward[k + 2] + (inward[k + 5] - inward[k + 2]) * fraction;
+  const normal_and_inward = border_normal_and_inward;
+  border_normal_and_inward_at(border, t, normal_and_inward, 0);
+  const normal_x = normal_and_inward[0], normal_y = normal_and_inward[1], normal_z = normal_and_inward[2];
+  const inward_x = normal_and_inward[3], inward_y = normal_and_inward[4], inward_z = normal_and_inward[5];
   // Toward the camera along the view ray: against the forward, or toward the eye.
   let toward_eye_x = -basis.forward.x;
   let toward_eye_y = -basis.forward.y;
@@ -289,6 +272,33 @@ function outline_pull_of_border_at(
   const normal_along_view = normal_x * toward_eye_x + normal_y * toward_eye_y + normal_z * toward_eye_z;
   const tilt_cosine = Math.abs(normal_along_view) / (normal_length * toward_eye_length);
   return outline_line_depth_pull(half_width, tilt_cosine);
+}
+
+// The piece's normal and inward direction at stroke parameter t inside its range, linear
+// between the two knots around t, written to out[at .. at + 6) as normal x, y, z, inward x, y, z.
+const border_normal_and_inward = new Float64Array(6);
+function border_normal_and_inward_at(border: OutlinePullBorder, t: number, out: Float64Array | Float32Array, at: number): void {
+  const knot_t = border.knot_t;
+  let knot_from = knot_t.length - 2;
+  let fraction = 1;
+  for (let knot = 0; knot + 1 < knot_t.length; knot++) {
+    const t_from = knot_t[knot];
+    const t_to = knot_t[knot + 1];
+    if ((t - t_from) * (t - t_to) > 0) continue;
+    knot_from = knot;
+    fraction = 0;
+    if (t_to !== t_from) fraction = (t - t_from) / (t_to - t_from);
+    break;
+  }
+  const k = 3 * knot_from;
+  const normals = border.knot_normals;
+  const inward = border.knot_inward_directions;
+  out[at] = normals[k] + (normals[k + 3] - normals[k]) * fraction;
+  out[at + 1] = normals[k + 1] + (normals[k + 4] - normals[k + 1]) * fraction;
+  out[at + 2] = normals[k + 2] + (normals[k + 5] - normals[k + 2]) * fraction;
+  out[at + 3] = inward[k] + (inward[k + 3] - inward[k]) * fraction;
+  out[at + 4] = inward[k + 1] + (inward[k + 4] - inward[k + 1]) * fraction;
+  out[at + 5] = inward[k + 2] + (inward[k + 5] - inward[k + 2]) * fraction;
 }
 
 // The outline pull of ribbon sample `sample` (its center in ribbon_samples.centers), whose
@@ -505,6 +515,13 @@ export function append_sampled_ribbon(
   outline_pull: RibbonOutlinePull = NO_OUTLINE_PULL, has_depth_pull: boolean = true,
 ): void {
   if (centers.length < 2) return;
+  fill_sampled_ribbon_samples(centers);
+  append_polyline_ribbon(centers.length, widths, taper_window, ribbon_camera_basis(camera), color, fades, end_caps, tint, outline_pull, has_depth_pull, out);
+}
+
+// ribbon_samples.centers / .tangents from sample points on the curve: tangents by finite
+// differences between them.
+function fill_sampled_ribbon_samples(centers: V3[]): void {
   ensure_ribbon_sample_room(centers.length);
   const sample_centers = ribbon_samples.centers;
   const sample_tangents = ribbon_samples.tangents;
@@ -520,7 +537,6 @@ export function append_sampled_ribbon(
     sample_tangents[3 * i + 1] = ahead.y - behind.y;
     sample_tangents[3 * i + 2] = ahead.z - behind.z;
   }
-  append_polyline_ribbon(centers.length, widths, taper_window, ribbon_camera_basis(camera), color, fades, end_caps, tint, outline_pull, has_depth_pull, out);
 }
 
 function linear_from_srgb(value: number): number {
@@ -583,6 +599,13 @@ function append_cubic_ribbon(
   fades: StrokeWidths | null, end_caps: RibbonEndCaps, tint: RibbonTint | null, piece_count: number,
   outline_pull: RibbonOutlinePull, has_depth_pull: boolean, out: VertexSink,
 ): void {
+  fill_cubic_ribbon_samples(points, piece_count);
+  append_polyline_ribbon(piece_count + 1, widths, taper_window, basis, color, fades, end_caps, tint, outline_pull, has_depth_pull, out);
+}
+
+// ribbon_samples.centers / .tangents from the cubic at piece_count + 1 evenly spaced t
+// (append_cubic_ribbon).
+function fill_cubic_ribbon_samples(points: StrokeControlPoints, piece_count: number): void {
   const { p0, p1, p2, p3 } = points;
   const point_weights = bezier_sample_weights.point;
   const tangent_weights = bezier_sample_weights.tangent;
@@ -600,7 +623,6 @@ function append_cubic_ribbon(
     tangents[3 * i + 1] = ((p1.y - p0.y) * w0 + (p2.y - p1.y) * w1) + (p3.y - p2.y) * w2;
     tangents[3 * i + 2] = ((p1.z - p0.z) * w0 + (p2.z - p1.z) * w1) + (p3.z - p2.z) * w2;
   }
-  append_polyline_ribbon(piece_count + 1, widths, taper_window, basis, color, fades, end_caps, tint, outline_pull, has_depth_pull, out);
 }
 
 // The first `sample_count` samples in ribbon_samples.centers / .tangents. The taper and the
@@ -631,15 +653,10 @@ function append_polyline_ribbon(
     const screen_y = tangent_x * up.x + tangent_y * up.y + tangent_z * up.z;
     const len = Math.hypot(screen_x, screen_y);
     const taper_t = taper_window.start + (taper_window.end - taper_window.start) * length_fraction;
-    const radius = Math.max(0, stroke_width_at(widths, taper_t) / 2);
+    const radius = sample_radius_at(widths, taper_t);
     sample_radii[i] = radius;
     outline_pulls[i] = sample_outline_pull(outline_pull, i, radius, basis);
-    const own_color = fades === null ? color : color_faded_toward_paper(color, stroke_width_at(fades, taper_t));
-    if (tint === null) {
-      colors[i] = own_color;
-    } else {
-      colors[i] = mixed_color(own_color, tint.color, stroke_width_influence_at(tint.width_index, taper_t));
-    }
+    colors[i] = sample_color_at(color, fades, tint, taper_t);
     if (len < 1e-10) {
       // Tangent points straight at the camera; fall back to screen-right.
       offsets[3 * i] = right.x * radius;
@@ -677,6 +694,19 @@ function append_polyline_ribbon(
   if (end_caps.at_start) append_round_cap(0, sample_radii[0], colors[0], basis, has_depth_pull, out);
   if (end_caps.at_end) append_round_cap(last, sample_radii[last], colors[last], basis, has_depth_pull, out);
   ribbon_milliseconds.triangles += performance.now() - triangles_started_ms;
+}
+
+// A ribbon sample's half-width at taper t: half the width profile there, never below 0.
+function sample_radius_at(widths: StrokeWidths, taper_t: number): number {
+  return Math.max(0, stroke_width_at(widths, taper_t) / 2);
+}
+
+// A ribbon sample's color at taper t: `color` faded toward the paper by `fades` (if any),
+// then the tint (if any) mixed in by how strongly its width number acts there.
+function sample_color_at(color: Rgb, fades: StrokeWidths | null, tint: RibbonTint | null, taper_t: number): Rgb {
+  const own_color = fades === null ? color : color_faded_toward_paper(color, stroke_width_at(fades, taper_t));
+  if (tint === null) return own_color;
+  return mixed_color(own_color, tint.color, stroke_width_influence_at(tint.width_index, taper_t));
 }
 
 // A filled disc around center sample `sample` in the camera's screen plane, as a triangle
@@ -777,4 +807,168 @@ export function append_chain_ribbon_with_knot_values(
     const end_caps: RibbonEndCaps = { at_start: index === 0, at_end: index === last_index };
     append_cubic_ribbon(chain[index], widths, { start: 0, end: 1 }, basis, color, fades, end_caps, null, CHAIN_CUBIC_PIECES, outline_pull, /* has_depth_pull */ true, out);
   }
+}
+
+// ---------------------------------------------------------------------------------------
+// Ribbons finished on the graphics card (card_stroke_ribbons.ts, render.ts
+// CARD_RIBBON_VERTEX_SHADER). A drawn stroke's ribbon is append_stroke_ribbon's, split in
+// two: what does not depend on the camera (each sample's center, tangent, half-width and
+// color, and the patch sides along it there) is written here once per change of the stroke,
+// and the shader does the rest every frame (the band's offset in the screen plane, the round
+// caps' rims, the wide-line pull and the outline pull), with the same formulas.
+// Vertex layout, CARD_RIBBON_FLOATS_PER_VERTEX floats, all of one sample:
+//   0..2   center
+//   3..5   tangent
+//   6..9   shape: a band vertex (side, 0, 0, half-width), side +1 for center + offset and
+//          -1 for center - offset; a cap vertex (cos, sin, 1, half-width), its rim angle's
+//          cosine and sine, both 0 for the cap's center
+//   10..21 two patch sides along the stroke at the sample (outline pull), each its normal
+//          and its direction into the patch (border_normal_and_inward_at); a slot no side
+//          fills is all zero, which pulls nothing
+// and the color, 3 floats per vertex, in an array of its own.
+// Vertices of a stroke side of S samples: 2i and 2i + 1 the band at sample i (side +1, -1),
+// then the start cap (its center, then rim segments 0..ROUND_CAP_SEGMENTS) and the end cap.
+// Nothing is left out: a band piece or a cap of zero half-width is triangles of no area.
+const CARD_RIBBON_CAP_VERTICES = ROUND_CAP_SEGMENTS + 2;
+
+export function card_ribbon_vertex_count(sample_count: number): number {
+  return 2 * sample_count + 2 * CARD_RIBBON_CAP_VERTICES;
+}
+
+export function card_ribbon_index_count(sample_count: number): number {
+  return 6 * (sample_count - 1) + 2 * 3 * ROUND_CAP_SEGMENTS;
+}
+
+export type { CameraBasis };
+export { ribbon_camera_basis };
+
+// A stroke side's line, as the card ribbon is built from it: a planar stroke's control
+// points on that side (mirrored on the mirrored side), or an on-surface stroke's projected
+// samples (on_surface_stroke_samples, the same array while they do not change), not mirrored.
+export type CardRibbonShape = { kind: "cubic"; points: StrokeControlPoints } | { kind: "sampled"; samples: V3[] };
+
+export function card_ribbon_shape(stroke: Stroke, tablet_document: TabletDocument, is_mirrored_side: boolean): CardRibbonShape {
+  if (stroke.on_surface === true) return { kind: "sampled", samples: on_surface_stroke_samples(stroke, tablet_document) };
+  // As append_stroke_ribbon: the mirrored side's own points, then mirrored.
+  let points = stroke_control_points_of_side(stroke, tablet_document, is_mirrored_side);
+  if (is_mirrored_side) {
+    points = {
+      p0: mirrored_across_midline(points.p0), p1: mirrored_across_midline(points.p1),
+      p2: mirrored_across_midline(points.p2), p3: mirrored_across_midline(points.p3),
+    };
+  }
+  return { kind: "cubic", points };
+}
+
+// The patch sides' normals and inward directions of the samples prepare_card_ribbon
+// prepared, 6 * CARD_RIBBON_BORDER_SLOTS per sample.
+let card_border_slots = new Float64Array(6 * CARD_RIBBON_BORDER_SLOTS * (RIBBON_SAMPLES + 1));
+
+// Fills ribbon_samples with the camera-free half of the stroke side's ribbon, as
+// append_stroke_ribbon builds it: centers, tangents, length fractions, half-widths and
+// colors, and card_border_slots. Returns the sample count, or null where the card cannot
+// draw it: fewer than 2 samples, or a sample that more than CARD_RIBBON_BORDER_SLOTS patch
+// sides reach (the caller draws that side with append_stroke_ribbon).
+export function prepare_card_ribbon(
+  shape: CardRibbonShape, is_mirrored_side: boolean, color: Rgb, widths: StrokeWidths, fades: StrokeWidths | null,
+  tint: RibbonTint | null, outline_pull_borders: OutlinePullBorder[] | null,
+): number | null {
+  let sample_count = RIBBON_SAMPLES + 1;
+  if (shape.kind === "sampled") {
+    let centers = shape.samples;
+    if (is_mirrored_side) centers = centers.map(mirrored_across_midline);
+    if (centers.length < 2) return null;
+    fill_sampled_ribbon_samples(centers);
+    sample_count = centers.length;
+  } else {
+    fill_cubic_ribbon_samples(shape.points, RIBBON_SAMPLES);
+  }
+  const slot_floats = 6 * CARD_RIBBON_BORDER_SLOTS;
+  if (card_border_slots.length < slot_floats * sample_count) card_border_slots = new Float64Array(slot_floats * sample_count);
+  card_border_slots.fill(0, 0, slot_floats * sample_count);
+  if (outline_pull_borders !== null && outline_pull_borders.length > 0) {
+    const sample_t = evenly_spaced_sample_t(0, 1, sample_count);
+    for (let i = 0; i < sample_count; i++) {
+      const t = sample_t[i];
+      let filled_slots = 0;
+      for (const border of outline_pull_borders) {
+        if (t < border.t_low || t > border.t_high) continue;
+        if (filled_slots === CARD_RIBBON_BORDER_SLOTS) return null;
+        border_normal_and_inward_at(border, t, card_border_slots, slot_floats * i + 6 * filled_slots);
+        filled_slots++;
+      }
+    }
+  }
+  const { centers, radii, colors, length_fractions } = ribbon_samples;
+  polyline_length_fractions(centers, sample_count, length_fractions);
+  const taper_window = WHOLE_TAPER_WINDOW;
+  for (let i = 0; i < sample_count; i++) {
+    const taper_t = taper_window.start + (taper_window.end - taper_window.start) * length_fractions[i];
+    radii[i] = sample_radius_at(widths, taper_t);
+    colors[i] = sample_color_at(color, fades, tint, taper_t);
+  }
+  return sample_count;
+}
+
+// Writes the ribbon prepare_card_ribbon prepared (`sample_count` samples) as vertices
+// first_vertex onward: CARD_RIBBON_FLOATS_PER_VERTEX floats each into `geometry`, 3 into
+// `vertex_colors`.
+export function write_card_ribbon_vertices(sample_count: number, geometry: Float32Array, vertex_colors: Float32Array, first_vertex: number): void {
+  const { centers, tangents, radii, colors } = ribbon_samples;
+  const slot_floats = 6 * CARD_RIBBON_BORDER_SLOTS;
+  const write_vertex = (vertex: number, sample: number, shape_a: number, shape_b: number, is_cap: number): void => {
+    let at = vertex * CARD_RIBBON_FLOATS_PER_VERTEX;
+    geometry[at++] = centers[3 * sample];
+    geometry[at++] = centers[3 * sample + 1];
+    geometry[at++] = centers[3 * sample + 2];
+    geometry[at++] = tangents[3 * sample];
+    geometry[at++] = tangents[3 * sample + 1];
+    geometry[at++] = tangents[3 * sample + 2];
+    geometry[at++] = shape_a;
+    geometry[at++] = shape_b;
+    geometry[at++] = is_cap;
+    geometry[at++] = radii[sample];
+    for (let slot = 0; slot < slot_floats; slot++) geometry[at++] = card_border_slots[slot_floats * sample + slot];
+    const color = colors[sample];
+    vertex_colors[3 * vertex] = color.r;
+    vertex_colors[3 * vertex + 1] = color.g;
+    vertex_colors[3 * vertex + 2] = color.b;
+  };
+  for (let i = 0; i < sample_count; i++) {
+    write_vertex(first_vertex + 2 * i, i, 1, 0, 0);
+    write_vertex(first_vertex + 2 * i + 1, i, -1, 0, 0);
+  }
+  const { cosines, sines } = round_cap_rim;
+  const write_cap = (cap_first: number, sample: number): void => {
+    write_vertex(cap_first, sample, 0, 0, 1);
+    for (let segment = 0; segment <= ROUND_CAP_SEGMENTS; segment++) write_vertex(cap_first + 1 + segment, sample, cosines[segment], sines[segment], 1);
+  };
+  write_cap(first_vertex + 2 * sample_count, 0);
+  write_cap(first_vertex + 2 * sample_count + CARD_RIBBON_CAP_VERTICES, sample_count - 1);
+}
+
+// Writes the triangles of a card ribbon of `sample_count` samples whose vertices start at
+// first_vertex into `indices` from `at`, in append_polyline_ribbon's order: the band's
+// pieces, then the start cap's fan, then the end cap's. Returns the index after the last.
+export function write_card_ribbon_indices(sample_count: number, first_vertex: number, indices: Uint32Array, at: number): number {
+  let cursor = at;
+  for (let i = 0; i + 1 < sample_count; i++) {
+    const a0 = first_vertex + 2 * i;
+    const b0 = a0 + 1, a1 = a0 + 2, b1 = a0 + 3;
+    indices[cursor++] = a0;
+    indices[cursor++] = b0;
+    indices[cursor++] = a1;
+    indices[cursor++] = a1;
+    indices[cursor++] = b0;
+    indices[cursor++] = b1;
+  }
+  for (let cap = 0; cap < 2; cap++) {
+    const center = first_vertex + 2 * sample_count + cap * CARD_RIBBON_CAP_VERTICES;
+    for (let segment = 0; segment < ROUND_CAP_SEGMENTS; segment++) {
+      indices[cursor++] = center;
+      indices[cursor++] = center + 1 + segment;
+      indices[cursor++] = center + 2 + segment;
+    }
+  }
+  return cursor;
 }

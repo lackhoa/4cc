@@ -35,10 +35,11 @@ import { LinkedSelection, ViewPose, empty_view_pose, encode_view_link, view_pose
 import { PageViewSettings, PageViewSettingsWriter, SavedPageViewSettings, create_page_view_settings_writer, default_page_view_settings, flush_page_view_settings_write, schedule_page_view_settings_write } from "./page_view_settings";
 import { VIEW_STATE_WRITE_INTERVAL_MS, ViewStateEntry, fetch_view_state_entry, post_view_state_entry, view_state_device_name } from "./view_state";
 import { ALWAYS_DRAWN_FACING_WITHIN_TURNS, DEFAULT_JUNCTION_WIDTH, stroke_is_always_drawn, stroke_is_drawn_whole_in_picture } from "./document";
-import { V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
+import { Mat4, V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
 import { WORLD_PER_MM } from "./reference_skull_view";
-import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_fractions, ribbon_milliseconds, stroke_length_fraction_at } from "./ribbon";
+import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_fractions, ribbon_camera_basis, ribbon_milliseconds, stroke_length_fraction_at } from "./ribbon";
+import { add_card_ribbon, begin_card_ribbon_frame, create_card_stroke_ribbons, finish_card_ribbon_frame } from "./card_stroke_ribbons";
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
 import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main_model_bone_part";
@@ -46,7 +47,7 @@ import { SET_BONE_NAMES } from "./limb_bone_names";
 import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
-import { BACKGROUND_COLOR, ClipPlane, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_eyeball_stroke_meshes, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
+import { BACKGROUND_COLOR, ClipPlane, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_eyeball_stroke_meshes, set_lines_hidden, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
 // One vertex moved by wrap_skull_onto_skin: how it reached the mesh and how far it went.
 type WrapRow = { vertex: VertexId; method: MeshProjectionMethod; push_mm: number };
@@ -895,8 +896,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     timed("frame.edit_overlay", rebuild_edit_overlay);
     const view_projection = camera_view_projection(camera, canvas.width / canvas.height);
     const clip = clip_plane.enabled ? clip_plane : null;
+    const eye = camera_eye(camera);
+    last_frame_drawn = { view_projection, clip, eye };
     timed("frame.draw", () => render_frame(renderer, view_projection, clip, () => {
-      draw_reference_model_translucent(renderer, view_projection, camera_eye(camera), clip);
+      draw_reference_model_translucent(renderer, view_projection, eye, clip);
     }));
     timed("frame.stroke_labels", rebuild_stroke_labels);
     timed("frame.selection_readout", refresh_selection_readout);
@@ -1147,6 +1150,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const eyeball_stroke_sink = create_vertex_sink(1 << 12);
   const eyeball_unpulled_stroke_sink = create_vertex_sink(1 << 12);
   const surface_sink = create_vertex_sink(1 << 15);
+  // The drawn strokes' ribbons the graphics card finishes (card_stroke_ribbons.ts): every
+  // stroke side the card can draw, kept across frames; the stroke sink gets the rest.
+  const card_stroke_ribbons = create_card_stroke_ribbons();
+  // What render_now last drew with, for debug_draw_without_lines.
+  let last_frame_drawn: { view_projection: Mat4; clip: ClipPlane | null; eye: V3 } | null = null;
   // The run of vertices each drawn thing puts in the sinks, kept only while
   // debug_what_is_drawn_at builds its frame (what_is_drawn.ts); null on every other frame.
   let drawn_thing_tags: DrawnThingTag[] | null = null;
@@ -1216,6 +1224,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     strokes_drawn_on_stored_side.clear();
     strokes_drawn_on_mirrored_side.clear();
     const eye = camera_eye(camera);
+    // The card draws the stroke sides it can, except on debug_what_is_drawn_at's frame,
+    // which tags each line's vertices in the stroke sink: there every stroke goes in it.
+    const card_draws_strokes = drawn_thing_tags === null;
+    if (card_draws_strokes) begin_card_ribbon_frame(card_stroke_ribbons);
+    set_card_ribbon_camera(renderer, ribbon_camera_basis(camera), card_draws_strokes);
     add_frame_timing("strokes.setup", setup_started_ms);
     const pull_borders = timed("frame.outline_pull_borders", () => current_outline_pull_borders());
     // The lowest width the edit view draws: the default width, or in style mode the width
@@ -1358,7 +1371,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         const stored_side_pull_borders = outline_pull_borders_of_stroke(pull_borders, stroke.id, /* is_mirrored_side */ false);
         const ribbon_started_ms = performance.now();
         pull_borders_of_stroke_ms += ribbon_started_ms - phase_started_ms;
-        append_stroke_ribbon(stroke, tablet_document, camera, stored_side_color, stored_side_widths, stored_side_fades, tint, /* is_mirrored_side */ false, line_sink, stored_side_pull_borders);
+        const is_drawn_by_card = card_draws_strokes && !is_on_eyeball_bone
+          && add_card_ribbon(card_stroke_ribbons, stroke, tablet_document, /* is_mirrored_side */ false, stored_side_color, stored_side_widths, stored_side_fades, tint, stored_side_pull_borders);
+        if (!is_drawn_by_card) append_stroke_ribbon(stroke, tablet_document, camera, stored_side_color, stored_side_widths, stored_side_fades, tint, /* is_mirrored_side */ false, line_sink, stored_side_pull_borders);
         if (is_on_eyeball_bone) {
           append_stroke_ribbon(stroke, tablet_document, camera, stored_side_color, stored_side_widths, stored_side_fades, tint, /* is_mirrored_side */ false, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
         }
@@ -1373,7 +1388,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         const mirrored_side_pull_borders = outline_pull_borders_of_stroke(pull_borders, stroke.id, /* is_mirrored_side */ true);
         const ribbon_started_ms = performance.now();
         pull_borders_of_stroke_ms += ribbon_started_ms - phase_started_ms;
-        append_stroke_ribbon(stroke, tablet_document, camera, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, /* is_mirrored_side */ true, line_sink, mirrored_side_pull_borders);
+        const is_drawn_by_card = card_draws_strokes && !is_on_eyeball_bone
+          && add_card_ribbon(card_stroke_ribbons, stroke, tablet_document, /* is_mirrored_side */ true, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, mirrored_side_pull_borders);
+        if (!is_drawn_by_card) append_stroke_ribbon(stroke, tablet_document, camera, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, /* is_mirrored_side */ true, line_sink, mirrored_side_pull_borders);
         if (is_on_eyeball_bone) {
           append_stroke_ribbon(stroke, tablet_document, camera, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, /* is_mirrored_side */ true, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
         }
@@ -1421,6 +1438,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     add_frame_timing("strokes.spheres", spheres_started_ms);
     timed("frame.contours", () => append_contour_ribbons(pull_borders, vertices));
     timed("frame.upload", () => {
+      if (card_draws_strokes) finish_card_ribbon_frame(card_stroke_ribbons, renderer);
       set_stroke_mesh(renderer, vertex_sink_view(vertices));
       set_eyeball_stroke_meshes(renderer, vertex_sink_view(eyeball_stroke_sink), vertex_sink_view(eyeball_unpulled_stroke_sink));
     });
@@ -5311,6 +5329,19 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       uploaded_surface_slices = null;
     },
     debug_what_is_drawn_at,
+    // The last frame's card ribbon work (card_stroke_ribbons.ts CardRibbonFrameStats).
+    debug_card_ribbon_stats: () => ({ ...card_stroke_ribbons.frame_stats }),
+    // Draws the last frame again without its lines (render.ts set_lines_hidden), left on the
+    // canvas until the next frame: where a picture differs from it, a line is drawn.
+    debug_draw_without_lines: () => {
+      if (last_frame_drawn === null) return;
+      const { view_projection, clip, eye } = last_frame_drawn;
+      set_lines_hidden(renderer, true);
+      render_frame(renderer, view_projection, clip, () => {
+        draw_reference_model_translucent(renderer, view_projection, eye, clip);
+      });
+      set_lines_hidden(renderer, false);
+    },
   });
   (window as unknown as { debug_selection_text: unknown }).debug_selection_text = selection_readout_text;
   // The bone panel's rows as text ("" = hidden), as refresh_bone_name_panel shows them.
