@@ -38,6 +38,15 @@ export type { Rgb };
 // shows with it which part of the line the grabbed number changes.
 export type RibbonTint = { color: Rgb; width_index: number };
 
+// Where the time of building ribbons goes, in milliseconds summed since the page loaded;
+// the sketchpad reads how much each grew over its loop over strokes (debug_frame_timings,
+// `strokes.ribbon.*`). `points`: a stroke's control points on its side (bones, mirror),
+// or an on-surface stroke's samples; `samples`: centers, widths, colors, outline pull and
+// offsets of each sample; `triangles`: the band and the caps pushed into the sink.
+// Stamped per ribbon, never per sample, so it is cheap enough to leave in. `samples` and
+// `triangles` also grow for contour ribbons (append_polyline_ribbon is shared).
+export const ribbon_milliseconds = { points: 0, samples: 0, triangles: 0 };
+
 // Appends interleaved [x,y,z, r,g,b] triangle vertices to out.
 // An on-surface stroke (plan-hairline-drawn-on-surface Q4) draws its projected
 // samples, tangents by finite differences between them.
@@ -58,9 +67,11 @@ export function append_stroke_ribbon(
   fades: StrokeWidths | null, tint: RibbonTint | null, is_mirrored_side: boolean, out: VertexSink,
   outline_pull_borders: OutlinePullBorder[] | null = null, has_depth_pull: boolean = true,
 ): void {
+  const points_started_ms = performance.now();
   if (stroke.on_surface === true) {
     let centers = on_surface_stroke_samples(stroke, tablet_document);
     if (is_mirrored_side) centers = centers.map(mirrored_across_midline);
+    ribbon_milliseconds.points += performance.now() - points_started_ms;
     // On-surface sample i is at t = i / (count - 1) (drawn_stroke_points).
     let outline_pull = NO_OUTLINE_PULL;
     if (outline_pull_borders !== null && outline_pull_borders.length > 0) {
@@ -77,6 +88,7 @@ export function append_stroke_ribbon(
       p2: mirrored_across_midline(points.p2), p3: mirrored_across_midline(points.p3),
     };
   }
+  ribbon_milliseconds.points += performance.now() - points_started_ms;
   let outline_pull = NO_OUTLINE_PULL;
   if (outline_pull_borders !== null && outline_pull_borders.length > 0) {
     outline_pull = { kind: "along_borders", borders: outline_pull_borders, sample_t: evenly_spaced_sample_t(0, 1, RIBBON_SAMPLES + 1) };
@@ -607,6 +619,7 @@ function append_polyline_ribbon(
   fades: StrokeWidths | null, end_caps: RibbonEndCaps, tint: RibbonTint | null, outline_pull: RibbonOutlinePull,
   has_depth_pull: boolean, out: VertexSink,
 ): void {
+  const samples_started_ms = performance.now();
   const { centers, tangents, offsets, radii: sample_radii, colors, length_fractions, outline_pulls } = ribbon_samples;
   const { right, up } = basis;
   polyline_length_fractions(centers, sample_count, length_fractions);
@@ -640,6 +653,8 @@ function append_polyline_ribbon(
       offsets[3 * i + 2] = right.z * along_right + up.z * along_up;
     }
   }
+  const triangles_started_ms = performance.now();
+  ribbon_milliseconds.samples += triangles_started_ms - samples_started_ms;
   for (let i = 0; i + 1 < sample_count; i++) {
     if (sample_radii[i] === 0 && sample_radii[i + 1] === 0) continue;
     const c0 = 3 * i;
@@ -661,6 +676,7 @@ function append_polyline_ribbon(
   const last = sample_count - 1;
   if (end_caps.at_start) append_round_cap(0, sample_radii[0], colors[0], basis, has_depth_pull, out);
   if (end_caps.at_end) append_round_cap(last, sample_radii[last], colors[last], basis, has_depth_pull, out);
+  ribbon_milliseconds.triangles += performance.now() - triangles_started_ms;
 }
 
 // A filled disc around center sample `sample` in the camera's screen plane, as a triangle

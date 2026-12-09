@@ -38,7 +38,7 @@ import { ALWAYS_DRAWN_FACING_WITHIN_TURNS, DEFAULT_JUNCTION_WIDTH, stroke_is_alw
 import { V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
 import { WORLD_PER_MM } from "./reference_skull_view";
-import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_fractions, stroke_length_fraction_at } from "./ribbon";
+import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_fractions, ribbon_milliseconds, stroke_length_fraction_at } from "./ribbon";
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
@@ -507,7 +507,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let frame_timings: FrameTimings = { frame_count: 0, full_request_count: 0, camera_request_count: 0, hover_request_count: 0, milliseconds_by_part: {} };
   function add_frame_timing(part: string, started_ms: number): void {
     const elapsed_ms = performance.now() - started_ms;
-    frame_timings.milliseconds_by_part[part] = (frame_timings.milliseconds_by_part[part] ?? 0) + elapsed_ms;
+    add_frame_milliseconds(part, elapsed_ms);
+  }
+  // For a part whose time was summed by the caller (the phases of a loop).
+  function add_frame_milliseconds(part: string, milliseconds: number): void {
+    frame_timings.milliseconds_by_part[part] = (frame_timings.milliseconds_by_part[part] ?? 0) + milliseconds;
   }
   function timed<T>(part: string, step: () => T): T {
     const started_ms = performance.now();
@@ -591,7 +595,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const vertex_visibility_filter = surface_drawn ? is_vertex_pickable : undefined;
     // A mirrored side that is not drawn is not picked either (mirrored_side_is_drawn_now).
     const mirrored_side_is_drawn = mirrored_side_is_drawn_now();
-    const vertex_mirrored_positions = drawn_mirrored_vertex_positions();
+    const vertex_mirrored_positions = timed("pick.mirrored_positions", drawn_mirrored_vertex_positions);
     const vertex = timed("pick.vertex", () => pick_vertex(tablet_document, camera, screen, canvas, pickable_layers(), vertex_mirrored_positions, vertex_visibility_filter));
     if (vertex !== null) return { kind: "vertex", vertex: vertex.vertex, is_mirrored_side: vertex.is_mirrored_side };
     const stroke = timed("pick.stroke", () => pick_stroke(tablet_document, camera, screen, canvas, pickable_layers(), /* tests_mirrored_side */ mirrored_side_is_drawn, visibility_filter));
@@ -717,12 +721,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // Also first: a document that lost its loop puts the head at rest the same way.
     refresh_animation_playback();
     refresh_mirror_button();
+    add_frame_timing("request.eye_loop_mirror", request_started_ms);
     timed("request.midline", () => enforce_midline(tablet_document));
     timed("request.pins", () => update_pinned_vertex_positions(tablet_document));
     // Anything may have changed the document since the last full request: each patch's
     // inputs are compared again, once, by the next frame or pick that needs its grid, and
     // only the patches that changed are built again.
-    begin_patch_geometry_check_pass(patch_geometry_cache, tablet_document);
+    timed("request.patch_check", () => begin_patch_geometry_check_pass(patch_geometry_cache, tablet_document));
     const refresh_started_ms = performance.now();
     // A stroke operation (join, split here) can garbage-collect a vertex that is
     // selected along with the strokes.
@@ -743,10 +748,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     refresh_one_handle_button_armed();
     refresh_always_drawn_button_armed();
     refresh_smooth_button_armed();
-    refresh_history_panel();
-    refresh_style_panel();
+    add_frame_timing("panels.buttons", refresh_started_ms);
+    timed("panels.history", refresh_history_panel);
+    timed("panels.style", refresh_style_panel);
     add_frame_timing("request.refresh_panels", refresh_started_ms);
-    persistence.history_snapshot = current_history_snapshot();
+    persistence.history_snapshot = timed("request.history_snapshot", current_history_snapshot);
     timed("request.autosave", () => schedule_autosave(persistence, tablet_document, camera));
     if (setup.on_document_edited !== undefined && persistence.history_snapshot !== last_reported_history_snapshot) {
       last_reported_history_snapshot = persistence.history_snapshot;
@@ -988,6 +994,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // one ribbon per side it is drawn on, and all of them, with the contours, go
   // into one vertex sink that is uploaded at the end.
   function rebuild_stroke_mesh(highlighted_stroke: StrokeId | null): void {
+    const setup_started_ms = performance.now();
     const vertices = stroke_sink;
     reset_vertex_sink(vertices);
     reset_vertex_sink(eyeball_stroke_sink);
@@ -1001,6 +1008,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     strokes_drawn_on_stored_side.clear();
     strokes_drawn_on_mirrored_side.clear();
     const eye = camera_eye(camera);
+    add_frame_timing("strokes.setup", setup_started_ms);
     const pull_borders = timed("frame.outline_pull_borders", () => current_outline_pull_borders());
     // The lowest width the edit view draws: the default width, or in style mode the width
     // that is STYLE_MODE_HAIRLINE_PIXELS across (a drawn line is its width across, in
@@ -1013,6 +1021,18 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       // and style mode must not draw a thin line wider than the rest of the edit view does.
       lowest_drawn_width = Math.min(EDIT_VIEW_LOWEST_DRAWN_WIDTH, hairline_width);
     }
+    // Where the loop's time goes (debug_frame_timings `strokes.*`): performance.now() stamps
+    // between its phases, summed here and added once after the loop, so ~1900 strokes cost
+    // no closures. `strokes.flags` is what is left of `strokes.loop`: the skipped strokes and
+    // the side, hot and selection tests before a stroke is known to be drawn.
+    let look_ms = 0;
+    let bone_ms = 0;
+    let pull_borders_of_stroke_ms = 0;
+    let ribbon_ms = 0;
+    const ribbon_points_ms_before = ribbon_milliseconds.points;
+    const ribbon_samples_ms_before = ribbon_milliseconds.samples;
+    const ribbon_triangles_ms_before = ribbon_milliseconds.triangles;
+    const loop_started_ms = performance.now();
     for (const stroke of tablet_document.strokes) {
       if (!layer_is_drawn(stroke.layer)) continue;
       if (stroke.is_hidden === true) continue;
@@ -1058,6 +1078,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       const is_drawn_on_stored_side = is_in_picture_on_stored_side || is_shown_for_picking_on_stored_side;
       const is_drawn_on_mirrored_side = has_mirrored_picture && (is_in_picture_on_mirrored_side || is_shown_for_picking_on_mirrored_side);
       if (!is_drawn_on_stored_side && !is_drawn_on_mirrored_side) continue;
+      const look_started_ms = performance.now();
       // The stroke's own color and fade: what a side shows while it is neither hot,
       // selected, nor the host of the selected pin there.
       let own_color = stroke_own_color(stroke);
@@ -1114,34 +1135,56 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       // A line on the eyeball bone (both ends on it) goes into the eyeball sinks, on both
       // sides, whatever its look: it has no head start against the skin (render.ts
       // draw_eyeball_lines), so it is also built at its own depth.
+      const bone_started_ms = performance.now();
+      look_ms += bone_started_ms - look_started_ms;
       const is_on_eyeball_bone = stroke_handle_bone_id(stroke, tablet_document) === EYEBALL_BONE_ID;
       let line_sink = vertices;
       if (is_on_eyeball_bone) line_sink = eyeball_stroke_sink;
       let unpulled_line_sink: VertexSink | null = null;
       if (is_on_eyeball_bone) unpulled_line_sink = eyeball_unpulled_stroke_sink;
+      let phase_started_ms = performance.now();
+      bone_ms += phase_started_ms - bone_started_ms;
       if (is_drawn_on_stored_side) {
         const line_start = line_sink.length;
         const unpulled_line_start = eyeball_unpulled_stroke_sink.length;
         const stored_side_pull_borders = outline_pull_borders_of_stroke(pull_borders, stroke.id, /* is_mirrored_side */ false);
+        const ribbon_started_ms = performance.now();
+        pull_borders_of_stroke_ms += ribbon_started_ms - phase_started_ms;
         append_stroke_ribbon(stroke, tablet_document, camera, stored_side_color, stored_side_widths, stored_side_fades, tint, /* is_mirrored_side */ false, line_sink, stored_side_pull_borders);
         if (is_on_eyeball_bone) {
           append_stroke_ribbon(stroke, tablet_document, camera, stored_side_color, stored_side_widths, stored_side_fades, tint, /* is_mirrored_side */ false, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
         }
         strokes_drawn_on_stored_side.add(stroke.id);
         if (drawn_thing_tags !== null) drawn_thing_tags.push(drawn_line_tag("stroke", stroke.id, /* is_mirror_copy */ false, line_sink, line_start, unpulled_line_sink, unpulled_line_start));
+        phase_started_ms = performance.now();
+        ribbon_ms += phase_started_ms - ribbon_started_ms;
       }
       if (is_drawn_on_mirrored_side) {
         const line_start = line_sink.length;
         const unpulled_line_start = eyeball_unpulled_stroke_sink.length;
         const mirrored_side_pull_borders = outline_pull_borders_of_stroke(pull_borders, stroke.id, /* is_mirrored_side */ true);
+        const ribbon_started_ms = performance.now();
+        pull_borders_of_stroke_ms += ribbon_started_ms - phase_started_ms;
         append_stroke_ribbon(stroke, tablet_document, camera, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, /* is_mirrored_side */ true, line_sink, mirrored_side_pull_borders);
         if (is_on_eyeball_bone) {
           append_stroke_ribbon(stroke, tablet_document, camera, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, /* is_mirrored_side */ true, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
         }
         strokes_drawn_on_mirrored_side.add(stroke.id);
         if (drawn_thing_tags !== null) drawn_thing_tags.push(drawn_line_tag("stroke", stroke.id, /* is_mirror_copy */ true, line_sink, line_start, unpulled_line_sink, unpulled_line_start));
+        ribbon_ms += performance.now() - ribbon_started_ms;
       }
     }
+    const loop_ms = performance.now() - loop_started_ms;
+    add_frame_milliseconds("strokes.loop", loop_ms);
+    add_frame_milliseconds("strokes.flags", loop_ms - look_ms - bone_ms - pull_borders_of_stroke_ms - ribbon_ms);
+    add_frame_milliseconds("strokes.look", look_ms);
+    add_frame_milliseconds("strokes.bone", bone_ms);
+    add_frame_milliseconds("strokes.pull_borders", pull_borders_of_stroke_ms);
+    add_frame_milliseconds("strokes.ribbon", ribbon_ms);
+    add_frame_milliseconds("strokes.ribbon.points", ribbon_milliseconds.points - ribbon_points_ms_before);
+    add_frame_milliseconds("strokes.ribbon.samples", ribbon_milliseconds.samples - ribbon_samples_ms_before);
+    add_frame_milliseconds("strokes.ribbon.triangles", ribbon_milliseconds.triangles - ribbon_triangles_ms_before);
+    const spheres_started_ms = performance.now();
     // Every sphere's outline, like the contours (plan-head-eye-holes-and-cornea.md step 1),
     // except in the picture view the opaque eyeball's: there the lids and the transparent
     // cornea's outline draw the eye, and the opaque ball's edge would show in the eye's
@@ -1167,6 +1210,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         drawn_thing_tags.push(tag);
       }
     }
+    add_frame_timing("strokes.spheres", spheres_started_ms);
     timed("frame.contours", () => append_contour_ribbons(pull_borders, vertices));
     timed("frame.upload", () => {
       set_stroke_mesh(renderer, vertex_sink_view(vertices));
@@ -1623,8 +1667,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // draws on the selection's side, the hot one on the side under the pen; a vertex
     // with no mirrored picture draws where it is. Where both fall on one spot, selected wins.
     const drawn_layers = visible_layers();
-    const mirrored_positions = drawn_mirrored_vertex_positions();
+    const mirrored_positions = timed("overlay.mirrored_positions", drawn_mirrored_vertex_positions);
     const hot_vertex_is_on_mirrored_side = hot_item !== null && hot_item.kind === "vertex" && hot_item.is_mirrored_side;
+    const vertices_started_ms = performance.now();
     for (const vertex of tablet_document.vertices) {
       if (!vertex_is_on_layers(tablet_document, vertex.id, drawn_layers)) continue;
       const hot = hot_item !== null && hot_item.kind === "vertex" && hot_item.vertex === vertex.id;
@@ -1646,6 +1691,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         append_billboard_disc(world_position, handle_half * HOT_SIZE_SCALE, basis.right, basis.up, HOT_COLOR, triangle_vertices);
       }
     }
+    add_frame_timing("overlay.vertices", vertices_started_ms);
     // Style mode draws no control points of the selected line: no handles, handle lines
     // or end markers (its own width tint on the line stays).
     if (edit_state === null || style_mode_is_on()) {
@@ -3617,6 +3663,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       } else if (stroke_width_drag !== null) {
         stroke_width_drag_move(position);
       } else if (selected_vertex_drag_last_screen !== null && selected_vertex !== null) {
+        const vertex_drag_started_ms = performance.now();
         // The vertex was picked where it is drawn; the drag moves it from where it is
         // stored (Q5). A tap that only selects does not get here, so it keeps the blink.
         reset_blink_before_edit();
@@ -3641,6 +3688,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
           move_vertex(tablet_document, selected_vertex, v3_add(vertex_position(tablet_document, selected_vertex), drag_delta));
         }
         selected_vertex_drag_last_screen = position;
+        add_frame_timing("pen_move.vertex_drag", vertex_drag_started_ms);
       } else if (edit_state !== null) {
         // Ctrl/cmd held during a handle drag = swing for that drag, without
         // reaching for the swing button; the button stays the sticky mode.
@@ -3649,7 +3697,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         // as the vertex drag above.
         if (edit_state.last_screen !== null) reset_blink_before_edit();
         const is_mirrored_side = selected_stroke_is_shown_mirrored(stroke_by_id(tablet_document, edit_state.stroke_id));
+        const edit_drag_started_ms = performance.now();
         edit_pen_move(edit_state, tablet_document, camera, position, canvas, drag_handle_mode, is_mirrored_side);
+        add_frame_timing("pen_move.edit_drag", edit_drag_started_ms);
       }
       request_render();
     },
