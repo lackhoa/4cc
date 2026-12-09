@@ -25,61 +25,10 @@ function concatenate_reference_meshes(meshes: ReferenceMesh[]): ReferenceMesh {
   };
 }
 
-// The bones of the arms in the body skeleton, by .obj object name with its `.l` / `.r` side
-// suffix removed (each side has its own mesh, by the suffix: STORED_SIDE_OBJECT_SUFFIX): the shoulder blade, the arm and forearm bones,
-// and the eight carpals. The metacarpals and the hand phalanges are matched by substring in
-// is_arm_bone_name. The clavicle is not an arm bone here: it stays with the trunk.
-const ARM_BONE_NAMES = new Set([
-  "Scapula",
-  "Humerus",
-  "Radius",
-  "Ulna",
-  "Scaphoid bone",
-  "Lunate bone",
-  "Triquetrum bone",
-  "Pisiform bone",
-  "Trapezium bone",
-  "Trapezoid bone",
-  "Capitate bone",
-  "Hamate bone",
-]);
-
-// An arm bone: in ARM_BONE_NAMES, a metacarpal ("First metacarpal bone" ...), or a phalanx
-// "... finger of hand" (the foot's bones say "metatarsal" / "of foot").
-export function is_arm_bone_name(object_name: string): boolean {
-  const name_without_side = object_name.replace(/\.[lr]$/, "");
-  if (ARM_BONE_NAMES.has(name_without_side)) return true;
-  if (name_without_side.includes("metacarpal")) return true;
-  return name_without_side.endsWith("of hand");
-}
-
-// The bones of the legs in the body skeleton, by .obj object name with its `.l` / `.r` side
-// suffix removed (each side has its own mesh, by the suffix: STORED_SIDE_OBJECT_SUFFIX): the thigh and leg bones, and the tarsals. The
-// metatarsals and the foot phalanges are matched by substring in is_leg_bone_name. The hip
-// bone is not a leg bone here: it stays with the trunk, as the pelvis.
-const LEG_BONE_NAMES = new Set([
-  "Femur",
-  "Patella",
-  "Tibia",
-  "Fibula",
-  "Calcaneus",
-  "Talus",
-  "Cuboid bone",
-  "Navicular bone",
-  "Medial cuneiform bone",
-  "Intermediate cuneiform bone",
-  "Lateral cuneiform bone",
-  "Sesamoid bones of foot",
-]);
-
-// A leg bone: in LEG_BONE_NAMES, a metatarsal ("First metatarsal bone" ...), or a phalanx
-// "... of foot".
-export function is_leg_bone_name(object_name: string): boolean {
-  const name_without_side = object_name.replace(/\.[lr]$/, "");
-  if (LEG_BONE_NAMES.has(name_without_side)) return true;
-  if (name_without_side.includes("metatarsal")) return true;
-  return name_without_side.endsWith("of foot");
-}
+// Arm and leg bones by name (ARM_BONE_NAMES, LEG_BONE_NAMES): in limb_bone_names.ts, which the
+// dev server uses too.
+import { is_arm_bone_name, is_leg_bone_name } from "./limb_bone_names";
+export { is_arm_bone_name, is_leg_bone_name };
 
 // A body .obj in the skull's Frankfurt frame, world units: the same transform as the head
 // skin (load_skin_reference_mesh). The skull is loaded for its frame only. The positions
