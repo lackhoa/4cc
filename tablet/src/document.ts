@@ -468,9 +468,9 @@ export type VertexSurfacePin = { vertex: VertexId; patch: PatchId; u: number; v:
 // reads as one curve. Made by smooth_strokes and kept by
 // enforce_smooth_knot at the edit choke points (Q3): the follower's handle at
 // the knot is re-aimed opposite the leader's, its length kept. The two handle
-// lengths at a knot are independent (G1: same tangent, nothing more). A welded
+// lengths at a knot are independent (G1: same tangent, nothing more). A merged
 // crossing holds two independent knots at one vertex (Q4). Deleting either
-// stroke, or joining across the knot, drops the record (Q7).
+// stroke, or merging the two lines across the knot, drops the record (Q7).
 // A ball: drawn as a surface (sphere.ts), with no strokes and no patch. Its centre is an
 // ordinary vertex, so moving it, its bone and the mirror need nothing of their own.
 // Nothing in the app makes, resizes or deletes one: a script writes it, and the radius
@@ -980,7 +980,7 @@ export function pins_on_stroke(tablet_document: TabletDocument, stroke_id: Strok
   return tablet_document.vertex_pins.filter((pin) => pin.host_stroke === stroke_id);
 }
 
-// 0, 1 or (at a welded crossing) 2 knots.
+// 0, 1 or (at a merged crossing) 2 knots.
 export function smooth_knots_at_vertex(tablet_document: TabletDocument, vertex_id: VertexId): SmoothKnot[] {
   return tablet_document.smooth_knots.filter((knot) => knot.vertex === vertex_id);
 }
@@ -1051,8 +1051,8 @@ const SPLIT_MIN_T_FROM_ENDS = 0.02;
 // the new stroke takes [t, 1]. Pins on the original re-parameterize to
 // whichever half they land on. The knot is a new vertex, unless the cut is
 // at a vertex pinned to this stroke: then that vertex becomes the knot (its
-// pin dropped — it's now a real junction), so a chain welded there stays
-// welded. Returns the knot vertex, or null for a cut too close to an end.
+// pin dropped — it's now a real junction), so a chain merged there stays
+// merged. Returns the knot vertex, or null for a cut too close to an end.
 // The width and fade values are cut at `cut_length_fraction`, how far along
 // the drawn line the cut is (they are read by length fraction, not by t).
 export function split_stroke(
@@ -1483,8 +1483,8 @@ export function nearest_point_on_stroke_world(
 }
 
 // Whether the `detach end` button applies: exactly one end of the stroke is on
-// the vertex, and another stroke ends there too (a weld to detach from).
-export function stroke_end_can_detach_from_weld(tablet_document: TabletDocument, stroke_id: StrokeId, vertex_id: VertexId): boolean {
+// the vertex, and another stroke ends there too (a shared vertex to detach from).
+export function stroke_end_can_detach_from_shared_vertex(tablet_document: TabletDocument, stroke_id: StrokeId, vertex_id: VertexId): boolean {
   const stroke = stroke_by_id(tablet_document, stroke_id);
   if ((stroke.p0_vertex === vertex_id) === (stroke.p3_vertex === vertex_id)) return false;
   return tablet_document.strokes.some(
@@ -1492,12 +1492,12 @@ export function stroke_end_can_detach_from_weld(tablet_document: TabletDocument,
   );
 }
 
-// Undo a weld for one stroke: its end on `vertex_id` moves to a new vertex at
-// the same place, so the stroke no longer follows the other strokes welded
+// Undo a point merge for one stroke: its end on `vertex_id` moves to a new vertex at
+// the same place, so the stroke no longer follows the other strokes ending
 // there. The old vertex keeps its name, pin and midline flag. Smooth knots of
 // the stroke at that vertex are dropped (the strokes no longer meet). Returns
-// the new vertex. Call only when stroke_end_can_detach_from_weld.
-export function detach_stroke_end_from_weld(tablet_document: TabletDocument, stroke_id: StrokeId, vertex_id: VertexId): VertexId {
+// the new vertex. Call only when stroke_end_can_detach_from_shared_vertex.
+export function detach_stroke_end_from_shared_vertex(tablet_document: TabletDocument, stroke_id: StrokeId, vertex_id: VertexId): VertexId {
   const stroke = stroke_by_id(tablet_document, stroke_id);
   const detached_vertex = add_vertex(
     tablet_document, vertex_position(tablet_document, vertex_id), vertex_by_id(tablet_document, vertex_id).bone_id,

@@ -597,12 +597,12 @@ function swing_dragged_handle(state: EditState, stroke: Stroke, tablet_document:
   set_stroke_world_handle_offsets(stroke, tablet_document, world_offsets);
 }
 
-// Whether `vertex` may be welded into `target_vertex`: not when it is pinned (the
-// weld removes it, and its pin with it: unpin first), not when a stroke would
+// Whether `vertex` may be merged into `target_vertex`: not when it is pinned (the
+// merge removes it, and its pin with it: unpin first), not when a stroke would
 // end up with both endpoints on the same vertex, and not when a pinned vertex
 // would become an endpoint of its own host stroke (the constraint would chase
 // its own curve).
-export function vertex_can_weld_into(tablet_document: TabletDocument, vertex: VertexId, target_vertex: VertexId): boolean {
+export function vertex_can_merge_into(tablet_document: TabletDocument, vertex: VertexId, target_vertex: VertexId): boolean {
   if (vertex === target_vertex) return false;
   if (vertex_is_pinned(tablet_document, vertex)) return false;
   const remap = (other: VertexId) => (other === vertex ? target_vertex : other);
@@ -616,22 +616,22 @@ export function vertex_can_weld_into(tablet_document: TabletDocument, vertex: Ve
   return true;
 }
 
-// Weld `vertex` into `target_vertex` (the weld button): every stroke end on it
+// Merge `vertex` into `target_vertex` (the merge button on two points): every stroke end on it
 // is rewired to the target, which does not move, and the vertex is removed.
-// Call only when vertex_can_weld_into.
-export function weld_vertex_into(tablet_document: TabletDocument, vertex: VertexId, target_vertex: VertexId): void {
+// Call only when vertex_can_merge_into.
+export function merge_vertex_into(tablet_document: TabletDocument, vertex: VertexId, target_vertex: VertexId): void {
   // The survivor's width and fade are the larger of the two junctions'
   // (as a v5 file's disagreeing ends load, persistence.ts); a target pinned to a stroke keeps
   // reading its host's (set_vertex_junction_value). The rewired strokes keep their middle
   // offsets, so their middle numbers move with the straight run to the new end.
-  const welded_width = Math.max(
+  const merged_width = Math.max(
     vertex_junction_value(tablet_document, vertex, "width"), vertex_junction_value(tablet_document, target_vertex, "width"),
   );
-  const welded_fade = Math.max(
+  const merged_fade = Math.max(
     vertex_junction_value(tablet_document, vertex, "fade"), vertex_junction_value(tablet_document, target_vertex, "fade"),
   );
-  set_vertex_junction_value(tablet_document, target_vertex, "width", welded_width);
-  set_vertex_junction_value(tablet_document, target_vertex, "fade", welded_fade);
+  set_vertex_junction_value(tablet_document, target_vertex, "width", merged_width);
+  set_vertex_junction_value(tablet_document, target_vertex, "fade", merged_fade);
   // Move first so the strokes ending on the vertex rotate their offsets with
   // the chord change (Q4), then rewire them to the target.
   move_vertex(tablet_document, vertex, vertex_position(tablet_document, target_vertex));
@@ -655,16 +655,16 @@ export function weld_vertex_into(tablet_document: TabletDocument, vertex: Vertex
   if (vertex_by_id(tablet_document, vertex).midline === true) {
     vertex_by_id(tablet_document, target_vertex).midline = true;
   }
-  // A landmark's name survives the weld: an unnamed survivor takes the welded
+  // A landmark's name survives the merge: an unnamed survivor takes the removed
   // vertex's name (a named survivor keeps its own).
-  const welded_name = vertex_by_id(tablet_document, vertex).name;
-  if (welded_name !== undefined && vertex_by_id(tablet_document, target_vertex).name === undefined) {
-    vertex_by_id(tablet_document, target_vertex).name = welded_name;
+  const removed_vertex_name = vertex_by_id(tablet_document, vertex).name;
+  if (removed_vertex_name !== undefined && vertex_by_id(tablet_document, target_vertex).name === undefined) {
+    vertex_by_id(tablet_document, target_vertex).name = removed_vertex_name;
   }
   tablet_document.vertices = tablet_document.vertices.filter((other) => other.id !== vertex);
 }
 
-// Nothing snaps on release: a drag only moves (welding is the weld button).
+// Nothing snaps on release: a drag only moves (merging points is the merge button).
 export function edit_pen_up(state: EditState): void {
   state.dragging = null;
   state.dragging_pin = null;

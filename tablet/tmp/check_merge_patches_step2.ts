@@ -13,7 +13,7 @@ import { StrokeId, add_stroke, smooth_strokes, stroke_by_id } from "../src/docum
 import { v3 } from "../src/math";
 import { resolve_patch_fill } from "../src/patch";
 import { merge_lines_through_removed_line_ends, merge_patches_across_lines, merge_patches_across_lines_unchecked, merge_patches_refusal_reason, turn_degrees_through_point } from "../src/patch_merge";
-import { join_refusal_reason, merge_adjacent_strokes } from "../src/stroke_merge";
+import { stroke_merge_refusal_reason, merge_adjacent_strokes } from "../src/stroke_merge";
 import { build_document, build_tube, counts, expect, expect_true, filled_patch_count, finish } from "./merge_patches_test_documents";
 
 // Panel 1: A(0,0) P(1,0) E(2,0) on the bottom, Q(1,1) D(0,1) on the top. The left patch
@@ -61,7 +61,7 @@ console.log("-- panel 3: the corner at Q is not merged, but can be joined by han
   const lines_at_q = f.doc.strokes.filter((stroke) => stroke.p0_vertex === f.Q || stroke.p3_vertex === f.Q).map((stroke) => stroke.id);
   expect("two lines still end at Q", lines_at_q, [f.EQ, f.QD]);
   // "merge (W)" on the two lines: one side fewer, the patch keeps a fill (3 sides).
-  expect("joining them by hand is allowed", join_refusal_reason(f.doc, f.QD, f.EQ), null);
+  expect("joining them by hand is allowed", stroke_merge_refusal_reason(f.doc, f.QD, f.EQ), null);
 }
 
 console.log("-- a gentle turn merges, the figure's own 23 degrees too");

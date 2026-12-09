@@ -8,7 +8,7 @@ import { TabletDocument, bezier_point, empty_document, nearest_point_on_stroke_w
 import { v3_length, v3_sub } from "../src/math";
 import { resolve_patch_fill } from "../src/patch";
 import { apply_document_state } from "../src/persistence";
-import { join_refusal_reason, merge_adjacent_strokes } from "../src/stroke_merge";
+import { stroke_merge_refusal_reason, merge_adjacent_strokes } from "../src/stroke_merge";
 
 const json = readFileSync(new URL("../documents/skull-zanatomy.json", import.meta.url), "utf8");
 function load_copy(): TabletDocument {
@@ -31,9 +31,9 @@ for (const [kept, deleted] of [[155, 73], [73, 155]]) {
   const unfilled_before = patches_without_fill(doc);
   const v77 = vertex_position(doc, 77);
   const start = performance.now();
-  join_refusal_reason(doc, kept, deleted);
+  stroke_merge_refusal_reason(doc, kept, deleted);
   const start_warm = performance.now();
-  const reason = join_refusal_reason(doc, kept, deleted);
+  const reason = stroke_merge_refusal_reason(doc, kept, deleted);
   console.log("  warm refusal check", (performance.now() - start_warm).toFixed(1), "ms");
   console.log(`join ${kept}+${deleted}: refusal`, reason, `(${(performance.now() - start).toFixed(1)} ms)`);
   assert.equal(reason, null);
@@ -74,7 +74,7 @@ for (const [kept, deleted] of [[155, 73], [73, 155]]) {
   assert.equal(smooth_strokes(doc, 155, 90), 77);
   const far_knot_line = doc.strokes.find((stroke) => stroke.id !== 73 && (stroke.p0_vertex === 71 || stroke.p3_vertex === 71))!;
   assert.equal(smooth_strokes(doc, far_knot_line.id, 73), 71);
-  const reason = join_refusal_reason(doc, 155, 73);
+  const reason = stroke_merge_refusal_reason(doc, 155, 73);
   console.log("riders + knots: refusal", reason);
   if (reason === null) {
     merge_adjacent_strokes(doc, 155, 73);
@@ -97,7 +97,7 @@ for (const [kept, deleted] of [[155, 73], [73, 155]]) {
   let refused = 0, allowed = 0;
   for (const a of doc.strokes) for (const b of doc.strokes) {
     if (a.id >= b.id) continue;
-    const reason = join_refusal_reason(doc, a.id, b.id);
+    const reason = stroke_merge_refusal_reason(doc, a.id, b.id);
     if (reason === null) allowed++;
     else if (reason.includes("lose its fill")) { refused++; if (refused <= 3) console.log(`  ${a.id}+${b.id}:`, reason); }
   }
