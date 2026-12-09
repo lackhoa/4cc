@@ -2804,6 +2804,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     reset_blink_before_edit();
     begin_history_step(history, tablet_document);
     const merged = merge_patches_across_lines(tablet_document, lines);
+    // end_edit_step marks the bones of the removed lines and patches "edited by hand" on the
+    // main model (bones_changed_by_edit), as for any other edit.
     end_edit_step(`merge patches across lines ${lines.join(" ")}`);
     if (merged === null) return;
     // The selected lines are gone, and lines joined in step 2 were renamed.

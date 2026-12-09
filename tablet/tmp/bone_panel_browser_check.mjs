@@ -170,7 +170,8 @@ try {
     const ends_after_detach = await page.evaluate((id) => { const each = window.tablet_document.strokes.find((stroke) => stroke.id === id); return [each.p0_vertex, each.p3_vertex]; }, line.id);
     await page.evaluate((each, new_p0) => {
       window.debug_select_vertices(new_p0, each.p0);
-      document.getElementById("weld_button").click();
+      // The merge button (W) welds a selected pair of points (it replaced weld and join).
+      document.getElementById("merge_button").click();
     }, line, ends_after_detach[0]);
     const ends_after_weld = await page.evaluate((id) => { const each = window.tablet_document.strokes.find((stroke) => stroke.id === id); return [each.p0_vertex, each.p3_vertex]; }, line.id);
     console.log(`  line ${line.id}: ends ${line.p0} ${line.p3} -> detached ${ends_after_detach.join(" ")} -> welded back ${ends_after_weld.join(" ")}`);

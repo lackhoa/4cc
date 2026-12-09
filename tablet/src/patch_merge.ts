@@ -147,6 +147,9 @@ export function merge_patches_across_lines_unchecked(tablet_document: TabletDocu
     // Bone name: the one name of the group, or none (Q3; two names were refused).
     const names = bone_names_of_patches(group);
     if (names.length === 1) merged.converted_from_reference_bone = names[0];
+    // Set to "no bone" (Patch.is_set_to_no_bone, the bone panel's "set bone") only if every
+    // patch was: else the naming after bones at the end of the edit may name it from its lines.
+    else if (group.every((patch) => patch.is_set_to_no_bone === true)) merged.is_set_to_no_bone = true;
     // The first patch's flat color, if it has one.
     const color = group[0].fill_color;
     if (color !== undefined) merged.fill_color = { ...color };
@@ -267,7 +270,12 @@ function merge_lines_through_points_until_a_fill_is_lost(
     // would be left with one side). Only patches listing one of the two lines can change.
     const patches_that_fill = tablet_document.patches
       .filter((patch) => (patch.strokes.includes(kept.id) || patch.strokes.includes(removed.id)) && resolve_patch_fill(patch, tablet_document) !== null);
+    // Set to "no bone" (Stroke.is_set_to_no_bone) if either was: both are unnamed then (the
+    // names agree, and the flag never sits with a name), and the joined line must not be
+    // named after bones at the end of the edit against that choice.
+    const either_set_to_no_bone = kept.is_set_to_no_bone === true || removed.is_set_to_no_bone === true;
     if (!merge_lines_through_point(tablet_document, kept.id, removed.id, vertex)) continue;
+    if (either_set_to_no_bone) stroke_by_id(tablet_document, kept.id).is_set_to_no_bone = true;
     const costs_a_fill = patches_that_fill.some((patch) => !tablet_document.patches.includes(patch) || resolve_patch_fill(patch, tablet_document) === null);
     if (costs_a_fill) return { merged, costly_vertex: vertex };
     merged.push({ kept: kept.id, removed: removed.id, through_vertex: vertex });
