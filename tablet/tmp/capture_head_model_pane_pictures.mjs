@@ -39,6 +39,9 @@ try {
     page.on("console", (message) => { if (message.type() === "error") console_errors.push(message.text()); });
     await page.goto(`http://localhost:${port}/pages/${page_name}/`, { waitUntil: "networkidle0" });
     await wait(2500);
+    // NOTE: fit-head-to-native-head keeps its model pane in a closed "More views" section
+    await page.evaluate(() => { for (const details of document.querySelectorAll("details")) details.open = true; });
+    await wait(1000);
     const pane = await page.$("#head_model_overlay_canvas");
     await pane.scrollIntoView();
     await wait(300);
