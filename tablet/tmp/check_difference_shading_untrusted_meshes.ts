@@ -4,7 +4,9 @@
 // The meshes are loaded as the skin-draw and skull-draw pages load them (drawing_pages.ts,
 // with the imported meshes and landmark fits of documents/skull-zanatomy.json, read only),
 // and each point is asked against its layer's mesh list (difference_shading_meshes_of_layer),
-// as the sketchpad does. Sample points: triangle centres of each source mesh, stepped along
+// as the sketchpad does. The loading itself (references_of_page) is this script's own: it
+// loads every mesh the page record names at once, where the sketchpad loads a layer's meshes
+// the first time the layer is shown; the record and the mesh list are the page's. Sample points: triangle centres of each source mesh, stepped along
 // the triangle's outward face normal (the search grid's, turned to face out) by +-0.5, 3, 6 mm.
 // Expected: head skin / skull / mandible nearly all untrusted; the others nearly all measured,
 // + outward and - inward.
@@ -43,7 +45,14 @@ async function references_of_page(page_name: string): Promise<DifferenceShadingR
     if (stored_side !== null) layer_meshes_of_stored_side.set(layer as Layer, stored_side);
     if (mirrored_side !== null) layer_meshes_of_mirrored_side.set(layer as Layer, mirrored_side);
   }
-  return { page_meshes_layer: page.difference_shading_reference_layer, reference_mesh, body_mesh, layer_meshes_of_stored_side, layer_meshes_of_mirrored_side };
+  // The page's measuring-only meshes, read from its record like the rest (not imported here),
+  // so a row fails if the record does not name them.
+  const layer_measuring_only_meshes = new Map<Layer, ReferenceMesh>();
+  for (const [layer, loader] of Object.entries(page.layer_measuring_only_meshes)) {
+    const mesh = await loader!(PAGE_NAME);
+    if (mesh !== null) layer_measuring_only_meshes.set(layer as Layer, mesh);
+  }
+  return { page_meshes_layer: page.difference_shading_reference_layer, reference_mesh, body_mesh, layer_meshes_of_stored_side, layer_meshes_of_mirrored_side, layer_measuring_only_meshes };
 }
 
 const skin_draw = await references_of_page("skin-draw");
@@ -65,6 +74,11 @@ const sources: Source[] = [
   { name: "mandible", mesh: skull_mandible_teeth, first_triangle: skull_triangle_count, triangle_count: mandible_triangle_count, page: "skull-draw", layer: "skull", references: skull_draw },
   { name: "upper teeth", mesh: skull_mandible_teeth, first_triangle: skull_triangle_count + mandible_triangle_count, triangle_count: teeth_upper_triangle_count, page: "skull-draw", layer: "skull", references: skull_draw },
   { name: "trunk bones", mesh: skull_draw.body_mesh!, first_triangle: 0, triangle_count: skull_draw.body_mesh!.triangle_colors.length, page: "skull-draw", layer: "skull", references: skull_draw },
+  // The same skull and mandible points on skin-draw's skull layer, which measures against them
+  // without drawing them (drawing_pages.ts layer_measuring_only_meshes): expected as on
+  // skull-draw, nearly all untrusted.
+  { name: "skull", mesh: skull_mandible_teeth, first_triangle: 0, triangle_count: skull_triangle_count, page: "skin-draw", layer: "skull", references: skin_draw },
+  { name: "mandible", mesh: skull_mandible_teeth, first_triangle: skull_triangle_count, triangle_count: mandible_triangle_count, page: "skin-draw", layer: "skull", references: skin_draw },
   { name: "trunk bones", mesh: skin_draw.layer_meshes_of_stored_side.get("skull")!, first_triangle: 0, triangle_count: skin_draw.layer_meshes_of_stored_side.get("skull")!.triangle_colors.length, page: "skin-draw", layer: "skull", references: skin_draw },
   { name: "arm bones (stored side)", mesh: skull_draw.layer_meshes_of_stored_side.get("arm")!, first_triangle: 0, triangle_count: skull_draw.layer_meshes_of_stored_side.get("arm")!.triangle_colors.length, page: "skull-draw", layer: "arm", references: skull_draw },
   { name: "arm bones (mirrored side)", mesh: skull_draw.layer_meshes_of_mirrored_side.get("arm")!, first_triangle: 0, triangle_count: skull_draw.layer_meshes_of_mirrored_side.get("arm")!.triangle_colors.length, page: "skull-draw", layer: "arm", references: skull_draw },

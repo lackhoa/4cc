@@ -85,6 +85,7 @@ const no_layer_meshes = new Map<Layer, ReferenceMesh>();
 const skin_draw: DifferenceShadingReferences = {
   page_meshes_layer: "skin", reference_mesh: head_skin, body_mesh: body_skin,
   layer_meshes_of_stored_side: no_layer_meshes, layer_meshes_of_mirrored_side: no_layer_meshes,
+  layer_measuring_only_meshes: no_layer_meshes,
 };
 const same_meshes = (a: ReferenceMesh[], b: ReferenceMesh[]): boolean => a.length === b.length && a.every((mesh, index) => mesh === b[index]);
 check(same_meshes(difference_shading_meshes_of_layer(skin_draw, "skin").stored_side, [head_skin, body_skin]), "skin-draw: skin against head and body skin");
@@ -94,6 +95,7 @@ const skull_draw_mirrored: DifferenceShadingReferences = {
   page_meshes_layer: "skull", reference_mesh: head_skin, body_mesh: body_skin,
   layer_meshes_of_stored_side: new Map<Layer, ReferenceMesh>([["skull", trunk_stored], ["arm", arm_stored], ["leg", empty_mesh]]),
   layer_meshes_of_mirrored_side: new Map<Layer, ReferenceMesh>([["skull", trunk_mirrored], ["arm", arm_mirrored]]),
+  layer_measuring_only_meshes: no_layer_meshes,
 };
 // Each side against both sides' layer meshes (skin-draw's skull layer keeps the trunk's
 // reference bones of both sides in its stored-side mesh).
@@ -104,6 +106,19 @@ const arm_layer = difference_shading_meshes_of_layer(skull_draw_mirrored, "arm")
 check(same_meshes(arm_layer.stored_side, [arm_stored, arm_mirrored]) && same_meshes(arm_layer.mirrored_side, [arm_stored, arm_mirrored]), "skull-draw: each arm side against both arms");
 check(difference_shading_meshes_of_layer(skull_draw_mirrored, "leg").stored_side.length === 0, "a mesh with no triangles is left out");
 check(difference_shading_meshes_of_layer(skull_draw_mirrored, "skin").stored_side.length === 0, "skull-draw: skin against nothing");
+// A measuring-only mesh (skin-draw's skull layer against the skull + mandible): last in the
+// list, on both sides, and only for its own layer.
+const skull_mandible = cube_mesh(5, v3(0, 30, 0), false);
+const skin_draw_with_measuring_only_skull: DifferenceShadingReferences = {
+  ...skin_draw,
+  layer_meshes_of_stored_side: new Map<Layer, ReferenceMesh>([["skull", trunk_stored]]),
+  layer_meshes_of_mirrored_side: new Map<Layer, ReferenceMesh>([["skull", trunk_mirrored]]),
+  layer_measuring_only_meshes: new Map<Layer, ReferenceMesh>([["skull", skull_mandible], ["leg", empty_mesh]]),
+};
+const measured_skull_layer = difference_shading_meshes_of_layer(skin_draw_with_measuring_only_skull, "skull");
+check(same_meshes(measured_skull_layer.stored_side, [trunk_stored, trunk_mirrored, skull_mandible]) && same_meshes(measured_skull_layer.mirrored_side, [trunk_stored, trunk_mirrored, skull_mandible]), "skin-draw: skull layer against the trunk bones and the measuring-only skull, both sides");
+check(same_meshes(difference_shading_meshes_of_layer(skin_draw_with_measuring_only_skull, "skin").stored_side, [head_skin, body_skin]), "skin-draw: the measuring-only skull is not the skin layer's");
+check(difference_shading_meshes_of_layer(skin_draw_with_measuring_only_skull, "leg").stored_side.length === 0, "a measuring-only mesh with no triangles is left out");
 
 // 4. Several meshes: the nearest one decides, with its sign.
 const two_grids = [mesh_search_grid_of(head_skin), mesh_search_grid_of(body_skin)];

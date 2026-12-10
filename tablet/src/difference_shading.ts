@@ -55,6 +55,11 @@ export type DifferenceShadingReferences = {
   body_mesh: ReferenceMesh | null;
   layer_meshes_of_stored_side: ReadonlyMap<Layer, ReferenceMesh>;
   layer_meshes_of_mirrored_side: ReadonlyMap<Layer, ReferenceMesh>;
+  // Meshes a layer is measured against but that the page never draws
+  // (SketchpadSetup.load_layer_measuring_only_meshes): skin-draw's skull layer is measured
+  // against the skull + mandible + upper teeth, which skull-draw has as its reference mesh, so
+  // a cranium patch comes out the same on both pages. A layer missing = none (or not loaded yet).
+  layer_measuring_only_meshes: ReadonlyMap<Layer, ReferenceMesh>;
 };
 
 // What a patch on one layer is measured against, on each side; an empty list = nothing,
@@ -69,6 +74,9 @@ export type DifferenceShadingMeshes = { stored_side: ReferenceMesh[]; mirrored_s
 // imported bones, which have no mirrored-side copy), its mirrored-side mesh only the
 // imported bones of that side. On a document that is not mirrored the stored side has the
 // patches of both sides anyway. A mesh with no triangles is left out (nothing to measure to).
+// A layer's measuring-only mesh counts on both sides too, like its drawn meshes; it is last
+// in the list, so the order stays the same frame to frame (the colour cache compares lists
+// in order).
 export function difference_shading_meshes_of_layer(references: DifferenceShadingReferences, layer: Layer): DifferenceShadingMeshes {
   const both_sides: ReferenceMesh[] = [];
   if (references.page_meshes_layer === layer) {
@@ -77,8 +85,10 @@ export function difference_shading_meshes_of_layer(references: DifferenceShading
   }
   const stored_side_mesh = references.layer_meshes_of_stored_side.get(layer);
   const mirrored_side_mesh = references.layer_meshes_of_mirrored_side.get(layer);
+  const measuring_only_mesh = references.layer_measuring_only_meshes.get(layer);
   if (stored_side_mesh !== undefined) both_sides.push(stored_side_mesh);
   if (mirrored_side_mesh !== undefined) both_sides.push(mirrored_side_mesh);
+  if (measuring_only_mesh !== undefined) both_sides.push(measuring_only_mesh);
   const has_triangles = (mesh: ReferenceMesh): boolean => mesh.triangle_positions.length > 0;
   const meshes = both_sides.filter(has_triangles);
   return { stored_side: meshes, mirrored_side: [...meshes] };

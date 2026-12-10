@@ -50,6 +50,12 @@ export type DrawingPage = {
   // The reference bones of a layer: drawn with the reference while that layer's lines are
   // shown (the active layer, or a layer whose eye switch is on). {} = none.
   layer_reference_meshes: Partial<Record<Layer, LayerReferenceMeshLoaders>>;
+  // A mesh a layer's shaded patches are measured against (difference_shading.ts) that is
+  // never drawn: loaded the first time the layer is shown, with its `layer_reference_meshes`.
+  // So a page can measure a layer as another page does without showing that page's
+  // reference (skin-draw's skull layer against skull-draw's skull). Measured on both sides
+  // of the midline. {} = none.
+  layer_measuring_only_meshes: Partial<Record<Layer, ReferenceMeshLoader>>;
   shows_opacity_and_clip_sliders: boolean; // the reference opacity slider and the sagittal clip plane slider
   patches_shaded_at_start: boolean; // the "shade" button is on when the page first opens
   description_html: string; // the front page's line after the name (trusted HTML: `<code>` etc.)
@@ -79,6 +85,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
       arm: { stored_side: load_body_skeleton_arms_mesh_of_stored_side, mirrored_side: load_body_skeleton_arms_mesh_of_mirrored_side },
       leg: { stored_side: load_body_skeleton_legs_mesh_of_stored_side, mirrored_side: load_body_skeleton_legs_mesh_of_mirrored_side },
     },
+    layer_measuring_only_meshes: {}, // the skull + mandible is the reference mesh here, drawn
     shows_opacity_and_clip_sliders: false,
     patches_shaded_at_start: true,
     description_html: "the same drawing view over the Z-Anatomy skull + mandible + upper teeth (Frankfurt frame), document <code>skull-zanatomy</code> with the reference landmarks as named vertices.",
@@ -112,6 +119,11 @@ export const DRAWING_PAGES: DrawingPage[] = [
       arm: { stored_side: load_body_skeleton_arms_mesh_of_stored_side, mirrored_side: load_body_skeleton_arms_mesh_of_mirrored_side },
       leg: { stored_side: load_body_skeleton_legs_mesh_of_stored_side, mirrored_side: load_body_skeleton_legs_mesh_of_mirrored_side },
     },
+    // The skull layer's cranium and jaw patches are measured against the skull + mandible +
+    // upper teeth, as on skull-draw, where that is the reference mesh: with the trunk bones
+    // alone they would be measured against far bones and come out in full colour. Not drawn:
+    // the page shows the skin over the skull drawing, not the scan skull.
+    layer_measuring_only_meshes: { skull: load_skull_mandible_teeth_mesh },
     shows_opacity_and_clip_sliders: true,
     patches_shaded_at_start: false,
     description_html: "the skin drawn over the finished skull: the same <code>skull-zanatomy</code> document as skull-draw (skull layer locked) over the Z-Anatomy skin mesh, with opacity slider, eyeballs and a sagittal clip plane.",
@@ -132,6 +144,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_body_mesh: null,
     load_eyeball_mesh: null,
     layer_reference_meshes: {},
+    layer_measuring_only_meshes: {},
     shows_opacity_and_clip_sliders: false,
     patches_shaded_at_start: false,
     description_html: "the same drawing view on document <code>native-head</code>: the head from the native editor, one side stored and the other mirrored.",
@@ -154,6 +167,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_body_mesh: null,
     load_eyeball_mesh: null,
     layer_reference_meshes: {},
+    layer_measuring_only_meshes: {},
     shows_opacity_and_clip_sliders: false,
     patches_shaded_at_start: false,
     description_html: "the corrected head, document <code>head-corrected</code>: the scan head warped to the native head's proportions, one side stored and the other mirrored, the skull layer locked, no reference mesh.",
@@ -173,6 +187,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_body_mesh: null,
     load_eyeball_mesh: null,
     layer_reference_meshes: {},
+    layer_measuring_only_meshes: {},
     shows_opacity_and_clip_sliders: false,
     patches_shaded_at_start: false,
     description_html: "two patches sharing one thick stroke, document <code>contour-stub-minimal</code>: in the picture view the outline crosses from one patch to the other along the shared stroke.",

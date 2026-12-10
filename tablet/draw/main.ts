@@ -19,7 +19,7 @@
 // The URL is parsed here and only here; a bad one says so on the page instead of drawing.
 import { ALL_LAYERS, Layer } from "../src/document";
 import { DrawingPage, drawing_page_storage_key_prefix, find_drawing_page } from "../src/drawing_pages";
-import { fetch_reference_mesh } from "../src/reference";
+import { ReferenceMesh, fetch_reference_mesh } from "../src/reference";
 import { default_page_view_settings, load_page_view_settings, page_view_settings_name } from "../src/page_view_settings";
 import { LayerReferenceMeshLoads, start_sketchpad } from "../src/sketchpad";
 import { ViewPose, parse_view_pose } from "../src/view_link";
@@ -108,6 +108,12 @@ async function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_s
       mirrored_side: (imported_meshes, landmark_fits) => layer_reference_mesh_loaders.mirrored_side(page.page_name, imported_meshes, landmark_fits),
     };
   }
+  const load_layer_measuring_only_meshes: Partial<Record<Layer, () => Promise<ReferenceMesh | null>>> = {};
+  for (const layer of ALL_LAYERS) {
+    const layer_measuring_only_mesh_loader = page.layer_measuring_only_meshes[layer];
+    if (layer_measuring_only_mesh_loader === undefined) continue;
+    load_layer_measuring_only_meshes[layer] = () => layer_measuring_only_mesh_loader(page.page_name);
+  }
   const storage_key_prefix = drawing_page_storage_key_prefix(page);
   const saved_page_view_settings = await load_page_view_settings(
     page_view_settings_name(storage_key_prefix),
@@ -125,6 +131,7 @@ async function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_s
     load_body_mesh: load_body_mesh === null ? undefined : (imported_meshes, landmark_fits) => load_body_mesh(page.page_name, imported_meshes, landmark_fits),
     load_eyeball_mesh: load_eyeball_mesh === null ? undefined : () => load_eyeball_mesh(page.page_name),
     load_layer_reference_meshes,
+    load_layer_measuring_only_meshes,
     default_document_name: page.document_name,
     storage_key_prefix,
     can_switch_documents: false,

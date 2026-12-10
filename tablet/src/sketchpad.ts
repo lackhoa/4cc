@@ -102,6 +102,12 @@ export type SketchpadSetup = {
   // midline: the mirrored side's is hidden with the mirror picture of the lines ("mirror"
   // switch, mirrored_side_is_drawn_now).
   load_layer_reference_meshes?: Partial<Record<Layer, LayerReferenceMeshLoads>>;
+  // A mesh a layer's shaded patches are measured against (difference_shading.ts) but which
+  // is never drawn (drawing_pages.ts layer_measuring_only_meshes): skin-draw's skull layer
+  // is measured against the skull + mandible, as on skull-draw. Loaded the first time its
+  // layer is shown, with the layer's `load_layer_reference_meshes`; it takes no imported
+  // meshes, so it is loaded once and not again when they change. Undefined = none.
+  load_layer_measuring_only_meshes?: Partial<Record<Layer, () => Promise<ReferenceMesh | null>>>;
   // The layer that `load_reference_mesh` and `load_body_mesh` (and the eyeballs with them)
   // belong to: they are drawn only while that layer is shown. null = no layer, they
   // follow the "ref" button alone.
@@ -296,6 +302,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const layer_reference_mesh_loads_started = new Set<Layer>();
   const layer_reference_meshes_of_stored_side = new Map<Layer, ReferenceMesh>();
   const layer_reference_meshes_of_mirrored_side = new Map<Layer, ReferenceMesh>();
+  // setup.load_layer_measuring_only_meshes: the layers whose load has started, and the meshes
+  // loaded so far. Kept apart from the maps above, which are drawn (visible_reference_meshes).
+  // Not cleared by a reload of the imported meshes: these meshes do not depend on them.
+  const layer_measuring_only_mesh_loads_started = new Set<Layer>();
+  const layer_measuring_only_meshes = new Map<Layer, ReferenceMesh>();
   // The document's imported meshes and landmark fits the body mesh and the layer meshes were
   // loaded with (imported_meshes_key_of_document, none = []), and a count of the reloads, so
   // a load started for an older list drops its mesh (reload_reference_meshes_when_imported_meshes_change).
@@ -307,6 +318,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // (about 0.5 ms a point), and the colors would be thrown away when the rest arrive. The
   // page's reference and body meshes count for setup.difference_shading_reference_layer.
   // A reload keeps the old meshes until the new ones arrive, so it does not count again.
+  // A layer's measuring-only mesh (setup.load_layer_measuring_only_meshes) counts for its
+  // layer, loaded at the same moment as the layer's own meshes.
   const difference_shading_loads_pending_of_layer = new Map<Layer, number>();
   const layers_with_difference_shading_meshes_settled = new Set<Layer>();
   function start_difference_shading_mesh_load(layer: Layer | null): void {
@@ -322,6 +335,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // page's meshes alone are not all of it.
     const has_layer_meshes = setup.load_layer_reference_meshes !== undefined && setup.load_layer_reference_meshes[layer] !== undefined;
     if (has_layer_meshes && !layer_reference_mesh_loads_started.has(layer)) return;
+    // The same for its measuring-only mesh.
+    const has_measuring_only_mesh = setup.load_layer_measuring_only_meshes !== undefined && setup.load_layer_measuring_only_meshes[layer] !== undefined;
+    if (has_measuring_only_mesh && !layer_measuring_only_mesh_loads_started.has(layer)) return;
     layers_with_difference_shading_meshes_settled.add(layer);
   }
   // Reference opacity (plan-skin-over-skull-study.md Q6): the page's optional
@@ -449,33 +465,58 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     load_reference_meshes_of_shown_layers();
   }
   // Starts the load of the reference mesh of each shown layer that has one and is not
-  // loaded yet; the frame after it arrives draws it (visible_reference_meshes).
+  // loaded yet; the frame after it arrives draws it (visible_reference_meshes). The layer's
+  // measuring-only mesh starts with it (load_measuring_only_mesh_of_layer).
   function load_reference_meshes_of_shown_layers(): void {
-    if (setup.load_layer_reference_meshes === undefined) return;
     for (const layer of ALL_LAYERS) {
       if (hidden_layers.has(layer)) continue;
-      if (layer_reference_mesh_loads_started.has(layer)) continue;
-      const layer_reference_mesh_loads = setup.load_layer_reference_meshes[layer];
-      if (layer_reference_mesh_loads === undefined) continue;
-      layer_reference_mesh_loads_started.add(layer);
-      const reload_count_at_start = reference_mesh_reload_count;
-      const imported_meshes = tablet_document.imported_meshes ?? [];
-      const landmark_fits = tablet_document.landmark_fits ?? [];
-      start_difference_shading_mesh_load(layer);
-      start_difference_shading_mesh_load(layer);
-      void layer_reference_mesh_loads.stored_side(imported_meshes, landmark_fits).then((mesh) => {
-        settle_difference_shading_mesh_load(layer);
-        if (reload_count_at_start !== reference_mesh_reload_count) return;
-        if (mesh !== null) layer_reference_meshes_of_stored_side.set(layer, mesh);
-        request_render();
-      });
-      void layer_reference_mesh_loads.mirrored_side(imported_meshes, landmark_fits).then((mesh) => {
-        settle_difference_shading_mesh_load(layer);
-        if (reload_count_at_start !== reference_mesh_reload_count) return;
-        if (mesh !== null) layer_reference_meshes_of_mirrored_side.set(layer, mesh);
-        request_render();
-      });
+      // Both loads are started here, in one pass, before either can settle: the layer
+      // counts as settled only once both have started (settle_difference_shading_mesh_load).
+      load_drawn_reference_meshes_of_layer(layer);
+      load_measuring_only_mesh_of_layer(layer);
     }
+  }
+  // The measuring-only mesh of a layer (setup.load_layer_measuring_only_meshes), once. No
+  // reload count check: it does not depend on the imported meshes, so a reload of those
+  // must not drop it (it would never be loaded again).
+  function load_measuring_only_mesh_of_layer(layer: Layer): void {
+    if (setup.load_layer_measuring_only_meshes === undefined) return;
+    if (layer_measuring_only_mesh_loads_started.has(layer)) return;
+    const load_measuring_only_mesh = setup.load_layer_measuring_only_meshes[layer];
+    if (load_measuring_only_mesh === undefined) return;
+    layer_measuring_only_mesh_loads_started.add(layer);
+    start_difference_shading_mesh_load(layer);
+    void load_measuring_only_mesh().then((mesh) => {
+      if (mesh !== null) layer_measuring_only_meshes.set(layer, mesh);
+      settle_difference_shading_mesh_load(layer);
+      request_render();
+    });
+  }
+  // The layer's reference bones (setup.load_layer_reference_meshes), both sides, once per
+  // list of imported meshes (reload_reference_meshes_when_imported_meshes_change).
+  function load_drawn_reference_meshes_of_layer(layer: Layer): void {
+    if (setup.load_layer_reference_meshes === undefined) return;
+    if (layer_reference_mesh_loads_started.has(layer)) return;
+    const layer_reference_mesh_loads = setup.load_layer_reference_meshes[layer];
+    if (layer_reference_mesh_loads === undefined) return;
+    layer_reference_mesh_loads_started.add(layer);
+    const reload_count_at_start = reference_mesh_reload_count;
+    const imported_meshes = tablet_document.imported_meshes ?? [];
+    const landmark_fits = tablet_document.landmark_fits ?? [];
+    start_difference_shading_mesh_load(layer);
+    start_difference_shading_mesh_load(layer);
+    void layer_reference_mesh_loads.stored_side(imported_meshes, landmark_fits).then((mesh) => {
+      settle_difference_shading_mesh_load(layer);
+      if (reload_count_at_start !== reference_mesh_reload_count) return;
+      if (mesh !== null) layer_reference_meshes_of_stored_side.set(layer, mesh);
+      request_render();
+    });
+    void layer_reference_mesh_loads.mirrored_side(imported_meshes, landmark_fits).then((mesh) => {
+      settle_difference_shading_mesh_load(layer);
+      if (reload_count_at_start !== reference_mesh_reload_count) return;
+      if (mesh !== null) layer_reference_meshes_of_mirrored_side.set(layer, mesh);
+      request_render();
+    });
   }
   function load_body_mesh_with_imported_meshes_of_document(): void {
     if (setup.load_body_mesh === undefined) return;
@@ -1859,6 +1900,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       body_mesh,
       layer_meshes_of_stored_side: layer_reference_meshes_of_stored_side,
       layer_meshes_of_mirrored_side: layer_reference_meshes_of_mirrored_side,
+      layer_measuring_only_meshes, // measured, never drawn (load_measuring_only_mesh_of_layer)
     };
     const difference_shading_meshes_by_layer = new Map<Layer, DifferenceShadingMeshes>();
     for (const layer of ALL_LAYERS) {
