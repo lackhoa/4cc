@@ -31,11 +31,12 @@ const PAGE_NAME = "imported-meshes-check";
 type MeshesOfPage = { body: ReferenceMesh; layer_sides: Map<string, ReferenceMesh> };
 
 async function load_meshes_of_page(imported_meshes: ImportedMesh[]): Promise<MeshesOfPage> {
-  const body = (await page.load_body_mesh!(PAGE_NAME, imported_meshes))!;
+  // No landmark fits: the imported vertices stay where the file has them.
+  const body = (await page.load_body_mesh!(PAGE_NAME, imported_meshes, []))!;
   const layer_sides = new Map<string, ReferenceMesh>();
   for (const [layer, loaders] of Object.entries(page.layer_reference_meshes)) {
-    layer_sides.set(`${layer} stored side`, (await loaders!.stored_side(PAGE_NAME, imported_meshes))!);
-    layer_sides.set(`${layer} mirrored side`, (await loaders!.mirrored_side(PAGE_NAME, imported_meshes))!);
+    layer_sides.set(`${layer} stored side`, (await loaders!.stored_side(PAGE_NAME, imported_meshes, []))!);
+    layer_sides.set(`${layer} mirrored side`, (await loaders!.mirrored_side(PAGE_NAME, imported_meshes, []))!);
   }
   return { body, layer_sides };
 }

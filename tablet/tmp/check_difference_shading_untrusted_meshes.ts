@@ -71,16 +71,21 @@ const sources: Source[] = [
 ];
 
 const SAMPLES_PER_SOURCE = 300;
-const STEPS_MM = [-6, -3, -0.5, 0.5, 3, 6];
+// Step 0: the triangle centre itself, nearest to its own triangle; untrusted there only on
+// the flagged meshes (a check of the triangle ranges, apart from the geometry around).
+const STEPS_MM = [-6, -3, -0.5, 0, 0.5, 3, 6];
+
+// The search grids first, so their build lines come before the table.
+const grids_of_sources = sources.map((source) => {
+  // Both sides have the same list (difference_shading_meshes_of_layer).
+  const meshes = difference_shading_meshes_of_layer(source.references, source.layer).stored_side;
+  return { meshes, grids: meshes.map(mesh_search_grid_of), source_grid: mesh_search_grid_of(source.mesh) };
+});
 
 console.log("");
 console.log("source                     page       layer  step mm  untrusted (blue)  measured +  measured -");
-for (const source of sources) {
-  const layer_meshes = difference_shading_meshes_of_layer(source.references, source.layer);
-  // Both sides have the same list (difference_shading_meshes_of_layer).
-  const meshes = layer_meshes.stored_side;
-  const grids = meshes.map(mesh_search_grid_of);
-  const source_grid = mesh_search_grid_of(source.mesh);
+for (const [source_index, source] of sources.entries()) {
+  const { meshes, grids, source_grid } = grids_of_sources[source_index];
   const stride = Math.max(1, Math.floor(source.triangle_count / SAMPLES_PER_SOURCE));
   for (const step_mm of STEPS_MM) {
     let untrusted = 0;
