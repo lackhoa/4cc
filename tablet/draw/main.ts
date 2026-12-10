@@ -121,6 +121,7 @@ async function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_s
       return load_reference_mesh(page.page_name);
     },
     reference_mesh_layer: page.reference_mesh_layer,
+    difference_shading_reference_layer: page.difference_shading_reference_layer,
     load_body_mesh: load_body_mesh === null ? undefined : (imported_meshes, landmark_fits) => load_body_mesh(page.page_name, imported_meshes, landmark_fits),
     load_eyeball_mesh: load_eyeball_mesh === null ? undefined : () => load_eyeball_mesh(page.page_name),
     load_layer_reference_meshes,

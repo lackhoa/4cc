@@ -39,6 +39,9 @@ export type DrawingPage = {
   // The layer the reference mesh and the body mesh (and the eyeballs) belong to: drawn only
   // while that layer is shown. null = no layer, they follow the "ref" button alone.
   reference_mesh_layer: Layer | null;
+  // The layer whose shaded patches are coloured by their surface difference to the reference
+  // mesh and the body mesh (SketchpadSetup.difference_shading_reference_layer); null = none.
+  difference_shading_reference_layer: Layer | null;
   // The rest of the body, shown and hidden with the reference by the "ref" button
   // (plan-body-reference-model.md Q2). Kept apart from `load_reference_mesh`, which the
   // skin wrap projects onto (sketchpad.ts wrap_skull_onto_skin). null = the head alone.
@@ -66,6 +69,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     hidden_layers: ["skin", "arm", "leg"],
     load_reference_mesh: load_skull_mandible_teeth_mesh,
     reference_mesh_layer: "skull", // the skull and the trunk bones go with the skull layer
+    difference_shading_reference_layer: "skull",
     load_body_mesh: load_body_skeleton_trunk_mesh, // the bones below the skull, the arms and legs apart
     load_eyeball_mesh: null,
     layer_reference_meshes: {
@@ -97,6 +101,8 @@ export const DRAWING_PAGES: DrawingPage[] = [
     hidden_layers: [],
     load_reference_mesh: load_skin_reference_mesh,
     reference_mesh_layer: null,
+    // The head skin and the body skin are the skin layer's reference (plan-difference-shading Q6).
+    difference_shading_reference_layer: "skin",
     load_body_mesh: load_body_skin_mesh, // the skin below the head
     load_eyeball_mesh: load_eyeball_mesh_in_skull_frame,
     layer_reference_meshes: {},
@@ -116,6 +122,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     hidden_layers: [],
     load_reference_mesh: null,
     reference_mesh_layer: null,
+    difference_shading_reference_layer: null,
     load_body_mesh: null,
     load_eyeball_mesh: null,
     layer_reference_meshes: {},
@@ -137,6 +144,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     hidden_layers: [],
     load_reference_mesh: null,
     reference_mesh_layer: null,
+    difference_shading_reference_layer: null,
     load_body_mesh: null,
     load_eyeball_mesh: null,
     layer_reference_meshes: {},
@@ -155,6 +163,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     hidden_layers: [],
     load_reference_mesh: null,
     reference_mesh_layer: null,
+    difference_shading_reference_layer: null,
     load_body_mesh: null,
     load_eyeball_mesh: null,
     layer_reference_meshes: {},

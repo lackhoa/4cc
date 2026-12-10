@@ -24,7 +24,7 @@ import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_me
 import { merge_patches_across_lines, merge_patches_refusal_reason } from "./patch_merge";
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
-import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
+import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
   BorderContours, BorderPieceLook, BorderSurface, OutlinePullBorders, append_border_contour_ribbons, border_contours_of, outline_pull_borders_of,
@@ -44,6 +44,7 @@ import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_
 import { add_card_ribbon, begin_card_ribbon_frame, create_card_stroke_ribbons, finish_card_ribbon_frame } from "./card_stroke_ribbons";
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, push_vertex_floats, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
+import { DifferenceShadingMeshes, FULL_COLOR_DIFFERENCE_MM, cached_surface_grid_difference_colors, difference_shading_meshes_of_layer, surface_difference_legend_gradient } from "./difference_shading";
 import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main_model_bone_part";
 import { SET_BONE_NAMES } from "./limb_bone_names";
 import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
@@ -105,6 +106,12 @@ export type SketchpadSetup = {
   // belong to: they are drawn only while that layer is shown. null = no layer, they
   // follow the "ref" button alone.
   reference_mesh_layer: Layer | null;
+  // The layer whose shaded patches are coloured by their surface difference to
+  // `load_reference_mesh` and `load_body_mesh` (difference_shading.ts). Separate from
+  // `reference_mesh_layer`, which says when they are drawn: skin-draw's skin is drawn with
+  // no layer but is the skin layer's reference. A layer's `load_layer_reference_meshes`
+  // are its reference whatever this says. Undefined = null: no layer.
+  difference_shading_reference_layer?: Layer | null;
   default_document_name: string; // opened when localStorage remembers no current document
   storage_key_prefix: string; // localStorage keys `<prefix>_current_document`, `<prefix>_crash_buffer`, `<prefix>_camera`, `<prefix>_new_line_width`
   // True: the docs panel lists every server document plus "new…"/"rename…". False: the
@@ -1062,6 +1069,40 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // In the canvas's offset parent (the body on a full-page sketchpad, the embedding box on
   // fit-hairline-to-loomis-girl), absolute.
   (canvas.offsetParent ?? document.body).append(selection_readout);
+
+  // Difference shading legend (plan-difference-shading.md, above the selection readout): the
+  // colour bar from inside to outside, shown while some drawn patch has difference colors
+  // (rebuild_surface_mesh, show_difference_shading_legend).
+  const difference_shading_legend_style = document.createElement("style");
+  difference_shading_legend_style.textContent = `
+    #difference_shading_legend {
+      position: absolute; left: max(12px, env(safe-area-inset-left)); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 44px);
+      z-index: 20; padding: 6px 10px; border-radius: 6px; border: 1px solid #444; background: #222228cc;
+      font: 12px monospace; color: #ccc; pointer-events: none;
+    }
+    #difference_shading_legend .bar { width: 180px; height: 10px; border-radius: 3px; margin: 3px 0; }
+    #difference_shading_legend .labels { display: flex; justify-content: space-between; }`;
+  document.head.appendChild(difference_shading_legend_style);
+  const difference_shading_legend = document.createElement("div");
+  difference_shading_legend.id = "difference_shading_legend";
+  difference_shading_legend.hidden = true;
+  const difference_shading_legend_title = document.createElement("div");
+  difference_shading_legend_title.textContent = `surface difference, full at ${FULL_COLOR_DIFFERENCE_MM} mm`;
+  const difference_shading_legend_bar = document.createElement("div");
+  difference_shading_legend_bar.className = "bar";
+  difference_shading_legend_bar.style.background = surface_difference_legend_gradient();
+  const difference_shading_legend_labels = document.createElement("div");
+  difference_shading_legend_labels.className = "labels";
+  for (const text of [`inside -${FULL_COLOR_DIFFERENCE_MM}`, "0", `outside +${FULL_COLOR_DIFFERENCE_MM}`]) {
+    const label = document.createElement("span");
+    label.textContent = text;
+    difference_shading_legend_labels.append(label);
+  }
+  difference_shading_legend.append(difference_shading_legend_title, difference_shading_legend_bar, difference_shading_legend_labels);
+  (canvas.offsetParent ?? document.body).append(difference_shading_legend);
+  function show_difference_shading_legend(is_shown: boolean): void {
+    if (difference_shading_legend.hidden !== !is_shown) difference_shading_legend.hidden = !is_shown;
+  }
   function selection_readout_text(): string {
     return describe_selection(tablet_document, {
       stroke: edit_state === null ? null : edit_state.stroke_id,
@@ -1717,9 +1758,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
 
   // One drawn patch's run of floats in the surface mesh and what it was written from: the
   // same geometry object (a cached geometry is never changed in place), color, flat or
-  // shaded, and mirrored side give the same floats, so a frame keeps the run as it is.
-  // A patch gives one slice for its stored side and, when mirrored, one for its mirrored side.
-  type SurfaceSlice = { geometry: PatchGeometry; color: Rgb; is_flat: boolean; is_drawn_on_mirrored_side: boolean; start: number; end: number };
+  // shaded, mirrored side and difference colors give the same floats, so a frame keeps the
+  // run as it is. A patch gives one slice for its stored side and, when mirrored, one for its
+  // mirrored side.
+  // `point_colors`: the difference colors per grid point the slice was drawn in
+  // (difference_shading.ts, a cached array never changed in place), null = drawn in `color`.
+  type SurfaceSlice = { geometry: PatchGeometry; color: Rgb; is_flat: boolean; is_drawn_on_mirrored_side: boolean; point_colors: Rgb[][] | null; start: number; end: number };
   // The slices the surface buffer holds now, in mesh order (the sink holds the same
   // floats: only rebuild_surface_mesh writes it); null while the buffer holds no known
   // slices (nothing uploaded yet), so the next upload is whole.
@@ -1752,7 +1796,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // Writes the patch's floats unless the slice at the same place last frame was written
     // from the same inputs: then its floats are still in the sink and in the buffer.
     // A skin slice (`is_skin`) is also marked as skin.
-    const write_slice = (patch: Patch, geometry: PatchGeometry, color: Rgb, is_flat: boolean, is_drawn_on_mirrored_side: boolean, is_skin: boolean, write: () => void): void => {
+    const write_slice = (patch: Patch, geometry: PatchGeometry, color: Rgb, is_flat: boolean, is_drawn_on_mirrored_side: boolean, is_skin: boolean, point_colors: Rgb[][] | null, write: () => void): void => {
       const start = vertices.length;
       const previous = previous_slices === null ? undefined : previous_slices[slices.length];
       const is_unchanged = previous !== undefined
@@ -1760,14 +1804,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         && previous.geometry === geometry
         && previous.color.r === color.r && previous.color.g === color.g && previous.color.b === color.b
         && previous.is_flat === is_flat
-        && previous.is_drawn_on_mirrored_side === is_drawn_on_mirrored_side;
+        && previous.is_drawn_on_mirrored_side === is_drawn_on_mirrored_side
+        && previous.point_colors === point_colors;
       if (is_unchanged) {
         vertices.length = previous.end;
       } else {
         write();
         mark_changed(start, vertices.length);
       }
-      slices.push({ geometry, color: { r: color.r, g: color.g, b: color.b }, is_flat, is_drawn_on_mirrored_side, start, end: vertices.length });
+      slices.push({ geometry, color: { r: color.r, g: color.g, b: color.b }, is_flat, is_drawn_on_mirrored_side, point_colors, start, end: vertices.length });
       if (is_skin) mark_skin(start, vertices.length);
       if (drawn_thing_tags !== null) drawn_thing_tags.push(drawn_fill_tag("patch_fill", patch.id, is_drawn_on_mirrored_side, is_skin, start));
     };
@@ -1777,6 +1822,29 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       selected_surface_pin_is_shown_mirrored = selected_vertex_is_shown_mirrored(selected_vertex_surface_pin.vertex, drawn_mirrored_vertex_positions());
     }
     const hot_patch_is_on_mirrored_side = hot_item !== null && hot_item.kind === "patch" && hot_item.is_mirrored_side;
+    // Difference shading (difference_shading.ts): what each layer's patches are measured
+    // against, worked out once a frame.
+    const difference_shading_references = {
+      page_meshes_layer: setup.difference_shading_reference_layer ?? null,
+      reference_mesh,
+      body_mesh,
+      layer_meshes_of_stored_side: layer_reference_meshes_of_stored_side,
+      layer_meshes_of_mirrored_side: layer_reference_meshes_of_mirrored_side,
+      is_mirrored_document: tablet_document.is_mirrored_across_midline === true,
+    };
+    const difference_shading_meshes_by_layer = new Map<Layer, DifferenceShadingMeshes>();
+    for (const layer of ALL_LAYERS) difference_shading_meshes_by_layer.set(layer, difference_shading_meshes_of_layer(difference_shading_references, layer));
+    let some_patch_has_difference_colors = false;
+    // The difference colors of one side of a patch, or null when that side keeps today's
+    // look: the shade button is off; the side is marked, or flat in its own fill color; the
+    // patch is on a locked layer or on the eyeball bone; its layer has no reference on the
+    // page, or none loaded yet.
+    const difference_colors_of_side = (grid: SurfaceGrid, meshes: ReferenceMesh[], has_difference_shading: boolean): Rgb[][] | null => {
+      if (!has_difference_shading) return null;
+      if (meshes.length === 0) return null;
+      some_patch_has_difference_colors = true;
+      return timed("frame.difference_shading", () => cached_surface_grid_difference_colors(grid, meshes));
+    };
     tablet_document.patches.forEach((patch, index) => {
       const layer = patch_layer(patch, tablet_document);
       if (!layer_is_drawn(layer)) return;
@@ -1812,31 +1880,47 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       let fill_color = patch.fill_color;
       if (fill_color === undefined && !patches_shaded) fill_color = BACKGROUND_COLOR;
       const own_shaded_color = locked_layers.has(layer) ? LOCKED_LAYER_SURFACE_COLOR : SURFACE_COLOR;
+      // The patch's own shaded look is its difference colors where it has them (a shaded
+      // patch without a fill color, on an unlocked layer, not on the eyeball bone; a marked
+      // side keeps its marked color).
+      const has_difference_shading = fill_color === undefined
+        && !locked_layers.has(layer)
+        && !patch_is_on_bone(patch, tablet_document, EYEBALL_BONE_ID);
+      const difference_shading_meshes = difference_shading_meshes_by_layer.get(layer)!;
       // A side with its own fill color is drawn flat in it, unless it is marked.
       if (is_drawn_on_stored_side) {
         if (fill_color !== undefined && stored_side_marked_color === null) {
-          write_slice(patch, geometry, fill_color, /* is_flat */ true, /* is_drawn_on_mirrored_side */ false, is_skin, () => {
+          write_slice(patch, geometry, fill_color, /* is_flat */ true, /* is_drawn_on_mirrored_side */ false, is_skin, /* point_colors */ null, () => {
             append_flat_grid_mesh_with_normals(geometry.grid, fill_color, vertices);
           });
         } else {
           const color = stored_side_marked_color ?? own_shaded_color;
-          write_slice(patch, geometry, color, /* is_flat */ false, /* is_drawn_on_mirrored_side */ false, is_skin, () => {
-            append_patch_geometry_mesh_with_normals(geometry, color, vertices);
+          const has_stored_side_difference_shading = has_difference_shading && stored_side_marked_color === null;
+          const point_colors = difference_colors_of_side(geometry.grid, difference_shading_meshes.stored_side, has_stored_side_difference_shading);
+          write_slice(patch, geometry, color, /* is_flat */ false, /* is_drawn_on_mirrored_side */ false, is_skin, point_colors, () => {
+            if (point_colors === null) append_patch_geometry_mesh_with_normals(geometry, color, vertices);
+            else append_patch_geometry_mesh_with_normals_and_point_colors(geometry, (i, j) => point_colors[i][j], vertices);
           });
         }
       }
       if (!is_drawn_on_mirrored_side) return;
       if (fill_color !== undefined && mirrored_side_marked_color === null) {
-        write_slice(patch, geometry, fill_color, /* is_flat */ true, /* is_drawn_on_mirrored_side */ true, is_skin, () => {
+        write_slice(patch, geometry, fill_color, /* is_flat */ true, /* is_drawn_on_mirrored_side */ true, is_skin, /* point_colors */ null, () => {
           append_flat_grid_mesh_with_normals(cached_mirrored_grid(geometry), fill_color, vertices);
         });
       } else {
         const color = mirrored_side_marked_color ?? own_shaded_color;
-        write_slice(patch, geometry, color, /* is_flat */ false, /* is_drawn_on_mirrored_side */ true, is_skin, () => {
-          append_grid_mesh_with_normals(cached_mirrored_grid(geometry), color, vertices);
+        // The mirrored side is measured where it is drawn, against its own side's meshes.
+        const mirrored_grid = cached_mirrored_grid(geometry);
+        const has_mirrored_side_difference_shading = has_difference_shading && mirrored_side_marked_color === null;
+        const point_colors = difference_colors_of_side(mirrored_grid, difference_shading_meshes.mirrored_side, has_mirrored_side_difference_shading);
+        write_slice(patch, geometry, color, /* is_flat */ false, /* is_drawn_on_mirrored_side */ true, is_skin, point_colors, () => {
+          if (point_colors === null) append_grid_mesh_with_normals(mirrored_grid, color, vertices);
+          else append_grid_mesh_with_normals_and_point_colors(mirrored_grid, (i, j) => point_colors[i][j], vertices);
         });
       }
     });
+    show_difference_shading_legend(some_patch_has_difference_colors);
     // The spheres are rebuilt from the document each frame: always written.
     const spheres_start = vertices.length;
     // The socket bowls' runs (render.ts set_inside_only_surface_ranges).

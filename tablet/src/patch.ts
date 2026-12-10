@@ -411,18 +411,23 @@ function shading_normal(cross: V3): V3 {
   return v3_normalize(cross);
 }
 
+// The base color of each point of a surface grid, by its place [i][j] in `positions`.
+type ColorOfGridPoint = (i: number, j: number) => Color;
+
 // append_loft_mesh_from_rails in the shaded-surface layout: same vertices, the base
 // color and the per-vertex normal in place of the baked color.
-function append_loft_mesh_from_rails_with_normals(rails: LoftRails, color: Color, out: VertexSink): void {
+function append_loft_mesh_from_rails_with_normals(rails: LoftRails, color_of_point: ColorOfGridPoint, out: VertexSink): void {
   const samples_a = rails.samples_a;
   const samples_b = rails.samples_b;
-  const corner = (u: number, v: number): { position: V3; normal: V3 } => {
+  // NOTE: corner (u, v) is at loft_surface_grid_from_rails's positions[u][v], so a color
+  // per point of the patch's grid is the color of the corner.
+  const corner = (u: number, v: number): { position: V3; normal: V3; color: Color } => {
     const a = samples_a[u];
     const b = samples_b[u];
     const t = v / LOFT_ROWS_ACROSS;
     const du = v3_lerp(a.tangent, b.tangent, t);
     const dv = v3_sub(b.position, a.position);
-    return { position: v3_lerp(a.position, b.position, t), normal: shading_normal(v3_cross(du, dv)) };
+    return { position: v3_lerp(a.position, b.position, t), normal: shading_normal(v3_cross(du, dv)), color: color_of_point(u, v) };
   };
   for (let v = 0; v < LOFT_ROWS_ACROSS; v++) {
     for (let u = 0; u < LOFT_SAMPLES_ALONG_RAILS; u++) {
@@ -431,7 +436,7 @@ function append_loft_mesh_from_rails_with_normals(rails: LoftRails, color: Color
       const corner_11 = corner(u + 1, v + 1);
       const corner_01 = corner(u, v + 1);
       for (const vertex of [corner_00, corner_10, corner_11, corner_00, corner_11, corner_01]) {
-        push_shaded_surface_vertex(out, vertex.position, color, vertex.normal);
+        push_shaded_surface_vertex(out, vertex.position, vertex.color, vertex.normal);
       }
     }
   }
@@ -439,18 +444,22 @@ function append_loft_mesh_from_rails_with_normals(rails: LoftRails, color: Color
 
 // append_grid_mesh in the shaded-surface layout: one normal per triangle.
 export function append_grid_mesh_with_normals(grid: SurfaceGrid, color: Color, out: VertexSink): void {
-  const push_triangle = (a: V3, b: V3, c: V3) => {
+  append_grid_mesh_with_normals_and_point_colors(grid, () => color, out);
+}
+
+// append_grid_mesh_with_normals with a base color per grid point (difference shading).
+export function append_grid_mesh_with_normals_and_point_colors(grid: SurfaceGrid, color_of_point: ColorOfGridPoint, out: VertexSink): void {
+  const push_triangle = (corners: [number, number][]) => {
+    const a = grid.positions[corners[0][0]][corners[0][1]];
+    const b = grid.positions[corners[1][0]][corners[1][1]];
+    const c = grid.positions[corners[2][0]][corners[2][1]];
     const normal = shading_normal(v3_cross(v3_sub(b, a), v3_sub(c, a)));
-    for (const vertex of [a, b, c]) push_shaded_surface_vertex(out, vertex, color, normal);
+    for (const [i, j] of corners) push_shaded_surface_vertex(out, grid.positions[i][j], color_of_point(i, j), normal);
   };
   for (let j = 0; j < grid.rows; j++) {
     for (let i = 0; i < grid.columns; i++) {
-      const point_00 = grid.positions[i][j];
-      const point_10 = grid.positions[i + 1][j];
-      const point_11 = grid.positions[i + 1][j + 1];
-      const point_01 = grid.positions[i][j + 1];
-      push_triangle(point_00, point_10, point_11);
-      push_triangle(point_00, point_11, point_01);
+      push_triangle([[i, j], [i + 1, j], [i + 1, j + 1]]);
+      push_triangle([[i, j], [i + 1, j + 1], [i, j + 1]]);
     }
   }
 }
@@ -959,8 +968,14 @@ export function append_patch_geometry_mesh(geometry: PatchGeometry, camera: Orbi
 
 // append_patch_geometry_mesh in the shaded-surface layout (no camera: the shader lights it).
 export function append_patch_geometry_mesh_with_normals(geometry: PatchGeometry, color: Color, out: VertexSink): void {
-  if (geometry.loft_rails !== null) append_loft_mesh_from_rails_with_normals(geometry.loft_rails, color, out);
-  else append_grid_mesh_with_normals(geometry.grid, color, out);
+  append_patch_geometry_mesh_with_normals_and_point_colors(geometry, () => color, out);
+}
+
+// append_patch_geometry_mesh_with_normals with a base color per point of geometry.grid
+// (difference shading).
+export function append_patch_geometry_mesh_with_normals_and_point_colors(geometry: PatchGeometry, color_of_point: (i: number, j: number) => Color, out: VertexSink): void {
+  if (geometry.loft_rails !== null) append_loft_mesh_from_rails_with_normals(geometry.loft_rails, color_of_point, out);
+  else append_grid_mesh_with_normals_and_point_colors(geometry.grid, color_of_point, out);
 }
 
 // Locks (plan-patch-subcurve-boundary.md Q3/Q7): a patch owns its boundary.

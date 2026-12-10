@@ -326,6 +326,13 @@ const closest_point_scratch = new Float64Array(4);
 
 // The point of the mesh nearest to `point`. The mesh has at least one triangle.
 export function nearest_point_on_mesh_search_grid(grid: MeshSearchGrid, point: V3): MeshNearestPoint {
+  return nearest_point_on_mesh_search_grid_within(grid, point, Infinity)!;
+}
+
+// nearest_point_on_mesh_search_grid, but only looking as far as `distance_limit`: null when
+// no point of the mesh is nearer than that. A point far from the mesh then costs a few
+// rings of cells, not a walk out to the mesh.
+export function nearest_point_on_mesh_search_grid_within(grid: MeshSearchGrid, point: V3, distance_limit: number): MeshNearestPoint | null {
   const p_x = point.x, p_y = point.y, p_z = point.z;
   const cell_size = grid.cell_size;
   const cell_of = (value: number, origin: number, cell_count: number): number => Math.min(cell_count - 1, Math.max(0, Math.floor((value - origin) / cell_size)));
@@ -338,7 +345,9 @@ export function nearest_point_on_mesh_search_grid(grid: MeshSearchGrid, point: V
     grid.stamp = 1;
   }
   const stamp = grid.stamp;
-  let best_distance_squared = Infinity;
+  // A triangle is taken only when nearer than the best so far, which starts at the limit.
+  const distance_limit_squared = distance_limit * distance_limit;
+  let best_distance_squared = distance_limit_squared;
   let best_triangle = -1;
   let best_x = 0, best_y = 0, best_z = 0, best_feature = 0;
   const test_cell = (i: number, j: number, k: number): void => {
@@ -403,6 +412,7 @@ export function nearest_point_on_mesh_search_grid(grid: MeshSearchGrid, point: V
     if (high_k < grid.cells_z - 1) consider_slab(box_high_z - p_z, outside_x, outside_y);
     if (best_distance_squared <= untested_lower_bound_squared) break;
   }
+  if (best_triangle < 0) return null;
   return {
     point: v3(best_x, best_y, best_z),
     triangle: best_triangle,
@@ -434,7 +444,14 @@ function pseudonormal_of(pseudonormals: Float64Array, triangle: number, slot: nu
 // The distance from `point` to the mesh, positive when the point is on the outside of the
 // mesh (the side its normals point to), negative inside.
 export function signed_distance_to_mesh(grid: MeshSearchGrid, point: V3): number {
-  const nearest = nearest_point_on_mesh_search_grid(grid, point);
+  return signed_distance_to_mesh_within(grid, point, Infinity)!;
+}
+
+// signed_distance_to_mesh, looking only as far as `distance_limit`
+// (nearest_point_on_mesh_search_grid_within): null when the mesh is farther than that.
+export function signed_distance_to_mesh_within(grid: MeshSearchGrid, point: V3, distance_limit: number): number | null {
+  const nearest = nearest_point_on_mesh_search_grid_within(grid, point, distance_limit);
+  if (nearest === null) return null;
   const outward = outward_pseudonormal_at(grid, nearest);
   const side = (point.x - nearest.point.x) * outward.x + (point.y - nearest.point.y) * outward.y + (point.z - nearest.point.z) * outward.z;
   if (side < 0) return -nearest.distance;

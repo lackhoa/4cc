@@ -1,0 +1,126 @@
+// Checks of the pure parts of the difference shading (plan-difference-shading.md step 3):
+// the sign on a cube at its faces, edges and corners (wound outward and wound inside-out),
+// the mm-to-colour map, the layer-to-reference choice, the nearest of several meshes, and
+// the colour cache.
+// Run: npx --no-install tsx tmp/difference_shading_pure_check.ts
+import { V3, v3 } from "../src/math";
+import { ReferenceMesh, reference_mesh_from_positions } from "../src/reference";
+import { build_mesh_search_grid, signed_distance_to_mesh } from "../src/mesh_search_grid";
+import { WORLD_PER_MM } from "../src/reference_skull_view";
+import {
+  DifferenceShadingReferences, cached_surface_grid_difference_colors, difference_shading_meshes_of_layer,
+  mesh_search_grid_of, surface_difference_color, surface_difference_mm,
+} from "../src/difference_shading";
+import type { Layer } from "../src/document";
+
+let failures = 0;
+function check(is_right: boolean, what: string): void {
+  if (is_right) return;
+  failures++;
+  console.log(`FAIL ${what}`);
+}
+const near = (a: number, b: number, tolerance = 1e-9): boolean => Math.abs(a - b) <= tolerance;
+
+// A cube from -half to +half mm on each axis, in world units, wound outward (or inward).
+function cube_mesh(half_mm: number, center_mm: V3, is_wound_inward: boolean): ReferenceMesh {
+  const positions: V3[] = [];
+  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) {
+    positions.push(v3((center_mm.x + x * half_mm) * WORLD_PER_MM, (center_mm.y + y * half_mm) * WORLD_PER_MM, (center_mm.z + z * half_mm) * WORLD_PER_MM));
+  }
+  // vertex index = 4*(x>0) + 2*(y>0) + (z>0); each face as two triangles, outward
+  const faces = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
+  const triangle_indices: number[] = [];
+  for (const [a, b, c, d] of faces) {
+    if (is_wound_inward) triangle_indices.push(a, c, b, a, d, c);
+    else triangle_indices.push(a, b, c, a, c, d);
+  }
+  return reference_mesh_from_positions(positions, triangle_indices);
+}
+
+// 1. Sign on a 20 mm cube: faces, edges, corners, inside and out; both windings.
+const mm = (x: number, y: number, z: number): V3 => v3(x * WORLD_PER_MM, y * WORLD_PER_MM, z * WORLD_PER_MM);
+const sign_cases: { point: V3; expected_mm: number; what: string }[] = [
+  { point: mm(13, 0, 0), expected_mm: 3, what: "outside a face" },
+  { point: mm(7, 0, 0), expected_mm: -3, what: "inside a face" },
+  { point: mm(13, 14, 0), expected_mm: 5, what: "outside an edge" },
+  { point: mm(9, 9, 0), expected_mm: -1, what: "inside along an edge" },
+  { point: mm(12, 12, 12), expected_mm: Math.sqrt(12), what: "outside a corner" },
+  { point: mm(9.5, 9.5, 9.5), expected_mm: -0.5, what: "inside at a corner" },
+  { point: mm(0, 0, 0), expected_mm: -10, what: "at the centre" },
+  { point: mm(10, 3, 3), expected_mm: 0, what: "on a face" },
+];
+for (const is_wound_inward of [false, true]) {
+  const cube = cube_mesh(10, v3(0, 0, 0), is_wound_inward);
+  const grid = build_mesh_search_grid(cube);
+  check(grid.turned_triangle_count === (is_wound_inward ? 12 : 0), `cube wound ${is_wound_inward ? "inward" : "outward"}: ${grid.turned_triangle_count} triangles turned`);
+  for (const { point, expected_mm, what } of sign_cases) {
+    const signed_mm = signed_distance_to_mesh(grid, point) / WORLD_PER_MM;
+    check(near(signed_mm, expected_mm, 1e-9), `cube wound ${is_wound_inward ? "inward" : "outward"}, ${what}: ${signed_mm} mm, expected ${expected_mm}`);
+  }
+}
+
+// 2. mm to colour: grey at 0, full red at +5 and beyond, full blue at -5 and beyond, half way between.
+const grey = surface_difference_color(0);
+const red = surface_difference_color(5);
+const blue = surface_difference_color(-5);
+check(grey.r === grey.g && grey.g === grey.b, "0 mm is grey");
+check(red.r > red.g && red.r > red.b, "+5 mm is red");
+check(blue.b > blue.r && blue.b > blue.g, "-5 mm is blue");
+check(JSON.stringify(surface_difference_color(12)) === JSON.stringify(red), "+12 mm is the same full red");
+check(JSON.stringify(surface_difference_color(-30)) === JSON.stringify(blue), "-30 mm is the same full blue");
+const half = surface_difference_color(2.5);
+check(near(half.r, (grey.r + red.r) / 2) && near(half.b, (grey.b + red.b) / 2), "+2.5 mm is half way from grey to red");
+const tint = surface_difference_color(1);
+check(tint.r - tint.b > 0.1, `1 mm is already a visible tint (r ${tint.r.toFixed(2)}, b ${tint.b.toFixed(2)})`);
+
+// 3. Which meshes each layer is measured against (Q6's table).
+const head_skin = cube_mesh(10, v3(0, 0, 0), false);
+const body_skin = cube_mesh(10, v3(0, -40, 0), false);
+const trunk_stored = cube_mesh(5, v3(10, -40, 0), false);
+const trunk_mirrored = cube_mesh(5, v3(-10, -40, 0), false);
+const arm_stored = cube_mesh(5, v3(40, -40, 0), false);
+const arm_mirrored = cube_mesh(5, v3(-40, -40, 0), false);
+const empty_mesh = reference_mesh_from_positions([], []);
+const no_layer_meshes = new Map<Layer, ReferenceMesh>();
+const skin_draw: DifferenceShadingReferences = {
+  page_meshes_layer: "skin", reference_mesh: head_skin, body_mesh: body_skin,
+  layer_meshes_of_stored_side: no_layer_meshes, layer_meshes_of_mirrored_side: no_layer_meshes, is_mirrored_document: false,
+};
+const same_meshes = (a: ReferenceMesh[], b: ReferenceMesh[]): boolean => a.length === b.length && a.every((mesh, index) => mesh === b[index]);
+check(same_meshes(difference_shading_meshes_of_layer(skin_draw, "skin").stored_side, [head_skin, body_skin]), "skin-draw: skin against head and body skin");
+check(difference_shading_meshes_of_layer(skin_draw, "skull").stored_side.length === 0, "skin-draw: skull against nothing");
+check(difference_shading_meshes_of_layer(skin_draw, "arm").stored_side.length === 0, "skin-draw: arm against nothing");
+const skull_draw_mirrored: DifferenceShadingReferences = {
+  page_meshes_layer: "skull", reference_mesh: head_skin, body_mesh: body_skin,
+  layer_meshes_of_stored_side: new Map<Layer, ReferenceMesh>([["skull", trunk_stored], ["arm", arm_stored], ["leg", empty_mesh]]),
+  layer_meshes_of_mirrored_side: new Map<Layer, ReferenceMesh>([["skull", trunk_mirrored], ["arm", arm_mirrored]]),
+  is_mirrored_document: true,
+};
+const skull_layer = difference_shading_meshes_of_layer(skull_draw_mirrored, "skull");
+check(same_meshes(skull_layer.stored_side, [head_skin, body_skin, trunk_stored]), "skull-draw, mirrored document: skull's stored side");
+check(same_meshes(skull_layer.mirrored_side, [head_skin, body_skin, trunk_mirrored]), "skull-draw, mirrored document: skull's mirrored side");
+const arm_layer = difference_shading_meshes_of_layer(skull_draw_mirrored, "arm");
+check(same_meshes(arm_layer.stored_side, [arm_stored]) && same_meshes(arm_layer.mirrored_side, [arm_mirrored]), "skull-draw, mirrored document: each arm side against its own side");
+check(difference_shading_meshes_of_layer(skull_draw_mirrored, "leg").stored_side.length === 0, "a mesh with no triangles is left out");
+check(difference_shading_meshes_of_layer(skull_draw_mirrored, "skin").stored_side.length === 0, "skull-draw: skin against nothing");
+const skull_draw_not_mirrored = { ...skull_draw_mirrored, is_mirrored_document: false };
+check(same_meshes(difference_shading_meshes_of_layer(skull_draw_not_mirrored, "arm").stored_side, [arm_stored, arm_mirrored]), "document not mirrored: the stored side against both arms");
+
+// 4. Several meshes: the nearest one decides, with its sign.
+const two_grids = [mesh_search_grid_of(head_skin), mesh_search_grid_of(body_skin)];
+check(near(surface_difference_mm(two_grids, mm(0, -27, 0)), 3, 1e-9), `3 mm above the body cube: ${surface_difference_mm(two_grids, mm(0, -27, 0))}`);
+check(near(surface_difference_mm(two_grids, mm(0, -38, 0)), -8, 1e-9), `inside the body cube: ${surface_difference_mm(two_grids, mm(0, -38, 0))}`);
+check(near(surface_difference_mm(two_grids, mm(0, 12, 0)), 2, 1e-9), `2 mm above the head cube: ${surface_difference_mm(two_grids, mm(0, 12, 0))}`);
+check(near(surface_difference_mm(two_grids, mm(0, -20, 0)), 10, 1e-9), `half way between: ${surface_difference_mm(two_grids, mm(0, -20, 0))}`);
+
+// 5. The colours of a grid are kept until the grid or the meshes change.
+const surface_grid = { columns: 1, rows: 1, positions: [[mm(13, 0, 0), mm(13, 1, 0)], [mm(7, 0, 0), mm(10, 0, 0)]] };
+const first_colors = cached_surface_grid_difference_colors(surface_grid, [head_skin]);
+check(cached_surface_grid_difference_colors(surface_grid, [head_skin]) === first_colors, "same grid and meshes: the kept colours");
+check(first_colors[0][0].r > first_colors[0][0].b && first_colors[1][0].b > first_colors[1][0].r, "outside point reddish, inside point bluish");
+check(JSON.stringify(first_colors[1][1]) === JSON.stringify(grey), "a point on the surface is grey");
+const after_load = cached_surface_grid_difference_colors(surface_grid, [head_skin, body_skin]);
+check(after_load !== first_colors, "a mesh more: the colours are worked out again");
+
+console.log(failures === 0 ? "all checks pass" : `${failures} checks FAIL`);
+process.exitCode = failures === 0 ? 0 : 1;
