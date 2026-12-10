@@ -14,7 +14,7 @@ import { readFileSync } from "node:fs";
 import { TURNED_LIMB_SEGMENTS, posed_body_landmarks } from "../src/body_fit";
 import { default_camera } from "../src/camera";
 import { TabletDocument, empty_document } from "../src/document";
-import { FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, body_landmark_is_on_midline, body_landmarks_of_figure_drawing, figure_drawing_frame, figure_to_man_height_ratio, front_pixel_of_world, loomis_chin_bottom_row_pixels, side_pixel_of_world } from "../src/figure_drawing_frame";
+import { FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, body_landmark_is_on_midline, body_mark_fit_position, body_mark_is_drawn_in_view, body_landmarks_of_figure_drawing, figure_drawing_frame, figure_to_man_height_ratio, front_pixel_of_world, loomis_chin_bottom_row_pixels, side_pixel_of_world } from "../src/figure_drawing_frame";
 import { FitLandmarksFile } from "../src/loomis_girl_plate";
 import { V2, v3 } from "../src/math";
 import { apply_document_state } from "../src/persistence";
@@ -68,16 +68,26 @@ function check_view(frame: FigureDrawingFrame, marks_file: FigureDrawingMarksFil
   if (animation.segment_turns.length === TURNED_LIMB_SEGMENTS.length && limb_mark_names.length !== 9) throw new Error(`expected the 9 limb marks, got ${limb_mark_names.length}`);
 
   // 1. t = 0: as drawn, against the file's own pixels.
+  // A one-view mark in the view it is not seen in (not drawn there by the page): its
+  // coordinate comes from the man, so t = 0 is the fit position projected there.
   const at_start = segment_marks_at(animation, 0);
+  const height_ratio = figure_to_man_height_ratio(template_document, frame, marks_file);
   let worst_start = 0;
   for (const name of limb_mark_names) {
     const mark = marks_file.body_marks.find((body_mark) => body_mark.name === name)!;
-    worst_start = Math.max(worst_start, pixel_distance(at_start.get(name)!, file_pixel_of_mark(frame, marks_file, view, mark)));
+    let expected = file_pixel_of_mark(frame, marks_file, view, mark);
+    if (!body_mark_is_drawn_in_view(mark, view.is_front_view)) {
+      const p = body_mark_fit_position(frame, mark, template_document, height_ratio);
+      const on_side = v3(view.side_sign * p.x, p.y, p.z);
+      expected = side_pixel_of_world(frame, on_side);
+      if (view.is_front_view) expected = front_pixel_of_world(frame, on_side);
+    }
+    worst_start = Math.max(worst_start, pixel_distance(at_start.get(name)!, expected));
   }
   report(worst_start < SAME_PIXEL_TOLERANCE, `${label}, t = 0 is the drawn marks`, `${limb_mark_names.length} marks, worst ${worst_start.toExponential(2)} px`);
 
   // 2. t = 1: posed_body_landmarks projected (worked out here again, not taken from the animation).
-  const posed = posed_body_landmarks(template_document, body_landmarks_of_figure_drawing(frame, marks_file), figure_to_man_height_ratio(template_document, frame, marks_file));
+  const posed = posed_body_landmarks(template_document, body_landmarks_of_figure_drawing(frame, marks_file, template_document), figure_to_man_height_ratio(template_document, frame, marks_file));
   const at_end = segment_marks_at(animation, 1);
   let worst_end = 0;
   for (const name of limb_mark_names) {

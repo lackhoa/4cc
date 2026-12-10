@@ -6,7 +6,10 @@
 //  3. the femur's length and bend with the guessed marks (hip_joint, crotch, coccyx_tip) left
 //     out one at a time and all three;
 //  4. removed landmarks (Q14): a non-limb mark, a middle joint, a first joint, the ankle and
-//     both foot marks removed in memory, PASS/FAIL lines; throws if one fails.
+//     both foot marks removed in memory, PASS/FAIL lines;
+//  5. marks seen in one view only (Q16 c4): the coordinate of the unseen view is the man's
+//     scaled by the height ratio, the other two the marks' pixels; PASS/FAIL lines.
+// Throws if a check of 4 or 5 fails.
 // The fit runs in the man's pose (posed_body_landmarks).
 // Usage (from tablet/):
 //   npx --no-install tsx tmp/body_fit_checks.ts [--template <document name>]
@@ -18,11 +21,12 @@ import { TURNED_LIMB_SEGMENTS, measure_limb_bones, posed_body_landmarks, solve_b
 import { default_camera } from "../src/camera";
 import { TabletDocument, empty_document } from "../src/document";
 import {
-  FigureDrawingFrame, FigureDrawingMarksFile, body_landmarks_of_figure_drawing, figure_drawing_frame, figure_to_man_height_ratio, loomis_chin_bottom_row_pixels,
+  FigureDrawingFrame, FigureDrawingMarksFile, body_landmark_is_on_midline, body_landmarks_of_figure_drawing, body_mark_world_position, figure_drawing_frame,
+  figure_to_man_height_ratio, loomis_chin_bottom_row_pixels,
 } from "../src/figure_drawing_frame";
 import { placed_landmarks_of_fit_landmarks_file, thin_plate_warp_point } from "../src/landmark_fit";
-import { FitLandmarksFile } from "../src/loomis_girl_plate";
-import { V3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "../src/math";
+import { FitLandmarksFile, template_point_world_position } from "../src/loomis_girl_plate";
+import { V3, v3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "../src/math";
 import { apply_document_state } from "../src/persistence";
 import { frankfurt_coordinates, frankfurt_frame_from_landmarks, parse_landmarks_file, parse_obj_mesh_raw } from "../src/reference";
 import { WORLD_PER_MM } from "../src/reference_skull_view";
@@ -262,7 +266,7 @@ function check_removed_landmarks(template_document: TabletDocument, loomis_file:
   console.log("\n=== 4. removed landmarks");
   const tally: CheckTally = { passed: 0, failed: 0 };
   const tolerance = 1e-9;
-  const drawn_all = body_landmarks_of_figure_drawing(frame, marks_file);
+  const drawn_all = body_landmarks_of_figure_drawing(frame, marks_file, template_document);
   const height_ratio = figure_to_man_height_ratio(template_document, frame, marks_file);
   const posed_all = posed_body_landmarks(template_document, drawn_all, height_ratio);
   const fit_all = solve_body_fit(template_document, loomis_file, posed_all)!;
@@ -270,7 +274,7 @@ function check_removed_landmarks(template_document: TabletDocument, loomis_file:
 
   // 4a. a mark that is not a limb point: out of the drawn and the fit, nothing else moves.
   const rib_file = marks_file_with_removed(marks_file, ["lowest_rib_side"]);
-  const drawn_rib = body_landmarks_of_figure_drawing(frame, rib_file);
+  const drawn_rib = body_landmarks_of_figure_drawing(frame, rib_file, template_document);
   const posed_rib = posed_body_landmarks(template_document, drawn_rib, figure_to_man_height_ratio(template_document, frame, rib_file));
   const fit_rib = solve_body_fit(template_document, loomis_file, posed_rib);
   report_check(tally, "lowest_rib_side removed: out of the drawn and the posed landmarks", drawn_rib.length === drawn_all.length - 1 && target_named(drawn_rib, "lowest_rib_side") === null && target_named(posed_rib, "lowest_rib_side") === null, `${drawn_rib.length} drawn, ${posed_rib.length} posed`);
@@ -289,7 +293,7 @@ function check_removed_landmarks(template_document: TabletDocument, loomis_file:
   // 4b. the elbow: the arm bridges it along the man's directions at his lengths times the
   // height ratio; the wrist -> fingertip segment keeps the drawing's length; the legs do not move.
   const elbow_file = marks_file_with_removed(marks_file, ["elbow"]);
-  const drawn_elbow = body_landmarks_of_figure_drawing(frame, elbow_file);
+  const drawn_elbow = body_landmarks_of_figure_drawing(frame, elbow_file, template_document);
   const elbow_ratio = figure_to_man_height_ratio(template_document, frame, elbow_file);
   const posed_elbow = posed_body_landmarks(template_document, drawn_elbow, elbow_ratio);
   const fit_elbow = solve_body_fit(template_document, loomis_file, posed_elbow);
@@ -310,7 +314,7 @@ function check_removed_landmarks(template_document: TabletDocument, loomis_file:
 
   // 4c. the shoulder (a chain's first joint): the drawn elbow becomes the start.
   const shoulder_file = marks_file_with_removed(marks_file, ["shoulder_joint"]);
-  const drawn_shoulder = body_landmarks_of_figure_drawing(frame, shoulder_file);
+  const drawn_shoulder = body_landmarks_of_figure_drawing(frame, shoulder_file, template_document);
   const posed_shoulder = posed_body_landmarks(template_document, drawn_shoulder, figure_to_man_height_ratio(template_document, frame, shoulder_file));
   const elbow_stays = v3_length(v3_sub(target_named(posed_shoulder, "elbow")!, target_named(drawn_shoulder, "elbow")!));
   report_check(tally, "shoulder removed: the elbow stays where it was drawn", elbow_stays < tolerance, `moved ${elbow_stays.toExponential(2)}`);
@@ -320,7 +324,7 @@ function check_removed_landmarks(template_document: TabletDocument, loomis_file:
 
   // 4d. the ankle: bridged from the knee; the feet hang from the bridged ankle at the drawn foot scale.
   const ankle_file = marks_file_with_removed(marks_file, ["ankle"]);
-  const drawn_ankle = body_landmarks_of_figure_drawing(frame, ankle_file);
+  const drawn_ankle = body_landmarks_of_figure_drawing(frame, ankle_file, template_document);
   const ankle_ratio = figure_to_man_height_ratio(template_document, frame, ankle_file);
   const posed_ankle = posed_body_landmarks(template_document, drawn_ankle, ankle_ratio);
   const bridged_ankle = v3_add(target_named(posed_ankle, "knee")!, along_man_segment(template_document, "knee", "ankle", man_segment_length(template_document, "knee", "ankle") * ankle_ratio));
@@ -336,11 +340,63 @@ function check_removed_landmarks(template_document: TabletDocument, loomis_file:
   const feet_file = marks_file_with_removed(marks_file, ["heel", "big_toe_tip"]);
   const feet_ratio = figure_to_man_height_ratio(template_document, frame, feet_file);
   report_check(tally, "heel and big toe removed: the height ratio is unchanged", Math.abs(feet_ratio - height_ratio) < tolerance, `${feet_ratio.toFixed(4)} against ${height_ratio.toFixed(4)}`);
-  const posed_feet = posed_body_landmarks(template_document, body_landmarks_of_figure_drawing(frame, feet_file), feet_ratio);
+  const posed_feet = posed_body_landmarks(template_document, body_landmarks_of_figure_drawing(frame, feet_file, template_document), feet_ratio);
   report_check(tally, "heel and big toe removed: out of the posed landmarks", target_named(posed_feet, "heel") === null && target_named(posed_feet, "big_toe_tip") === null, `${posed_feet.length} posed`);
   report_check(tally, "heel and big toe removed: the fit solves", solve_body_fit(template_document, loomis_file, posed_feet) !== null, "");
 
   console.log(`  removed landmarks: ${tally.passed} passed, ${tally.failed} failed`);
+  return tally;
+}
+
+// ---- 5. marks seen in one view only (plan-body-landmarks.md Q16 c4)
+
+// The fit position of mark `name` against its pixel mapping and the man's point scaled.
+function check_one_view_mark(tally: CheckTally, template_document: TabletDocument, frame: FigureDrawingFrame, marks_file: FigureDrawingMarksFile, name: BodyLandmarkName): void {
+  const tolerance = 1e-12;
+  const mark = marks_file.body_marks.find((body_mark) => body_mark.name === name)!;
+  const height_ratio = figure_to_man_height_ratio(template_document, frame, marks_file);
+  const pixel_position = body_mark_world_position(frame, mark);
+  const fit_position = body_landmarks_of_figure_drawing(frame, marks_file, template_document).find((landmark) => landmark.vertex_name === name)!.target_position;
+  const man_scaled = v3_scale(template_named_vertex_world_position(template_document, name), height_ratio);
+  let read_from = "guess";
+  if (mark.read_from_front && mark.read_from_side) read_from = "both views";
+  else if (mark.read_from_front) read_from = "front only";
+  else if (mark.read_from_side) read_from = "side only";
+  // Which coordinate the man gives: z for front only, x for side only (not for a midline mark).
+  let expected = pixel_position;
+  if (read_from === "front only") expected = v3(pixel_position.x, pixel_position.y, man_scaled.z);
+  if (read_from === "side only" && !body_landmark_is_on_midline(name)) expected = v3(man_scaled.x, pixel_position.y, pixel_position.z);
+  const error = v3_length(v3_sub(fit_position, expected));
+  const detail = `fit ${format_mm_vector(fit_position)}, pixels ${format_mm_vector(pixel_position)}, man scaled ${format_mm_vector(man_scaled)}, error ${error.toExponential(2)}`;
+  report_check(tally, `${name} (${read_from})`, error < tolerance, detail);
+}
+
+function check_one_view_marks(template_document: TabletDocument, loomis_file: FitLandmarksFile, frame: FigureDrawingFrame, marks_file: FigureDrawingMarksFile): CheckTally {
+  console.log("\n=== 5. marks seen in one view only: the coordinate of the unseen view from the man, scaled");
+  const tally: CheckTally = { passed: 0, failed: 0 };
+  // The scaling origin: z = 0 should be the ear canal in the man as it is in the drawing's frame.
+  const ear_canal_landmark = loomis_file.landmarks.find((landmark) => landmark.name === "ear canal")!;
+  const man_ear_canal = template_point_world_position(template_document, ear_canal_landmark.template_point)!;
+  console.log(`  the man's ear canal point (Loomis "ear canal" landmark) ${format_mm_vector(man_ear_canal)} mm: z ${format_mm(man_ear_canal.z)} mm from the scaling origin`);
+  // The file's own one-view, both-views and guess marks.
+  for (const name of ["collarbone_outer_end", "navel_height", "heel", "big_toe_tip", "pit_of_neck", "knee", "crotch"] as BodyLandmarkName[]) {
+    check_one_view_mark(tally, template_document, frame, marks_file, name);
+  }
+  // The knee switched to "front only" and to "side only" in memory: the pixel numbers stay,
+  // the fit's z (then x) comes from the man.
+  for (const read_from of ["front only", "side only"]) {
+    const switched_file = structuredClone(marks_file);
+    const knee = switched_file.body_marks.find((mark) => mark.name === "knee")!;
+    knee.read_from_front = read_from === "front only";
+    knee.read_from_side = read_from === "side only";
+    const original_knee = marks_file.body_marks.find((mark) => mark.name === "knee")!;
+    const pixels_kept = knee.front_half_width_pixels === original_knee.front_half_width_pixels && knee.row_pixels === original_knee.row_pixels && knee.side_column_pixels === original_knee.side_column_pixels;
+    report_check(tally, `knee switched to ${read_from}: pixel numbers kept`, pixels_kept, `${knee.front_half_width_pixels}, ${knee.row_pixels}, ${knee.side_column_pixels}`);
+    check_one_view_mark(tally, template_document, frame, switched_file, "knee");
+    const fit = solve_body_fit(template_document, loomis_file, posed_body_landmarks(template_document, body_landmarks_of_figure_drawing(frame, switched_file, template_document), figure_to_man_height_ratio(template_document, frame, switched_file)));
+    report_check(tally, `knee switched to ${read_from}: the fit solves`, fit !== null, "");
+  }
+  console.log(`  one-view marks: ${tally.passed} passed, ${tally.failed} failed`);
   return tally;
 }
 
@@ -357,7 +413,7 @@ function main(): void {
   console.log(`marks: ${marks_path}; template: ${template_name}`);
   const marks_file = JSON.parse(readFileSync(marks_path, "utf8")) as FigureDrawingMarksFile;
   const frame = figure_drawing_frame(marks_file.frame_marks, loomis_chin_bottom_row_pixels(loomis_file));
-  const drawn = body_landmarks_of_figure_drawing(frame, marks_file);
+  const drawn = body_landmarks_of_figure_drawing(frame, marks_file, template_document);
   const height_ratio = figure_to_man_height_ratio(template_document, frame, marks_file);
   console.log(`figure height / man height: ${height_ratio.toFixed(4)}`);
   const bones = bone_vertices_by_object_name();
@@ -365,8 +421,11 @@ function main(): void {
   check_fit_residuals(template_document, loomis_file, drawn, height_ratio, bones);
   check_head_vertices(template_document, loomis_file, drawn, height_ratio);
   check_femur_without_guessed_marks(template_document, loomis_file, drawn, height_ratio, bones);
-  const tally = check_removed_landmarks(template_document, loomis_file, frame, marks_file);
-  if (tally.failed > 0) throw new Error(`${tally.failed} checks failed`);
+  const removed_tally = check_removed_landmarks(template_document, loomis_file, frame, marks_file);
+  const one_view_tally = check_one_view_marks(template_document, loomis_file, frame, marks_file);
+  const failed = removed_tally.failed + one_view_tally.failed;
+  console.log(`\nchecks 4 and 5: ${removed_tally.passed + one_view_tally.passed} passed, ${failed} failed`);
+  if (failed > 0) throw new Error(`${failed} checks failed`);
 }
 
 main();

@@ -29,7 +29,7 @@ import { add_body_mark_back, remove_body_mark } from "../../src/fit_landmark_edi
 import { start_model_points_pane } from "./model_points_pane";
 import {
   FIGURE_DRAWING_IMAGE, FIGURE_DRAWING_MARKS_NAME, FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, body_landmark_is_on_midline,
-  body_mark_is_removed, body_mark_world_position, fetch_figure_drawing_marks_file, figure_drawing_frame, figure_height_world, front_pixel_of_world, front_row_of_world_y,
+  body_mark_is_drawn_in_view, body_mark_is_front_only, body_mark_is_removed, body_mark_is_side_only, body_mark_world_position, fetch_figure_drawing_marks_file, figure_drawing_frame, figure_height_world, front_pixel_of_world, front_row_of_world_y,
   loomis_chin_bottom_row_pixels, side_pixel_of_world, starting_figure_drawing_marks_file, world_y_of_front_row,
 } from "../../src/figure_drawing_frame";
 import { empty_document } from "../../src/document";
@@ -116,10 +116,12 @@ function side_row_offset_pixels(file: FigureDrawingMarksFile): number {
   return file.frame_marks.side_chin_row_pixels - file.frame_marks.front_chin_row_pixels;
 }
 
-// A removed mark is drawn in neither view.
+// A removed mark is drawn in neither view; a "front only" mark not in the side view, a "side
+// only" one not in the front view.
 function body_mark_pixels(file: FigureDrawingMarksFile, mark: FigureBodyMark, is_front_view: boolean, landmark_index: number): PlateMark[] {
   const frame_marks = file.frame_marks;
   if (body_mark_is_removed(mark)) return [];
+  if (!body_mark_is_drawn_in_view(mark, is_front_view)) return [];
   if (!is_front_view) {
     return [{ landmark_index, side_sign: 1, image_pixel: { x: mark.side_column_pixels, y: mark.row_pixels + side_row_offset_pixels(file) } }];
   }
@@ -569,9 +571,15 @@ function update_mark_table(): void {
     } else if (page_mark.kind === "body") {
       const body_mark = marks_file!.body_marks[page_mark.body_mark_index];
       add_cell(body_mark.name);
-      add_cell(body_landmark_is_on_midline(body_mark.name) ? "midline" : String(body_mark.front_half_width_pixels));
+      // A one-view mark's other coordinate comes from the man: its kept pixel number is unused.
+      let half_width_text = String(body_mark.front_half_width_pixels);
+      if (body_mark_is_side_only(body_mark)) half_width_text = "from the man";
+      if (body_landmark_is_on_midline(body_mark.name)) half_width_text = "midline";
+      let side_column_text = String(body_mark.side_column_pixels);
+      if (body_mark_is_front_only(body_mark)) side_column_text = "from the man";
+      add_cell(half_width_text);
       add_cell(String(body_mark.row_pixels));
-      add_cell(String(body_mark.side_column_pixels));
+      add_cell(side_column_text);
       row.appendChild(document.createElement("td")).appendChild(read_from_select(body_mark));
       add_cell(body_mark.note).className = "note";
     } else {

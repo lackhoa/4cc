@@ -117,7 +117,7 @@ async function fit_again(): Promise<void> {
   }
   try {
     const frame = figure_drawing_frame(marks_file.frame_marks, loomis_chin_bottom_row_pixels(loomis_file));
-    const drawn = body_landmarks_of_figure_drawing(frame, marks_file);
+    const drawn = body_landmarks_of_figure_drawing(frame, marks_file, template_document);
     fit_inputs = { template_document, loomis_file, marks_file, frame, drawn };
     failure_message = "";
   } catch (error) {

@@ -33,7 +33,7 @@ function pixels_of_landmarks(frame: FigureDrawingFrame, is_front_view: boolean, 
 // Throws as posed_body_landmarks does when the template lacks one of the limb points. A
 // segment with a removed end is not shown: the drawing neither turns nor sizes it.
 export function turned_marks_of_figure_drawing(template_document: TabletDocument, frame: FigureDrawingFrame, marks_file: FigureDrawingMarksFile): TurnedMarksOfView[] {
-  const drawn = body_landmarks_of_figure_drawing(frame, marks_file);
+  const drawn = body_landmarks_of_figure_drawing(frame, marks_file, template_document);
   const height_ratio = figure_to_man_height_ratio(template_document, frame, marks_file);
   const posed = posed_body_landmarks(template_document, drawn, height_ratio);
   const segments = turned_limb_segments_with_both_ends_drawn(drawn);

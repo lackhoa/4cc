@@ -112,7 +112,7 @@ function main(): void {
   const man_height = man_head_top_y - man_heel_y;
   const height_ratio = height / man_height;
   console.log(`\n=== body marks (world mm) against the man's points scaled by the height ratio ${height_ratio.toFixed(3)} (man ${format_mm(man_height)} mm, template top to heel)`);
-  const drawn = body_landmarks_of_figure_drawing(frame, marks_file);
+  const drawn = body_landmarks_of_figure_drawing(frame, marks_file, template_document);
   const chin_bottom_landmark = loomis_file.landmarks.find((landmark) => landmark.name === "chin bottom")!;
   const man_chin = template_point_world_position(template_document, chin_bottom_landmark.template_point);
   if (man_chin === null) throw new Error("the template has no point for the Loomis \"chin bottom\" landmark");

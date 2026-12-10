@@ -49,7 +49,9 @@ export type FigureDrawingFrameMarks = {
 //  - row_pixels: front-view row.
 //  - side_column_pixels: column in the side view.
 //  - read_from_front / read_from_side: the mark was placed by looking at that view; a
-//    coordinate no view gave is a guess.
+//    coordinate no view gave is a guess. With one of the two only, the fit takes the other
+//    view's coordinate from the man (body_mark_fit_position) and that view does not draw
+//    the mark; its pixel number is kept, unused.
 //  - note: what the mark was read from, and what was doubtful.
 //  - is_removed: the owner removed the landmark on the page (plan-body-landmarks.md Q14):
 //    the views draw no mark for it and the fit leaves it out; its numbers stay as they were,
@@ -152,16 +154,58 @@ export function body_mark_world_position(frame: FigureDrawingFrame, mark: Figure
   return v3(x, y, z);
 }
 
-// The drawing's body marks as body landmarks (targets in the world frame), in
-// BODY_LANDMARK_NAMES order, without the removed ones. Throws when a name is missing or
-// doubled: the fit would hold the body by fewer points than asked.
-export function body_landmarks_of_figure_drawing(frame: FigureDrawingFrame, marks_file: FigureDrawingMarksFile): BodyLandmark[] {
+// A mark seen in one view only (plan-body-landmarks.md Q16): "front only" is read from the
+// front view and not the side, "side only" the other way round. "both views" and "guess"
+// (read from neither) are drawn in both views.
+export function body_mark_is_front_only(mark: FigureBodyMark): boolean {
+  return mark.read_from_front && !mark.read_from_side;
+}
+
+export function body_mark_is_side_only(mark: FigureBodyMark): boolean {
+  return mark.read_from_side && !mark.read_from_front;
+}
+
+// Whether the page draws the mark in this view: not in the view a one-view mark is not seen in.
+export function body_mark_is_drawn_in_view(mark: FigureBodyMark, is_front_view: boolean): boolean {
+  if (is_front_view) return !body_mark_is_side_only(mark);
+  return !body_mark_is_front_only(mark);
+}
+
+// The world point the fit takes for a body mark: body_mark_world_position, except that a
+// one-view mark takes the coordinate its unseen view would give from the man's own point,
+// scaled by height_ratio (figure_to_man_height_ratio), so the fit does not move the landmark
+// in the direction the drawing does not show:
+//  - "front only": z = the man's z times height_ratio;
+//  - "side only": x = the man's x times height_ratio (0 still for a midline point).
+// The height (y) is always the mark's row, read in the one view it is seen in.
+// NOTE: the scaling origin is the world origin: x = 0 is the midline in both the drawing's
+// frame and the man; z = 0 is the ear canal (porion) in the drawing's frame (the side view's
+// ear canal column) and in the man's Frankfurt frame.
+export function body_mark_fit_position(frame: FigureDrawingFrame, mark: FigureBodyMark, template_document: TabletDocument, height_ratio: number): V3 {
+  const drawn = body_mark_world_position(frame, mark);
+  if (body_mark_is_front_only(mark)) {
+    const man = template_named_vertex_world_position(template_document, mark.name);
+    return v3(drawn.x, drawn.y, man.z * height_ratio);
+  }
+  if (body_mark_is_side_only(mark) && !body_landmark_is_on_midline(mark.name)) {
+    const man = template_named_vertex_world_position(template_document, mark.name);
+    return v3(man.x * height_ratio, drawn.y, drawn.z);
+  }
+  return drawn;
+}
+
+// The drawing's body marks as body landmarks (targets in the world frame, as
+// body_mark_fit_position gives them), in BODY_LANDMARK_NAMES order, without the removed ones.
+// Throws when a name is missing or doubled: the fit would hold the body by fewer points than
+// asked.
+export function body_landmarks_of_figure_drawing(frame: FigureDrawingFrame, marks_file: FigureDrawingMarksFile, template_document: TabletDocument): BodyLandmark[] {
+  const height_ratio = figure_to_man_height_ratio(template_document, frame, marks_file);
   const body_landmarks: BodyLandmark[] = [];
   for (const name of BODY_LANDMARK_NAMES) {
     const marks = marks_file.body_marks.filter((mark) => mark.name === name);
     if (marks.length !== 1) throw new Error(`figure drawing marks: ${marks.length} marks named "${name}", needs exactly 1`);
     if (body_mark_is_removed(marks[0])) continue;
-    body_landmarks.push({ vertex_name: name, target_position: body_mark_world_position(frame, marks[0]) });
+    body_landmarks.push({ vertex_name: name, target_position: body_mark_fit_position(frame, marks[0], template_document, height_ratio) });
   }
   return body_landmarks;
 }
