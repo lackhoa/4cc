@@ -50,8 +50,9 @@ const INNER_WALL_SMALLEST_VISIBILITY_GAIN = 0.25;
 //   the surface again (and past half the wall's thickness, as outside).
 //   NOTE: the intent was to keep a surface that sees little only because it is in a deep
 //   fold (between toes, carpal bones packed together). The blind rule does not: it drops
-//   them (tmp/explore_outer_wall_blind.ts: toes and arm regions on the body skin, carpals,
-//   the thorax side of the ribs). Not used by the app for that reason.
+//   them (tmp/explore_outer_wall_blind.ts: toes and arm regions on the body skin, carpals),
+//   and with the wall-behind rule about 250 triangles of each middle rib go too (1037 trunk
+//   triangles whose better face sees out half its rays or more). Not used by the app.
 // `world_per_mm`: the mesh's units, 1 for mm, WORLD_PER_MM for the app's metres.
 export function outer_wall_of_triangles(corners: Float64Array, vertex_of_corner: Int32Array, triangle_count: number, world_per_mm: number): OuterWall {
   const cells = build_triangle_cells(corners, triangle_count);
