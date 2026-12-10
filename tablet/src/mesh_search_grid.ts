@@ -22,6 +22,8 @@
 import { V3, v3 } from "./math";
 import { ReferenceMesh } from "./reference";
 import { inward_facing_triangles } from "./mesh_outward_winding";
+import { outer_wall_of_triangles } from "./mesh_outer_wall";
+import { build_triangle_cells } from "./triangle_cells";
 
 // The part of a triangle a nearest point lies on.
 export type TriangleFeature = "face" | "vertex_a" | "vertex_b" | "vertex_c" | "edge_ab" | "edge_bc" | "edge_ca";
@@ -59,10 +61,6 @@ export type MeshSearchGrid = {
 
 export type MeshNearestPoint = { point: V3; triangle: number; distance: number; feature: TriangleFeature };
 
-// About this many cells per triangle; no axis has more than MAX_CELLS_PER_AXIS.
-const CELLS_PER_TRIANGLE = 2;
-const MAX_CELLS_PER_AXIS = 256;
-
 export function build_mesh_search_grid(mesh: ReferenceMesh): MeshSearchGrid {
   const triangle_count = mesh.triangle_positions.length / 3;
   const corners = new Float64Array(triangle_count * 9);
@@ -81,62 +79,49 @@ export function build_mesh_search_grid(mesh: ReferenceMesh): MeshSearchGrid {
     turn_triangle_round(corners, vertex_of_corner, triangle);
     turned_triangle_count++;
   }
+  return search_grid_of_wound_corners(corners, vertex_of_corner, triangle_count, turned_triangle_count);
+}
+
+// EXPERIMENT (plan-difference-shading.md, outer wall step; not used by the app): a search
+// grid over the outer wall only. The winding comes from what each face sees out
+// (mesh_outer_wall.ts) instead of mesh_outward_winding.ts, and the inner-wall triangles are
+// left out. `world_per_mm`: the mesh's units, 1 for mm, WORLD_PER_MM for the app's metres.
+export type OuterWallSearchGrid = { grid: MeshSearchGrid; dropped_triangle_count: number };
+export function build_outer_wall_search_grid(mesh: ReferenceMesh, world_per_mm: number): OuterWallSearchGrid {
+  const triangle_count = mesh.triangle_positions.length / 3;
+  const corners = new Float64Array(triangle_count * 9);
+  mesh.triangle_positions.forEach((position, corner) => {
+    corners[corner * 3] = position.x;
+    corners[corner * 3 + 1] = position.y;
+    corners[corner * 3 + 2] = position.z;
+  });
+  const vertex_of_corner = welded_vertex_of_corner(corners, triangle_count);
+  const outer_wall = outer_wall_of_triangles(corners, vertex_of_corner, triangle_count, world_per_mm);
+  const kept_count = triangle_count - outer_wall.dropped_triangle_count;
+  const kept_corners = new Float64Array(kept_count * 9);
+  const kept_vertex_of_corner = new Int32Array(kept_count * 3);
+  let kept = 0;
+  let turned_triangle_count = 0;
+  for (let triangle = 0; triangle < triangle_count; triangle++) {
+    if (outer_wall.is_dropped[triangle] === 1) continue;
+    kept_corners.set(corners.subarray(triangle * 9, triangle * 9 + 9), kept * 9);
+    kept_vertex_of_corner.set(vertex_of_corner.subarray(triangle * 3, triangle * 3 + 3), kept * 3);
+    if (outer_wall.is_turned[triangle] === 1) {
+      turn_triangle_round(kept_corners, kept_vertex_of_corner, kept);
+      turned_triangle_count++;
+    }
+    kept++;
+  }
+  const grid = search_grid_of_wound_corners(kept_corners, kept_vertex_of_corner, kept_count, turned_triangle_count);
+  return { grid, dropped_triangle_count: outer_wall.dropped_triangle_count };
+}
+
+// The grid over corners already wound to face out.
+function search_grid_of_wound_corners(corners: Float64Array, vertex_of_corner: Int32Array, triangle_count: number, turned_triangle_count: number): MeshSearchGrid {
   const face_normals = triangle_face_normals(corners, triangle_count);
   const pseudonormals = triangle_pseudonormals(corners, vertex_of_corner, face_normals, triangle_count);
-
-  let min_x = Infinity, min_y = Infinity, min_z = Infinity;
-  let max_x = -Infinity, max_y = -Infinity, max_z = -Infinity;
-  for (let at = 0; at < corners.length; at += 3) {
-    min_x = Math.min(min_x, corners[at]); max_x = Math.max(max_x, corners[at]);
-    min_y = Math.min(min_y, corners[at + 1]); max_y = Math.max(max_y, corners[at + 1]);
-    min_z = Math.min(min_z, corners[at + 2]); max_z = Math.max(max_z, corners[at + 2]);
-  }
-  // A little margin, so no corner sits on the far face of the last cell, and a flat mesh
-  // still has a volume to cut.
-  const margin = Math.max(max_x - min_x, max_y - min_y, max_z - min_z) * 0.001 + 1e-9;
-  min_x -= margin; min_y -= margin; min_z -= margin;
-  max_x += margin; max_y += margin; max_z += margin;
-  const volume = (max_x - min_x) * (max_y - min_y) * (max_z - min_z);
-  let cell_size = Math.cbrt(volume / (CELLS_PER_TRIANGLE * Math.max(triangle_count, 1)));
-  const longest_extent = Math.max(max_x - min_x, max_y - min_y, max_z - min_z);
-  cell_size = Math.max(cell_size, longest_extent / MAX_CELLS_PER_AXIS);
-  const cells_x = Math.max(1, Math.ceil((max_x - min_x) / cell_size));
-  const cells_y = Math.max(1, Math.ceil((max_y - min_y) / cell_size));
-  const cells_z = Math.max(1, Math.ceil((max_z - min_z) / cell_size));
-
-  // Each triangle goes into every cell its bounding box overlaps: count, then fill.
-  const cell_of = (value: number, origin: number, cell_count: number): number => Math.min(cell_count - 1, Math.max(0, Math.floor((value - origin) / cell_size)));
-  const triangle_cell_ranges = new Int32Array(triangle_count * 6);
-  const cell_counts = new Int32Array(cells_x * cells_y * cells_z + 1);
-  for (let triangle = 0; triangle < triangle_count; triangle++) {
-    const at = triangle * 9;
-    const low_i = cell_of(Math.min(corners[at], corners[at + 3], corners[at + 6]), min_x, cells_x);
-    const high_i = cell_of(Math.max(corners[at], corners[at + 3], corners[at + 6]), min_x, cells_x);
-    const low_j = cell_of(Math.min(corners[at + 1], corners[at + 4], corners[at + 7]), min_y, cells_y);
-    const high_j = cell_of(Math.max(corners[at + 1], corners[at + 4], corners[at + 7]), min_y, cells_y);
-    const low_k = cell_of(Math.min(corners[at + 2], corners[at + 5], corners[at + 8]), min_z, cells_z);
-    const high_k = cell_of(Math.max(corners[at + 2], corners[at + 5], corners[at + 8]), min_z, cells_z);
-    triangle_cell_ranges.set([low_i, high_i, low_j, high_j, low_k, high_k], triangle * 6);
-    for (let k = low_k; k <= high_k; k++) {
-      for (let j = low_j; j <= high_j; j++) {
-        for (let i = low_i; i <= high_i; i++) cell_counts[i + cells_x * (j + cells_y * k)]++;
-      }
-    }
-  }
-  const cell_starts = new Int32Array(cells_x * cells_y * cells_z + 1);
-  for (let cell = 0; cell < cells_x * cells_y * cells_z; cell++) cell_starts[cell + 1] = cell_starts[cell] + cell_counts[cell];
-  const cell_triangles = new Int32Array(cell_starts[cells_x * cells_y * cells_z]);
-  const cell_fill = cell_starts.slice(0, cells_x * cells_y * cells_z);
-  for (let triangle = 0; triangle < triangle_count; triangle++) {
-    const range = triangle * 6;
-    for (let k = triangle_cell_ranges[range + 4]; k <= triangle_cell_ranges[range + 5]; k++) {
-      for (let j = triangle_cell_ranges[range + 2]; j <= triangle_cell_ranges[range + 3]; j++) {
-        for (let i = triangle_cell_ranges[range]; i <= triangle_cell_ranges[range + 1]; i++) {
-          cell_triangles[cell_fill[i + cells_x * (j + cells_y * k)]++] = triangle;
-        }
-      }
-    }
-  }
+  // Each triangle goes into every cell its bounding box overlaps (triangle_cells.ts).
+  const cells = build_triangle_cells(corners, triangle_count);
   return {
     triangle_count,
     turned_triangle_count,
@@ -144,15 +129,15 @@ export function build_mesh_search_grid(mesh: ReferenceMesh): MeshSearchGrid {
     face_normals,
     edge_pseudonormals: pseudonormals.edge_pseudonormals,
     vertex_pseudonormals: pseudonormals.vertex_pseudonormals,
-    origin_x: min_x,
-    origin_y: min_y,
-    origin_z: min_z,
-    cell_size,
-    cells_x,
-    cells_y,
-    cells_z,
-    cell_starts,
-    cell_triangles,
+    origin_x: cells.origin_x,
+    origin_y: cells.origin_y,
+    origin_z: cells.origin_z,
+    cell_size: cells.cell_size,
+    cells_x: cells.cells_x,
+    cells_y: cells.cells_y,
+    cells_z: cells.cells_z,
+    cell_starts: cells.cell_starts,
+    cell_triangles: cells.cell_triangles,
     triangle_stamps: new Uint32Array(triangle_count),
     stamp: 0,
   };

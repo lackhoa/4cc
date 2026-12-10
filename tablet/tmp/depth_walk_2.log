@@ -1,0 +1,32 @@
+head_skin: 16004 triangles; grid build old 482 ms (8001 turned), new 2643 ms (4334 turned, 7365 dropped); samples from 7203 seeing triangles every 36; truth by parity against kept_outer_wall
+  depth mm | in: counted, old median / right sign, new median / right sign | out: counted, old median / right sign, new median / right sign | in, every step: count, old right sign, new right sign
+    0.5    | 183    -0.50 / 176      -0.50 / 182    | 189     0.50 / 188       0.50 / 189    | 201 193 200
+    1.5    | 187    -1.49 / 170      -1.50 / 186    | 185     1.50 / 184       1.50 / 185    | 201 182 199
+    3.0    | 184     0.00 / 69       -3.00 / 171    | 185     3.00 / 184       3.00 / 185    | 201 79 188
+    6.0    | 166     3.00 / 36       -5.24 / 135    | 182     6.00 / 182       6.00 / 182    | 201 43 147
+   10.0    | 151     7.00 / 19       -7.64 / 110    | 185    10.00 / 185      10.00 / 185    | 201 25 119
+   20.0    | 159    16.47 / 15      -14.82 / 113    | 192    19.89 / 192      19.89 / 192    | 201 16 117
+skull: 14999 triangles; grid build old 300 ms (2618 turned), new 1901 ms (1068 turned, 10683 dropped); samples from 2535 seeing triangles every 12; truth by parity against whole_mesh
+  depth mm | in: counted, old median / right sign, new median / right sign | out: counted, old median / right sign, new median / right sign | in, every step: count, old right sign, new right sign
+    0.5    | 207    -0.50 / 198      -0.50 / 204    | 211     0.50 / 211       0.50 / 207    | 212 201 208
+    1.5    | 194    -1.50 / 178      -1.50 / 185    | 211     1.50 / 211       1.50 / 209    | 212 185 195
+    3.0    | 178    -1.06 / 161      -2.91 / 168    | 210     3.00 / 210       3.00 / 209    | 212 163 189
+    6.0    |  87    -0.77 / 75       -2.93 / 74     | 212     6.00 / 212       6.00 / 211    | 212 75 169
+   10.0    |  52    -0.82 / 49       -3.30 / 50     | 211    10.00 / 211      10.00 / 209    | 212 51 153
+   20.0    |  32    -1.17 / 29       -2.25 / 31     | 211    19.48 / 210      19.48 / 208    | 212 29 147
+mandible: 8000 triangles; grid build old 86 ms (1812 turned), new 1184 ms (746 turned, 5000 dropped); samples from 2671 seeing triangles every 13; truth by parity against whole_mesh
+  depth mm | in: counted, old median / right sign, new median / right sign | out: counted, old median / right sign, new median / right sign | in, every step: count, old right sign, new right sign
+    0.5    | 206    -0.50 / 205      -0.50 / 204    | 206     0.50 / 206       0.50 / 206    | 206 205 204
+    1.5    | 203    -1.40 / 184      -1.50 / 198    | 206     1.50 / 206       1.50 / 206    | 206 184 198
+    3.0    | 183    -1.62 / 160      -2.07 / 177    | 206     3.00 / 206       3.00 / 206    | 206 164 189
+    6.0    | 141    -0.83 / 114      -2.18 / 130    | 206     5.92 / 206       5.92 / 206    | 206 116 145
+   10.0    |  96    -0.67 / 73       -1.74 / 93     | 205     9.47 / 205       9.47 / 205    | 206 74 98
+   20.0    |  23    -1.23 / 19       -1.71 / 22     | 206    17.56 / 206      17.56 / 206    | 206 19 23
+teeth: 5000 triangles; grid build old 77 ms (2499 turned), new 555 ms (2091 turned, 813 dropped); samples from 3755 seeing triangles every 18; truth by parity against whole_mesh
+  depth mm | in: counted, old median / right sign, new median / right sign | out: counted, old median / right sign, new median / right sign | in, every step: count, old right sign, new right sign
+    0.5    | 209    -0.50 / 209      -0.50 / 209    | 209     0.50 / 209       0.50 / 209    | 209 209 209
+    1.5    | 205    -1.35 / 203      -1.39 / 204    | 209     1.50 / 209       1.50 / 209    | 209 203 204
+    3.0    | 166    -1.60 / 158      -1.71 / 162    | 206     3.00 / 206       3.00 / 206    | 209 158 165
+    6.0    | 108    -1.28 / 104      -1.14 / 99     | 208     5.13 / 208       5.13 / 208    | 209 104 103
+   10.0    |  62    -0.64 / 62       -0.65 / 58     | 208     8.20 / 208       8.20 / 208    | 209 62 58
+   20.0    |  14    -0.56 / 14       -0.58 / 13     | 208    16.39 / 208      16.39 / 208    | 209 14 13

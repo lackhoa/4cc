@@ -1,0 +1,8 @@
+body_skin: 36540 triangles; grid build old 247 ms (2 turned), new 7937 ms (0 turned, 732 dropped); samples from 33723 seeing triangles every 168; truth by parity against kept_outer_wall
+  depth mm | in: counted, old median / right sign, new median / right sign | out: counted, old median / right sign, new median / right sign | in, every step: count, old right sign, new right sign
+    0.5    | 198    -0.50 / 197      -0.50 / 197    | 199     0.50 / 198       0.50 / 198    | 201 200 200
+    1.5    | 198    -1.50 / 197      -1.50 / 197    | 197     1.50 / 196       1.50 / 196    | 201 200 200
+    3.0    | 198    -3.00 / 197      -3.00 / 197    | 200     3.00 / 199       3.00 / 199    | 201 200 200
+    6.0    | 198    -6.00 / 197      -6.00 / 196    | 200     6.00 / 199       6.00 / 199    | 201 199 198
+   10.0    | 193   -10.00 / 191     -10.00 / 191    | 201    10.00 / 200      10.00 / 200    | 201 194 194
+   20.0    | 167   -20.00 / 167     -20.00 / 167    | 199    20.00 / 198      20.00 / 198    | 201 168 168

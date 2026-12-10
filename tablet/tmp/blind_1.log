@@ -1,0 +1,16 @@
+head_skin: 16004 triangles, outer wall in 2623 ms; 72 pieces (38 closed), 2 undecided
+  blind (best face < 0.1): 3459; distance to a seeing triangle (best >= 0.5) <1 / 1-3 / 3-6 / 6-12 / >12 mm: 36 / 2733 / 571 / 119 / 0
+  blind by object: Parietal region.l 221, Nasal region.r 201, Parietal region.r 195, Nasal region.l 192, Oral region.l 155, Oral region.r 150, Frontal region.r 125, Frontal region.l 119, Occipital region.r 113, Posterior auricular groove.l 113
+  pieces blind throughout: 4 (0 closed), 4 triangles
+  turned 8001; dropped 7365 (of the blind: 3459; dropped with best face >= 0.5: 68)
+  dropped by distance to a seeing triangle <1 / 1-3 / 3-6 / 6-12 / >12 mm: 142 / 6379 / 725 / 119 / 0
+  dropped by object: Oral region.l 390, Oral region.r 390, Nasal region.r 332, Frontal region.l 325, Frontal region.r 325, Nasal region.l 324, Orbital region.r 293, Orbital region.l 291, Parietal region.l 288, Parietal region.r 288
+  dropped more than 5 mm (centroid to centroid) from every kept triangle: 94; by object: Parietal region.l 21, Parietal region.r 21, Frontal region.l 19, Frontal region.r 19, Occipital region.l 7, Occipital region.r 7
+mandible: 8000 triangles, outer wall in 1202 ms; 29 pieces (18 closed), 14 undecided
+  blind (best face < 0.1): 4830; distance to a seeing triangle (best >= 0.5) <1 / 1-3 / 3-6 / 6-12 / >12 mm: 201 / 1380 / 2968 / 281 / 0
+  blind by object: mandible 4830
+  pieces blind throughout: 14 (4 closed), 870 triangles
+  turned 1650; dropped 5000 (of the blind: 4830; dropped with best face >= 0.5: 41)
+  dropped by distance to a seeing triangle <1 / 1-3 / 3-6 / 6-12 / >12 mm: 285 / 1464 / 2970 / 281 / 0
+  dropped by object: mandible 5000
+  dropped more than 5 mm (centroid to centroid) from every kept triangle: 1030; by object: mandible 1030

@@ -56,9 +56,9 @@ export function inward_facing_triangles(corners: Float64Array, vertex_of_corner:
   return is_inward;
 }
 
-type TrianglePieces = { piece: Int32Array; closed_pieces: Set<number> };
+export type TrianglePieces = { piece: Int32Array; closed_pieces: Set<number> };
 
-function pieces_of_triangles(vertex_of_corner: Int32Array, triangle_count: number): TrianglePieces {
+export function pieces_of_triangles(vertex_of_corner: Int32Array, triangle_count: number): TrianglePieces {
   let vertex_count = 0;
   for (const vertex of vertex_of_corner) vertex_count = Math.max(vertex_count, vertex + 1);
   // The triangles that use each undirected edge, and which way each walks it.
