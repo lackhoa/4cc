@@ -88,7 +88,6 @@ export type PlateViewsScene = {
   template_document: TabletDocument; // says which landmarks are midline landmarks
   landmarks_file: FitLandmarksFile;
   selected_landmark_index: number | null;
-  landmark_names_visible: boolean;
 };
 
 // What a page with editable marks is told. A drag changes `landmarks_file` of the scene
@@ -141,7 +140,6 @@ export type PlateMarksScene = {
   template_document: TabletDocument; // says which landmarks are midline landmarks
   landmarks: { name: string; template_point: TemplatePoint }[];
   selected_landmark_index: number | null;
-  landmark_names_visible: boolean;
   background_document: ShownDocument | null; // drawn in every view in the layout's background stroke color
 };
 
@@ -202,7 +200,6 @@ type PlateView = {
   // False while the view has not been fitted to a container of non-zero size (one inside a
   // closed <details> has none): it is fitted on its first draw that has a size.
   is_fitted_to_container: boolean;
-  hovered_landmark_index: number | null;
   add_candidate: AddCandidate | null; // under the pointer while adding is armed
   pointers: Map<number, V2>; // pointerId -> last position, canvas CSS pixels
   drag: PlateDrag | null;
@@ -337,7 +334,6 @@ function loomis_girl_plate_adapter(scene: () => PlateViewsScene): PlateViewsAdap
         template_document: plate_scene.template_document,
         landmarks: plate_scene.landmarks_file.landmarks,
         selected_landmark_index: plate_scene.selected_landmark_index,
-        landmark_names_visible: plate_scene.landmark_names_visible,
         background_document: null,
       };
     },
@@ -695,7 +691,8 @@ function draw_overlay_layer(state: PlateViewsState, view: PlateView): void {
     }
     // A landmark the adapter cannot place (its target is gone) has no mark to label.
     if (marks.length === 0) return;
-    if (is_selected || scene.landmark_names_visible || landmark_index === view.hovered_landmark_index) {
+    // Only the selected landmark's name is drawn; the page's list names the others.
+    if (is_selected) {
       labels.push({ text: is_missing_template_point ? `${landmark.name} (template point missing)` : landmark.name, image_pixel: marks[0].image_pixel, is_selected, style });
     }
   });
@@ -844,13 +841,8 @@ function attach_view_gestures(state: PlateViewsState, view: PlateView): void {
       }
       // No button down: say what a press here would grab.
       const mark = mark_under_pointer(state, view, canvas_point);
-      const hovered = mark === null ? null : mark.landmark_index;
       const can_drag = marks_can_be_dragged(state, view);
       canvas.style.cursor = mark !== null && can_drag ? "move" : midline_handle_is_under_pointer(state, view, canvas_point) ? "ew-resize" : "grab";
-      if (hovered !== view.hovered_landmark_index) {
-        view.hovered_landmark_index = hovered;
-        draw_overlay_layer(state, view);
-      }
       return;
     }
     const drag = view.drag;
@@ -893,8 +885,7 @@ function attach_view_gestures(state: PlateViewsState, view: PlateView): void {
   canvas.addEventListener("pointerup", pointer_gone);
   canvas.addEventListener("pointercancel", pointer_gone);
   canvas.addEventListener("pointerleave", () => {
-    if (view.hovered_landmark_index === null && view.add_candidate === null) return;
-    view.hovered_landmark_index = null;
+    if (view.add_candidate === null) return;
     view.add_candidate = null;
     draw_overlay_layer(state, view);
   });
@@ -950,7 +941,6 @@ export function start_plate_views(layout: PlateViewsLayout, pairs: PlateViewPair
       image_pixels_to_canvas_scale: 1,
       image_pixel_at_canvas_origin: { x: 0, y: 0 },
       is_fitted_to_container: false,
-      hovered_landmark_index: null,
       add_candidate: null,
       pointers: new Map(),
       drag: null,

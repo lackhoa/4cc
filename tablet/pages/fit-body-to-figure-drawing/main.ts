@@ -80,7 +80,6 @@ let model_message = ""; // the model pane's last load or save message
 // Saves run one after another, so an older one never lands after a newer one.
 let save_queue: Promise<void> = Promise.resolve();
 
-const names_checkbox = document.getElementById("landmark_names_visible") as HTMLInputElement;
 const fit_status = document.getElementById("fit_status")!;
 
 function page_marks_of_file(file: FigureDrawingMarksFile): PageMark[] {
@@ -215,7 +214,6 @@ const figure_drawing_adapter: PlateViewsAdapter = {
     template_document,
     landmarks: marks_file === null ? [] : page_marks.map((page_mark) => ({ name: page_mark_name(marks_file!, page_mark), template_point: { vertex: -1 } })),
     selected_landmark_index: selected_mark_index,
-    landmark_names_visible: names_checkbox.checked,
     background_document: null,
   }),
   image_pixel_from_world,
@@ -451,7 +449,6 @@ function selected_body_landmark_name(): BodyLandmarkName | null {
 const model_points_pane = start_model_points_pane(document.getElementById("model_view")!, {
   page_name: PAGE_NAME,
   template_document_name: TEMPLATE_DOCUMENT_NAME,
-  names_visible: () => names_checkbox.checked,
   selected_point_name: selected_body_landmark_name,
   on_point_selected: (vertex_name) => {
     if (marks_file === null) return;
@@ -580,7 +577,6 @@ function update_everything(): void {
 document.getElementById("undo_mark_edit_button")!.addEventListener("click", undo_mark_edit);
 document.getElementById("reset_marks_button")!.addEventListener("click", reset_marks);
 turned_marks_button.addEventListener("click", toggle_turned_marks);
-names_checkbox.addEventListener("change", update_everything);
 
 async function load_marks(): Promise<void> {
   const [loaded_marks_file, loomis_file] = await Promise.all([fetch_figure_drawing_marks_file(), fetch_fit_landmarks_file(LOOMIS_GIRL_FIT_LANDMARKS_NAME)]);

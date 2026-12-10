@@ -39,7 +39,6 @@ export type HeadModelScene = {
   document_revision: string; // any string that changes when the document does (the meshes are rebuilt then)
   landmarks: EditableLandmark[]; // a page's own landmark type: only `name` and `template_point` are read
   selected_landmark_index: number | null;
-  landmark_names_visible: boolean;
   skull_visible: boolean;
   is_picking_template_point: boolean; // the page is adding a landmark: a tap picks its template point
 };
@@ -152,7 +151,8 @@ export function start_head_model_pane(
     landmark_positions(scene).forEach((template_position, landmark_index) => {
       if (template_position === null) return;
       const is_selected = landmark_index === scene.selected_landmark_index;
-      if (!(is_selected || scene.landmark_names_visible)) return;
+      // Only the selected landmark's name is drawn.
+      if (!is_selected) return;
       // The name goes by the side nearer the camera, if the head does not hide it.
       const positions = template_position_is_on_midline(template_position) ? [template_position] : [template_position, mirrored_across_midline(template_position)];
       const eye = camera_eye(camera);

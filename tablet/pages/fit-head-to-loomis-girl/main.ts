@@ -46,7 +46,6 @@ let fit_count = 0; // counts the fits: the revision of `fitted`
 let marks_can_be_fitted = true;
 let failure_message = ""; // the last load or save that failed; cleared by the next save that works
 
-const names_checkbox = document.getElementById("landmark_names_visible") as HTMLInputElement;
 const skull_checkbox = document.getElementById("plate_skull_visible") as HTMLInputElement;
 const stiffness_slider = document.getElementById("fit_stiffness") as HTMLInputElement;
 const stiffness_value = document.getElementById("fit_stiffness_value")!;
@@ -152,7 +151,7 @@ const plate_views = start_loomis_girl_plate_views(
       marks: "shown", on_surface_skin_strokes_highlighted: false,
     },
   ],
-  () => ({ template_document, landmarks_file: editor.file, selected_landmark_index: editor.selected_landmark_index, landmark_names_visible: names_checkbox.checked }),
+  () => ({ template_document, landmarks_file: editor.file, selected_landmark_index: editor.selected_landmark_index }),
   {
     is_editable: () => landmarks_file_is_loaded,
     on_drag_started: editor.remember_for_undo,
@@ -174,7 +173,6 @@ const draw_head_model_pane = start_head_model_pane(
     document_revision: template_revision,
     landmarks: editor.file.landmarks,
     selected_landmark_index: editor.selected_landmark_index,
-    landmark_names_visible: names_checkbox.checked,
     skull_visible: skull_checkbox.checked,
     is_picking_template_point: editor.is_adding_landmark,
   }),
@@ -327,7 +325,6 @@ stiffness_slider.addEventListener("change", () => {
   editor.landmarks_edited();
 });
 
-names_checkbox.addEventListener("change", draw_everything);
 skull_checkbox.addEventListener("change", draw_head_model_pane); // the plate views listen to it themselves
 
 update_bottom_bar();

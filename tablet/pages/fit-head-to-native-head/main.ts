@@ -4,7 +4,7 @@
 // Works like fit-head-to-loomis-girl, with the native head in place of the plate: a
 // landmark is one point of the scan head plus its target on the native head, a vertex of
 // it or a fixed position. Top to bottom: the landmark bar (undo, reset, add, the selected
-// landmark's name and remove, names, the fit status), the fitted head over the native head
+// landmark's name and remove, the fit status), the fitted head over the native head
 // with the targets to drag (a new landmark's template point is picked there, on the red
 // lines; a target let go near a blue vertex is pinned to it) and the legend under them;
 // then, in the closed "More views" fold, the stiffness and skin sliders, the head model,
@@ -85,7 +85,6 @@ let unplaced_landmark_messages: string[] = [];
 let failure_message = ""; // the last load or save that failed; cleared by the next save that works
 let corrected_head_write_message = ""; // how the last "write head-corrected-trial" went; "" = not pressed yet
 
-const names_checkbox = document.getElementById("landmark_names_visible") as HTMLInputElement;
 const skull_checkbox = document.getElementById("plate_skull_visible") as HTMLInputElement;
 const stiffness_slider = document.getElementById("fit_stiffness") as HTMLInputElement;
 const stiffness_value = document.getElementById("fit_stiffness_value")!;
@@ -330,7 +329,6 @@ const native_head_views_adapter: PlateViewsAdapter = {
     template_document,
     landmarks: editor.file.landmarks,
     selected_landmark_index: editor.selected_landmark_index,
-    landmark_names_visible: names_checkbox.checked,
     background_document: native_head,
   }),
   image_pixel_from_world,
@@ -382,7 +380,6 @@ const draw_head_model_pane = start_head_model_pane(
     document_revision: template_revision,
     landmarks: editor.file.landmarks,
     selected_landmark_index: editor.selected_landmark_index,
-    landmark_names_visible: names_checkbox.checked,
     skull_visible: skull_checkbox.checked,
     is_picking_template_point: false,
   }),
@@ -556,7 +553,6 @@ stiffness_slider.addEventListener("change", () => {
   editor.landmarks_edited();
 });
 
-names_checkbox.addEventListener("change", draw_everything);
 write_corrected_head_button.addEventListener("click", () => void write_corrected_head_document());
 skull_checkbox.addEventListener("change", draw_head_model_pane); // the plate views listen to it themselves
 

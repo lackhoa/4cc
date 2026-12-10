@@ -75,7 +75,6 @@ const plate_views = start_loomis_girl_plate_views(
     template_document: template_document ?? scene_template_before_load,
     landmarks_file: landmarks_file ?? scene_landmarks_before_load,
     selected_landmark_index: null,
-    landmark_names_visible: false,
   }),
   null,
 );

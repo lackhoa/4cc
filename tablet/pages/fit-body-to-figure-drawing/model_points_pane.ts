@@ -33,7 +33,6 @@ import { ModelPointDrag, dragged_model_point_position } from "./model_point_drag
 export type ModelPointsPaneOptions = {
   page_name: string;
   template_document_name: string;
-  names_visible: () => boolean;
   selected_point_name: () => BodyLandmarkName | null;
   on_point_selected: (vertex_name: BodyLandmarkName) => void;
   // After the server saved a move made by a drag (not one made by move_point_to).
@@ -197,8 +196,8 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
         context.lineWidth = 1.5;
         context.stroke();
       }
-      const is_name_shown = is_selected || (options.names_visible() && !point.is_hidden);
-      if (is_name_shown) draw_point_name(context, point.vertex_name, screen, is_selected, NAME_COLORS);
+      // Only the selected point's name is drawn.
+      if (is_selected) draw_point_name(context, point.vertex_name, screen, is_selected, NAME_COLORS);
     }
   }
 
