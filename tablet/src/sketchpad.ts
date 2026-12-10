@@ -1859,7 +1859,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       body_mesh,
       layer_meshes_of_stored_side: layer_reference_meshes_of_stored_side,
       layer_meshes_of_mirrored_side: layer_reference_meshes_of_mirrored_side,
-      is_mirrored_document: tablet_document.is_mirrored_across_midline === true,
     };
     const difference_shading_meshes_by_layer = new Map<Layer, DifferenceShadingMeshes>();
     for (const layer of ALL_LAYERS) {

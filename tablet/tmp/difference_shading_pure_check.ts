@@ -84,7 +84,7 @@ const empty_mesh = reference_mesh_from_positions([], []);
 const no_layer_meshes = new Map<Layer, ReferenceMesh>();
 const skin_draw: DifferenceShadingReferences = {
   page_meshes_layer: "skin", reference_mesh: head_skin, body_mesh: body_skin,
-  layer_meshes_of_stored_side: no_layer_meshes, layer_meshes_of_mirrored_side: no_layer_meshes, is_mirrored_document: false,
+  layer_meshes_of_stored_side: no_layer_meshes, layer_meshes_of_mirrored_side: no_layer_meshes,
 };
 const same_meshes = (a: ReferenceMesh[], b: ReferenceMesh[]): boolean => a.length === b.length && a.every((mesh, index) => mesh === b[index]);
 check(same_meshes(difference_shading_meshes_of_layer(skin_draw, "skin").stored_side, [head_skin, body_skin]), "skin-draw: skin against head and body skin");
@@ -94,17 +94,16 @@ const skull_draw_mirrored: DifferenceShadingReferences = {
   page_meshes_layer: "skull", reference_mesh: head_skin, body_mesh: body_skin,
   layer_meshes_of_stored_side: new Map<Layer, ReferenceMesh>([["skull", trunk_stored], ["arm", arm_stored], ["leg", empty_mesh]]),
   layer_meshes_of_mirrored_side: new Map<Layer, ReferenceMesh>([["skull", trunk_mirrored], ["arm", arm_mirrored]]),
-  is_mirrored_document: true,
 };
+// Each side against both sides' layer meshes (skin-draw's skull layer keeps the trunk's
+// reference bones of both sides in its stored-side mesh).
 const skull_layer = difference_shading_meshes_of_layer(skull_draw_mirrored, "skull");
-check(same_meshes(skull_layer.stored_side, [head_skin, body_skin, trunk_stored]), "skull-draw, mirrored document: skull's stored side");
-check(same_meshes(skull_layer.mirrored_side, [head_skin, body_skin, trunk_mirrored]), "skull-draw, mirrored document: skull's mirrored side");
+check(same_meshes(skull_layer.stored_side, [head_skin, body_skin, trunk_stored, trunk_mirrored]), "skull-draw: skull's stored side");
+check(same_meshes(skull_layer.mirrored_side, [head_skin, body_skin, trunk_stored, trunk_mirrored]), "skull-draw: skull's mirrored side");
 const arm_layer = difference_shading_meshes_of_layer(skull_draw_mirrored, "arm");
-check(same_meshes(arm_layer.stored_side, [arm_stored]) && same_meshes(arm_layer.mirrored_side, [arm_mirrored]), "skull-draw, mirrored document: each arm side against its own side");
+check(same_meshes(arm_layer.stored_side, [arm_stored, arm_mirrored]) && same_meshes(arm_layer.mirrored_side, [arm_stored, arm_mirrored]), "skull-draw: each arm side against both arms");
 check(difference_shading_meshes_of_layer(skull_draw_mirrored, "leg").stored_side.length === 0, "a mesh with no triangles is left out");
 check(difference_shading_meshes_of_layer(skull_draw_mirrored, "skin").stored_side.length === 0, "skull-draw: skin against nothing");
-const skull_draw_not_mirrored = { ...skull_draw_mirrored, is_mirrored_document: false };
-check(same_meshes(difference_shading_meshes_of_layer(skull_draw_not_mirrored, "arm").stored_side, [arm_stored, arm_mirrored]), "document not mirrored: the stored side against both arms");
 
 // 4. Several meshes: the nearest one decides, with its sign.
 const two_grids = [mesh_search_grid_of(head_skin), mesh_search_grid_of(body_skin)];

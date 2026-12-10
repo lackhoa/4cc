@@ -52,9 +52,6 @@ export type DifferenceShadingReferences = {
   body_mesh: ReferenceMesh | null;
   layer_meshes_of_stored_side: ReadonlyMap<Layer, ReferenceMesh>;
   layer_meshes_of_mirrored_side: ReadonlyMap<Layer, ReferenceMesh>;
-  // A document mirrored across the midline draws its mirrored side itself; one that is not
-  // has both sides as drawn lines, all on the stored side.
-  is_mirrored_document: boolean;
 };
 
 // What a patch on one layer is measured against, on each side; an empty list = nothing,
@@ -62,24 +59,26 @@ export type DifferenceShadingReferences = {
 export type DifferenceShadingMeshes = { stored_side: ReferenceMesh[]; mirrored_side: ReferenceMesh[] };
 
 // Plan Q6: the meshes the page has for the layer. The page's reference and body meshes count
-// on both sides; a layer's own meshes, one per side, each on its own side. On a document that
-// is not mirrored the stored side has the patches of both sides, so it is measured against
-// both sides' meshes. A mesh with no triangles is left out (nothing to measure to).
+// on both sides; so do a layer's own meshes, both of them, on both sides: the nearest one
+// wins, and a far one costs little (surface_difference_mm asks the nearest box first).
+// A layer's "stored side" mesh is not always the stored side alone: on skin-draw the skull
+// layer's stored-side mesh holds the trunk's reference bones of both sides (and the midline
+// imported bones, which have no mirrored-side copy), its mirrored-side mesh only the
+// imported bones of that side. On a document that is not mirrored the stored side has the
+// patches of both sides anyway. A mesh with no triangles is left out (nothing to measure to).
 export function difference_shading_meshes_of_layer(references: DifferenceShadingReferences, layer: Layer): DifferenceShadingMeshes {
   const both_sides: ReferenceMesh[] = [];
   if (references.page_meshes_layer === layer) {
     if (references.reference_mesh !== null) both_sides.push(references.reference_mesh);
     if (references.body_mesh !== null) both_sides.push(references.body_mesh);
   }
-  const stored_side = [...both_sides];
-  const mirrored_side = [...both_sides];
   const stored_side_mesh = references.layer_meshes_of_stored_side.get(layer);
   const mirrored_side_mesh = references.layer_meshes_of_mirrored_side.get(layer);
-  if (stored_side_mesh !== undefined) stored_side.push(stored_side_mesh);
-  if (mirrored_side_mesh !== undefined) mirrored_side.push(mirrored_side_mesh);
-  if (!references.is_mirrored_document && mirrored_side_mesh !== undefined) stored_side.push(mirrored_side_mesh);
+  if (stored_side_mesh !== undefined) both_sides.push(stored_side_mesh);
+  if (mirrored_side_mesh !== undefined) both_sides.push(mirrored_side_mesh);
   const has_triangles = (mesh: ReferenceMesh): boolean => mesh.triangle_positions.length > 0;
-  return { stored_side: stored_side.filter(has_triangles), mirrored_side: mirrored_side.filter(has_triangles) };
+  const meshes = both_sides.filter(has_triangles);
+  return { stored_side: meshes, mirrored_side: [...meshes] };
 }
 
 // One search grid per mesh, built the first time a patch is measured against it (a mesh
