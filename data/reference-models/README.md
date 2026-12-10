@@ -26,6 +26,16 @@ looks like. There is no lip region: "Oral region" covers both lips and the skin 
 them, and the border of the red lip is not marked. The tablet `skin-draw` page colors
 the mouth regions.
 
+## `z-anatomy-head-{skin_head,skull,mandible}.measuring.obj`
+
+Measuring copies (plan-difference-shading.md step 8): the head skin, skull and mandible
+with the inner walls, rims and cavity walls taken out, every kept triangle wound to face
+out. Same vertex lines as the original (so they sit exactly on it), same frame, `o` lines
+kept. Difference shading on skin-draw and skull-draw measures against these; the pages
+still draw the originals. Made once by `tablet/tmp/make_head_measuring_copies.ts`
+(voxel flood of the outside, see its header); tested by
+`tablet/tmp/measuring_copy_depth_walk_check.ts`. Remake them if an original changes.
+
 ## `z-anatomy-body-skeleton.obj`, `z-anatomy-body-skin.obj`
 
 The rest of the same Z-Anatomy body below the head (plan-body-reference-model.md, exported

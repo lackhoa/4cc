@@ -1,8 +1,8 @@
 // Reference meshes the drawing pages (src/drawing_pages.ts) put behind the drawing, in
 // the skull's Frankfurt frame (mm * WORLD_PER_MM, same as the skull-* pages). Each takes
 // the page name, which only labels the console errors of a missing mesh.
-import { RawObjMesh, ReferenceMesh, TriangleRange, fetch_reference_text, frankfurt_coordinates, parse_obj_mesh_raw, reference_mesh_from_positions, reference_mesh_with_untrusted_inside_sign } from "./reference";
-import { Skull, WORLD_PER_MM, load_eyeball, load_mandible, load_skull, load_teeth_upper } from "./reference_skull_view";
+import { FrankfurtFrame, RawObjMesh, ReferenceMesh, TriangleRange, fetch_reference_text, frankfurt_coordinates, measuring_copy_name, parse_obj_mesh_raw, reference_mesh_facing_out, reference_mesh_from_positions, reference_mesh_with_untrusted_inside_sign } from "./reference";
+import { MANDIBLE_NAME, SKULL_NAME, Skull, WORLD_PER_MM, load_eyeball, load_mandible, load_skull, load_teeth_upper } from "./reference_skull_view";
 import { V3, v3, v3_scale } from "./math";
 import { ImportedMesh, LandmarkFit } from "./document";
 import { imported_mesh_vertex_placement_of_landmark_fits } from "./landmark_fit";
@@ -19,14 +19,19 @@ function reference_mesh_from_skull_frame_mesh(mesh: Skull): ReferenceMesh {
   return reference_mesh_from_positions(mesh.positions.map((p) => v3_scale(p, WORLD_PER_MM)), mesh.triangle_indices);
 }
 
-// The meshes' triangles in order; each mesh's triangle ranges with an untrusted inside sign
-// move along with its triangles.
+// The meshes' triangles in order; each mesh's triangle ranges with an untrusted inside sign,
+// and its ranges facing out, move along with its triangles. Measuring copies are not
+// concatenated here (the caller builds the measuring mesh of the whole).
 function concatenate_reference_meshes(meshes: ReferenceMesh[]): ReferenceMesh {
   const triangle_ranges_with_untrusted_inside_sign: TriangleRange[] = [];
+  const triangle_ranges_facing_out: TriangleRange[] = [];
   let first_triangle_of_mesh = 0;
   for (const mesh of meshes) {
     for (const range of mesh.triangle_ranges_with_untrusted_inside_sign ?? []) {
       triangle_ranges_with_untrusted_inside_sign.push({ first_triangle: first_triangle_of_mesh + range.first_triangle, triangle_count: range.triangle_count });
+    }
+    for (const range of mesh.triangle_ranges_facing_out ?? []) {
+      triangle_ranges_facing_out.push({ first_triangle: first_triangle_of_mesh + range.first_triangle, triangle_count: range.triangle_count });
     }
     first_triangle_of_mesh += mesh.triangle_colors.length;
   }
@@ -35,7 +40,22 @@ function concatenate_reference_meshes(meshes: ReferenceMesh[]): ReferenceMesh {
     triangle_normals: meshes.flatMap((mesh) => mesh.triangle_normals),
     triangle_colors: meshes.flatMap((mesh) => mesh.triangle_colors),
     triangle_ranges_with_untrusted_inside_sign,
+    triangle_ranges_facing_out,
   };
+}
+
+// A mesh's measuring copy (ReferenceMesh measuring_mesh) in the skull's Frankfurt frame,
+// marked as facing out; null when it is missing or unreadable.
+async function load_measuring_copy_in_skull_frame(page_name: string, mesh_name: string, frame: FrankfurtFrame): Promise<ReferenceMesh | null> {
+  const copy_name = measuring_copy_name(mesh_name);
+  const obj_text = await fetch_reference_text(`/reference/${copy_name}.obj`);
+  const raw = obj_text === null ? null : parse_obj_mesh_raw(obj_text);
+  if (raw === null) {
+    console.error(`${page_name}: ${copy_name} mesh missing or unreadable; measured against ${mesh_name} itself (its difference shading stays plain)`);
+    return null;
+  }
+  const positions_world = raw.positions.map((p) => v3_scale(frankfurt_coordinates(frame, p), WORLD_PER_MM));
+  return reference_mesh_facing_out(reference_mesh_from_positions(positions_world, raw.triangle_indices));
 }
 
 // Arm and leg bones by name (ARM_BONE_NAMES, LEG_BONE_NAMES): in limb_bone_names.ts, which the
@@ -295,23 +315,35 @@ export async function load_body_skin_mesh(page_name: string): Promise<ReferenceM
 // The skull and the mandible (its lower teeth with it) have inner walls: their triangles are
 // marked as having an untrusted inside sign (ReferenceMesh, plan-difference-shading.md Q7 A);
 // the upper teeth are not.
+// Difference shading measures against the measuring mesh (plan step 8): the skull's and the
+// mandible's measuring copies (outer wall only) and the upper teeth as they are. A copy
+// that did not load is replaced there by its mesh, untrusted as above.
 export async function load_skull_mandible_teeth_mesh(page_name: string): Promise<ReferenceMesh | null> {
   const skull = await load_skull(page_name);
   if (skull === null) return null;
-  const [mandible, teeth_upper] = await Promise.all([load_mandible(page_name, skull.frame), load_teeth_upper(page_name, skull.frame)]);
+  const [mandible, teeth_upper, skull_copy, mandible_copy] = await Promise.all([
+    load_mandible(page_name, skull.frame),
+    load_teeth_upper(page_name, skull.frame),
+    load_measuring_copy_in_skull_frame(page_name, SKULL_NAME, skull.frame),
+    load_measuring_copy_in_skull_frame(page_name, MANDIBLE_NAME, skull.frame),
+  ]);
   const meshes_with_inside_sign_trust = [
-    { mesh: skull, has_untrusted_inside_sign: true },
-    { mesh: mandible, has_untrusted_inside_sign: true },
-    { mesh: teeth_upper, has_untrusted_inside_sign: false },
+    { mesh: skull, has_untrusted_inside_sign: true, measuring_copy: skull_copy },
+    { mesh: mandible, has_untrusted_inside_sign: true, measuring_copy: mandible_copy },
+    { mesh: teeth_upper, has_untrusted_inside_sign: false, measuring_copy: null },
   ];
   const meshes: ReferenceMesh[] = [];
-  for (const { mesh, has_untrusted_inside_sign } of meshes_with_inside_sign_trust) {
+  const measuring_meshes: ReferenceMesh[] = [];
+  for (const { mesh, has_untrusted_inside_sign, measuring_copy } of meshes_with_inside_sign_trust) {
     if (mesh === null) continue;
-    const reference_mesh = reference_mesh_from_skull_frame_mesh(mesh);
-    if (has_untrusted_inside_sign) meshes.push(reference_mesh_with_untrusted_inside_sign(reference_mesh));
-    else meshes.push(reference_mesh);
+    let reference_mesh = reference_mesh_from_skull_frame_mesh(mesh);
+    if (has_untrusted_inside_sign) reference_mesh = reference_mesh_with_untrusted_inside_sign(reference_mesh);
+    meshes.push(reference_mesh);
+    measuring_meshes.push(measuring_copy ?? reference_mesh);
   }
-  return concatenate_reference_meshes(meshes);
+  const skull_mandible_teeth = concatenate_reference_meshes(meshes);
+  if (skull_copy === null && mandible_copy === null) return skull_mandible_teeth;
+  return { ...skull_mandible_teeth, measuring_mesh: concatenate_reference_meshes(measuring_meshes) };
 }
 
 // The eyeball mesh has no landmarks of its own: the skull is loaded for

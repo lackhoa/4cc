@@ -1,0 +1,167 @@
+=== tmp/difference_shading_pure_check.ts
+difference shading: search grid over 12 triangles (0 turned to face out) built in 0 ms
+difference shading: search grid over 12 triangles (0 turned to face out) built in 0 ms
+difference shading: search grid over 12 triangles (0 turned to face out) built in 0 ms
+difference shading: search grid over 24 triangles (0 turned to face out) built in 0 ms
+all checks pass
+exit=0
+=== tmp/difference_shading_reference_outside_check.ts
+head skin (z-anatomy-head-skin_head): 16004 triangles; edges {"consistent":22922,"flipped":0,"boundary":112,"non_manifold":528}
+    as in the file: 71/151 sampled triangles face inward
+    search grid: 8001 triangles turned round (grid built in 393 ms), then 22/151 face inward
+    turned in 44 objects (41 ending .l, 3 ending .r): Angle of mouth.l, Anterior notch of auricle.l, Antihelix.l, Antihelix.r, Antitragus.l, Apex of auricle.l, Auricular region.l, Auricular tubercle.l, ...
+body skin (z-anatomy-body-skin): 36540 triangles; edges {"consistent":54042,"flipped":0,"boundary":1524,"non_manifold":4}
+    as in the file: 0/151 sampled triangles face inward
+    search grid: 2 triangles turned round (grid built in 274 ms), then 0/151 face inward
+    turned in 2 objects (1 ending .l, 1 ending .r): Dorsal surfaces of digits of foot.l, Dorsal surfaces of digits of foot.r
+skull (z-anatomy-head-skull): 14999 triangles; edges {"consistent":22307,"flipped":2,"boundary":84,"non_manifold":77}
+    as in the file: 44/152 sampled triangles face inward
+    search grid: 2618 triangles turned round (grid built in 341 ms), then 19/152 face inward
+    turned in 1 objects (0 ending .l, 0 ending .r): skull
+mandible (z-anatomy-head-mandible): 8000 triangles; edges {"consistent":11919,"flipped":0,"boundary":6,"non_manifold":52}
+    as in the file: 73/151 sampled triangles face inward
+    search grid: 1812 triangles turned round (grid built in 101 ms), then 51/151 face inward
+    turned in 1 objects (0 ending .l, 0 ending .r): mandible
+upper teeth (z-anatomy-head-teeth-upper): 5000 triangles; edges {"consistent":7495,"flipped":0,"boundary":4,"non_manifold":2}
+    as in the file: 76/152 sampled triangles face inward
+    search grid: 2499 triangles turned round (grid built in 34 ms), then 2/152 face inward
+    turned in 1 objects (0 ending .l, 0 ending .r): teeth-upper
+skull + mandible + upper teeth joined (mm): 27999 triangles; edges {"consistent":41721,"flipped":2,"boundary":94,"non_manifold":131}
+    as in the file: 61/151 sampled triangles face inward
+    search grid: 6929 triangles turned round (grid built in 909 ms), then 43/151 face inward
+    turned in 3 objects (0 ending .l, 0 ending .r): skull, mandible, teeth-upper
+    the same joined in metres: 6929 triangles turned round
+trunk bones (body skeleton): 39663 triangles; edges {"consistent":59333,"flipped":0,"boundary":38,"non_manifold":79}
+    as in the file: 3/151 sampled triangles face inward
+    search grid: 43 triangles turned round (grid built in 436 ms), then 3/151 face inward
+    turned in 3 objects (0 ending .l, 0 ending .r): Sacrum, Vertebra T8, Xiphoid process
+arm bones .l (body skeleton): 9030 triangles; edges {"consistent":13540,"flipped":0,"boundary":4,"non_manifold":2}
+    as in the file: 1/101 sampled triangles face inward
+    search grid: 2 triangles turned round (grid built in 51 ms), then 1/101 face inward
+    turned in 1 objects (1 ending .l, 0 ending .r): Humerus.l
+arm bones .r (body skeleton): 9030 triangles; edges {"consistent":13540,"flipped":0,"boundary":4,"non_manifold":2}
+    as in the file: 1/101 sampled triangles face inward
+    search grid: 2 triangles turned round (grid built in 39 ms), then 1/101 face inward
+    turned in 1 objects (0 ending .l, 1 ending .r): Humerus.r
+leg bones .l (body skeleton): 11110 triangles; edges {"consistent":16665,"flipped":0,"boundary":0,"non_manifold":0}
+    as in the file: 1/101 sampled triangles face inward
+    search grid: 0 triangles turned round (grid built in 48 ms), then 1/101 face inward
+leg bones .r (body skeleton): 11110 triangles; edges {"consistent":16665,"flipped":0,"boundary":0,"non_manifold":0}
+    as in the file: 1/101 sampled triangles face inward
+    search grid: 0 triangles turned round (grid built in 49 ms), then 1/101 face inward
+(checks took 9.8 s)
+head skin shell: 364 sampled triangles on the outer wall (332 others: inner wall, rim, folds of the ear); the signed surface difference at each depth below the outer wall:
+    0.5 mm in: 356/364 read inside, median -0.50 mm, range -0.50 .. 0.45
+    1.0 mm in: 338/364 read inside, median -1.00 mm, range -1.00 .. 0.98
+    1.4 mm in: 325/364 read inside, median -1.40 mm, range -1.40 .. 1.39
+    1.6 mm in: 327/364 read inside, median -1.38 mm, range -1.60 .. 1.31
+    2.0 mm in: 338/364 read inside, median -0.99 mm, range -2.00 .. 1.84
+    2.5 mm in: 349/364 read inside, median -0.49 mm, range -2.50 .. 2.16
+    2.9 mm in: 344/364 read inside, median -0.09 mm, range -2.90 .. 2.42
+    3.1 mm in: 123/364 read inside, median 0.11 mm, range -3.10 .. 2.55
+    4.0 mm in: 96/364 read inside, median 1.01 mm, range -4.00 .. 3.75
+    6.0 mm in: 68/364 read inside, median 3.00 mm, range -6.00 .. 4.77
+   10.0 mm in: 41/364 read inside, median 6.94 mm, range -10.00 .. 7.91
+   20.0 mm in: 28/364 read inside, median 14.47 mm, range -16.88 .. 19.22
+exit=0
+=== tmp/difference_shading_search_grid_check.ts
+ok   z-anatomy-head-skin_head.obj: 16004 triangles, grid 29x34x34 cells (6.63 mm), build 373.4 ms, query 69.4 us (within 10 mm 14.0 us, up to 300 mm off 511 us; walk 824 us), 3000 points, 0 mismatches, largest distance difference 2.0e-14 mm
+ok   z-anatomy-head-skull.obj: 14999 triangles, grid 27x37x31 cells (5.56 mm), build 373.3 ms, query 68.2 us (within 10 mm 11.4 us, up to 300 mm off 533 us; walk 590 us), 3000 points, 0 mismatches, largest distance difference 2.0e-14 mm
+ok   z-anatomy-body-skin.obj: 36540 triangles, grid 42x19x96 cells (16.32 mm), build 223.1 ms, query 25.2 us (within 10 mm 13.0 us, up to 300 mm off 125 us; walk 1313 us), 3000 points, 0 mismatches, largest distance difference 2.3e-13 mm
+all ok
+exit=0
+=== tmp/check_difference_shading_untrusted_meshes.ts
+skull-zanatomy: 0 imported meshes, 0 landmark fits
+check-difference-shading-untrusted-meshes: loaded z-anatomy-body-skin, 36540 triangles
+check-difference-shading-untrusted-meshes: loaded z-anatomy-body-skeleton, 79943 triangles
+skull-draw reference mesh: 27999 triangles = skull 14999 + mandible 8000 + upper teeth 5000; untrusted ranges [{"first_triangle":0,"triangle_count":14999},{"first_triangle":14999,"triangle_count":8000}]
+difference shading: search grid over 7891 triangles (0 turned to face out) built in 104 ms
+difference shading: search grid over 36540 triangles (2 turned to face out) built in 260 ms
+difference shading: search grid over 16004 triangles (8003 turned to face out) built in 346 ms
+difference shading: search grid over 11888 triangles (2499 turned to face out) built in 491 ms
+difference shading: search grid over 39663 triangles (43 turned to face out) built in 445 ms
+difference shading: search grid over 27999 triangles (6929 turned to face out) built in 832 ms
+difference shading: search grid over 39663 triangles (43 turned to face out) built in 379 ms
+difference shading: search grid over 11888 triangles (2499 turned to face out) built in 515 ms
+difference shading: search grid over 9030 triangles (2 turned to face out) built in 29 ms
+difference shading: search grid over 9030 triangles (2 turned to face out) built in 28 ms
+
+source                     page       layer  step mm  untrusted (blue)  measured +  measured -
+head skin                  skin-draw  skin        -6                 0         111         191
+head skin                  skin-draw  skin        -3                 0          85         217
+head skin                  skin-draw  skin      -0.5                 0           2         300
+head skin                  skin-draw  skin         0                 0         102         200
+head skin                  skin-draw  skin      +0.5                 0         164         138
+head skin                  skin-draw  skin        +3                 0         167         135
+head skin                  skin-draw  skin        +6                 0         171         131
+body skin                  skin-draw  skin        -6                 0           1         301
+body skin                  skin-draw  skin        -3                 0           1         301
+body skin                  skin-draw  skin      -0.5                 0           1         301
+body skin                  skin-draw  skin         0                 0         206          96
+body skin                  skin-draw  skin      +0.5                 0         300           2
+body skin                  skin-draw  skin        +3                 0         296           6
+body skin                  skin-draw  skin        +6                 0         294           8
+skull                      skull-draw skull       -6                 0          92         215
+skull                      skull-draw skull       -3                 0          45         262
+skull                      skull-draw skull     -0.5                 0          19         288
+skull                      skull-draw skull        0                 0          77         230
+skull                      skull-draw skull     +0.5                 0         104         203
+skull                      skull-draw skull       +3                 0         110         197
+skull                      skull-draw skull       +6                 0         129         178
+mandible                   skull-draw skull       -6                 0          90         218
+mandible                   skull-draw skull       -3                 0          41         267
+mandible                   skull-draw skull     -0.5                 0          20         288
+mandible                   skull-draw skull        0                 0          90         218
+mandible                   skull-draw skull     +0.5                 0         119         189
+mandible                   skull-draw skull       +3                 0         127         181
+mandible                   skull-draw skull       +6                 0         164         144
+upper teeth                skull-draw skull       -6                 0         158         155
+upper teeth                skull-draw skull       -3                 0          80         233
+upper teeth                skull-draw skull     -0.5                 0          19         294
+upper teeth                skull-draw skull        0                 0         204         109
+upper teeth                skull-draw skull     +0.5                 0         283          30
+upper teeth                skull-draw skull       +3                 0         207         106
+upper teeth                skull-draw skull       +6                 0         207         106
+trunk bones                skull-draw skull       -6                 0          55         246
+trunk bones                skull-draw skull       -3                 0          27         274
+trunk bones                skull-draw skull     -0.5                 0           9         292
+trunk bones                skull-draw skull        0                 0         199         102
+trunk bones                skull-draw skull     +0.5                 0         295           6
+trunk bones                skull-draw skull       +3                 0         288          13
+trunk bones                skull-draw skull       +6                 0         277          24
+skull                      skin-draw  skull       -6                 0          92         215
+skull                      skin-draw  skull       -3                 0          45         262
+skull                      skin-draw  skull     -0.5                 0          19         288
+skull                      skin-draw  skull        0                 0          77         230
+skull                      skin-draw  skull     +0.5                 0         104         203
+skull                      skin-draw  skull       +3                 0         110         197
+skull                      skin-draw  skull       +6                 0         129         178
+mandible                   skin-draw  skull       -6                 0          90         218
+mandible                   skin-draw  skull       -3                 0          41         267
+mandible                   skin-draw  skull     -0.5                 0          20         288
+mandible                   skin-draw  skull        0                 0          90         218
+mandible                   skin-draw  skull     +0.5                 0         119         189
+mandible                   skin-draw  skull       +3                 0         127         181
+mandible                   skin-draw  skull       +6                 0         164         144
+trunk bones                skin-draw  skull       -6                 0          55         246
+trunk bones                skin-draw  skull       -3                 0          27         274
+trunk bones                skin-draw  skull     -0.5                 0           9         292
+trunk bones                skin-draw  skull        0                 0         199         102
+trunk bones                skin-draw  skull     +0.5                 0         295           6
+trunk bones                skin-draw  skull       +3                 0         288          13
+trunk bones                skin-draw  skull       +6                 0         277          24
+arm bones (stored side)    skull-draw arm         -6                 0          60         241
+arm bones (stored side)    skull-draw arm         -3                 0          19         282
+arm bones (stored side)    skull-draw arm       -0.5                 0           4         297
+arm bones (stored side)    skull-draw arm          0                 0         201         100
+arm bones (stored side)    skull-draw arm       +0.5                 0         296           5
+arm bones (stored side)    skull-draw arm         +3                 0         271          30
+arm bones (stored side)    skull-draw arm         +6                 0         265          36
+arm bones (mirrored side)  skull-draw arm         -6                 0          63         238
+arm bones (mirrored side)  skull-draw arm         -3                 0          26         275
+arm bones (mirrored side)  skull-draw arm       -0.5                 0           4         297
+arm bones (mirrored side)  skull-draw arm          0                 0         188         113
+arm bones (mirrored side)  skull-draw arm       +0.5                 0         295           6
+arm bones (mirrored side)  skull-draw arm         +3                 0         272          29
+arm bones (mirrored side)  skull-draw arm         +6                 0         271          30
+exit=0

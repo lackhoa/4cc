@@ -1,0 +1,36 @@
+z-anatomy-head-skin_head: 16004 triangles, grid 238x276x248 voxels of 1 mm
+large ball (6 mm): cavity flood 2891577 voxels from 4/4 inside points (the others are nearer the surface than the radius); voxels of both floods: 0
+  grown back: voxels in both: 0 (given to the cavity)
+pieces reached by the 2 mm ball and not the 6 mm one: 61; the largest (volume / opening, mm):
+  volume     1310 mm3  opening    780 mm2  ratio     1.7                         -> recess (outside)  middle (-0, -58, -109)
+  volume      110 mm3  opening     91 mm2  ratio     1.2                         -> recess (outside)  middle (-63, 2, -45)
+  volume      107 mm3  opening     93 mm2  ratio     1.2                         -> recess (outside)  middle (64, 3, -45)
+  volume      107 mm3  opening     78 mm2  ratio     1.4                         -> recess (outside)  middle (70, 2, -29)
+  volume       94 mm3  opening     78 mm2  ratio     1.2                         -> recess (outside)  middle (-70, 2, -29)
+  volume       51 mm3  opening     68 mm2  ratio     0.8                         -> recess (outside)  middle (-78, 15, -3)
+  volume       44 mm3  opening     60 mm2  ratio     0.7                         -> recess (outside)  middle (77, 17, -8)
+  volume       27 mm3  opening     15 mm2  ratio     1.8                         -> recess (outside)  middle (21, -78, -11)
+  volume       27 mm3  opening     37 mm2  ratio     0.7                         -> recess (outside)  middle (81, 11, 6)
+  volume       26 mm3  opening     15 mm2  ratio     1.7                         -> recess (outside)  middle (-21, -79, -11)
+  volume       16 mm3  opening     21 mm2  ratio     0.8                         -> recess (outside)  middle (-7, -103, -51)
+  volume       16 mm3  opening     22 mm2  ratio     0.7                         -> recess (outside)  middle (7, -103, -51)
+  volume       16 mm3  opening     28 mm2  ratio     0.6                         -> recess (outside)  middle (-81, 8, 8)
+  volume       13 mm3  opening     16 mm2  ratio     0.8                         -> recess (outside)  middle (74, 6, -17)
+  volume       13 mm3  opening     21 mm2  ratio     0.6                         -> recess (outside)  middle (0, 10, 107)
+  0 cavities (0 mm3), 61 recesses (2088 mm3)
+inside points in the outside: 0/4
+kept 7891/16004 triangles, 47.2% of the area; 3955 turned to face the outside; 129 consistently wound pieces (0 without a vote)
+  outside on both sides (thin parts): 0; turned against their own side by their piece's vote: 4 (0.00% of the kept area)
+  regions keeping the least of their area:
+    Posterior auricular groove.l             6.0% of 663 mm2
+    Posterior auricular groove.r             8.0% of 663 mm2
+    Tubercle of upper lip.l                  16.8% of 52 mm2
+    Tubercle of upper lip.r                  16.8% of 52 mm2
+    Philtrum.l                               20.8% of 182 mm2
+    Philtrum.r                               20.8% of 182 mm2
+    Angle of mouth.r                         22.7% of 227 mm2
+    Angle of mouth.l                         22.7% of 227 mm2
+    Labial commissure.l                      24.0% of 588 mm2
+    Nasolabial sulcus.r                      24.3% of 468 mm2
+wrote ../data/reference-models/z-anatomy-head-skin_head.measuring.obj: 5400 vertices, 7891 triangles (head_skin)
+(took 8.6 s)

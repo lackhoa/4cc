@@ -10,6 +10,13 @@
 // the triangle's outward face normal (the search grid's, turned to face out) by +-0.5, 3, 6 mm.
 // Expected: head skin / skull / mandible nearly all untrusted; the others nearly all measured,
 // + outward and - inward.
+// Since plan step 8 (measuring copies, ReferenceMesh measuring_mesh) the pages measure the
+// head skin, skull and mandible against their copies, so nothing is untrusted any more (0 in
+// every row) and their rows are measured, with mixed signs: the samples here are every
+// triangle of the drawn mesh, inner walls and rims included, stepped along the drawn mesh's
+// own turned normals, so half of them are not on the outer wall the copy measures. The
+// copies' own test is tmp/measuring_copy_depth_walk_check.ts. The untrusted marking stays
+// as the fallback for a copy that does not load.
 // fetch("/reference/<file>") is answered from ../data/reference-models/. Run from tablet/:
 //   npx --no-install tsx tmp/check_difference_shading_untrusted_meshes.ts
 import { readFileSync } from "node:fs";

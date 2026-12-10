@@ -1,6 +1,6 @@
 // The Z-Anatomy skin mesh as a reference mesh, with the skin regions that are worth
 // telling apart colored.
-import { REFERENCE_COLOR, ReferenceMesh, fetch_reference_text, frankfurt_coordinates, parse_obj_mesh_raw, reference_mesh_from_positions, reference_mesh_with_untrusted_inside_sign } from "./reference";
+import { REFERENCE_COLOR, ReferenceMesh, fetch_reference_text, frankfurt_coordinates, measuring_copy_name, parse_obj_mesh_raw, reference_mesh_facing_out, reference_mesh_from_positions, reference_mesh_with_untrusted_inside_sign } from "./reference";
 import { SKIN_NAME, WORLD_PER_MM, load_skull } from "./reference_skull_view";
 import { Rgb } from "./vertex_sink";
 import { v3_scale } from "./math";
@@ -23,8 +23,16 @@ const skin_region_colors: Record<string, Rgb> = {
 // The head's skin (the same scan as the skull, so it sits on it without alignment) in the
 // skull's Frankfurt frame, world units (plan-skin-over-skull-study.md Q5). `page_name`
 // goes into the error messages.
+// Difference shading measures against the skin's measuring copy (the outer wall only,
+// ReferenceMesh measuring_mesh, plan-difference-shading.md step 8); without it (it did not
+// load) against the skin itself, whose untrusted inside sign then leaves the patch plain.
 export async function load_skin_reference_mesh(page_name: string): Promise<ReferenceMesh | null> {
-  const [skull, obj_text] = await Promise.all([load_skull(page_name), fetch_reference_text(`/reference/${SKIN_NAME}.obj`)]);
+  const measuring_copy = measuring_copy_name(SKIN_NAME);
+  const [skull, obj_text, measuring_obj_text] = await Promise.all([
+    load_skull(page_name),
+    fetch_reference_text(`/reference/${SKIN_NAME}.obj`),
+    fetch_reference_text(`/reference/${measuring_copy}.obj`),
+  ]);
   if (skull === null || obj_text === null) return null;
   const raw = parse_obj_mesh_raw(obj_text);
   if (raw === null) {
@@ -35,5 +43,12 @@ export async function load_skin_reference_mesh(page_name: string): Promise<Refer
   const triangle_colors = raw.triangle_object_names.map((name) => skin_region_colors[name.replace(/\.[lr]$/, "")] ?? REFERENCE_COLOR);
   // The head skin is 72 closed slabs with inner walls: its surface difference cannot be
   // trusted below the surface (ReferenceMesh, plan-difference-shading.md Q7 A).
-  return reference_mesh_with_untrusted_inside_sign(reference_mesh_from_positions(positions_world, raw.triangle_indices, triangle_colors));
+  const skin = reference_mesh_with_untrusted_inside_sign(reference_mesh_from_positions(positions_world, raw.triangle_indices, triangle_colors));
+  const measuring_raw = measuring_obj_text === null ? null : parse_obj_mesh_raw(measuring_obj_text);
+  if (measuring_raw === null) {
+    console.error(`${page_name}: ${measuring_copy} mesh missing or unreadable; the head skin's difference shading stays plain`);
+    return skin;
+  }
+  const measuring_positions_world = measuring_raw.positions.map((p) => v3_scale(frankfurt_coordinates(skull.frame, p), WORLD_PER_MM));
+  return { ...skin, measuring_mesh: reference_mesh_facing_out(reference_mesh_from_positions(measuring_positions_world, measuring_raw.triangle_indices)) };
 }

@@ -73,6 +73,11 @@ export function build_mesh_search_grid(mesh: ReferenceMesh): MeshSearchGrid {
   // round (mesh_outward_winding.ts); the drawn mesh is not changed.
   const vertex_of_corner = welded_vertex_of_corner(corners, triangle_count);
   const is_inward = inward_facing_triangles(corners, vertex_of_corner, triangle_count);
+  // Triangles already wound to face out (a measuring copy, ReferenceMesh) stay as they are:
+  // a copy is an open sheet, whose pieces the winding fix can only guess by ray votes.
+  for (const range of mesh.triangle_ranges_facing_out ?? []) {
+    for (let triangle = range.first_triangle; triangle < range.first_triangle + range.triangle_count; triangle++) is_inward[triangle] = false;
+  }
   let turned_triangle_count = 0;
   for (let triangle = 0; triangle < triangle_count; triangle++) {
     if (!is_inward[triangle]) continue;
