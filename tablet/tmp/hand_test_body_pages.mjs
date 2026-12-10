@@ -74,29 +74,19 @@ try {
     return { x: rectangle.left + (image_pixel.x - origin_x) * scale, y: rectangle.top + (image_pixel.y - origin_y) * scale };
   }
 
-  // The page point of a model point in a model view (fitted, orthographic); the side view's
-  // depth direction is found by where the orange square is.
-  async function page_point_of_model_point(view_id, position) {
-    return await page.$eval(`#${view_id}`, (element, position, centre, height_world) => {
+  // The page point of a model point in the model pane's straight view ("front" or "side", as
+  // its Front and Side buttons set it: orthographic, MODEL_FITTED_HEIGHT over the pane's
+  // height). Front: screen right is +x; side (from the figure's left): screen right is -z.
+  async function page_point_of_model_point(view, position) {
+    return await page.$eval("#model_view", (element, view, position, centre, height_world) => {
       const r = element.getBoundingClientRect();
       const world_units_per_pixel = height_world / element.clientHeight;
       const y = r.top + element.clientHeight / 2 - (position.y - centre.y) / world_units_per_pixel;
-      if (view_id_is_front(element)) return { x: r.left + element.clientWidth / 2 + (position.x - centre.x) / world_units_per_pixel, y };
-      const canvas = element.querySelectorAll("canvas")[1];
-      const context = canvas.getContext("2d");
-      const ratio = canvas.width / element.clientWidth;
-      for (const sign of [-1, 1]) {
-        const x_in_view = element.clientWidth / 2 + sign * (position.z - centre.z) / world_units_per_pixel;
-        const pixel = context.getImageData(Math.round(x_in_view * ratio), Math.round((y - r.top) * ratio), 1, 1).data;
-        // orange #ff8c1a, or magenta #ff3df0 when the point is selected
-        const is_orange = pixel[0] > 200 && pixel[1] > 100 && pixel[1] < 180 && pixel[2] < 90;
-        const is_magenta = pixel[0] > 200 && pixel[1] < 100 && pixel[2] > 200;
-        if (is_orange || is_magenta) return { x: r.left + x_in_view, y };
-      }
-      return null;
-      function view_id_is_front(view_element) { return view_element.id === "model_front_view"; }
-    }, position, MODEL_FITTED_CENTRE, MODEL_FITTED_HEIGHT);
+      if (view === "front") return { x: r.left + element.clientWidth / 2 + (position.x - centre.x) / world_units_per_pixel, y };
+      return { x: r.left + element.clientWidth / 2 - (position.z - centre.z) / world_units_per_pixel, y };
+    }, view, position, MODEL_FITTED_CENTRE, MODEL_FITTED_HEIGHT);
   }
+  const model_pane_picture = async () => (await (await page.$("#model_view")).screenshot({ encoding: "base64" }));
 
   async function drag(from, to, { steps = 12, before_release = null } = {}) {
     await page.mouse.move(from.x, from.y);
@@ -118,7 +108,7 @@ try {
   await open_marks_page();
   const layout = await page.evaluate(() => ({
     scroll_height: document.documentElement.scrollHeight,
-    views: ["figure_front_view", "figure_side_view", "model_front_view", "model_side_view"].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return `${id} ${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`; }),
+    views: ["figure_front_view", "figure_side_view", "model_view"].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return `${id} ${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`; }),
     warning_frame: [...document.body.querySelectorAll("*")].filter((element) => getComputedStyle(element).position === "fixed").map((element) => `${element.tagName} ${element.className} ${element.textContent.slice(0, 40)}`),
   }));
   console.log(`layout: ${layout.views.join("; ")}; page height ${layout.scroll_height}`);
@@ -216,11 +206,39 @@ try {
   paths = differing_paths(marks_before, read_marks());
   check(paths.length === 1 && paths[0] === "frame_marks.front_midline_column_pixels", `midline handle drag: changed ${paths.join(", ")} ${marks_before.frame_marks.front_midline_column_pixels} -> ${read_marks().frame_marks.front_midline_column_pixels}`);
 
-  // 9. a model point (knee) dragged in the model's front view, then its side view; a picture mid-drag
+  // 9. the model pane. A drag that starts on a point not selected turns the model and moves
+  // no point; a tap selects the knee; the knee dragged in the front view, then in the side
+  // view; a picture mid-drag.
   let template_before = read_template();
   let knee_vertex = vertex_named(template_before, "knee");
-  from = await page_point_of_model_point("model_front_view", knee_vertex.position);
-  check(from !== null, `model knee in the front view at ${JSON.stringify(from)}`);
+  await page.click("#model_front_button");
+  await wait(300);
+  await page.screenshot({ path: path.join(picture_directory, "figure-marks.model-points.front.png") });
+  // The selection is the drawing's too (the knee was selected by the drags above): select
+  // the navel first, by a tap on it, so the knee is not selected.
+  const navel_point_in_front_view = await page_point_of_model_point("front", vertex_named(template_before, "navel_height").position);
+  await page.mouse.click(navel_point_in_front_view.x, navel_point_in_front_view.y);
+  await wait(300);
+  check((await selected_name()) === "navel_height", `a tap on the model's navel_height selected the drawing's ${await selected_name()}`);
+  // NOTE: a picture of the pane scrolls it into view: page points are taken after it.
+  const pane_before_turn = await model_pane_picture();
+  from = await page_point_of_model_point("front", knee_vertex.position);
+  console.log(`model knee in the front view at ${JSON.stringify(from)}`);
+  await drag(from, { x: from.x + 60, y: from.y + 10 });
+  await wait(500);
+  check((await model_pane_picture()) !== pane_before_turn, "a drag from the knee while it is not selected turned the model: the pane's picture changed");
+  check(differing_paths(template_before, read_template()).length === 0, "that drag moved no point: the template is unchanged");
+  await page.screenshot({ path: path.join(picture_directory, "figure-marks.model-points.turned.png") });
+  await page.click("#model_side_button");
+  await wait(300);
+  await page.screenshot({ path: path.join(picture_directory, "figure-marks.model-points.side.png") });
+  await page.click("#model_front_button");
+  await wait(300);
+  check((await model_pane_picture()) === pane_before_turn, "Front puts the camera back: the pane's picture is as before the turn");
+  from = await page_point_of_model_point("front", knee_vertex.position);
+  await page.mouse.click(from.x, from.y);
+  await wait(300);
+  check((await selected_name()) === "knee", `a tap on the model's knee selected the drawing's ${await selected_name()}`);
   saved = model_save();
   await drag(from, { x: from.x + 5, y: from.y + 6 }, { before_release: () => page.screenshot({ path: path.join(picture_directory, "figure-marks.model-points.dragging-knee.png") }) });
   let answer = await saved;
@@ -230,30 +248,36 @@ try {
   paths = differing_paths(template_before, template_after);
   const knee_vertex_index = template_before.document.vertices.findIndex((vertex) => vertex.name === "knee");
   check(paths.length >= 1 && paths.every((p) => p.startsWith(`document.vertices.${knee_vertex_index}.position.`)) && !paths.some((p) => p.endsWith(".z")), `model front drag changed only knee's ${paths.join(", ")}; now ${JSON.stringify(vertex_named(template_after, "knee").position)}`);
-  check((await selected_name()) === "knee", `model drag selected the drawing's ${await selected_name()}`);
+  check((await selected_name()) === "knee", `after the model drag the drawing's ${await selected_name()} is still selected`);
   await page.screenshot({ path: path.join(picture_directory, "figure-marks.model-points.knee-moved.png") });
   const template_after_front = template_after;
 
   knee_vertex = vertex_named(template_after, "knee");
-  from = await page_point_of_model_point("model_side_view", knee_vertex.position);
-  check(from !== null, `model knee in the side view at ${JSON.stringify(from)}`);
-  if (from !== null) {
-    saved = model_save();
-    await drag(from, { x: from.x + 6, y: from.y });
-    answer = await saved;
-    check(answer.ok(), `model side drag: POST answered ${answer.status()}`);
-    await wait(300);
-    paths = differing_paths(template_after_front, read_template());
-    check(paths.length >= 1 && paths.every((p) => p.startsWith(`document.vertices.${knee_vertex_index}.position.`)) && !paths.some((p) => p.endsWith(".x")), `model side drag changed only knee's ${paths.join(", ")}`);
-    saved = model_save();
-    await page.click("#undo_mark_edit_button");
-    await saved;
-    await wait(300);
-    check(differing_paths(template_after_front, read_template()).length === 0, "undo of the model side drag put the point back");
-  }
+  await page.click("#model_side_button");
+  await wait(300);
+  from = await page_point_of_model_point("side", knee_vertex.position);
+  console.log(`model knee in the side view at ${JSON.stringify(from)}`);
+  saved = model_save();
+  await drag(from, { x: from.x + 6, y: from.y });
+  answer = await saved;
+  check(answer.ok(), `model side drag: POST answered ${answer.status()}`);
+  await wait(300);
+  paths = differing_paths(template_after_front, read_template());
+  check(paths.length >= 1 && paths.every((p) => p === `document.vertices.${knee_vertex_index}.position.z`), `model side drag changed only knee's ${paths.join(", ")}: z ${knee_vertex.position.z} -> ${vertex_named(read_template(), "knee").position.z} (screen right is the back: z goes down)`);
+  await page.screenshot({ path: path.join(picture_directory, "figure-marks.model-points.knee-moved-in-side-view.png") });
+  saved = model_save();
+  await page.click("#undo_mark_edit_button");
+  await saved;
+  await wait(300);
+  check(differing_paths(template_after_front, read_template()).length === 0, "undo of the model side drag put the point back");
   // A midline model point dragged sideways in the front view keeps x = 0.
+  await page.click("#model_front_button");
+  await wait(300);
   const navel = vertex_named(read_template(), "navel_height");
-  from = await page_point_of_model_point("model_front_view", navel.position);
+  from = await page_point_of_model_point("front", navel.position);
+  await page.mouse.click(from.x, from.y);
+  await wait(300);
+  check((await selected_name()) === "navel_height", `a tap on the model's navel_height selected the drawing's ${await selected_name()}`);
   saved = model_save();
   await drag(from, { x: from.x + 15, y: from.y + 4 });
   await saved;
@@ -330,11 +354,15 @@ try {
   await wait(500);
   await page.screenshot({ path: path.join(picture_directory, "try-body-fit.front-for-the-hand.png") });
   check(console_errors.length === 0, `no console errors on the trial page ${JSON.stringify(console_errors)}`);
+} catch (error) {
+  console.log(`FAIL the test stopped: ${error?.stack ?? error}`);
+  failures += 1;
 } finally {
-  await browser.close();
+  // The files first: closing the browser can throw (a locked profile file on Windows).
   fs.writeFileSync(marks_path, marks_bytes_before);
   fs.writeFileSync(template_path, template_bytes_before);
   console.log("put the marks file and the template document back as they were");
+  await browser.close().catch((error) => console.log(`closing the browser failed: ${error}`));
 }
 console.log(failures === 0 ? "all checks passed" : `${failures} checks FAILED`);
 process.exitCode = failures === 0 ? 0 : 1;

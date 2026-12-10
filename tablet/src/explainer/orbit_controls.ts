@@ -5,11 +5,15 @@
 
 import { OrbitCamera, camera_orbit, camera_pan, camera_world_units_per_pixel, camera_zoom } from "../camera";
 
-export function attach_orbit_controls(canvases: HTMLCanvasElement[], camera: OrbitCamera, on_change: () => void): void {
+// `claim_press`, when given, is asked first on every press: true = the press is the
+// caller's (a drag of a point, say) and neither orbits nor pans; the caller handles it,
+// pointer capture included.
+export function attach_orbit_controls(canvases: HTMLCanvasElement[], camera: OrbitCamera, on_change: () => void, claim_press?: (event: PointerEvent) => boolean): void {
   for (const canvas of canvases) {
     let last: { x: number; y: number } | null = null;
     let is_panning = false;
     canvas.addEventListener("pointerdown", (event) => {
+      if (claim_press !== undefined && claim_press(event)) return;
       last = { x: event.clientX, y: event.clientY };
       is_panning = event.button === 1;
       if (is_panning) event.preventDefault(); // no browser autoscroll on middle button

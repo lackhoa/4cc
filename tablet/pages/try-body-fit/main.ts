@@ -10,7 +10,7 @@
 import "../../pages.css";
 import { BODY_LANDMARK_NAMES, BodyLandmark } from "../../src/body_landmarks";
 import { BodyFit, LegPose, head_distance_from_head_only_fit, measure_limb_bones, midline_check, posed_body_landmarks, solve_body_fit } from "../../src/body_fit";
-import { OrbitCamera, camera_eye, camera_orthographic_view_projection, camera_view_projection, default_camera } from "../../src/camera";
+import { OrbitCamera, camera_drawn_view_projection, camera_eye, default_camera } from "../../src/camera";
 import { TabletDocument, empty_document } from "../../src/document";
 import { load_body_skeleton_obj_world, load_skull_mandible_teeth_mesh } from "../../src/drawing_page_meshes";
 import { attach_orbit_controls } from "../../src/explainer/orbit_controls";
@@ -22,7 +22,7 @@ import { thin_plate_warp_point } from "../../src/landmark_fit";
 import { FitLandmarksFile, LOOMIS_GIRL_FIT_LANDMARKS_NAME, fetch_fit_landmarks_file } from "../../src/loomis_girl_plate";
 import { V2, V3, v3, v3_length, v3_sub } from "../../src/math";
 import { apply_document_state } from "../../src/persistence";
-import { create_translucent_mesh, draw_mesh_translucent, draw_mesh_translucent_writing_depth, set_translucent_mesh } from "../../src/render";
+import { create_translucent_mesh, draw_mesh_solid, draw_mesh_translucent, set_translucent_mesh } from "../../src/render";
 import { mesh_vertices_of, screen_pixel_of_world } from "../../src/bone_mesh_vertices";
 import { RawObjMesh } from "../../src/reference";
 
@@ -206,8 +206,7 @@ function draw_marks(width: number, height: number): void {
   if (!marks_checkbox.checked || fit_inputs === null) return;
   // NOTE: camera_screen_projector is perspective only, so the marks are projected through
   // the same matrix the bones are drawn with.
-  let m = camera_view_projection(camera, width / height);
-  if (camera.is_orthographic === true) m = camera_orthographic_view_projection(camera, width / height);
+  const m = camera_drawn_view_projection(camera, width / height);
   const project = (p: V3): V2 => screen_pixel_of_world(m, width, height, p);
   for (const target of posed) {
     const drawn_target = fit_inputs.drawn.find((landmark) => landmark.vertex_name === target.vertex_name)!.target_position;
@@ -242,11 +241,9 @@ function draw_body_view(): void {
   gl.clearColor(0.078, 0.086, 0.11, 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   if (height === 0) return;
-  let view_projection = camera_view_projection(camera, width / height);
-  if (camera.is_orthographic === true) view_projection = camera_orthographic_view_projection(camera, width / height);
-  const eye = camera_eye(camera);
-  draw_mesh_translucent_writing_depth(fitted_mesh, view_projection, eye, 0);
-  if (unwarped_checkbox.checked) draw_mesh_translucent(unwarped_mesh, view_projection, eye);
+  const view_projection = camera_drawn_view_projection(camera, width / height);
+  draw_mesh_solid(fitted_mesh, view_projection);
+  if (unwarped_checkbox.checked) draw_mesh_translucent(unwarped_mesh, view_projection, camera_eye(camera));
   draw_marks(width, height);
 }
 

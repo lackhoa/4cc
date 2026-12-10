@@ -1050,6 +1050,7 @@ export type TranslucentMesh = {
   vertices: Float32Array; // unsorted, FLOATS_PER_TRANSLUCENT_VERTEX per vertex, triangle list
   sorted_vertices: Float32Array; // same triangles, back to front for sorted_eye
   sorted_eye: V3 | null; // eye the upload in `buffer` was sorted for; null = needs a sort
+  is_uploaded: boolean; // `buffer` holds the current triangles, sorted or not
 };
 
 export function create_translucent_mesh(gl: WebGLRenderingContext): TranslucentMesh {
@@ -1070,6 +1071,7 @@ export function create_translucent_mesh(gl: WebGLRenderingContext): TranslucentM
     vertices: new Float32Array(0),
     sorted_vertices: new Float32Array(0),
     sorted_eye: null,
+    is_uploaded: false,
   };
 }
 
@@ -1078,6 +1080,7 @@ export function set_translucent_mesh(mesh: TranslucentMesh, vertices: Float32Arr
   mesh.vertices = vertices;
   mesh.sorted_vertices = new Float32Array(vertices.length);
   mesh.sorted_eye = null;
+  mesh.is_uploaded = false;
 }
 
 function sort_translucent_mesh(mesh: TranslucentMesh, eye: V3): void {
@@ -1102,12 +1105,20 @@ function sort_translucent_mesh(mesh: TranslucentMesh, eye: V3): void {
   gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
   gl.bufferData(gl.ARRAY_BUFFER, mesh.sorted_vertices, gl.DYNAMIC_DRAW);
   mesh.sorted_eye = { x: eye.x, y: eye.y, z: eye.z };
+  mesh.is_uploaded = true;
+}
+
+function sort_translucent_mesh_if_eye_moved(mesh: TranslucentMesh, eye: V3): void {
+  const eye_moved = mesh.sorted_eye === null
+    || mesh.sorted_eye.x !== eye.x || mesh.sorted_eye.y !== eye.y || mesh.sorted_eye.z !== eye.z;
+  if (eye_moved) sort_translucent_mesh(mesh, eye);
 }
 
 // Draws over the current framebuffer contents (call after the opaque geometry); depth
 // test on so opaque things in front still hide it, depth writes off.
 export function draw_mesh_translucent(mesh: TranslucentMesh, view_projection: Mat4, eye: V3, clip: ClipPlane | null = null): void {
-  draw_translucent_mesh_triangles(mesh, view_projection, eye, clip, false, 0);
+  sort_translucent_mesh_if_eye_moved(mesh, eye);
+  draw_translucent_mesh_triangles(mesh, view_projection, clip, false, 0);
 }
 
 // The same draw with depth writes on, so what is drawn later and lies behind this mesh is
@@ -1115,21 +1126,33 @@ export function draw_mesh_translucent(mesh: TranslucentMesh, view_projection: Ma
 // many depth units, so a later mesh lying ON its surface (strokes on the surface they bound)
 // wins the depth test instead of z-fighting.
 export function draw_mesh_translucent_writing_depth(mesh: TranslucentMesh, view_projection: Mat4, eye: V3, depth_offset: number): void {
-  draw_translucent_mesh_triangles(mesh, view_projection, eye, null, true, depth_offset);
+  sort_translucent_mesh_if_eye_moved(mesh, eye);
+  draw_translucent_mesh_triangles(mesh, view_projection, null, true, depth_offset);
 }
 
 // The same draw with the depth test off: the mesh shows through everything drawn before
 // it (markers that must stay visible inside or behind a surface).
 export function draw_mesh_translucent_on_top(mesh: TranslucentMesh, view_projection: Mat4, eye: V3): void {
-  draw_translucent_mesh_triangles(mesh, view_projection, eye, null, false, 0, false);
+  sort_translucent_mesh_if_eye_moved(mesh, eye);
+  draw_translucent_mesh_triangles(mesh, view_projection, null, false, 0, false);
 }
 
-function draw_translucent_mesh_triangles(mesh: TranslucentMesh, view_projection: Mat4, eye: V3, clip: ClipPlane | null, writes_depth: boolean, depth_offset: number, depth_tested = true): void {
+// A mesh whose every vertex has alpha 1, drawn with depth: as draw_mesh_translucent_writing_depth
+// but without sorting the triangles for the eye (the depth test alone orders opaque
+// triangles), so turning a big mesh (the man's bones) costs no sort per frame.
+export function draw_mesh_solid(mesh: TranslucentMesh, view_projection: Mat4): void {
+  if (!mesh.is_uploaded) {
+    const gl = mesh.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW);
+    mesh.is_uploaded = true;
+  }
+  draw_translucent_mesh_triangles(mesh, view_projection, null, true, 0);
+}
+
+function draw_translucent_mesh_triangles(mesh: TranslucentMesh, view_projection: Mat4, clip: ClipPlane | null, writes_depth: boolean, depth_offset: number, depth_tested = true): void {
   const vertex_count = mesh.vertices.length / FLOATS_PER_TRANSLUCENT_VERTEX;
   if (vertex_count === 0) return;
-  const eye_moved = mesh.sorted_eye === null
-    || mesh.sorted_eye.x !== eye.x || mesh.sorted_eye.y !== eye.y || mesh.sorted_eye.z !== eye.z;
-  if (eye_moved) sort_translucent_mesh(mesh, eye);
   const gl = mesh.gl;
   gl.useProgram(mesh.program);
   gl.uniformMatrix4fv(mesh.u_view_projection, false, view_projection);

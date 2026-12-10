@@ -186,3 +186,19 @@ export function camera_orthographic_view_projection(camera: OrbitCamera, aspect:
   const half_height = camera.distance * Math.tan(FOV_Y / 2);
   return mat4_multiply(mat4_orthographic(half_height * aspect, half_height, NEAR, FAR), view);
 }
+
+// The matrix the camera is drawn with: orthographic when it says so, else perspective.
+export function camera_drawn_view_projection(camera: OrbitCamera, aspect: number): Mat4 {
+  if (camera.is_orthographic === true) return camera_orthographic_view_projection(camera, aspect);
+  return camera_view_projection(camera, aspect);
+}
+
+// The way from `point` toward the camera that sees it: along the camera's line of sight
+// (orthographic), or toward the eye, which is `distance` away (perspective; Infinity for
+// orthographic, whose eye is at no particular place).
+export function camera_direction_toward_eye(camera: OrbitCamera, point: V3): { direction: V3; distance: number } {
+  const eye = camera_eye(camera);
+  if (camera.is_orthographic === true) return { direction: v3_normalize(v3_sub(eye, camera.pivot)), distance: Infinity };
+  const to_eye = v3_sub(eye, point);
+  return { direction: v3_normalize(to_eye), distance: Math.hypot(to_eye.x, to_eye.y, to_eye.z) };
+}

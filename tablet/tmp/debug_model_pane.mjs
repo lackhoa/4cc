@@ -16,7 +16,7 @@ try {
   console.log(await page.evaluate(() => [...document.querySelectorAll(".model_view canvas")].map((canvas) => `${canvas.width}x${canvas.height} css ${canvas.clientWidth}x${canvas.clientHeight}`).join("; ")));
   // A resize redraws at once; read the bone canvas in the same task, before it is presented.
   console.log(await page.evaluate(() => {
-    const canvas = document.querySelector("#model_front_view canvas");
+    const canvas = document.querySelector("#model_view canvas");
     const gl = canvas.getContext("webgl");
     window.dispatchEvent(new Event("resize"));
     const pixels = new Uint8Array(canvas.width * canvas.height * 4);

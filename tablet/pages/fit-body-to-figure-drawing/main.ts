@@ -7,9 +7,10 @@
 // views' midline handle.
 // Every drag is saved to fit-landmarks/figure-drawing-body.json when it ends; nothing is
 // saved until the file (or the starting marks, when the server has none) has loaded.
-// Beside the drawing, the model pane (model_points_pane.ts, plan-body-landmarks.md Q8 = A)
-// shows the man's side of each body landmark, the named points of the template document, on
-// his unwarped bones; a drag there saves that one point into documents/<template>.json.
+// Beside the drawing, the model pane (model_points_pane.ts, plan-body-landmarks.md Q8 = A,
+// Q13 = A) shows the man's side of each body landmark, the named points of the template
+// document, on his unwarped bones, in one view that turns; a tap selects a point (and its
+// mark), a drag of the selected point saves that one point into documents/<template>.json.
 // Undo covers both kinds of edit; "reset" resets the drawing's marks only.
 // URL parameter: template=<document> (default skull-zanatomy, the main model; a worktree
 // without the 18 points passes tmp-body-landmarks-with-points).
@@ -308,7 +309,7 @@ function selected_body_landmark_name(): BodyLandmarkName | null {
   return marks_file.body_marks[page_mark.body_mark_index].name;
 }
 
-const model_points_pane = start_model_points_pane(document.getElementById("model_front_view")!, document.getElementById("model_side_view")!, {
+const model_points_pane = start_model_points_pane(document.getElementById("model_view")!, {
   page_name: PAGE_NAME,
   template_document_name: TEMPLATE_DOCUMENT_NAME,
   names_visible: () => names_checkbox.checked,
@@ -328,6 +329,8 @@ const model_points_pane = start_model_points_pane(document.getElementById("model
     update_status();
   },
 });
+document.getElementById("model_front_button")!.addEventListener("click", model_points_pane.show_front_view);
+document.getElementById("model_side_button")!.addEventListener("click", model_points_pane.show_side_view);
 
 // ---- the table ------------------------------------------------------------------------------
 

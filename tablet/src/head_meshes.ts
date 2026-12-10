@@ -53,7 +53,7 @@ export type HeadMeshOptions = {
   skull_stroke_color: Rgb;
   // Points marked on the head itself (landmarks), drawn as small octahedra on top of the
   // surfaces and strokes, mirrored with them. World units.
-  markers?: { position: V3; color: Rgb; radius: number }[];
+  markers?: Marker[];
   // Markers hidden by the surfaces in front of them (the head model pane, plan
   // plan-hairline-reference-plate Q14); off, they show through everything (the plate
   // views: a marker under a translucent surface must stay visible).
@@ -152,9 +152,11 @@ function head_border_piece_look_of(tablet_document: TabletDocument, eye: V3, opt
   };
 }
 
-// The markers as octahedra (six tips along the axes), one or both sides of the head.
-function marker_triangles_of(options: HeadMeshOptions): ReferenceMesh | null {
-  const markers = options.markers ?? [];
+export type Marker = { position: V3; color: Rgb; radius: number };
+
+// The markers as octahedra (six tips along the axes), one or both sides of the head; shade
+// them with append_reference_mesh. Also the body model pane's points.
+export function marker_triangles_of(markers: readonly Marker[], is_mirrored: boolean): ReferenceMesh | null {
   if (markers.length === 0) return null;
   const positions: V3[] = [];
   const triangle_colors: Rgb[] = [];
@@ -166,7 +168,7 @@ function marker_triangles_of(options: HeadMeshOptions): ReferenceMesh | null {
       const triangle = face.map((index) => tips[index]);
       positions.push(...triangle);
       triangle_colors.push(marker.color);
-      if (options.mirrored) {
+      if (is_mirrored) {
         // Mirroring flips the winding; reversed so the face still points outward.
         positions.push(...triangle.map(mirror).reverse());
         triangle_colors.push(marker.color);
@@ -177,7 +179,7 @@ function marker_triangles_of(options: HeadMeshOptions): ReferenceMesh | null {
 }
 
 // The shaded [x,y,z, r,g,b] vertices of `sink` with `opacity` appended to each.
-function translucent_vertices_of(sink: VertexSink, opacity: number): Float32Array {
+export function translucent_vertices_of(sink: VertexSink, opacity: number): Float32Array {
   const vertex_count = sink.length / FLOATS_PER_VERTEX;
   const vertices = new Float32Array(vertex_count * FLOATS_PER_TRANSLUCENT_VERTEX);
   for (let vertex = 0; vertex < vertex_count; vertex++) {
@@ -249,7 +251,7 @@ export function update_head_meshes(meshes: HeadMeshes, tablet_document: TabletDo
   set_translucent_mesh(meshes.strokes, translucent_vertices_of(meshes.shaded_vertices, 1));
 
   reset_vertex_sink(meshes.shaded_vertices);
-  const marker_triangles = marker_triangles_of(options);
+  const marker_triangles = marker_triangles_of(options.markers ?? [], options.mirrored);
   if (marker_triangles !== null) append_reference_mesh(marker_triangles, camera, meshes.shaded_vertices);
   set_translucent_mesh(meshes.markers, translucent_vertices_of(meshes.shaded_vertices, 1));
   meshes.markers_depth_tested = options.markers_depth_tested ?? false;

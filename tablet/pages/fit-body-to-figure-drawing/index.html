@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fit the body to the figure drawing</title>
 <style>
-  /* Wider than the other pages: the drawing's two views and the model's two views side by side.
+  /* Wider than the other pages: the drawing's two views and the model's view side by side.
      NOTE: "body > main", not "main": pages.css is imported by main.ts, so it lands after this
      style element and its "main" rule would win. */
   body > main { max-width: 1500px; }
@@ -21,11 +21,10 @@
   .plate_view canvas:first-child { position: static; }
   /* The model pane: the man's own points on his unwarped bones, dark, so it is not read as the drawing. */
   figure.model { border-left: 2px solid #ff8c1a; padding-left: 10px; }
-  figure.model .model_views { display: flex; gap: 6px; }
-  /* The man is about 0.6 m wide with his arms and 0.45 m deep, in a view 1.9 m high. */
-  .model_view { position: relative; margin: 10px 0; border-radius: 4px; overflow: hidden; }
-  #model_front_view { aspect-ratio: 34 / 100; }
-  #model_side_view { aspect-ratio: 25 / 100; }
+  /* The man is about 0.6 m wide with his arms and 0.45 m deep, in a view 1.9 m high; a little
+     wider than that, so he still fits turned part way. */
+  .model_view { position: relative; margin: 10px 0; border-radius: 4px; overflow: hidden; aspect-ratio: 45 / 100; }
+  figure.model .model_view_buttons { display: flex; gap: 6px; margin-top: 10px; }
   /* NOTE: transparent: pages.css gives every canvas an opaque background, which would hide the
      bone canvas under the point canvas. */
   .model_view canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; border-radius: 0; background: transparent; }
@@ -68,13 +67,15 @@
   <figure class="front"><div class="plate_view" id="figure_front_view"></div></figure>
   <figure class="profile"><div class="plate_view" id="figure_side_view"></div></figure>
   <figure class="model">
-    <div class="model_views">
-      <div class="model_view" id="model_front_view"></div>
-      <div class="model_view" id="model_side_view"></div>
+    <div class="model_view_buttons">
+      <button id="model_front_button">Front</button>
+      <button id="model_side_button">Side</button>
     </div>
+    <div class="model_view" id="model_view"></div>
     <figcaption>
-      The model: the man's own points (orange squares; hollow = the mirrored side) on his unwarped bones.
-      Drag one to move it on the model; it is saved into the template document when the drag ends.
+      The model: the man's own points (orange; dark = the mirrored side; a ring = inside or behind a bone)
+      on his unwarped bones. Tap a point to select it, then drag it to move it; it is saved into the
+      template document when the drag ends. Any other drag turns the model.
     </figcaption>
   </figure>
 </div>
@@ -93,8 +94,10 @@
   Drag the "midline" triangle to move the front midline. The wheel or a pinch zooms, a drag on empty space
   moves the drawing, a double tap fits it again. "Read from" in the table says which views a mark was read
   from; change it when you move a mark by what a view shows.
-  The model pane (right, dark) moves the man's side of a pair: drag a square in its front view (x, y) or side
-  view (depth, y); each drag is saved into <code>documents/&lt;template&gt;.json</code> (URL parameter
+  The model pane (right, dark) moves the man's side of a pair: tap a point to select it, then drag it; it
+  moves across the screen at its own depth. A drag anywhere else turns the model, the middle button moves
+  it, the wheel zooms; "Front" (a drag moves x, y) and "Side" (depth, y) turn it back to a straight view.
+  Each drag of a point is saved into <code>documents/&lt;template&gt;.json</code> (URL parameter
   <code>?template=</code>, default skull-zanatomy), only that one point. Undo undoes it too; reset does not.
 </p>
 
