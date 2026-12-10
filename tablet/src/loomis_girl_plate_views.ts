@@ -631,12 +631,14 @@ function draw_overlay_layer(state: PlateViewsState, view: PlateView): void {
   const pinning = adapter.background_vertex_pinning;
   if (view.is_front_view && is_editable && adapter.front_midline !== null) {
     const midline = adapter.front_midline.column_pixels();
+    // Long enough to cross the whole picture of any layout (the Loomis plate's when there is none).
+    const line_reach_pixels = state.layout.plate_image?.height_pixels ?? IMAGE_HEIGHT_PIXELS;
     context.strokeStyle = MIDLINE_STYLE;
     context.lineWidth = 1 / canvas_scale;
     context.setLineDash([6 / canvas_scale, 4 / canvas_scale]);
     context.beginPath();
-    context.moveTo(midline, -IMAGE_HEIGHT_PIXELS);
-    context.lineTo(midline, 2 * IMAGE_HEIGHT_PIXELS);
+    context.moveTo(midline, -line_reach_pixels);
+    context.lineTo(midline, 2 * line_reach_pixels);
     context.stroke();
     context.setLineDash([]);
   }

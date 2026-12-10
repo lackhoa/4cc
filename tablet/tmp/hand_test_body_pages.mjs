@@ -1,0 +1,340 @@
+// Hand test of the pages fit-body-to-figure-drawing and try-body-fit in a real browser
+// (puppeteer, real mouse drags, the saves really POSTed) against a running dev server of this
+// checkout, at a normal window height (1500 x 950). Prints one "ok"/"FAIL" line per check and
+// writes pictures. It changes fit-landmarks/figure-drawing-body.json and the template document;
+// it puts both back byte for byte at the end (also when a check fails).
+// Only with an untracked test template (default tmp-body-landmarks-with-points), never the main model.
+// Usage (from tablet/):
+//   node tmp/hand_test_body_pages.mjs <port> <picture directory> [<template>]
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const [port, picture_directory, template_name = "tmp-body-landmarks-with-points"] = process.argv.slice(2);
+if (picture_directory === undefined) throw new Error("usage: node tmp/hand_test_body_pages.mjs <port> <picture directory> [<template>]");
+if (template_name === "skull-zanatomy") throw new Error("refusing to move points of the main model");
+const tablet_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const marks_path = path.join(tablet_directory, "fit-landmarks", "figure-drawing-body.json");
+const template_path = path.join(tablet_directory, "documents", `${template_name}.json`);
+const marks_bytes_before = fs.readFileSync(marks_path);
+const template_bytes_before = fs.readFileSync(template_path);
+fs.mkdirSync(picture_directory, { recursive: true });
+
+const puppeteer_module_path = "C:/Users/vodan/AppData/Roaming/npm/node_modules/@mermaid-js/mermaid-cli/node_modules/puppeteer/lib/puppeteer/puppeteer.js";
+const { default: puppeteer } = await import(pathToFileURL(puppeteer_module_path).href);
+
+let failures = 0;
+function check(is_true, message) {
+  console.log(`${is_true ? "ok  " : "FAIL"} ${message}`);
+  if (!is_true) failures += 1;
+}
+
+// Every path whose value differs between `a` and `b`, as "a.b.c" texts.
+function differing_paths(a, b, at = "") {
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return Object.is(a, b) ? [] : [at];
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  return [...keys].flatMap((key) => differing_paths(a[key], b[key], at === "" ? key : `${at}.${key}`));
+}
+
+const read_marks = () => JSON.parse(fs.readFileSync(marks_path, "utf8"));
+const read_template = () => JSON.parse(fs.readFileSync(template_path, "utf8"));
+const body_mark_named = (file, name) => file.body_marks.find((mark) => mark.name === name);
+const vertex_named = (file, name) => file.document.vertices.find((vertex) => vertex.name === name);
+const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+// The drawing's regions, as pages/fit-body-to-figure-drawing/main.ts has them.
+const FRONT_REGION = { left: 1150, top: 60, width: 650, height: 1590 };
+const SIDE_REGION = { left: 1900, top: 60, width: 479, height: 1590 };
+// The model pane's fitted view (model_points_pane.ts).
+const MODEL_FITTED_CENTRE = { x: 0, y: -0.72, z: 0.11 };
+const MODEL_FITTED_HEIGHT = 1.9;
+
+const browser = await puppeteer.launch({ executablePath: "C:/Program Files/Google/Chrome/Application/chrome.exe", headless: "new", args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+try {
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1500, height: 950, deviceScaleFactor: 1 });
+  const console_errors = [];
+  page.on("console", (message) => { if (message.type() === "error") console_errors.push(message.text()); });
+  page.on("pageerror", (error) => console_errors.push(String(error)));
+  const marks_url = `http://localhost:${port}/pages/fit-body-to-figure-drawing/?template=${template_name}`;
+
+  async function open_marks_page() {
+    await page.goto(marks_url, { waitUntil: "networkidle0" });
+    await page.waitForFunction(() => !document.getElementById("fit_status").textContent.includes("loading") && document.querySelectorAll("#mark_table tbody tr").length > 0, { timeout: 20000 });
+    await page.waitForFunction(() => document.getElementById("fit_status").textContent.includes("model"), { timeout: 20000 }).catch(() => {});
+    await wait(500);
+  }
+
+  // The page point (viewport CSS pixels) of a drawing pixel in a plate view, fitted.
+  async function page_point_of_image_pixel(view_id, region, image_pixel) {
+    const rectangle = await page.$eval(`#${view_id}`, (element) => { const r = element.getBoundingClientRect(); return { left: r.left, top: r.top, width: element.clientWidth, height: element.clientHeight }; });
+    const scale = Math.min(rectangle.width / region.width, rectangle.height / region.height);
+    const origin_x = region.left - (rectangle.width / scale - region.width) / 2;
+    const origin_y = region.top - (rectangle.height / scale - region.height) / 2;
+    return { x: rectangle.left + (image_pixel.x - origin_x) * scale, y: rectangle.top + (image_pixel.y - origin_y) * scale };
+  }
+
+  // The page point of a model point in a model view (fitted, orthographic); the side view's
+  // depth direction is found by where the orange square is.
+  async function page_point_of_model_point(view_id, position) {
+    return await page.$eval(`#${view_id}`, (element, position, centre, height_world) => {
+      const r = element.getBoundingClientRect();
+      const world_units_per_pixel = height_world / element.clientHeight;
+      const y = r.top + element.clientHeight / 2 - (position.y - centre.y) / world_units_per_pixel;
+      if (view_id_is_front(element)) return { x: r.left + element.clientWidth / 2 + (position.x - centre.x) / world_units_per_pixel, y };
+      const canvas = element.querySelectorAll("canvas")[1];
+      const context = canvas.getContext("2d");
+      const ratio = canvas.width / element.clientWidth;
+      for (const sign of [-1, 1]) {
+        const x_in_view = element.clientWidth / 2 + sign * (position.z - centre.z) / world_units_per_pixel;
+        const pixel = context.getImageData(Math.round(x_in_view * ratio), Math.round((y - r.top) * ratio), 1, 1).data;
+        // orange #ff8c1a, or magenta #ff3df0 when the point is selected
+        const is_orange = pixel[0] > 200 && pixel[1] > 100 && pixel[1] < 180 && pixel[2] < 90;
+        const is_magenta = pixel[0] > 200 && pixel[1] < 100 && pixel[2] > 200;
+        if (is_orange || is_magenta) return { x: r.left + x_in_view, y };
+      }
+      return null;
+      function view_id_is_front(view_element) { return view_element.id === "model_front_view"; }
+    }, position, MODEL_FITTED_CENTRE, MODEL_FITTED_HEIGHT);
+  }
+
+  async function drag(from, to, { steps = 12, before_release = null } = {}) {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps });
+    if (before_release !== null) await before_release();
+    await page.mouse.up();
+  }
+
+  const marks_save = () => page.waitForResponse((response) => response.url().includes("/api/fit-landmarks/") && response.request().method() === "POST", { timeout: 10000 });
+  const model_save = () => page.waitForResponse((response) => response.url().includes("/api/document-named-vertex") && response.request().method() === "POST", { timeout: 10000 });
+  const selected_name = () => page.$eval("#selected_mark_name", (element) => element.textContent);
+  const table_row = (name) => page.$$eval("#mark_table tbody tr", (rows, name) => {
+    const row = rows.find((r) => r.cells[0].textContent === name);
+    return row === undefined ? null : [...row.cells].map((cell) => cell.querySelector("select")?.value ?? cell.textContent);
+  }, name);
+
+  // ---- the marks page at 1500 x 950
+  await open_marks_page();
+  const layout = await page.evaluate(() => ({
+    scroll_height: document.documentElement.scrollHeight,
+    views: ["figure_front_view", "figure_side_view", "model_front_view", "model_side_view"].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return `${id} ${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`; }),
+    warning_frame: [...document.body.querySelectorAll("*")].filter((element) => getComputedStyle(element).position === "fixed").map((element) => `${element.tagName} ${element.className} ${element.textContent.slice(0, 40)}`),
+  }));
+  console.log(`layout: ${layout.views.join("; ")}; page height ${layout.scroll_height}`);
+  console.log(`fixed elements (the red line's candidates): ${JSON.stringify(layout.warning_frame)}`);
+  const status_at_load = await page.$eval("#fit_status", (element) => element.textContent);
+  console.log(`status at load: ${status_at_load}`);
+  await page.screenshot({ path: path.join(picture_directory, "figure-marks.model-points.page.png") });
+
+  // 1. a body mark dragged in the front view (knee, the picture's right mark)
+  let marks_before = read_marks();
+  let knee = body_mark_named(marks_before, "knee");
+  let from = await page_point_of_image_pixel("figure_front_view", FRONT_REGION, { x: marks_before.frame_marks.front_midline_column_pixels + knee.front_half_width_pixels, y: knee.row_pixels });
+  let saved = marks_save();
+  await drag(from, { x: from.x + 6, y: from.y + 8 });
+  check((await saved).ok(), "front drag of knee: save POST answered ok");
+  await wait(300);
+  check((await selected_name()) === "knee", `front drag selected ${await selected_name()}`);
+  let marks_after = read_marks();
+  let paths = differing_paths(marks_before, marks_after);
+  check(paths.length >= 1 && paths.every((p) => /^body_marks\.\d+\.(front_half_width_pixels|row_pixels)$/.test(p)) && paths.every((p) => marks_before.body_marks[Number(p.split(".")[1])].name === "knee"), `front drag changed only knee's ${paths.join(", ")}: half width ${knee.front_half_width_pixels} -> ${body_mark_named(marks_after, "knee").front_half_width_pixels}, row ${knee.row_pixels} -> ${body_mark_named(marks_after, "knee").row_pixels}`);
+  const marks_after_front_drag = marks_after;
+
+  // 2. the same mark dragged in the side view
+  knee = body_mark_named(marks_after, "knee");
+  const side_row_offset = marks_after.frame_marks.side_chin_row_pixels - marks_after.frame_marks.front_chin_row_pixels;
+  from = await page_point_of_image_pixel("figure_side_view", SIDE_REGION, { x: knee.side_column_pixels, y: knee.row_pixels + side_row_offset });
+  saved = marks_save();
+  await drag(from, { x: from.x - 7, y: from.y - 3 });
+  check((await saved).ok(), "side drag of knee: save POST answered ok");
+  await wait(300);
+  const marks_after_side_drag = read_marks();
+  paths = differing_paths(marks_after_front_drag, marks_after_side_drag);
+  check(paths.length >= 1 && paths.every((p) => /^body_marks\.\d+\.(side_column_pixels|row_pixels)$/.test(p)), `side drag changed ${paths.join(", ")}: side column ${knee.side_column_pixels} -> ${body_mark_named(marks_after_side_drag, "knee").side_column_pixels}`);
+
+  // 3. undo the side drag: the file is as after the front drag
+  saved = marks_save();
+  await page.click("#undo_mark_edit_button");
+  check((await saved).ok(), "undo: save POST answered ok");
+  await wait(300);
+  check(differing_paths(marks_after_front_drag, read_marks()).length === 0, "undo put the file back to how it was after the front drag");
+
+  // 4. reload: the front drag's change comes back
+  await open_marks_page();
+  const knee_row = await table_row("knee");
+  const knee_saved = body_mark_named(marks_after_front_drag, "knee");
+  check(knee_row !== null && knee_row[1] === String(knee_saved.front_half_width_pixels) && knee_row[2] === String(knee_saved.row_pixels), `after reload the table has knee ${JSON.stringify(knee_row?.slice(0, 4))}`);
+  check(await page.$eval("#undo_mark_edit_button", (button) => button.disabled), "after reload undo is disabled (nothing to undo)");
+
+  // 5. "read from" choice
+  saved = marks_save();
+  await page.$$eval("#mark_table tbody tr", (rows) => {
+    const select = rows.find((r) => r.cells[0].textContent === "knee").querySelector("select");
+    select.value = "side only";
+    select.dispatchEvent(new Event("change"));
+  });
+  check((await saved).ok(), "read from: save POST answered ok");
+  await wait(300);
+  const knee_read_from = body_mark_named(read_marks(), "knee");
+  check(knee_read_from.read_from_front === false && knee_read_from.read_from_side === true, `read from "side only": file has front ${knee_read_from.read_from_front}, side ${knee_read_from.read_from_side}`);
+  await page.screenshot({ path: path.join(picture_directory, "figure-marks.model-points.read-from-side-only.png") });
+
+  // 6. reset, then undo the reset
+  const marks_before_reset = read_marks();
+  saved = marks_save();
+  await page.click("#reset_marks_button");
+  check((await saved).ok(), "reset: save POST answered ok");
+  await wait(300);
+  paths = differing_paths(marks_before_reset, read_marks());
+  check(paths.length > 0, `reset changed ${paths.length} values (${paths.slice(0, 4).join(", ")}…)`);
+  saved = marks_save();
+  await page.click("#undo_mark_edit_button");
+  await saved;
+  await wait(300);
+  check(differing_paths(marks_before_reset, read_marks()).length === 0, "undo of reset put the file back");
+
+  // 7. a frame mark (front chin bottom) dragged down
+  marks_before = read_marks();
+  from = await page_point_of_image_pixel("figure_front_view", FRONT_REGION, { x: marks_before.frame_marks.front_midline_column_pixels, y: marks_before.frame_marks.front_chin_row_pixels });
+  saved = marks_save();
+  await drag(from, { x: from.x, y: from.y + 5 });
+  await saved;
+  await wait(300);
+  paths = differing_paths(marks_before, read_marks());
+  check(await selected_name() === "front chin bottom" && paths.length === 1 && paths[0] === "frame_marks.front_chin_row_pixels", `frame mark drag (selected ${await selected_name()}): changed ${paths.join(", ")} ${marks_before.frame_marks.front_chin_row_pixels} -> ${read_marks().frame_marks.front_chin_row_pixels}`);
+
+  // 8. the midline handle (top edge of the front view, MIDLINE_HANDLE_CENTER_Y_PIXELS = 12)
+  marks_before = read_marks();
+  const midline_at_top = await page_point_of_image_pixel("figure_front_view", FRONT_REGION, { x: marks_before.frame_marks.front_midline_column_pixels, y: 0 });
+  const front_view_top = await page.$eval("#figure_front_view", (element) => element.getBoundingClientRect().top);
+  from = { x: midline_at_top.x, y: front_view_top + 12 };
+  saved = marks_save();
+  await drag(from, { x: from.x + 4, y: from.y });
+  await saved;
+  await wait(300);
+  paths = differing_paths(marks_before, read_marks());
+  check(paths.length === 1 && paths[0] === "frame_marks.front_midline_column_pixels", `midline handle drag: changed ${paths.join(", ")} ${marks_before.frame_marks.front_midline_column_pixels} -> ${read_marks().frame_marks.front_midline_column_pixels}`);
+
+  // 9. a model point (knee) dragged in the model's front view, then its side view; a picture mid-drag
+  let template_before = read_template();
+  let knee_vertex = vertex_named(template_before, "knee");
+  from = await page_point_of_model_point("model_front_view", knee_vertex.position);
+  check(from !== null, `model knee in the front view at ${JSON.stringify(from)}`);
+  saved = model_save();
+  await drag(from, { x: from.x + 5, y: from.y + 6 }, { before_release: () => page.screenshot({ path: path.join(picture_directory, "figure-marks.model-points.dragging-knee.png") }) });
+  let answer = await saved;
+  check(answer.ok(), `model front drag: POST answered ${answer.status()} ${await answer.text()}`);
+  await wait(300);
+  let template_after = read_template();
+  paths = differing_paths(template_before, template_after);
+  const knee_vertex_index = template_before.document.vertices.findIndex((vertex) => vertex.name === "knee");
+  check(paths.length >= 1 && paths.every((p) => p.startsWith(`document.vertices.${knee_vertex_index}.position.`)) && !paths.some((p) => p.endsWith(".z")), `model front drag changed only knee's ${paths.join(", ")}; now ${JSON.stringify(vertex_named(template_after, "knee").position)}`);
+  check((await selected_name()) === "knee", `model drag selected the drawing's ${await selected_name()}`);
+  await page.screenshot({ path: path.join(picture_directory, "figure-marks.model-points.knee-moved.png") });
+  const template_after_front = template_after;
+
+  knee_vertex = vertex_named(template_after, "knee");
+  from = await page_point_of_model_point("model_side_view", knee_vertex.position);
+  check(from !== null, `model knee in the side view at ${JSON.stringify(from)}`);
+  if (from !== null) {
+    saved = model_save();
+    await drag(from, { x: from.x + 6, y: from.y });
+    answer = await saved;
+    check(answer.ok(), `model side drag: POST answered ${answer.status()}`);
+    await wait(300);
+    paths = differing_paths(template_after_front, read_template());
+    check(paths.length >= 1 && paths.every((p) => p.startsWith(`document.vertices.${knee_vertex_index}.position.`)) && !paths.some((p) => p.endsWith(".x")), `model side drag changed only knee's ${paths.join(", ")}`);
+    saved = model_save();
+    await page.click("#undo_mark_edit_button");
+    await saved;
+    await wait(300);
+    check(differing_paths(template_after_front, read_template()).length === 0, "undo of the model side drag put the point back");
+  }
+  // A midline model point dragged sideways in the front view keeps x = 0.
+  const navel = vertex_named(read_template(), "navel_height");
+  from = await page_point_of_model_point("model_front_view", navel.position);
+  saved = model_save();
+  await drag(from, { x: from.x + 15, y: from.y + 4 });
+  await saved;
+  await wait(300);
+  check(vertex_named(read_template(), "navel_height").position.x === 0, `midline model point navel_height dragged sideways: x stays ${vertex_named(read_template(), "navel_height").position.x}`);
+  saved = model_save();
+  await page.click("#undo_mark_edit_button");
+  await saved;
+  await wait(300);
+  saved = model_save();
+  await page.click("#undo_mark_edit_button");
+  await saved;
+  await wait(300);
+  check(differing_paths(template_before, read_template()).length === 0, "undoing the model moves put the template's points back as they were");
+  // The undo stack holds marks steps under the model steps: undo them all.
+  console.log(`status after the marks page: ${await page.$eval("#fit_status", (element) => element.textContent)}`);
+  check(console_errors.length === 0, `no console errors on the marks page ${JSON.stringify(console_errors)}`);
+  console_errors.length = 0;
+
+  // ---- the trial page, after a mark changed (the marks file still has the test's edits)
+  fs.writeFileSync(marks_path, marks_bytes_before);
+  await page.setViewport({ width: 1400, height: 950, deviceScaleFactor: 1 });
+  await page.goto(`http://localhost:${port}/pages/try-body-fit/?template=${template_name}`, { waitUntil: "networkidle0" });
+  await page.waitForFunction(() => document.getElementById("numbers_text").textContent.length > 0, { timeout: 30000 });
+  await wait(500);
+  // The numbers: the lines and the limb-bone table (a knee move changes the femur and tibia rows).
+  const numbers_text = () => page.evaluate(() => document.getElementById("numbers_text").textContent + " | " + document.getElementById("limb_bone_table").textContent);
+  const numbers_at_load = await numbers_text();
+  // NOTE: a screenshot of the view, not canvas.toDataURL(): a WebGL canvas without
+  // preserveDrawingBuffer reads back blank once presented, so every toDataURL is alike.
+  const canvas_hash = async () => (await (await page.$("#body_box")).screenshot({ encoding: "base64" }));
+  const picture_at_load = await canvas_hash();
+  // a mark changed on disk (knee row + 30), then "fit again"
+  const moved_marks = read_marks();
+  body_mark_named(moved_marks, "knee").row_pixels += 30;
+  fs.writeFileSync(marks_path, JSON.stringify(moved_marks, null, 1));
+  await page.click("#fit_again_button");
+  await page.waitForFunction(() => document.getElementById("fit_status").textContent !== "fitting…", { timeout: 20000 });
+  await wait(1000);
+  const numbers_after_fit_again = await numbers_text();
+  const picture_after_fit_again = await canvas_hash();
+  check(picture_after_fit_again !== picture_at_load, "fit again after the knee mark moved 30 rows: the picture changed");
+  check(numbers_after_fit_again !== numbers_at_load, "fit again after the knee mark moved 30 rows: the numbers changed");
+  await page.screenshot({ path: path.join(picture_directory, "try-body-fit.knee-moved-fit-again.png") });
+  fs.writeFileSync(marks_path, marks_bytes_before);
+  await page.click("#fit_again_button");
+  await page.waitForFunction(() => document.getElementById("fit_status").textContent !== "fitting…", { timeout: 20000 });
+  await wait(1000);
+  check((await numbers_text()) === numbers_at_load, "fit again with the mark put back: the numbers are as at load");
+  // legs switch
+  const legs_before = await page.$eval("#leg_pose_select", (select) => select.value);
+  const picture_before_legs = await canvas_hash();
+  await page.select("#leg_pose_select", legs_before === "legs_as_drawn" ? "legs_in_man_direction" : "legs_as_drawn");
+  await wait(800);
+  check((await canvas_hash()) !== picture_before_legs, `legs switch from ${legs_before}: the picture changed`);
+  await page.select("#leg_pose_select", legs_before);
+  await wait(800);
+  // turning the view by dragging
+  const box = await page.$eval("#body_overlay_canvas", (canvas) => { const r = canvas.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+  const picture_before_turn = await canvas_hash();
+  await drag(box, { x: box.x + 160, y: box.y + 20 }, { steps: 20 });
+  await wait(500);
+  check((await canvas_hash()) !== picture_before_turn, "a drag on the view turned it: the picture changed");
+  await page.screenshot({ path: path.join(picture_directory, "try-body-fit.turned-by-drag.png") });
+  // the unwarped checkbox
+  const picture_before_unwarped = await canvas_hash();
+  await page.click("#unwarped_visible");
+  await wait(500);
+  check((await canvas_hash()) !== picture_before_unwarped, "the unwarped checkbox: the picture changed");
+  await page.screenshot({ path: path.join(picture_directory, "try-body-fit.unwarped-shown.png") });
+  // the hand, close: front view, zoomed to the right hand (picture only)
+  await page.click("#front_view_button");
+  await page.click("#unwarped_visible");
+  await wait(500);
+  await page.screenshot({ path: path.join(picture_directory, "try-body-fit.front-for-the-hand.png") });
+  check(console_errors.length === 0, `no console errors on the trial page ${JSON.stringify(console_errors)}`);
+} finally {
+  await browser.close();
+  fs.writeFileSync(marks_path, marks_bytes_before);
+  fs.writeFileSync(template_path, template_bytes_before);
+  console.log("put the marks file and the template document back as they were");
+}
+console.log(failures === 0 ? "all checks passed" : `${failures} checks FAILED`);
+process.exitCode = failures === 0 ? 0 : 1;

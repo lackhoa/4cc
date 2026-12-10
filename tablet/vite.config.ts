@@ -20,6 +20,11 @@
 //                                    (the part's), X-Revision out; 409 when the bone's part is not
 //                                    the revision the save is based on, 422 when the main model
 //                                    cannot take the part (main_model_bone_part.ts says why)
+//   POST /api/document-named-vertex?document=<name> -> body = { vertex_name, position }; moves
+//                                    the one vertex of documents/<name>.json with that body
+//                                    landmark name and changes nothing else (after the day's
+//                                    safety copy and document_backup); 422 when refused
+//                                    (handle_document_named_vertex_save says when)
 //   GET  /api/fit-landmarks/<name> -> fit-landmarks/<name>.json (src/loomis_girl_plate.ts), 404 when there is none
 //   POST /api/fit-landmarks/<name> -> write body to fit-landmarks/<name>.json (after document_backup)
 //   GET  /api/view-state/<page>    -> view_state/<page>.json, {} when there is none (src/view_state.ts)
@@ -48,6 +53,8 @@ import type { TabletDocument } from "./src/document";
 import { is_left_limb_bone_name } from "./src/limb_bone_names";
 import { local_day_text, set_bone_making } from "./src/bone_making_record";
 import { BonePartRefused, MAIN_MODEL_DOCUMENT_NAME, bone_part_of_main_model, replace_bone_part_of_main_model } from "./src/main_model_bone_part";
+import { BODY_LANDMARK_NAMES, BodyLandmarkName } from "./src/body_landmarks";
+import { body_landmark_is_on_midline } from "./src/figure_drawing_frame";
 
 const documents_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "documents");
 const fit_landmarks_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "fit-landmarks");
@@ -326,6 +333,118 @@ function handle_main_model_bone_save(bone_name: string, request: IncomingMessage
   });
 }
 
+// ---- one named body point of a document (POST /api/document-named-vertex) ------------------
+
+// One named body point of documents/<name>.json moved: the file is read, the one vertex with
+// that name gets the new position, the file is written back; nothing else in it changes. The
+// marks page (pages/fit-body-to-figure-drawing/) moves the model's side of a body landmark
+// with it (plan-body-landmarks.md Q8 = A).
+// Body: { vertex_name, position: {x, y, z} }, the vertex's stored position. The route takes
+// only a vertex on a root bone whose parent_from_bone is the identity (the 18 body points are
+// on bone "skull", which is), so the stored position is the world position and the side
+// rules hold in world x:
+//   - the name must be one of BODY_LANDMARK_NAMES and name exactly one vertex (else 422);
+//   - a midline vertex (its `midline` flag, or a midline body landmark) gets x = 0 (clamped,
+//     the drag's x is dropped);
+//   - a paired vertex with x < 0 is refused (422): the stored side is x >= 0, the page clamps
+//     its drag there, so a negative x is a page bug, not a move to correct here.
+// Synchronous from the read to the rename, so no other write of this server comes in between.
+// Before the first write of each day: documents/<name>.before-puts-<day>.json (git-ignored,
+// as the main model bone route).
+const IDENTITY_MATRIX_16 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+type NamedVertexMove = { vertex_name: string; position: { x: number; y: number; z: number } };
+
+function handle_document_named_vertex_save(document_name: string, request: IncomingMessage, response: ServerResponse): void {
+  const chunks: Buffer[] = [];
+  request.on("data", (chunk: Buffer) => chunks.push(chunk));
+  request.on("end", () => {
+    let move: NamedVertexMove;
+    try {
+      move = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      const coordinates = [move.position?.x, move.position?.y, move.position?.z];
+      if (typeof move.vertex_name !== "string" || !coordinates.every((coordinate) => typeof coordinate === "number" && Number.isFinite(coordinate))) throw new Error("want { vertex_name, position: {x, y, z} }");
+    } catch (error) {
+      send_json(response, 400, { error: `body is not a named vertex move: ${error}` });
+      return;
+    }
+    const refuse = (message: string): void => {
+      console.error(`refused to move vertex "${move.vertex_name}" of ${document_name}: ${message}`);
+      send_json(response, 422, { error: message });
+    };
+    if (!(BODY_LANDMARK_NAMES as readonly string[]).includes(move.vertex_name)) {
+      refuse("not a body landmark name (src/body_landmarks.ts BODY_LANDMARK_NAMES)");
+      return;
+    }
+    const document_path = path.join(documents_directory, `${document_name}.json`);
+    if (!fs.existsSync(document_path)) {
+      send_json(response, 404, { error: `no document ${document_name}` });
+      return;
+    }
+    const document_bytes = fs.readFileSync(document_path);
+    const document_text = document_bytes.toString("utf8");
+    let file: { version: number; document: TabletDocument };
+    try {
+      file = JSON.parse(document_text);
+    } catch (error) {
+      console.error(`${document_name} is not JSON, nothing moved`, error);
+      send_json(response, 500, { error: `${document_name} is not JSON: ${error}` });
+      return;
+    }
+    // NOTE: the file is written as JSON.stringify(file, null, 1), as every route here writes
+    // documents. A file written otherwise would change as a whole, so it is refused.
+    if (JSON.stringify(file, null, 1) !== document_text) {
+      refuse(`documents/${document_name}.json is not as this server writes it (JSON with indent 1): written back it would change beyond the one vertex`);
+      return;
+    }
+    const named_vertices = file.document.vertices.filter((vertex) => vertex.name === move.vertex_name);
+    if (named_vertices.length !== 1) {
+      refuse(`${named_vertices.length} vertices are named "${move.vertex_name}", want exactly 1`);
+      return;
+    }
+    const vertex = named_vertices[0];
+    const bone = file.document.bones.find((candidate) => candidate.id === vertex.bone_id);
+    const is_world_frame_bone = bone !== undefined && bone.parent_id === "" && bone.parent_from_bone.length === 16 && IDENTITY_MATRIX_16.every((value, index) => bone.parent_from_bone[index] === value);
+    if (!is_world_frame_bone) {
+      refuse(`the vertex is on bone "${vertex.bone_id}", not a root bone whose frame is the world frame`);
+      return;
+    }
+    const is_midline = vertex.midline === true || body_landmark_is_on_midline(move.vertex_name as BodyLandmarkName);
+    if (!is_midline && move.position.x < 0) {
+      refuse(`x ${move.position.x} < 0: a paired point is stored on the x >= 0 side`);
+      return;
+    }
+    const position_before = vertex.position;
+    let new_x = move.position.x;
+    if (is_midline) new_x = 0;
+    vertex.position = { x: new_x, y: move.position.y, z: move.position.z };
+    const safety_copy_path = path.join(documents_directory, `${document_name}.before-puts-${local_day_text(new Date())}.json`);
+    try {
+      if (!fs.existsSync(safety_copy_path)) {
+        fs.writeFileSync(safety_copy_path, document_bytes);
+        console.log(`document safety copy: ${safety_copy_path}`);
+      }
+    } catch (error) {
+      console.error(`writing the safety copy of ${document_name} failed, nothing moved`, error);
+      send_json(response, 500, { error: `writing the safety copy failed: ${error}` });
+      return;
+    }
+    document_backup(documents_directory, fit_landmarks_directory, default_document_backup_root());
+    const temporary_path = `${document_path}.tmp-${process.pid}`;
+    try {
+      fs.writeFileSync(temporary_path, JSON.stringify(file, null, 1));
+      fs.renameSync(temporary_path, document_path);
+    } catch (error) {
+      console.error(`writing ${document_name} failed`, error);
+      send_json(response, 500, { error: `writing ${document_name} failed: ${error}` });
+      return;
+    }
+    const position_text = (p: { x: number; y: number; z: number }): string => `(${p.x.toFixed(4)}, ${p.y.toFixed(4)}, ${p.z.toFixed(4)})`;
+    console.log(`moved vertex ${vertex.id} "${move.vertex_name}" of ${document_name}: ${position_text(position_before)} -> ${position_text(vertex.position)}${is_midline ? " (midline, x = 0)" : ""}`);
+    send_json(response, 200, { ok: true, vertex_id: vertex.id, position: vertex.position, mtime_ms: fs.statSync(document_path).mtimeMs });
+  });
+}
+
 function handle_fit_landmarks_load(name: string, response: ServerResponse): void {
   const file_path = path.join(fit_landmarks_directory, `${name}.json`);
   if (!fs.existsSync(file_path)) {
@@ -598,6 +717,15 @@ function tablet_api_middleware(request: IncomingMessage, response: ServerRespons
       handle_main_model_bone_save(bone_name, request, response);
       return;
     }
+  }
+  if (url.startsWith("/api/document-named-vertex?") && request.method === "POST") {
+    const document_name = new URL(url, "http://localhost").searchParams.get("document") ?? "";
+    if (!is_safe_document_name(document_name)) {
+      send_json(response, 400, { error: "bad document name (?document=<name>)" });
+      return;
+    }
+    handle_document_named_vertex_save(document_name, request, response);
+    return;
   }
   if (url.startsWith("/api/fit-landmarks/")) {
     const name = decodeURIComponent(url.slice("/api/fit-landmarks/".length));

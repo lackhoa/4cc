@@ -1,0 +1,176 @@
+{
+ "version": 1,
+ "frame_marks": {
+  "front_head_top_row_pixels": 111,
+  "front_chin_row_pixels": 361,
+  "side_head_top_row_pixels": 113,
+  "side_chin_row_pixels": 362,
+  "front_midline_column_pixels": 1420,
+  "side_ear_canal_column_pixels": 2225,
+  "side_ear_canal_row_pixels": 268
+ },
+ "body_marks": [
+  {
+   "name": "pit_of_neck",
+   "front_half_width_pixels": 0,
+   "row_pixels": 435,
+   "side_column_pixels": 2150,
+   "read_from_front": false,
+   "read_from_side": true,
+   "note": "the drawing's dashed line at the neck's front; the side neck contour turns near row 405 and the front collarbone bars sit at 465-500, so the row is doubtful"
+  },
+  {
+   "name": "breastbone_lower_end",
+   "front_half_width_pixels": 0,
+   "row_pixels": 585,
+   "side_column_pixels": 2100,
+   "read_from_front": false,
+   "read_from_side": true,
+   "note": "where the side chest contour turns under; the front view's rib cage gives the row weakly"
+  },
+  {
+   "name": "navel_height",
+   "front_half_width_pixels": 0,
+   "row_pixels": 732,
+   "side_column_pixels": 2125,
+   "read_from_front": true,
+   "read_from_side": false,
+   "note": "row from the dot on the front midline; the side column is a guess inside the belly contour"
+  },
+  {
+   "name": "crotch",
+   "front_half_width_pixels": 0,
+   "row_pixels": 905,
+   "side_column_pixels": 2150,
+   "read_from_front": false,
+   "read_from_side": false,
+   "note": "below the front view's pelvis shape, between the thighs; the side view does not show it"
+  },
+  {
+   "name": "neck_base_back",
+   "front_half_width_pixels": 0,
+   "row_pixels": 413,
+   "side_column_pixels": 2245,
+   "read_from_front": false,
+   "read_from_side": true,
+   "note": "the back contour of the neck where it meets the shoulders"
+  },
+  {
+   "name": "coccyx_tip",
+   "front_half_width_pixels": 0,
+   "row_pixels": 895,
+   "side_column_pixels": 2235,
+   "read_from_front": false,
+   "read_from_side": false,
+   "note": "inside the side view's buttock, the man's distance in from the back contour"
+  },
+  {
+   "name": "shoulder_joint",
+   "front_half_width_pixels": 135,
+   "row_pixels": 500,
+   "side_column_pixels": 2210,
+   "read_from_front": true,
+   "read_from_side": true,
+   "note": "the centre of the shoulder ball; the front view gives row 515, the side view 465, the mark is between"
+  },
+  {
+   "name": "elbow",
+   "front_half_width_pixels": 185,
+   "row_pixels": 690,
+   "side_column_pixels": 2210,
+   "read_from_front": true,
+   "read_from_side": true,
+   "note": "the arm is drawn loosely between rows 600 and 700, the elbow's place is doubtful in both views"
+  },
+  {
+   "name": "wrist",
+   "front_half_width_pixels": 218,
+   "row_pixels": 865,
+   "side_column_pixels": 2205,
+   "read_from_front": true,
+   "read_from_side": true,
+   "note": "where the forearm narrows into the hand"
+  },
+  {
+   "name": "middle_finger_tip",
+   "front_half_width_pixels": 256,
+   "row_pixels": 1008,
+   "side_column_pixels": 2192,
+   "read_from_front": true,
+   "read_from_side": true,
+   "note": "the lowest fingertip"
+  },
+  {
+   "name": "collarbone_outer_end",
+   "front_half_width_pixels": 152,
+   "row_pixels": 472,
+   "side_column_pixels": 2222,
+   "read_from_front": true,
+   "read_from_side": false,
+   "note": "the outer end of the front view's collarbone bar; the side column is a guess"
+  },
+  {
+   "name": "lowest_rib_side",
+   "front_half_width_pixels": 75,
+   "row_pixels": 665,
+   "side_column_pixels": 2160,
+   "read_from_front": true,
+   "read_from_side": true,
+   "note": "the bottom of the rib cage's side; weak in both views"
+  },
+  {
+   "name": "iliac_crest_top",
+   "front_half_width_pixels": 90,
+   "row_pixels": 748,
+   "side_column_pixels": 2155,
+   "read_from_front": true,
+   "read_from_side": true,
+   "note": "the top of the pelvis shape; the side view's red arc tops out near column 2150, row 740; weak"
+  },
+  {
+   "name": "hip_joint",
+   "front_half_width_pixels": 60,
+   "row_pixels": 860,
+   "side_column_pixels": 2175,
+   "read_from_front": false,
+   "read_from_side": false,
+   "note": "inside the thigh's top, nothing drawn marks it"
+  },
+  {
+   "name": "knee",
+   "front_half_width_pixels": 47,
+   "row_pixels": 1210,
+   "side_column_pixels": 2200,
+   "read_from_front": true,
+   "read_from_side": true,
+   "note": "the middle of the knee's width in both views"
+  },
+  {
+   "name": "ankle",
+   "front_half_width_pixels": 45,
+   "row_pixels": 1525,
+   "side_column_pixels": 2215,
+   "read_from_front": true,
+   "read_from_side": true,
+   "note": "the ankle bumps: front view row 1515, side view 1533"
+  },
+  {
+   "name": "heel",
+   "front_half_width_pixels": 45,
+   "row_pixels": 1585,
+   "side_column_pixels": 2248,
+   "read_from_front": false,
+   "read_from_side": true,
+   "note": "the back of the heel in the side view; the front half width is the ankle's"
+  },
+  {
+   "name": "big_toe_tip",
+   "front_half_width_pixels": 30,
+   "row_pixels": 1595,
+   "side_column_pixels": 2095,
+   "read_from_front": false,
+   "read_from_side": true,
+   "note": "the toe tip in the side view; the front half width is a guess"
+  }
+ ]
+}

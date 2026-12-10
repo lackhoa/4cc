@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Try the body fit</title>
+<style>
+  #body_box { position: relative; height: 760px; margin: 10px 0; }
+  #body_box canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; }
+  #body_overlay_canvas { background: transparent; pointer-events: none; }
+  #fit_status { font-size: 13px; color: var(--yellow); }
+  table.numbers { border-collapse: collapse; font-size: 14px; }
+  table.numbers th, table.numbers td { text-align: left; padding: 2px 14px 2px 0; }
+  table.numbers th { color: var(--muted); font-weight: normal; }
+  .numbers_text { font-size: 14px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<main>
+<h1>Try the body fit</h1>
+<p class="sub">
+  Every bone of the man (skull, mandible, teeth and the whole body skeleton, hand and foot bones
+  included) warped by ONE fit: the Loomis girl head's landmarks (<code>fit-landmarks/loomis-school-girl.json</code>)
+  and the body marks of the figure drawing (<code>fit-landmarks/figure-drawing-body.json</code>, placed on
+  <a href="/pages/fit-body-to-figure-drawing/">fit-body-to-figure-drawing</a>), mapped into the head's
+  world frame by the drawing's frame marks. The arms always take the man's directions, from the drawing's
+  shoulder and with the drawing's segment lengths; the legs by the switch below. Writes nothing.
+  Template document <code id="template_name"></code> (URL parameter <code>?template=</code>).
+  <a href="/">main menu</a>
+</p>
+
+<div class="controls">
+  <button id="fit_again_button">fit again</button>
+  <label>legs <select id="leg_pose_select">
+    <option value="legs_in_man_direction">in the man's direction</option>
+    <option value="legs_as_drawn">as drawn</option>
+  </select></label>
+  <label><input type="checkbox" id="unwarped_visible"> the man unwarped, faint</label>
+  <label><input type="checkbox" id="marks_visible" checked> body targets</label>
+  <button id="front_view_button">front</button>
+  <button id="side_view_button">side</button>
+  <span id="fit_status"></span>
+</div>
+<p class="hint">
+  Drag to orbit, middle drag to pan, wheel to zoom. Dots: the body targets the fit used (yellow);
+  where the drawing's mark is when the pose moved the target (hollow, grey line to the target).
+</p>
+<div id="body_box">
+  <canvas id="body_canvas"></canvas>
+  <canvas id="body_overlay_canvas"></canvas>
+</div>
+
+<h2>Numbers</h2>
+<div class="numbers_text" id="numbers_text"></div>
+<table class="numbers" id="limb_bone_table">
+  <thead><tr><th>bone (stored side)</th><th>axis length before, mm</th><th>after, mm</th><th>after / before</th><th>bend of the warped axis, mm</th></tr></thead>
+  <tbody></tbody>
+</table>
+</main>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>
