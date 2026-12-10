@@ -60,6 +60,7 @@ function restore_document_in_place(tablet_document: TabletDocument, snapshot: st
   // An undo takes the record back with the pieces it describes.
   if (parsed.bone_making_by_name !== undefined) tablet_document.bone_making_by_name = parsed.bone_making_by_name;
   if (parsed.imported_meshes !== undefined) tablet_document.imported_meshes = parsed.imported_meshes;
+  if (parsed.landmark_fits !== undefined) tablet_document.landmark_fits = parsed.landmark_fits;
 }
 
 // TOUR pen-stroke-to-ribbon/one-drag-one-undo-entry

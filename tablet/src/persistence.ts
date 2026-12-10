@@ -158,6 +158,7 @@ export function clear_document_in_place(tablet_document: TabletDocument): void {
   delete tablet_document.is_mirrored_across_midline;
   delete tablet_document.bone_making_by_name;
   delete tablet_document.imported_meshes;
+  delete tablet_document.landmark_fits;
 }
 
 // v1 stroke: d0 a free V3 defining the plane, d3 in the (u2 = p3 - p1, v)
@@ -436,6 +437,8 @@ export function apply_document_state(json: string, tablet_document: TabletDocume
   if (parsed.document.bone_making_by_name !== undefined) tablet_document.bone_making_by_name = parsed.document.bone_making_by_name;
   // Files saved before imported meshes carry no key: none.
   if (parsed.document.imported_meshes !== undefined) tablet_document.imported_meshes = parsed.document.imported_meshes;
+  // Files never fitted, and files saved before landmark fits were kept, carry no key: none.
+  if (parsed.document.landmark_fits !== undefined) tablet_document.landmark_fits = parsed.document.landmark_fits;
   // Files saved before spheres carry no `spheres` key: no spheres.
   tablet_document.spheres.push(...(parsed.document.spheres ?? []));
   // Files saved before animations carry no `animations` key: no loops.
