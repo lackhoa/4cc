@@ -26,7 +26,11 @@ globalThis.fetch = (async (url: string) => {
   return { ok: true, status: 200, text: async () => text } as Response;
 }) as typeof fetch;
 
-const document = JSON.parse(readFileSync(`${import.meta.dirname}/../documents/skull-zanatomy.json`, "utf8"));
+// The document file wraps the document: { version, camera, document }. Another document
+// name can be given as the first argument (a copy of the current main model, say).
+const document_name = process.argv[2] ?? "skull-zanatomy";
+const document_file = JSON.parse(readFileSync(`${import.meta.dirname}/../documents/${document_name}.json`, "utf8"));
+const document = document_file.document ?? document_file;
 const imported_meshes = document.imported_meshes ?? [];
 const landmark_fits = document.landmark_fits ?? [];
 console.log(`skull-zanatomy: ${imported_meshes.length} imported meshes, ${landmark_fits.length} landmark fits`);
