@@ -32,6 +32,7 @@
 // to them must not change their pieces' votes).
 import { readFileSync } from "node:fs";
 import { find_drawing_page } from "../src/drawing_pages";
+import { load_eyeball_mesh_in_skull_frame } from "../src/drawing_page_meshes";
 import { mesh_search_grid_of } from "../src/difference_shading";
 import { ReferenceMesh, measuring_copy_name, parse_obj_mesh_raw, reference_mesh_from_positions } from "../src/reference";
 import { MANDIBLE_NAME, SKIN_NAME, SKULL_NAME, WORLD_PER_MM, load_skull, load_teeth_upper } from "../src/reference_skull_view";
@@ -77,7 +78,13 @@ function is_inside_by_parity(corners: Float64Array, triangle_count: number, poin
 const along = (point: V3, direction: V3, distance: number): V3 => v3(point.x + direction.x * distance, point.y + direction.y * distance, point.z + direction.z * distance);
 
 // The original (drawn) triangles of one source, and its copy's triangles in the measuring mesh.
-type Source = { name: string; drawn: ReferenceMesh; drawn_first: number; drawn_count: number; measuring: ReferenceMesh; copy_first: number; copy_count: number };
+// `drawn_object_names`: the original file's `o` name of each of its triangles (the skin's
+// regions). `is_slab_shell`: the head skin, a 3 mm slab, under which the copy must still
+// read inside.
+type Source = { name: string; drawn: ReferenceMesh; drawn_first: number; drawn_count: number; measuring: ReferenceMesh; copy_first: number; copy_count: number; drawn_object_names: string[]; is_slab_shell: boolean };
+function object_names_of_file(name: string): string[] {
+  return parse_obj_mesh_raw(readFileSync(`${REFERENCE_MODELS_DIRECTORY}/${name}.obj`, "utf8"))!.triangle_object_names;
+}
 
 const skin_drawn = (await find_drawing_page("skin-draw")!.load_reference_mesh!(PAGE_NAME))!;
 const bones_drawn = (await find_drawing_page("skull-draw")!.load_reference_mesh!(PAGE_NAME))!;
@@ -87,9 +94,9 @@ const mandible_count = triangle_count_of_file(MANDIBLE_NAME);
 const skull_copy_count = triangle_count_of_file(measuring_copy_name(SKULL_NAME));
 const mandible_copy_count = triangle_count_of_file(measuring_copy_name(MANDIBLE_NAME));
 const sources: Source[] = [
-  { name: "head skin", drawn: skin_drawn, drawn_first: 0, drawn_count: skin_drawn.triangle_colors.length, measuring: skin_drawn.measuring_mesh, copy_first: 0, copy_count: skin_drawn.measuring_mesh.triangle_colors.length },
-  { name: "skull", drawn: bones_drawn, drawn_first: 0, drawn_count: skull_count, measuring: bones_drawn.measuring_mesh, copy_first: 0, copy_count: skull_copy_count },
-  { name: "mandible", drawn: bones_drawn, drawn_first: skull_count, drawn_count: mandible_count, measuring: bones_drawn.measuring_mesh, copy_first: skull_copy_count, copy_count: mandible_copy_count },
+  { name: "head skin", drawn: skin_drawn, drawn_first: 0, drawn_count: skin_drawn.triangle_colors.length, measuring: skin_drawn.measuring_mesh, copy_first: 0, copy_count: skin_drawn.measuring_mesh.triangle_colors.length, drawn_object_names: object_names_of_file(SKIN_NAME), is_slab_shell: true },
+  { name: "skull", drawn: bones_drawn, drawn_first: 0, drawn_count: skull_count, measuring: bones_drawn.measuring_mesh, copy_first: 0, copy_count: skull_copy_count, drawn_object_names: object_names_of_file(SKULL_NAME), is_slab_shell: false },
+  { name: "mandible", drawn: bones_drawn, drawn_first: skull_count, drawn_count: mandible_count, measuring: bones_drawn.measuring_mesh, copy_first: skull_copy_count, copy_count: mandible_copy_count, drawn_object_names: object_names_of_file(MANDIBLE_NAME), is_slab_shell: false },
 ];
 console.log(`skin-draw: drawn ${skin_drawn.triangle_colors.length} triangles, measuring copy ${skin_drawn.measuring_mesh.triangle_colors.length}, untrusted ranges in the copy: ${JSON.stringify(skin_drawn.measuring_mesh.triangle_ranges_with_untrusted_inside_sign ?? [])}`);
 console.log(`skull-draw: drawn ${bones_drawn.triangle_colors.length} triangles, measuring mesh ${bones_drawn.measuring_mesh.triangle_colors.length} (skull copy ${skull_copy_count} + mandible copy ${mandible_copy_count} + upper teeth), untrusted ranges: ${JSON.stringify(bones_drawn.measuring_mesh.triangle_ranges_with_untrusted_inside_sign)}, facing out: ${JSON.stringify(bones_drawn.measuring_mesh.triangle_ranges_facing_out)}`);
@@ -131,7 +138,34 @@ for (const source of sources) {
   const walks: Walk[] = DEPTHS_MM.map(() => ({ in_readings: [], in_wrong: 0, in_wrong_past: 0, out_readings: [], out_wrong: 0, out_wrong_inside: 0, out_wrong_inside_other: 0 }));
   const whole_drawn_count = source.drawn.triangle_colors.length;
   const whole_drawn_corners = corners_of(source.drawn, 0, whole_drawn_count);
-  const unexplained: string[] = [];
+  const unexplained: { text: string; tally: string }[] = [];
+  // The copy's rim: the corners of edges that only one triangle has (an open sheet's border,
+  // where the sign of a point beyond it comes from the rim's last triangle).
+  const corner_key = (position: V3): string => `${position.x},${position.y},${position.z}`;
+  const triangles_of_edge = new Map<string, number>();
+  const edge_key = (first: V3, second: V3): string => [corner_key(first), corner_key(second)].sort().join(";");
+  for (let triangle = source.copy_first; triangle < source.copy_first + source.copy_count; triangle++) {
+    for (let corner = 0; corner < 3; corner++) {
+      const key = edge_key(source.measuring.triangle_positions[triangle * 3 + corner], source.measuring.triangle_positions[triangle * 3 + ((corner + 1) % 3)]);
+      triangles_of_edge.set(key, (triangles_of_edge.get(key) ?? 0) + 1);
+    }
+  }
+  const rim_corners = new Set<string>();
+  for (const [key, count] of triangles_of_edge) if (count === 1) for (const corner of key.split(";")) rim_corners.add(corner);
+  const nearest_kind = (point: V3): string => {
+    const nearest = nearest_point_on_mesh_search_grid(grid, point);
+    const part = part_of_measuring_triangle(nearest.triangle);
+    if (nearest.feature === "face") return `face of ${part}`;
+    // The search grid may have turned a teeth triangle (b and c swapped), so its corners are
+    // read from the grid's own copy, in its order.
+    const corner_of_letter = (letter: string): V3 => {
+      const at = nearest.triangle * 9 + "abc".indexOf(letter) * 3;
+      return v3(grid.corners[at], grid.corners[at + 1], grid.corners[at + 2]);
+    };
+    const letters = nearest.feature.split("_")[1];
+    const on_rim = letters.length === 1 ? rim_corners.has(corner_key(corner_of_letter(letters))) : triangles_of_edge.get(edge_key(corner_of_letter(letters[0]), corner_of_letter(letters[1]))) === 1;
+    return `${on_rim ? "rim" : "inner"} ${letters.length === 1 ? "corner" : "edge"} of ${part}`;
+  };
   // Where, and what the nearest point is on: a face, or an edge or corner (where an open
   // sheet's rim gives its sign), of which part of the measuring mesh.
   const part_of_measuring_triangle = (triangle: number): string => {
@@ -183,9 +217,13 @@ for (const source of sources) {
         // Into another bone of the page (lower teeth into the upper ones, say) reads inside,
         // rightly so for the page.
         else if (is_inside_by_parity(whole_drawn_corners, whole_drawn_count, outer)) walk.out_wrong_inside_other++;
-        else unexplained.push(`out ${depth_mm} mm reads ${outer_reading.toFixed(2)} at ${where(outer)}`);
+        else unexplained.push({ text: `out ${depth_mm} mm reads ${outer_reading.toFixed(2)} at ${where(outer)}`, tally: `out ${depth_mm} mm, ${source.drawn_object_names[drawn_triangle]}, nearest on ${nearest_kind(outer)}` });
       }
-      if (inner_reading >= 0 && is_inside_by_parity(drawn_corners, source.drawn_count, inner)) unexplained.push(`in ${depth_mm} mm reads ${inner_reading.toFixed(2)} at ${where(inner)}`);
+      // For the head skin "past the drawn mesh" (under the 3 mm slab) explains nothing: the
+      // copy must read the skin's inside there, so every wrong inward reading is listed.
+      if (inner_reading >= 0 && (!source.is_slab_shell ? is_inside_by_parity(drawn_corners, source.drawn_count, inner) : true)) {
+        unexplained.push({ text: `in ${depth_mm} mm reads ${inner_reading.toFixed(2)} at ${where(inner)}`, tally: `in ${depth_mm} mm, ${source.drawn_object_names[drawn_triangle]}, nearest on ${nearest_kind(inner)}` });
+      }
     });
   }
   DEPTHS_MM.forEach((depth_mm, depth_at) => {
@@ -195,12 +233,22 @@ for (const source of sources) {
   });
   unexplained_of_source.set(source.name, unexplained);
 }
-console.log(`\nwrong readings the drawn mesh does not explain:`);
+console.log(`\nwrong readings the drawn mesh does not explain (head skin: every wrong inward reading), tallied by step, region of the sample and what the nearest point is on:`);
 for (const [name, unexplained] of unexplained_of_source) {
   console.log(`  ${name}: ${unexplained.length}`);
-  for (const line of unexplained) console.log(`    ${line}`);
+  const count_of_tally = new Map<string, number>();
+  for (const { tally } of unexplained) count_of_tally.set(tally, (count_of_tally.get(tally) ?? 0) + 1);
+  for (const [tally, count] of [...count_of_tally].sort()) console.log(`    ${String(count).padStart(3)}  ${tally}`);
+}
+console.log(`\nthe same, one by one:`);
+for (const [name, unexplained] of unexplained_of_source) {
+  console.log(`  ${name}:`);
+  for (const { text } of unexplained) console.log(`    ${text}`);
 }
 
+const body_skin = (await find_drawing_page("skin-draw")!.load_body_mesh!(PAGE_NAME, [], []))!;
+const eyeball = (await load_eyeball_mesh_in_skull_frame(PAGE_NAME))!;
+const blocker_grids = [build_mesh_search_grid(body_skin), build_mesh_search_grid(eyeball)];
 console.log(`\ncoverage: the original's triangles seeing out (better face sees >= ${SEEING_SMALLEST} of its rays) more than ${COVERAGE_LIMIT_MM} mm from the copy`);
 for (const source of sources) {
   const grid = mesh_search_grid_of(source.measuring);
@@ -208,7 +256,7 @@ for (const source of sources) {
   const visibility = visibility_of(source, drawn_corners);
   let seeing_count = 0;
   let seeing_area = 0, far_area = 0;
-  const far: { distance_mm: number; center: V3 }[] = [];
+  const far: { distance_mm: number; center: V3; triangle: number; area_mm2: number }[] = [];
   for (let triangle = 0; triangle < source.drawn_count; triangle++) {
     if (Math.max(visibility.front[triangle], visibility.back[triangle]) < SEEING_SMALLEST) continue;
     seeing_count++;
@@ -221,12 +269,40 @@ for (const source of sources) {
     const distance_mm = Math.abs(signed_distance_to_mesh(grid, center)) / WORLD_PER_MM;
     if (distance_mm > COVERAGE_LIMIT_MM) {
       far_area += area_mm2;
-      far.push({ distance_mm, center: v3_scale(center, 1 / WORLD_PER_MM) });
+      far.push({ distance_mm, center: v3_scale(center, 1 / WORLD_PER_MM), triangle, area_mm2 });
     }
   }
   far.sort((first, second) => second.distance_mm - first.distance_mm);
   console.log(`  ${source.name}: ${far.length} of ${seeing_count} seeing triangles (${((100 * far_area) / seeing_area).toFixed(2)}% of their area)`);
-  for (const { distance_mm, center } of far.slice(0, 8)) console.log(`    ${distance_mm.toFixed(2).padStart(6)} mm at side ${center.x.toFixed(0)}, up ${center.y.toFixed(0)}, front ${center.z.toFixed(0)}`);
+  const blocker_distances_mm = (center: V3): string => {
+    if (!source.is_slab_shell) return "";
+    const point = v3_scale(center, WORLD_PER_MM);
+    const [body_mm, eyeball_mm] = blocker_grids.map((blocker_grid) => signed_distance_to_mesh(blocker_grid, point) / WORLD_PER_MM);
+    return `, body skin reads ${body_mm.toFixed(2)} mm, eyeball ${eyeball_mm.toFixed(2)} mm`;
+  };
+  for (const { distance_mm, center } of far.slice(0, 8)) console.log(`    ${distance_mm.toFixed(2).padStart(6)} mm at side ${center.x.toFixed(0)}, up ${center.y.toFixed(0)}, front ${center.z.toFixed(0)}${blocker_distances_mm(center)}`);
+  // By region, with the distance to the blockers the copy was made with (the body skin and
+  // the eyeball, head skin only): a far triangle under a blocker is covered by it on the
+  // page (the body skin is measured on skin-draw too), one that is not is a hole.
+  type RegionTally = { count: number; area_mm2: number; largest_distance_mm: number; near_blocker_count: number };
+  const tally_of_region = new Map<string, RegionTally>();
+  for (const { distance_mm, center, triangle, area_mm2 } of far) {
+    const region = source.drawn_object_names[triangle];
+    const tally = tally_of_region.get(region) ?? { count: 0, area_mm2: 0, largest_distance_mm: 0, near_blocker_count: 0 };
+    tally.count++;
+    tally.area_mm2 += area_mm2;
+    tally.largest_distance_mm = Math.max(tally.largest_distance_mm, distance_mm);
+    if (source.is_slab_shell) {
+      const point = v3_scale(center, WORLD_PER_MM);
+      const blocker_distance_mm = Math.min(...blocker_grids.map((blocker_grid) => Math.abs(signed_distance_to_mesh(blocker_grid, point)) / WORLD_PER_MM));
+      if (blocker_distance_mm <= distance_mm) tally.near_blocker_count++;
+    }
+    tally_of_region.set(region, tally);
+  }
+  for (const [region, tally] of [...tally_of_region].sort((first, second) => second[1].area_mm2 - first[1].area_mm2)) {
+    const blocker = source.is_slab_shell ? `, ${tally.near_blocker_count} nearer a blocker than the copy` : "";
+    console.log(`    ${region.padEnd(36)} ${String(tally.count).padStart(4)} triangles ${tally.area_mm2.toFixed(0).padStart(5)} mm2, up to ${tally.largest_distance_mm.toFixed(2)} mm${blocker}`);
+  }
 }
 
 // The teeth turned as on their own: in the measuring mesh only the teeth may be turned.
