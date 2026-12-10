@@ -1,7 +1,10 @@
 // Adds the large bones of plan-bones-as-imported-meshes.md Q4 to a document's list of
 // imported meshes (ImportedMesh): upper arm, forearm, thigh, lower leg, kneecap, hip bone,
-// collarbone, shoulder blade, the twelve ribs and the three parts of the breastbone. Only
-// the stored side (`.l`) and midline objects are listed; the other side is the mirror image.
+// collarbone, shoulder blade, the twelve ribs and the three parts of the breastbone; since
+// Q11 also the sacrum, the coccyx and the costal cartilages of the first ten ribs (37
+// objects; the hyoid stays a reference bone). Only the stored side (`.l`) and midline
+// objects are listed; the other side is the mirror image. An input that already has a
+// list gets it replaced by this one.
 // Prints the list and every object of the skeleton file it leaves out, grouped.
 // The document is read and written by the app's own read and write; the written file must
 // differ from the input only by the `imported_meshes` key (strokes, patches and the `bones`
@@ -25,6 +28,8 @@ const LARGE_BONE_OBJECT_NAMES = [
   "Fibula.l",
   "Patella.l", // kneecap
   "Hip bone.l", // pelvis
+  "Sacrum", // the back of the pelvis, midline (Q11)
+  "Coccyx",
   "Clavicle.l", // collarbone
   "Scapula.l", // shoulder blade
   "First rib.l",
@@ -39,6 +44,16 @@ const LARGE_BONE_OBJECT_NAMES = [
   "Tenth rib.l",
   "Eleventh rib.l",
   "Twelfth rib.l",
+  "Costal cartilage of first rib.l", // the cartilages of the first ten ribs (Q11)
+  "Costal cartilage of second rib.l",
+  "Costal cartilage of third rib.l",
+  "Costal cartilage of fourth rib.l",
+  "Costal cartilage of fifth rib.l",
+  "Costal cartilage of sixth rib.l",
+  "Costal cartilage of seventh rib.l",
+  "Costal cartilage of eighth rib.l",
+  "Costal cartilage of ninth rib.l",
+  "Costal cartilage of tenth rib.l",
   "Manubrium of sternum", // breastbone, midline
   "Body of sternum",
   "Xiphoid process",
