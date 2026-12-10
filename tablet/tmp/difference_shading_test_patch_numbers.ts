@@ -11,11 +11,17 @@ globalThis.fetch = (async (url: string) => {
   const text = readFileSync(`${REFERENCE_MODELS_DIRECTORY}/${url.slice("/reference/".length)}`, "utf8");
   return { ok: true, status: 200, text: async () => text } as Response;
 }) as typeof fetch;
-const tablet_document = JSON.parse(readFileSync(`${import.meta.dirname}/../documents/skull-zanatomy.json`, "utf8")).document;
+// The document must be one made by make_difference_shading_test_document.ts: its last 4 patches are the test squares.
+const document_name = process.argv[2];
+if (document_name === undefined) throw new Error("usage: tsx tmp/difference_shading_test_patch_numbers.ts <test document name>");
+const tablet_document = JSON.parse(readFileSync(`${import.meta.dirname}/../documents/${document_name}.json`, "utf8")).document;
 const page = find_drawing_page("skin-draw")!;
 const head_skin = (await page.load_reference_mesh!("numbers"))!;
 const body_skin = (await page.load_body_mesh!("numbers", tablet_document.imported_meshes, tablet_document.landmark_fits ?? []))!;
 const meshes = [head_skin, body_skin];
+let min_x = Infinity, max_x = -Infinity;
+for (const position of body_skin.triangle_positions) { min_x = Math.min(min_x, position.x); max_x = Math.max(max_x, position.x); }
+console.log(`body skin spans x ${min_x.toFixed(3)} to ${max_x.toFixed(3)} m (both sides of the body when the two are opposite)`);
 const grids = meshes.map(mesh_search_grid_of);
 const NAMES = ["inner upper arm", "flank under the armpit", "inner thigh", "front of the thigh"];
 const test_patches = tablet_document.patches.slice(-4);
