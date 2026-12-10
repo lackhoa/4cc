@@ -1,8 +1,0 @@
-head_bones_metres: 27999 triangles; grid build old 875 ms (6929 turned), new 4197 ms (2085 turned, 20646 dropped); samples from 3793 seeing triangles every 18; truth by parity against whole_mesh
-  depth mm | in: counted, old median / right sign, new median / right sign | out: counted, old median / right sign, new median / right sign | in, every step: count, old right sign, new right sign
-    0.5    | 210    -0.50 / 205      -0.50 / 206    | 211     0.50 / 211       0.50 / 210    | 211 206 207
-    1.5    | 206    -1.50 / 183      -1.50 / 204    | 210     1.50 / 209       1.50 / 208    | 211 184 207
-    3.0    | 185    -1.19 / 163      -2.95 / 174    | 211     3.00 / 210       3.00 / 210    | 211 165 193
-    6.0    | 111    -0.92 / 85       -2.76 / 94     | 211     6.00 / 210       6.00 / 210    | 211 85 169
-   10.0    |  73    -0.88 / 62       -1.80 / 67     | 211     9.76 / 211       9.76 / 211    | 211 62 140
-   20.0    |  22    -0.87 / 17       -2.19 / 21     | 211    18.54 / 210      18.54 / 209    | 211 18 102
