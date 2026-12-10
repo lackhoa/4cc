@@ -18,7 +18,23 @@ const REFERENCE_HEIGHT_WORLD_UNITS = 0.2; // meters
 // A point whose nearest point of the reference is on one of them keeps the patch's plain
 // colour (difference_shading.ts). Absent or empty = every triangle is trusted. Kept per
 // triangle range so it survives concatenation with trusted meshes (the upper teeth).
-export type ReferenceMesh = { triangle_positions: V3[]; triangle_normals: V3[]; triangle_colors: Rgb[]; triangle_ranges_with_untrusted_inside_sign?: TriangleRange[] };
+// Since step 8 of the plan the head skin, skull and mandible come with a measuring copy
+// (`measuring_mesh`), and the untrusted ranges count only when the copy did not load.
+// `triangle_ranges_facing_out`: triangles already wound to face out, which the search grid
+// must not turn round (mesh_search_grid.ts): the measuring copies are open sheets, which the
+// winding fix there (closed pieces by volume, open ones by ray votes) cannot read.
+// `measuring_mesh`: what difference shading measures against in place of this mesh, a copy
+// with the inner walls taken out (data/reference-models/*.measuring.obj, made by
+// tablet/tmp/make_head_measuring_copies.ts); the page still draws this mesh. One object per
+// load, so the search grid cache (keyed by the mesh) builds its grid once.
+export type ReferenceMesh = {
+  triangle_positions: V3[];
+  triangle_normals: V3[];
+  triangle_colors: Rgb[];
+  triangle_ranges_with_untrusted_inside_sign?: TriangleRange[];
+  triangle_ranges_facing_out?: TriangleRange[];
+  measuring_mesh?: ReferenceMesh;
+};
 
 // Triangles first_triangle .. first_triangle + triangle_count - 1 of a mesh.
 export type TriangleRange = { first_triangle: number; triangle_count: number };
@@ -27,6 +43,16 @@ export type TriangleRange = { first_triangle: number; triangle_count: number };
 // ReferenceMesh); the mesh itself is not changed.
 export function reference_mesh_with_untrusted_inside_sign(mesh: ReferenceMesh): ReferenceMesh {
   return { ...mesh, triangle_ranges_with_untrusted_inside_sign: [{ first_triangle: 0, triangle_count: mesh.triangle_colors.length }] };
+}
+
+// The mesh with all of its triangles marked as already facing out (see ReferenceMesh).
+export function reference_mesh_facing_out(mesh: ReferenceMesh): ReferenceMesh {
+  return { ...mesh, triangle_ranges_facing_out: [{ first_triangle: 0, triangle_count: mesh.triangle_colors.length }] };
+}
+
+// The name of a mesh's measuring copy in data/reference-models/ (see ReferenceMesh).
+export function measuring_copy_name(mesh_name: string): string {
+  return `${mesh_name}.measuring`;
 }
 
 // The OBJ as stored: unique vertices in the file's own units (mm for the Z-Anatomy

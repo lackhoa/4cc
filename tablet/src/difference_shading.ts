@@ -10,6 +10,9 @@
 // triangle_ranges_with_untrusted_inside_sign) is not coloured, it keeps the patch's plain
 // colour (plan Q7 A). Everything here is pure: the sketchpad decides
 // which patches are coloured and draws them.
+// Since plan step 8 those three meshes come with a measuring copy (the outer wall only,
+// ReferenceMesh measuring_mesh), and the patch is measured against the copy, which has no
+// untrusted triangles; the plain colour is left for a copy that did not load.
 
 import { V3 } from "./math";
 import { MeshSearchGrid, build_mesh_search_grid, signed_nearest_point_on_mesh_search_grid_within } from "./mesh_search_grid";
@@ -90,7 +93,10 @@ export function difference_shading_meshes_of_layer(references: DifferenceShading
   if (mirrored_side_mesh !== undefined) both_sides.push(mirrored_side_mesh);
   if (measuring_only_mesh !== undefined) both_sides.push(measuring_only_mesh);
   const has_triangles = (mesh: ReferenceMesh): boolean => mesh.triangle_positions.length > 0;
-  const meshes = both_sides.filter(has_triangles);
+  // A mesh with a measuring copy (the outer wall only, ReferenceMesh measuring_mesh) is
+  // measured against the copy; the copy is one object per load, so the order and identity
+  // of the list stay the same frame to frame.
+  const meshes = both_sides.map((mesh) => mesh.measuring_mesh ?? mesh).filter(has_triangles);
   return { stored_side: meshes, mirrored_side: [...meshes] };
 }
 

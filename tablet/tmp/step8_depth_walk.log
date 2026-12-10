@@ -1,0 +1,298 @@
+skin-draw: drawn 16004 triangles, measuring copy 7891, untrusted ranges in the copy: []
+skull-draw: drawn 27999 triangles, measuring mesh 11888 (skull copy 4250 + mandible copy 2638 + upper teeth), untrusted ranges: [], facing out: [{"first_triangle":0,"triangle_count":4250},{"first_triangle":4250,"triangle_count":2638}]
+
+source     | samples  ambiguous  winding against: seeing / parity | depth mm | in: wrong (of them past the drawn mesh), median mm | out: wrong (of them inside the drawn mesh), median mm
+difference shading: search grid over 7891 triangles (0 turned to face out) built in 124 ms
+head skin  |     304          2                            0 / 40 |      0.5 |    0 (0) of 302,  -0.50 |    1 (1 + 0 in another bone) of 302,   0.50
+           |                                                      |      3.0 |    7 (6) of 302,  -3.00 |    0 (0 + 0 in another bone) of 302,   3.00
+           |                                                      |      6.0 |   49 (39) of 302,  -5.83 |    1 (0 + 0 in another bone) of 302,   6.00
+difference shading: search grid over 11888 triangles (2499 turned to face out) built in 622 ms
+skull      |     304         42                             1 / 2 |      0.5 |   10 (3) of 262,  -0.50 |    9 (0 + 6 in another bone) of 262,   0.50
+           |                                                      |      3.0 |   39 (23) of 262,  -2.53 |   11 (0 + 11 in another bone) of 262,   3.00
+           |                                                      |      6.0 |   75 (60) of 262,  -2.91 |   14 (3 + 11 in another bone) of 262,   5.76
+mandible   |     330         22                             0 / 4 |      0.5 |    7 (0) of 308,  -0.50 |    1 (0 + 1 in another bone) of 308,   0.50
+           |                                                      |      3.0 |   31 (23) of 308,  -2.10 |   31 (0 + 30 in another bone) of 308,   3.00
+           |                                                      |      6.0 |   77 (67) of 308,  -1.65 |   33 (0 + 31 in another bone) of 308,   4.91
+
+wrong readings the drawn mesh does not explain (head skin: every wrong inward reading), tallied by step, region of the sample and what the nearest point is on:
+  head skin: 57
+      1  in 3 mm, Helix.l, nearest on face of copy facing the other way
+      3  in 3 mm, Helix.r, nearest on face of copy facing the other way
+      1  in 3 mm, Lobule of auricle.l, nearest on rim edge of copy
+      1  in 3 mm, Scapha.l, nearest on face of copy facing the other way
+      1  in 3 mm, Scapha.r, nearest on face of copy facing the other way
+      1  in 6 mm, Apex of auricle.l, nearest on face of copy facing the same way
+      1  in 6 mm, Apex of auricle.r, nearest on rim edge of copy
+      1  in 6 mm, Cavity of concha.l, nearest on face of copy facing the other way
+      1  in 6 mm, Cavity of concha.r, nearest on inner edge of copy
+      1  in 6 mm, Cavity of concha.r, nearest on rim corner of copy
+      1  in 6 mm, Crura of antihelix.l, nearest on rim edge of copy
+      2  in 6 mm, Cymba conchae.l, nearest on face of copy facing the other way
+      1  in 6 mm, Cymba conchae.r, nearest on rim edge of copy
+      1  in 6 mm, Eminentia conchae.l, nearest on rim edge of copy
+      1  in 6 mm, Eminentia conchae.r, nearest on face of copy facing the other way
+      1  in 6 mm, Eminentia fossae triangularis.l, nearest on face of copy facing the other way
+      2  in 6 mm, Eminentia scaphae.l, nearest on face of copy facing the other way
+      3  in 6 mm, Eminentia scaphae.r, nearest on face of copy facing the other way
+      1  in 6 mm, Fossa antihelica.l, nearest on face of copy facing the other way
+      2  in 6 mm, Fossa antihelica.r, nearest on face of copy facing the other way
+      6  in 6 mm, Helix.l, nearest on face of copy facing the other way
+      4  in 6 mm, Helix.r, nearest on face of copy facing the other way
+      2  in 6 mm, Helix.r, nearest on face of copy facing the same way
+      2  in 6 mm, Helix.r, nearest on inner edge of copy
+      1  in 6 mm, Intertragic incisure.r, nearest on rim corner of copy
+      3  in 6 mm, Lobule of auricle.l, nearest on face of copy facing the other way
+      1  in 6 mm, Lobule of auricle.l, nearest on rim edge of copy
+      3  in 6 mm, Lobule of auricle.r, nearest on face of copy facing the other way
+      1  in 6 mm, Orbital region.l, nearest on rim edge of copy
+      1  in 6 mm, Orbital region.r, nearest on rim corner of copy
+      2  in 6 mm, Scapha.l, nearest on inner edge of copy
+      1  in 6 mm, Scapha.r, nearest on face of copy facing the other way
+      1  in 6 mm, Triangular fossa.l, nearest on rim corner of copy
+      1  in 6 mm, Triangular fossa.r, nearest on rim edge of copy
+      1  out 6 mm, Orbital region.l, nearest on rim edge of copy
+  skull: 41
+      1  in 0.5 mm, skull, nearest on face of mandible copy facing the other way 0.3 mm away
+      1  in 0.5 mm, skull, nearest on face of skull copy facing the same way 0.4 mm away
+      1  in 0.5 mm, skull, nearest on face of upper teeth facing the other way 0.2 mm away
+      1  in 0.5 mm, skull, nearest on face of upper teeth facing the other way 0.4 mm away
+      1  in 0.5 mm, skull, nearest on face of upper teeth facing the same way 0.2 mm away
+      1  in 0.5 mm, skull, nearest on face of upper teeth facing the same way 0.4 mm away
+      1  in 0.5 mm, skull, nearest on inner edge of upper teeth
+      1  in 3 mm, skull, nearest on face of mandible copy facing the other way 1.5 mm away
+      1  in 3 mm, skull, nearest on face of skull copy facing the other way 1.7 mm away
+      1  in 3 mm, skull, nearest on face of upper teeth facing the other way 0.3 mm away
+      2  in 3 mm, skull, nearest on face of upper teeth facing the other way 1.2 mm away
+      1  in 3 mm, skull, nearest on face of upper teeth facing the same way 0.7 mm away
+      1  in 3 mm, skull, nearest on face of upper teeth facing the same way 1.2 mm away
+      5  in 3 mm, skull, nearest on inner edge of upper teeth
+      2  in 3 mm, skull, nearest on rim corner of skull copy
+      2  in 3 mm, skull, nearest on rim edge of skull copy
+      1  in 6 mm, skull, nearest on face of upper teeth facing the other way 0.2 mm away
+      1  in 6 mm, skull, nearest on face of upper teeth facing the other way 0.5 mm away
+      1  in 6 mm, skull, nearest on face of upper teeth facing the other way 0.6 mm away
+      1  in 6 mm, skull, nearest on face of upper teeth facing the other way 1.5 mm away
+      1  in 6 mm, skull, nearest on face of upper teeth facing the other way 1.9 mm away
+      1  in 6 mm, skull, nearest on face of upper teeth facing the same way 0.5 mm away
+      2  in 6 mm, skull, nearest on inner corner of upper teeth
+      4  in 6 mm, skull, nearest on inner edge of upper teeth
+      3  in 6 mm, skull, nearest on rim edge of skull copy
+      1  out 0.5 mm, skull, nearest on face of skull copy facing the same way 0.3 mm away
+      2  out 0.5 mm, skull, nearest on rim edge of skull copy
+  mandible: 28
+      1  in 0.5 mm, mandible, nearest on face of mandible copy facing the other way 0.1 mm away
+      1  in 0.5 mm, mandible, nearest on face of mandible copy facing the other way 0.2 mm away
+      1  in 0.5 mm, mandible, nearest on face of mandible copy facing the other way 0.4 mm away
+      1  in 0.5 mm, mandible, nearest on face of mandible copy facing the same way 0.0 mm away
+      1  in 0.5 mm, mandible, nearest on face of mandible copy facing the same way 0.3 mm away
+      2  in 0.5 mm, mandible, nearest on rim edge of mandible copy
+      1  in 3 mm, mandible, nearest on face of mandible copy facing the other way 2.7 mm away
+      1  in 3 mm, mandible, nearest on face of skull copy facing the other way 1.8 mm away
+      1  in 3 mm, mandible, nearest on face of skull copy facing the other way 1.9 mm away
+      1  in 3 mm, mandible, nearest on face of skull copy facing the other way 2.7 mm away
+      2  in 3 mm, mandible, nearest on rim corner of mandible copy
+      2  in 3 mm, mandible, nearest on rim edge of mandible copy
+      1  in 6 mm, mandible, nearest on face of mandible copy facing the other way 0.1 mm away
+      6  in 6 mm, mandible, nearest on rim corner of mandible copy
+      3  in 6 mm, mandible, nearest on rim edge of mandible copy
+      1  out 3 mm, mandible, nearest on inner edge of skull copy
+      1  out 6 mm, mandible, nearest on face of skull copy facing the other way 4.6 mm away
+      1  out 6 mm, mandible, nearest on inner corner of skull copy
+
+the same, one by one:
+  head skin:
+    in 6 mm reads 0.87 at side 84, up 19, front -5; nearest on face of copy
+    in 6 mm reads 0.84 at side -85, up 18, front -7; nearest on edge_ab of copy
+    in 6 mm reads 2.84 at side 74, up -9, front -12; nearest on face of copy
+    in 6 mm reads 5.22 at side -60, up -12, front 5; nearest on vertex_a of copy
+    in 6 mm reads 1.51 at side -68, up -15, front -7; nearest on edge_ab of copy
+    in 6 mm reads 1.63 at side 77, up 23, front -3; nearest on edge_bc of copy
+    in 6 mm reads 2.50 at side 75, up -7, front -13; nearest on face of copy
+    in 6 mm reads 0.23 at side 80, up -1, front -12; nearest on face of copy
+    in 6 mm reads 1.08 at side -70, up 1, front -12; nearest on edge_bc of copy
+    in 6 mm reads 1.36 at side 73, up -1, front -5; nearest on edge_ca of copy
+    in 6 mm reads 2.64 at side -75, up -5, front -4; nearest on face of copy
+    in 6 mm reads 2.04 at side 83, up 18, front -0; nearest on face of copy
+    in 6 mm reads 1.04 at side 85, up 10, front -8; nearest on face of copy
+    in 6 mm reads 2.32 at side 86, up 18, front -5; nearest on face of copy
+    in 6 mm reads 1.73 at side -88, up 3, front -10; nearest on face of copy
+    in 6 mm reads 2.66 at side -88, up 13, front -8; nearest on face of copy
+    in 6 mm reads 0.77 at side -83, up 16, front -5; nearest on face of copy
+    in 6 mm reads 0.62 at side 85, up 7, front -8; nearest on face of copy
+    in 6 mm reads 0.70 at side -80, up -9, front -3; nearest on face of copy
+    in 6 mm reads 1.31 at side -73, up 2, front -5; nearest on face of copy
+    in 6 mm reads 0.36 at side 84, up -12, front -4; nearest on face of copy
+    in 3 mm reads 0.16 at side 89, up 15, front -11; nearest on face of copy
+    in 6 mm reads 1.70 at side 87, up 14, front -9; nearest on face of copy
+    in 6 mm reads 1.93 at side 87, up 18, front -5; nearest on face of copy
+    in 6 mm reads 1.63 at side 86, up -6, front -15; nearest on face of copy
+    in 6 mm reads 2.73 at side 89, up 12, front -9; nearest on face of copy
+    in 6 mm reads 0.82 at side 73, up 14, front 10; nearest on face of copy
+    in 6 mm reads 2.20 at side -82, up 17, front -1; nearest on edge_ca of copy
+    in 6 mm reads 1.35 at side -80, up 16, front -0; nearest on face of copy
+    in 6 mm reads 0.35 at side -85, up 18, front -8; nearest on face of copy
+    in 3 mm reads 0.13 at side -93, up 7, front -14; nearest on face of copy
+    in 6 mm reads 2.97 at side -95, up 7, front -17; nearest on face of copy
+    in 3 mm reads 0.11 at side -89, up 17, front -10; nearest on face of copy
+    in 6 mm reads 1.14 at side -87, up 16, front -9; nearest on face of copy
+    in 6 mm reads 2.59 at side -88, up 17, front -6; nearest on face of copy
+    in 3 mm reads 0.04 at side -89, up 14, front -12; nearest on face of copy
+    in 6 mm reads 2.96 at side -89, up 13, front -9; nearest on face of copy
+    in 6 mm reads 1.57 at side -84, up 26, front -5; nearest on edge_ca of copy
+    in 6 mm reads 2.44 at side -61, up -17, front 11; nearest on vertex_a of copy
+    in 6 mm reads 0.64 at side 75, up -25, front 2; nearest on face of copy
+    in 6 mm reads 0.36 at side 73, up -27, front 5; nearest on face of copy
+    in 6 mm reads 0.76 at side 68, up -22, front 14; nearest on face of copy
+    in 3 mm reads 1.68 at side 60, up -26, front 14; nearest on edge_ca of copy
+    in 6 mm reads 1.44 at side 59, up -23, front 13; nearest on edge_ca of copy
+    in 6 mm reads 0.58 at side -71, up -27, front 6; nearest on face of copy
+    in 6 mm reads 0.99 at side -66, up -25, front 9; nearest on face of copy
+    in 6 mm reads 0.49 at side -81, up -20, front 2; nearest on face of copy
+    in 6 mm reads 3.04 at side 30, up 26, front 80; nearest on edge_bc of copy
+    out 6 mm reads -5.47 at side 27, up 20, front 84; nearest on edge_bc of copy
+    in 6 mm reads 2.59 at side -13, up 20, front 77; nearest on vertex_c of copy
+    in 3 mm reads 0.03 at side 88, up 15, front -14; nearest on face of copy
+    in 6 mm reads 3.02 at side 87, up 16, front -17; nearest on edge_ca of copy
+    in 6 mm reads 2.24 at side 82, up 23, front -11; nearest on edge_bc of copy
+    in 3 mm reads 0.03 at side -85, up 18, front -12; nearest on face of copy
+    in 6 mm reads 2.98 at side -84, up 20, front -14; nearest on face of copy
+    in 6 mm reads 2.70 at side 75, up 22, front -0; nearest on vertex_a of copy
+    in 6 mm reads 1.54 at side -75, up 20, front 7; nearest on edge_bc of copy
+  skull:
+    in 3 mm reads 1.70 at side 0, up 20, front 75; nearest on face of skull copy
+    out 0.5 mm reads -0.09 at side 9, up 120, front 11; nearest on edge_bc of skull copy
+    in 3 mm reads 2.75 at side 9, up 117, front 12; nearest on vertex_b of skull copy
+    in 6 mm reads 4.65 at side 32, up -15, front 69; nearest on vertex_c of upper teeth
+    in 3 mm reads 1.16 at side 26, up -21, front 76; nearest on edge_bc of upper teeth
+    in 6 mm reads 0.47 at side 24, up -21, front 74; nearest on face of upper teeth
+    in 0.5 mm reads 0.44 at side 26, up -29, front 58; nearest on face of upper teeth
+    in 3 mm reads 0.69 at side 26, up -22, front 61; nearest on edge_ab of upper teeth
+    in 6 mm reads 0.48 at side 27, up -20, front 62; nearest on edge_ca of upper teeth
+    in 6 mm reads 0.96 at side 15, up -25, front 87; nearest on edge_bc of upper teeth
+    in 0.5 mm reads 0.16 at side 19, up -29, front 69; nearest on face of upper teeth
+    in 3 mm reads 1.17 at side 17, up -27, front 80; nearest on face of upper teeth
+    in 6 mm reads 1.47 at side 17, up -24, front 80; nearest on face of upper teeth
+    in 6 mm reads 5.12 at side -31, up -14, front 70; nearest on vertex_b of upper teeth
+    in 3 mm reads 1.16 at side -28, up -19, front 57; nearest on face of upper teeth
+    in 0.5 mm reads 0.50 at side -28, up -27, front 65; nearest on edge_ab of upper teeth
+    in 3 mm reads 0.79 at side -29, up -27, front 68; nearest on edge_ca of upper teeth
+    in 3 mm reads 0.67 at side -20, up -28, front 77; nearest on face of upper teeth
+    in 6 mm reads 0.50 at side -19, up -25, front 77; nearest on face of upper teeth
+    in 3 mm reads 1.53 at side -17, up -22, front 68; nearest on edge_bc of upper teeth
+    in 3 mm reads 1.24 at side -13, up -28, front 90; nearest on face of upper teeth
+    in 6 mm reads 1.93 at side -12, up -25, front 89; nearest on face of upper teeth
+    in 0.5 mm reads 0.19 at side -8, up -30, front 94; nearest on face of upper teeth
+    in 6 mm reads 0.22 at side -10, up -26, front 98; nearest on face of upper teeth
+    in 0.5 mm reads 0.43 at side -6, up -27, front 100; nearest on face of upper teeth
+    in 3 mm reads 0.33 at side -6, up -26, front 97; nearest on face of upper teeth
+    in 6 mm reads 0.58 at side -7, up -24, front 95; nearest on face of upper teeth
+    in 3 mm reads 1.77 at side -1, up -19, front 94; nearest on edge_ca of upper teeth
+    in 6 mm reads 1.85 at side 0, up -20, front 91; nearest on edge_ab of upper teeth
+    in 6 mm reads 0.52 at side -22, up -27, front -21; nearest on edge_bc of skull copy
+    in 6 mm reads 2.66 at side -20, up -25, front 56; nearest on edge_ab of upper teeth
+    in 6 mm reads 5.82 at side 56, up 12, front -52; nearest on edge_ab of skull copy
+    out 0.5 mm reads -0.44 at side -60, up 75, front 28; nearest on edge_ca of skull copy
+    in 3 mm reads 2.73 at side -1, up 90, front -79; nearest on edge_ab of skull copy
+    out 0.5 mm reads -0.33 at side 45, up 8, front 36; nearest on face of skull copy
+    in 3 mm reads 1.56 at side -32, up -6, front 15; nearest on edge_ca of skull copy
+    in 0.5 mm reads 0.30 at side 36, up -3, front 12; nearest on face of mandible copy
+    in 3 mm reads 1.47 at side 36, up -1, front 13; nearest on face of mandible copy
+    in 6 mm reads 1.12 at side -58, up -1, front 48; nearest on edge_ca of skull copy
+    in 3 mm reads 2.43 at side 43, up 2, front 65; nearest on vertex_c of skull copy
+    in 0.5 mm reads 0.42 at side -39, up 17, front 54; nearest on face of skull copy
+  mandible:
+    in 0.5 mm reads 0.42 at side 7, up -49, front 92; nearest on face of mandible copy
+    in 3 mm reads 2.75 at side 7, up -50, front 94; nearest on face of mandible copy
+    in 6 mm reads 0.31 at side 8, up -51, front 97; nearest on edge_ab of mandible copy
+    in 0.5 mm reads 0.26 at side -23, up -42, front 65; nearest on edge_ca of mandible copy
+    in 6 mm reads 1.91 at side 20, up -45, front 78; nearest on vertex_c of mandible copy
+    in 6 mm reads 2.47 at side 20, up -45, front 78; nearest on vertex_c of mandible copy
+    in 6 mm reads 1.33 at side 22, up -44, front 78; nearest on vertex_a of mandible copy
+    in 0.5 mm reads 0.09 at side -10, up -50, front 96; nearest on edge_ab of mandible copy
+    in 6 mm reads 0.76 at side -5, up -49, front 92; nearest on edge_ab of mandible copy
+    in 3 mm reads 1.89 at side 39, up -5, front 13; nearest on face of skull copy
+    in 3 mm reads 2.74 at side 38, up -39, front 34; nearest on edge_ab of mandible copy
+    in 0.5 mm reads 0.03 at side 3, up -53, front 96; nearest on face of mandible copy
+    in 3 mm reads 2.74 at side 41, up -5, front 14; nearest on face of skull copy
+    out 6 mm reads -4.65 at side 40, up 4, front 14; nearest on face of skull copy
+    in 6 mm reads 1.14 at side 5, up -51, front 92; nearest on edge_ab of mandible copy
+    out 3 mm reads -1.03 at side -34, up -5, front 10; nearest on edge_bc of skull copy
+    in 3 mm reads 1.76 at side -39, up -5, front 13; nearest on face of skull copy
+    out 6 mm reads -3.37 at side -31, up -4, front 9; nearest on vertex_a of skull copy
+    in 3 mm reads 2.40 at side -5, up -51, front 94; nearest on edge_ab of mandible copy
+    in 6 mm reads 0.06 at side -6, up -53, front 96; nearest on face of mandible copy
+    in 6 mm reads 2.42 at side -15, up -51, front 84; nearest on vertex_a of mandible copy
+    in 0.5 mm reads 0.23 at side -14, up -52, front 94; nearest on face of mandible copy
+    in 0.5 mm reads 0.13 at side 8, up -51, front 97; nearest on face of mandible copy
+    in 3 mm reads 1.97 at side 1, up -53, front 91; nearest on vertex_b of mandible copy
+    in 0.5 mm reads 0.28 at side -2, up -53, front 96; nearest on face of mandible copy
+    in 6 mm reads 0.89 at side -4, up -52, front 90; nearest on vertex_a of mandible copy
+    in 6 mm reads 0.55 at side -2, up -52, front 91; nearest on vertex_c of mandible copy
+    in 3 mm reads 2.80 at side 7, up -53, front 91; nearest on vertex_b of mandible copy
+measuring-copy-depth-walk-check: loaded z-anatomy-body-skin, 36540 triangles
+
+coverage: the original's triangles seeing out (better face sees >= 0.5 of its rays) more than 0.5 mm from the copy
+  head skin: 265 of 7233 seeing triangles (2.07% of their area)
+      4.88 mm at side 9, up -79, front 97, body skin reads -0.95 mm, eyeball 91.53 mm
+      4.88 mm at side -9, up -79, front 97, body skin reads -0.95 mm, eyeball 91.53 mm
+      3.81 mm at side 8, up -79, front 99, body skin reads -1.83 mm, eyeball 91.76 mm
+      3.81 mm at side -8, up -79, front 99, body skin reads -1.83 mm, eyeball 91.76 mm
+      3.75 mm at side 8, up -79, front 96, body skin reads -1.91 mm, eyeball 91.16 mm
+      3.75 mm at side -8, up -79, front 96, body skin reads -1.91 mm, eyeball 91.17 mm
+      3.50 mm at side -11, up -78, front 95, body skin reads -1.89 mm, eyeball 89.76 mm
+      3.50 mm at side 11, up -78, front 95, body skin reads -1.89 mm, eyeball 89.76 mm
+    Mental region.l                        35 triangles   274 mm2, up to 4.88 mm, up -80..-56, 16 within 3 mm of the body skin,0 by the eyeball
+    Mental region.r                        28 triangles   260 mm2, up to 4.88 mm, up -80..-63, 16 within 3 mm of the body skin,0 by the eyeball
+    Occipital region.r                     21 triangles   235 mm2, up to 2.00 mm, up -32..-27, 21 within 3 mm of the body skin,0 by the eyeball
+    Occipital region.l                     21 triangles   235 mm2, up to 2.00 mm, up -32..-27, 21 within 3 mm of the body skin,0 by the eyeball
+    Auricular region.r                     22 triangles   197 mm2, up to 2.11 mm, up -33..24, 8 within 3 mm of the body skin,0 by the eyeball
+    Parotideomasseteric region.r           16 triangles   168 mm2, up to 2.00 mm, up -63..-33, 16 within 3 mm of the body skin,0 by the eyeball
+    Parotideomasseteric region.l           16 triangles   168 mm2, up to 2.00 mm, up -63..-33, 16 within 3 mm of the body skin,0 by the eyeball
+    Buccal region.r                        13 triangles   139 mm2, up to 2.95 mm, up -76..-64, 12 within 3 mm of the body skin,0 by the eyeball
+    Auricular region.l                     17 triangles   134 mm2, up to 1.99 mm, up -33..24, 8 within 3 mm of the body skin,0 by the eyeball
+    Buccal region.l                        12 triangles   131 mm2, up to 2.00 mm, up -76..-66, 12 within 3 mm of the body skin,0 by the eyeball
+    Mastoid region.r                        4 triangles    57 mm2, up to 2.00 mm, up -25..-23, 4 within 3 mm of the body skin,0 by the eyeball
+    Mastoid region.l                        4 triangles    57 mm2, up to 2.00 mm, up -25..-23, 4 within 3 mm of the body skin,0 by the eyeball
+    Eminentia conchae.l                     9 triangles    41 mm2, up to 1.16 mm, up -14..9, 0 within 3 mm of the body skin,0 by the eyeball
+    Orbital region.r                        6 triangles    38 mm2, up to 1.10 mm, up 14..34, 0 within 3 mm of the body skin,3 by the eyeball
+    Eminentia conchae.r                     9 triangles    31 mm2, up to 1.16 mm, up -14..9, 0 within 3 mm of the body skin,0 by the eyeball
+    Orbital region.l                        5 triangles    27 mm2, up to 1.03 mm, up 15..33, 0 within 3 mm of the body skin,2 by the eyeball
+    Posterior auricular groove.l            4 triangles    10 mm2, up to 0.93 mm, up -2..12, 0 within 3 mm of the body skin,0 by the eyeball
+    Eminentia scaphae.r                     4 triangles     9 mm2, up to 1.57 mm, up 12..20, 0 within 3 mm of the body skin,0 by the eyeball
+    Labial commissure.l                     2 triangles     8 mm2, up to 0.69 mm, up -38..-38, 0 within 3 mm of the body skin,0 by the eyeball
+    Anterior notch of auricle.r             1 triangles     8 mm2, up to 0.89 mm, up 5..5, 0 within 3 mm of the body skin,0 by the eyeball
+    Nasolabial sulcus.r                     1 triangles     6 mm2, up to 0.93 mm, up -13..-13, 0 within 3 mm of the body skin,0 by the eyeball
+    Labial commissure.r                     1 triangles     4 mm2, up to 0.69 mm, up -38..-38, 0 within 3 mm of the body skin,0 by the eyeball
+    Oral region.r                           1 triangles     4 mm2, up to 0.72 mm, up -19..-19, 0 within 3 mm of the body skin,0 by the eyeball
+    Nasal region.l                          1 triangles     4 mm2, up to 0.62 mm, up -17..-17, 0 within 3 mm of the body skin,0 by the eyeball
+    Nasal region.r                          1 triangles     4 mm2, up to 0.62 mm, up -17..-17, 0 within 3 mm of the body skin,0 by the eyeball
+    Eminentia scaphae.l                     2 triangles     3 mm2, up to 1.57 mm, up 12..20, 0 within 3 mm of the body skin,0 by the eyeball
+    Crura of antihelix.l                    2 triangles     2 mm2, up to 0.69 mm, up 19..20, 0 within 3 mm of the body skin,0 by the eyeball
+    Eminentia fossae triangularis.l         1 triangles     2 mm2, up to 0.59 mm, up 23..23, 0 within 3 mm of the body skin,0 by the eyeball
+    Posterior auricular groove.r            1 triangles     1 mm2, up to 0.93 mm, up 10..10, 0 within 3 mm of the body skin,0 by the eyeball
+    Crura of antihelix.r                    1 triangles     1 mm2, up to 0.69 mm, up 19..19, 0 within 3 mm of the body skin,0 by the eyeball
+    Intertragic incisure.r                  2 triangles     1 mm2, up to 1.15 mm, up -14..-14, 0 within 3 mm of the body skin,0 by the eyeball
+    Fossa antihelica.l                      1 triangles     1 mm2, up to 0.72 mm, up 10..10, 0 within 3 mm of the body skin,0 by the eyeball
+    Scapha.l                                1 triangles     1 mm2, up to 0.92 mm, up 20..20, 0 within 3 mm of the body skin,0 by the eyeball
+  skull: 37 of 2539 seeing triangles (0.35% of their area)
+      1.49 mm at side 41, up -23, front -10
+      1.28 mm at side 14, up -26, front 52
+      1.22 mm at side 27, up -7, front 10
+      1.22 mm at side -27, up -7, front 10
+      1.14 mm at side -2, up 36, front 84
+      1.01 mm at side -22, up -20, front 51
+      1.00 mm at side 2, up 36, front 84
+      0.99 mm at side 17, up -26, front 60
+    skull                                  37 triangles   317 mm2, up to 1.49 mm, up -26..120
+  mandible: 104 of 2678 seeing triangles (1.51% of their area)
+      1.90 mm at side 16, up -47, front 92
+      1.90 mm at side -16, up -47, front 92
+      1.61 mm at side -32, up -43, front 58
+      1.61 mm at side 32, up -43, front 58
+      1.50 mm at side 28, up -43, front 55
+      1.27 mm at side 1, up -46, front 99
+      1.26 mm at side 32, up -43, front 58
+      1.26 mm at side -32, up -43, front 58
+    mandible                              104 triangles   250 mm2, up to 1.90 mm, up -60..-39
+
+teeth: 2499 turned on their own, 2499 turned in the skull-draw measuring mesh (copies are never turned) -> same; head skin copy: 0 turned
