@@ -15,17 +15,22 @@ export type OuterWall = {
   is_dropped: Uint8Array;
   turned_triangle_count: number;
   dropped_triangle_count: number;
-  // Pieces whose faces see nothing either way, left as wound in the file.
+  // Pieces whose faces see nothing either way: not turned, and every triangle of them is
+  // dropped by the blind rule (BLIND_LARGEST_VISIBILITY).
   undecided_piece_count: number;
   visibility: TriangleFaceVisibility;
 };
 
 // An inner wall sees out less than this share of its rays...
-// NOTE: 0.15 first; the head skin's inner wall sees out through the neck opening, and at
-// 0.15 a step 6 mm under the scalp still read outside for most samples. 0.6 is the second
-// and last round of tuning (tmp/outer_wall_depth_walk_check.ts); it is still not enough.
+// NOTE: three rounds of tuning against tmp/outer_wall_depth_walk_check.ts, then stopped:
+// 1. this at 0.15, no blind rule: the head skin's inner wall sees out through the neck
+//    opening, and a step 6 mm under the scalp still read outside for most samples;
+// 2. this at 0.6: better, still not enough;
+// 3. plus the blind rule below: best so far, still failing (head skin 20 mm in reads inside
+//    for 117/201 samples), and it drops real folds (toes, armpit on the body skin).
 const INNER_WALL_LARGEST_VISIBILITY = 0.6;
-// A triangle whose better face sees out less than this is dropped without the test below.
+// A triangle whose better face sees out less than this is dropped without the test below
+// (the coordinator's rule as given: neither face sees out, inner wall). Round 3.
 const BLIND_LARGEST_VISIBILITY = 0.1;
 // ...and has, no deeper than this behind it, a wall that sees out at least this much more.
 const INNER_WALL_LARGEST_DEPTH_MM = 12;
@@ -36,14 +41,17 @@ const INNER_WALL_SMALLEST_VISIBILITY_GAIN = 0.25;
 // - Winding, per piece wound the same way throughout (mesh_outward_winding.ts
 //   pieces_of_triangles): the side that sees more, summed over the piece by area, is out.
 //   This replaces the volume and ray-count vote, which hollows and holes fooled.
-// - Inner wall: a triangle that sees out very little, with a wall close behind its blind side
-//   that sees out much more and faces the same way: the inner wall of the head skin's 3 mm
-//   shell, the inner table of the skull vault around the cranial cavity. Measuring against
-//   it would read a point that went through the outer wall as nearly on the surface again
-//   (and past half the wall's thickness, as outside). A surface that sees little only because
-//   it is in a deep fold (between toes, carpal bones packed together) has material behind it
-//   thicker than INNER_WALL_LARGEST_DEPTH_MM, or a wall behind it that sees as little, and
-//   is kept.
+// - Inner wall, either:
+//   - blind: neither face sees out more than BLIND_LARGEST_VISIBILITY; or
+//   - a triangle that sees out under INNER_WALL_LARGEST_VISIBILITY, with a wall close behind
+//     its blind side that sees out much more and faces the same way: the inner wall of the
+//     head skin's 3 mm shell, the inner table of the skull vault around the cranial cavity.
+//   Measuring against it would read a point that went through the outer wall as nearly on
+//   the surface again (and past half the wall's thickness, as outside).
+//   NOTE: the intent was to keep a surface that sees little only because it is in a deep
+//   fold (between toes, carpal bones packed together). The blind rule does not: it drops
+//   them (tmp/explore_outer_wall_blind.ts: toes and arm regions on the body skin, carpals,
+//   the thorax side of the ribs). Not used by the app for that reason.
 // `world_per_mm`: the mesh's units, 1 for mm, WORLD_PER_MM for the app's metres.
 export function outer_wall_of_triangles(corners: Float64Array, vertex_of_corner: Int32Array, triangle_count: number, world_per_mm: number): OuterWall {
   const cells = build_triangle_cells(corners, triangle_count);

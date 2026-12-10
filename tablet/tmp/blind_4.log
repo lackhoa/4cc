@@ -1,0 +1,36 @@
+skull: 14999 triangles, outer wall in 1873 ms; 87 pieces (36 closed), 26 undecided
+  blind (best face < 0.1): 10182; distance to a seeing triangle (best >= 0.5) <1 / 1-3 / 3-6 / 6-12 / >12 mm: 93 / 1702 / 2957 / 3136 / 1656
+  blind by object: skull 10182
+  pieces blind throughout: 58 (20 closed), 1935 triangles
+  turned 2616; dropped 10683 (of the blind: 10182; dropped with best face >= 0.5: 15)
+  dropped by distance to a seeing triangle <1 / 1-3 / 3-6 / 6-12 / >12 mm: 136 / 1958 / 3106 / 3186 / 1659
+  dropped by object: skull 10683
+  dropped, distance to the kept surface <2 / 2-4 / 4-6 / >6 mm: 4030 / 3039 / 1828 / 1786
+  old grid samples facing inward: 19/152, of them blind (best face < 0.1): 19
+teeth: 5000 triangles, outer wall in 540 ms; 16 pieces (14 closed), 0 undecided
+  blind (best face < 0.1): 92; distance to a seeing triangle (best >= 0.5) <1 / 1-3 / 3-6 / 6-12 / >12 mm: 6 / 80 / 6 / 0 / 0
+  blind by object: teeth-upper 92
+  pieces blind throughout: 0 (0 closed), 0 triangles
+  turned 2499; dropped 813 (of the blind: 92; dropped with best face >= 0.5: 163)
+  dropped by distance to a seeing triangle <1 / 1-3 / 3-6 / 6-12 / >12 mm: 329 / 416 / 68 / 0 / 0
+  dropped by object: teeth-upper 813
+  dropped, distance to the kept surface <2 / 2-4 / 4-6 / >6 mm: 813 / 0 / 0 / 0
+  old grid samples facing inward: 2/152, of them blind (best face < 0.1): 2
+arm_l: 9030 triangles, outer wall in 1737 ms; 33 pieces (31 closed), 1 undecided
+  blind (best face < 0.1): 479; distance to a seeing triangle (best >= 0.5) <1 / 1-3 / 3-6 / 6-12 / >12 mm: 13 / 186 / 214 / 65 / 1
+  blind by object: Trapezoid bone.l 53, Triquetrum bone.l 52, Capitate bone.l 41, Humerus.l 40, Ulna.l 30, Hamate bone.l 30, Scaphoid bone.l 18, Trapezium bone.l 17, Fifth metacarpal bone.l 14, Middle phalanx of second finger of hand.l 13
+  pieces blind throughout: 1 (0 closed), 1 triangles
+  turned 0; dropped 1153 (of the blind: 479; dropped with best face >= 0.5: 173)
+  dropped by distance to a seeing triangle <1 / 1-3 / 3-6 / 6-12 / >12 mm: 256 / 484 / 323 / 89 / 1
+  dropped by object: Scapula.l 194, Ulna.l 94, Humerus.l 76, Triquetrum bone.l 74, Trapezoid bone.l 72, Capitate bone.l 55, Pisiform bone.l 51, Hamate bone.l 46, Trapezium bone.l 45, Fifth metacarpal bone.l 44
+  dropped, distance to the kept surface <2 / 2-4 / 4-6 / >6 mm: 966 / 151 / 24 / 12
+  old grid samples facing inward: 2/151, of them blind (best face < 0.1): 2
+leg_l: 11110 triangles, outer wall in 1778 ms; 32 pieces (32 closed), 0 undecided
+  blind (best face < 0.1): 919; distance to a seeing triangle (best >= 0.5) <1 / 1-3 / 3-6 / 6-12 / >12 mm: 23 / 214 / 292 / 347 / 43
+  blind by object: Talus.l 95, Fibula.l 88, Calcaneus.l 79, Tibia.l 75, Intermediate cuneiform bone.l 73, Lateral cuneiform bone.l 63, Second metatarsal bone.l 48, Cuboid bone.l 39, Navicular bone.l 35, Medial cuneiform bone.l 34
+  pieces blind throughout: 0 (0 closed), 0 triangles
+  turned 0; dropped 1302 (of the blind: 919; dropped with best face >= 0.5: 91)
+  dropped by distance to a seeing triangle <1 / 1-3 / 3-6 / 6-12 / >12 mm: 163 / 379 / 346 / 371 / 43
+  dropped by object: Fibula.l 146, Talus.l 101, Calcaneus.l 94, Tibia.l 77, Intermediate cuneiform bone.l 76, Lateral cuneiform bone.l 73, Second metatarsal bone.l 62, Sesamoid bones of foot.l 52, Navicular bone.l 42, Cuboid bone.l 40
+  dropped, distance to the kept surface <2 / 2-4 / 4-6 / >6 mm: 950 / 284 / 60 / 8
+  old grid samples facing inward: 3/151, of them blind (best face < 0.1): 3
