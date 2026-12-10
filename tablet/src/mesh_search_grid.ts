@@ -20,7 +20,7 @@
 // reference files are not (one side of the head-scan meshes is wound inside-out): the grid
 // turns the inward-facing pieces round first (mesh_outward_winding.ts).
 import { V3, v3 } from "./math";
-import { ReferenceMesh } from "./reference";
+import type { ReferenceMesh, TriangleRange } from "./reference";
 import { inward_facing_triangles } from "./mesh_outward_winding";
 import { outer_wall_of_triangles } from "./mesh_outer_wall";
 import { build_triangle_cells } from "./triangle_cells";
@@ -62,20 +62,33 @@ export type MeshSearchGrid = {
 export type MeshNearestPoint = { point: V3; triangle: number; distance: number; feature: TriangleFeature };
 
 export function build_mesh_search_grid(mesh: ReferenceMesh): MeshSearchGrid {
-  const triangle_count = mesh.triangle_positions.length / 3;
-  const corners = new Float64Array(triangle_count * 9);
+  return build_mesh_search_grid_of_corners(corners_of_mesh(mesh), mesh.triangle_ranges_facing_out ?? []);
+}
+
+// The mesh's triangle corners as 9 numbers per triangle, a new array: what
+// build_mesh_search_grid_of_corners takes, and what the difference shading hands its worker
+// (difference_shading_worker.ts), which cannot take the V3 objects cheaply.
+export function corners_of_mesh(mesh: ReferenceMesh): Float64Array {
+  const corners = new Float64Array(mesh.triangle_positions.length * 3);
   mesh.triangle_positions.forEach((position, corner) => {
     corners[corner * 3] = position.x;
     corners[corner * 3 + 1] = position.y;
     corners[corner * 3 + 2] = position.z;
   });
+  return corners;
+}
+
+// build_mesh_search_grid from the corners (corners_of_mesh), which the grid keeps and
+// changes: pass a copy if the caller still needs them.
+export function build_mesh_search_grid_of_corners(corners: Float64Array, triangle_ranges_facing_out: TriangleRange[]): MeshSearchGrid {
+  const triangle_count = corners.length / 9;
   // The grid keeps its own copy of the corners, with the pieces that face inward turned
   // round (mesh_outward_winding.ts); the drawn mesh is not changed.
   const vertex_of_corner = welded_vertex_of_corner(corners, triangle_count);
   const is_inward = inward_facing_triangles(corners, vertex_of_corner, triangle_count);
   // Triangles already wound to face out (a measuring copy, ReferenceMesh) stay as they are:
   // a copy is an open sheet, whose pieces the winding fix can only guess by ray votes.
-  for (const range of mesh.triangle_ranges_facing_out ?? []) {
+  for (const range of triangle_ranges_facing_out) {
     for (let triangle = range.first_triangle; triangle < range.first_triangle + range.triangle_count; triangle++) is_inward[triangle] = false;
   }
   let turned_triangle_count = 0;

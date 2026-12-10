@@ -9,7 +9,7 @@ import { build_mesh_search_grid, signed_distance_to_mesh } from "../src/mesh_sea
 import { WORLD_PER_MM } from "../src/reference_skull_view";
 import {
   DifferenceShadingReferences, cached_surface_grid_difference_colors, difference_shading_meshes_of_layer,
-  mesh_search_grid_of, surface_difference_color, surface_difference_mm, surface_grid_difference_colors, trusted_surface_difference_mm,
+  mesh_search_grid_of, new_difference_shading_budget, surface_difference_color, surface_difference_mm, surface_grid_difference_colors, trusted_surface_difference_mm,
 } from "../src/difference_shading";
 import type { Layer } from "../src/document";
 
@@ -129,11 +129,17 @@ check(near(surface_difference_mm(two_grids, mm(0, -20, 0)), 10, 1e-9), `half way
 
 // 5. The colours of a grid are kept until the grid or the meshes change.
 const surface_grid = { columns: 1, rows: 1, positions: [[mm(13, 0, 0), mm(13, 1, 0)], [mm(7, 0, 0), mm(10, 0, 0)]] };
-const first_colors = cached_surface_grid_difference_colors(surface_grid, [head_skin]);
-check(cached_surface_grid_difference_colors(surface_grid, [head_skin]) === first_colors, "same grid and meshes: the kept colours");
+const first_colors = cached_surface_grid_difference_colors(surface_grid, [head_skin], new_difference_shading_budget());
+check(cached_surface_grid_difference_colors(surface_grid, [head_skin], new_difference_shading_budget()) === first_colors, "same grid and meshes: the kept colours");
 check(first_colors![0][0]!.r > first_colors![0][0]!.b && first_colors![1][0]!.b > first_colors![1][0]!.r, "outside point reddish, inside point bluish");
 check(JSON.stringify(first_colors![1][1]) === JSON.stringify(grey), "a point on the surface is grey");
-const after_load = cached_surface_grid_difference_colors(surface_grid, [head_skin, body_skin]);
+// A frame whose measuring time is spent: the grid's old colours stay up, and the frame says
+// work was left.
+const spent_budget = { started_ms: performance.now() - 1000, work_was_left: false };
+check(cached_surface_grid_difference_colors(surface_grid, [head_skin, body_skin], spent_budget) === first_colors && spent_budget.work_was_left, "budget spent: the old colours, work left");
+const new_grid = { columns: 1, rows: 1, positions: surface_grid.positions };
+check(cached_surface_grid_difference_colors(new_grid, [head_skin], spent_budget) === undefined, "budget spent, a grid never measured: not yet");
+const after_load = cached_surface_grid_difference_colors(surface_grid, [head_skin, body_skin], new_difference_shading_budget());
 check(after_load !== first_colors, "a mesh more: the colours are worked out again");
 
 // 6. Plan Q7 A: a point nearest to triangles with an untrusted inside sign is not measured

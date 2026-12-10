@@ -44,7 +44,7 @@ import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_
 import { add_card_ribbon, begin_card_ribbon_frame, create_card_stroke_ribbons, finish_card_ribbon_frame } from "./card_stroke_ribbons";
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, push_vertex_floats, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
-import { DifferenceShadingMeshes, FULL_COLOR_DIFFERENCE_MM, GridPointDifferenceColors, cached_surface_grid_difference_colors, difference_shading_meshes_of_layer, surface_difference_legend_gradient } from "./difference_shading";
+import { DifferenceShadingMeshes, FULL_COLOR_DIFFERENCE_MM, GridPointDifferenceColors, cached_surface_grid_difference_colors, difference_shading_meshes_of_layer, new_difference_shading_budget, on_search_grid_ready, surface_difference_legend_gradient } from "./difference_shading";
 import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main_model_bone_part";
 import { SET_BONE_NAMES } from "./limb_bone_names";
 import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
@@ -340,6 +340,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (has_measuring_only_mesh && !layer_measuring_only_mesh_loads_started.has(layer)) return;
     layers_with_difference_shading_meshes_settled.add(layer);
   }
+  // The meshes' search grids are built in a worker (difference_shading.ts): a grid that
+  // arrives lets the waiting patches be measured, in a frame that redraws the surfaces.
+  on_search_grid_ready(() => request_hover_render());
   // Reference opacity (plan-skin-over-skull-study.md Q6): the page's optional
   // `#reference_alpha` slider; below 1 the reference (eyeballs included) is drawn
   // translucent, sorted back to front (render.ts draw_reference_model_translucent).
@@ -1913,15 +1916,20 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       difference_shading_meshes_by_layer.set(layer, difference_shading_meshes_of_layer(difference_shading_references, layer));
     }
     let some_patch_has_difference_colors = false;
+    // The measuring is spread over frames (difference_shading.ts DifferenceShadingBudget): a
+    // patch not measured yet keeps its plain look this frame, and another frame follows.
+    const difference_shading_budget = new_difference_shading_budget();
     // The difference colors of one side of a patch, or null when that side keeps today's
     // look: the shade button is off; the side is marked, or flat in its own fill color; the
     // patch is on a locked layer or on the eyeball bone; its layer has no reference on the
     // page, or none loaded yet; every point of it is nearest to a reference with an untrusted
-    // inside sign. A null point keeps the side's own color (plan-difference-shading.md Q7 A).
+    // inside sign; it is not measured yet (search grids still building, or the frame's
+    // measuring time spent). A null point keeps the side's own color
+    // (plan-difference-shading.md Q7 A).
     const difference_colors_of_side = (grid: SurfaceGrid, meshes: ReferenceMesh[], has_difference_shading: boolean): GridPointDifferenceColors | null => {
       if (!has_difference_shading) return null;
       if (meshes.length === 0) return null;
-      const point_colors = timed("frame.difference_shading", () => cached_surface_grid_difference_colors(grid, meshes));
+      const point_colors = timed("frame.difference_shading", () => cached_surface_grid_difference_colors(grid, meshes, difference_shading_budget)) ?? null;
       if (point_colors !== null) some_patch_has_difference_colors = true;
       return point_colors;
     };
@@ -2001,6 +2009,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       }
     });
     show_difference_shading_legend(some_patch_has_difference_colors);
+    // Patches left for lack of time this frame are measured in the next one.
+    if (difference_shading_budget.work_was_left) request_hover_render();
     // The spheres are rebuilt from the document each frame: always written.
     const spheres_start = vertices.length;
     // The socket bowls' runs (render.ts set_inside_only_surface_ranges).
