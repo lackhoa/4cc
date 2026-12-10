@@ -13,8 +13,11 @@
 // `frame.total`: the CPU time of render_now, not the GPU's); and a synchronous loop that
 // turns the camera, draws a full frame (debug_render_now) and reads one pixel back (so the
 // GPU has finished), wall time per frame.
-// Read only: every non-GET request is aborted, the saved view settings and view state are
-// answered as empty (both pages open on their record's defaults), fresh browser profile.
+// Nearly read only: every non-GET request puppeteer sees is aborted, the saved view settings
+// and view state are answered as empty (both pages open on their record's defaults), fresh
+// browser profile. But the view state save made as the page closes gets past the
+// interception: on 2026-12-10 the server wrote view_state/<page>.json for both pages (the
+// camera, nothing of the document). Run it on temporary pages only.
 // The pages are temporary records in drawing_pages.ts, not committed.
 // Usage (from tablet/, a dev server of this checkout on <port>):
 //   node tmp/capture_lines_on_pictures.mjs <port> <output directory> <page before> <page after>

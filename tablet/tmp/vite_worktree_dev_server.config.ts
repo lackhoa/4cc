@@ -4,8 +4,10 @@
 // without the type checker plugin (its tsc --watch writes its build info under
 // node_modules/.cache, again the main checkout's). Type check by hand instead:
 //   node node_modules/typescript/bin/tsc --noEmit --incremental false
-// Run from tablet/:
-//   node node_modules/vite/bin/vite.js --config tmp/vite_worktree_dev_server.config.ts --port <port> --strictPort
+// Run from tablet/ with --configLoader runner: vite's default config loader bundles the
+// config into node_modules/.vite-temp/, again through the junction into the main checkout;
+// the runner loads it in memory.
+//   node node_modules/vite/bin/vite.js --config tmp/vite_worktree_dev_server.config.ts --configLoader runner --port <port> --strictPort
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PluginOption, UserConfig } from "vite";
