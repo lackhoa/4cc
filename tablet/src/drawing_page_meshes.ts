@@ -218,6 +218,18 @@ export function load_body_skeleton_trunk_imported_meshes_of_stored_side(page_nam
   return load_body_skeleton_trunk_imported_meshes_of_side(page_name, imported_meshes, landmark_fits, /* is_mirrored_side */ false);
 }
 
+// All of the trunk's bones for a page that has no body-skeleton body mesh (skin-draw): the
+// trunk's reference bones, both sides in one mesh, with the document's imported trunk bones
+// of the stored side. The mirrored side is the imported bones alone
+// (load_body_skeleton_trunk_imported_meshes_of_mirrored_side).
+export async function load_body_skeleton_trunk_bones_with_imported_meshes_of_stored_side(page_name: string, imported_meshes: readonly ImportedMesh[], landmark_fits: readonly LandmarkFit[]): Promise<ReferenceMesh | null> {
+  const reference_bones = await load_body_skeleton_trunk_mesh(page_name, imported_meshes);
+  const imported_bones = await load_body_skeleton_trunk_imported_meshes_of_stored_side(page_name, imported_meshes, landmark_fits);
+  if (reference_bones === null) return imported_bones;
+  if (imported_bones === null) return reference_bones;
+  return concatenate_reference_meshes([reference_bones, imported_bones]);
+}
+
 export function load_body_skeleton_trunk_imported_meshes_of_mirrored_side(page_name: string, imported_meshes: readonly ImportedMesh[], landmark_fits: readonly LandmarkFit[]): Promise<ReferenceMesh | null> {
   return load_body_skeleton_trunk_imported_meshes_of_side(page_name, imported_meshes, landmark_fits, /* is_mirrored_side */ true);
 }

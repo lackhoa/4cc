@@ -4,7 +4,7 @@
 // every record. Adding a drawing page = adding a record here.
 import { ImportedMesh, LandmarkFit, Layer } from "./document";
 import { ReferenceMesh } from "./reference";
-import { load_body_skeleton_arms_mesh_of_mirrored_side, load_body_skeleton_arms_mesh_of_stored_side, load_body_skeleton_legs_mesh_of_mirrored_side, load_body_skeleton_legs_mesh_of_stored_side, load_body_skeleton_trunk_imported_meshes_of_mirrored_side, load_body_skeleton_trunk_imported_meshes_of_stored_side, load_body_skeleton_trunk_mesh, load_body_skin_mesh, load_eyeball_mesh_in_skull_frame, load_skin_reference_mesh, load_skull_mandible_teeth_mesh } from "./drawing_page_meshes";
+import { load_body_skeleton_arms_mesh_of_mirrored_side, load_body_skeleton_arms_mesh_of_stored_side, load_body_skeleton_legs_mesh_of_mirrored_side, load_body_skeleton_legs_mesh_of_stored_side, load_body_skeleton_trunk_imported_meshes_of_mirrored_side, load_body_skeleton_trunk_bones_with_imported_meshes_of_stored_side, load_body_skeleton_trunk_imported_meshes_of_stored_side, load_body_skeleton_trunk_mesh, load_body_skin_mesh, load_eyeball_mesh_in_skull_frame, load_skin_reference_mesh, load_skull_mandible_teeth_mesh } from "./drawing_page_meshes";
 
 // Loads a mesh in world units; null = it could not be loaded. Called with the page name,
 // which only labels console errors.
@@ -99,7 +99,13 @@ export const DRAWING_PAGES: DrawingPage[] = [
     reference_mesh_layer: null,
     load_body_mesh: load_body_skin_mesh, // the skin below the head
     load_eyeball_mesh: load_eyeball_mesh_in_skull_frame,
-    layer_reference_meshes: {},
+    // The skeleton under the skin, each layer's bones shown with that layer as on skull-draw.
+    // The page has no body-skeleton body mesh, so the skull layer brings all trunk bones.
+    layer_reference_meshes: {
+      skull: { stored_side: load_body_skeleton_trunk_bones_with_imported_meshes_of_stored_side, mirrored_side: load_body_skeleton_trunk_imported_meshes_of_mirrored_side },
+      arm: { stored_side: load_body_skeleton_arms_mesh_of_stored_side, mirrored_side: load_body_skeleton_arms_mesh_of_mirrored_side },
+      leg: { stored_side: load_body_skeleton_legs_mesh_of_stored_side, mirrored_side: load_body_skeleton_legs_mesh_of_mirrored_side },
+    },
     shows_opacity_and_clip_sliders: true,
     patches_shaded_at_start: false,
     description_html: "the skin drawn over the finished skull: the same <code>skull-zanatomy</code> document as skull-draw (skull layer locked) over the Z-Anatomy skin mesh, with opacity slider, eyeballs and a sagittal clip plane.",
