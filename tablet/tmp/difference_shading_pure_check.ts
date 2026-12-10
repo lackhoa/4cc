@@ -4,12 +4,12 @@
 // the colour cache.
 // Run: npx --no-install tsx tmp/difference_shading_pure_check.ts
 import { V3, v3 } from "../src/math";
-import { ReferenceMesh, reference_mesh_from_positions } from "../src/reference";
+import { ReferenceMesh, reference_mesh_from_positions, reference_mesh_with_untrusted_inside_sign } from "../src/reference";
 import { build_mesh_search_grid, signed_distance_to_mesh } from "../src/mesh_search_grid";
 import { WORLD_PER_MM } from "../src/reference_skull_view";
 import {
   DifferenceShadingReferences, cached_surface_grid_difference_colors, difference_shading_meshes_of_layer,
-  mesh_search_grid_of, surface_difference_color, surface_difference_mm,
+  mesh_search_grid_of, surface_difference_color, surface_difference_mm, surface_grid_difference_colors, trusted_surface_difference_mm,
 } from "../src/difference_shading";
 import type { Layer } from "../src/document";
 
@@ -116,10 +116,33 @@ check(near(surface_difference_mm(two_grids, mm(0, -20, 0)), 10, 1e-9), `half way
 const surface_grid = { columns: 1, rows: 1, positions: [[mm(13, 0, 0), mm(13, 1, 0)], [mm(7, 0, 0), mm(10, 0, 0)]] };
 const first_colors = cached_surface_grid_difference_colors(surface_grid, [head_skin]);
 check(cached_surface_grid_difference_colors(surface_grid, [head_skin]) === first_colors, "same grid and meshes: the kept colours");
-check(first_colors[0][0].r > first_colors[0][0].b && first_colors[1][0].b > first_colors[1][0].r, "outside point reddish, inside point bluish");
-check(JSON.stringify(first_colors[1][1]) === JSON.stringify(grey), "a point on the surface is grey");
+check(first_colors![0][0]!.r > first_colors![0][0]!.b && first_colors![1][0]!.b > first_colors![1][0]!.r, "outside point reddish, inside point bluish");
+check(JSON.stringify(first_colors![1][1]) === JSON.stringify(grey), "a point on the surface is grey");
 const after_load = cached_surface_grid_difference_colors(surface_grid, [head_skin, body_skin]);
 check(after_load !== first_colors, "a mesh more: the colours are worked out again");
+
+// 6. Plan Q7 A: a point nearest to triangles with an untrusted inside sign is not measured
+// (null), inside or outside; a point nearest to trusted triangles of the same mesh is.
+const untrusted_head = reference_mesh_with_untrusted_inside_sign(cube_mesh(10, v3(0, 0, 0), false));
+const untrusted_colors = surface_grid_difference_colors(surface_grid, [untrusted_head]);
+check(untrusted_colors === null, "every point nearest to an untrusted mesh: no colours at all");
+const mixed_grid = { columns: 1, rows: 1, positions: [[mm(13, 0, 0), mm(7, 0, 0)], [mm(0, -27, 0), mm(0, -38, 0)]] };
+const mixed_colors = surface_grid_difference_colors(mixed_grid, [untrusted_head, body_skin])!;
+check(mixed_colors[0][0] === null && mixed_colors[0][1] === null, "outside and inside the untrusted head cube: plain");
+check(mixed_colors[1][0] !== null && mixed_colors[1][0].r > mixed_colors[1][0].b, "outside the trusted body cube: reddish");
+check(mixed_colors[1][1] !== null && mixed_colors[1][1].b > mixed_colors[1][1].r, "inside the trusted body cube: bluish");
+// Two cubes in one mesh, the second's triangles (12..23) untrusted.
+const two_cubes = cube_mesh(10, v3(0, 0, 0), false);
+const second_cube = cube_mesh(10, v3(0, -40, 0), false);
+const joined_cubes: ReferenceMesh = {
+  triangle_positions: [...two_cubes.triangle_positions, ...second_cube.triangle_positions],
+  triangle_normals: [...two_cubes.triangle_normals, ...second_cube.triangle_normals],
+  triangle_colors: [...two_cubes.triangle_colors, ...second_cube.triangle_colors],
+  triangle_ranges_with_untrusted_inside_sign: [{ first_triangle: 12, triangle_count: 12 }],
+};
+const joined_grid = [mesh_search_grid_of(joined_cubes)];
+check(near(trusted_surface_difference_mm(joined_grid, [joined_cubes], mm(0, 12, 0))!, 2, 1e-9), "joined mesh: the trusted cube is measured");
+check(trusted_surface_difference_mm(joined_grid, [joined_cubes], mm(0, -38, 0)) === null, "joined mesh: the untrusted cube's range is plain");
 
 console.log(failures === 0 ? "all checks pass" : `${failures} checks FAIL`);
 process.exitCode = failures === 0 ? 0 : 1;

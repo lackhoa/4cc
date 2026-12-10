@@ -12,7 +12,22 @@ export const REFERENCE_COLOR: Rgb = { r: 0.5, g: 0.48, b: 0.46 };
 const REFERENCE_HEIGHT_WORLD_UNITS = 0.2; // meters
 
 // Flat per-triangle storage: positions has 3 entries per triangle, normals and colors 1.
-export type ReferenceMesh = { triangle_positions: V3[]; triangle_normals: V3[]; triangle_colors: Rgb[] };
+// `triangle_ranges_with_untrusted_inside_sign`: the triangles of the source meshes whose
+// surface difference cannot be trusted below the surface, because the mesh has inner walls
+// (the head skin's closed slabs, the skull, the mandible; plan-difference-shading.md Q7 A).
+// A point whose nearest point of the reference is on one of them keeps the patch's plain
+// colour (difference_shading.ts). Absent or empty = every triangle is trusted. Kept per
+// triangle range so it survives concatenation with trusted meshes (the upper teeth).
+export type ReferenceMesh = { triangle_positions: V3[]; triangle_normals: V3[]; triangle_colors: Rgb[]; triangle_ranges_with_untrusted_inside_sign?: TriangleRange[] };
+
+// Triangles first_triangle .. first_triangle + triangle_count - 1 of a mesh.
+export type TriangleRange = { first_triangle: number; triangle_count: number };
+
+// The mesh with all of its triangles marked as having an untrusted inside sign (see
+// ReferenceMesh); the mesh itself is not changed.
+export function reference_mesh_with_untrusted_inside_sign(mesh: ReferenceMesh): ReferenceMesh {
+  return { ...mesh, triangle_ranges_with_untrusted_inside_sign: [{ first_triangle: 0, triangle_count: mesh.triangle_colors.length }] };
+}
 
 // The OBJ as stored: unique vertices in the file's own units (mm for the Z-Anatomy
 // set), triangle corners as 0-based vertex indices, 3 per triangle. This is what the

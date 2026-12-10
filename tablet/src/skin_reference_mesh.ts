@@ -1,6 +1,6 @@
 // The Z-Anatomy skin mesh as a reference mesh, with the skin regions that are worth
 // telling apart colored.
-import { REFERENCE_COLOR, ReferenceMesh, fetch_reference_text, frankfurt_coordinates, parse_obj_mesh_raw, reference_mesh_from_positions } from "./reference";
+import { REFERENCE_COLOR, ReferenceMesh, fetch_reference_text, frankfurt_coordinates, parse_obj_mesh_raw, reference_mesh_from_positions, reference_mesh_with_untrusted_inside_sign } from "./reference";
 import { SKIN_NAME, WORLD_PER_MM, load_skull } from "./reference_skull_view";
 import { Rgb } from "./vertex_sink";
 import { v3_scale } from "./math";
@@ -33,5 +33,7 @@ export async function load_skin_reference_mesh(page_name: string): Promise<Refer
   }
   const positions_world = raw.positions.map((p) => v3_scale(frankfurt_coordinates(skull.frame, p), WORLD_PER_MM));
   const triangle_colors = raw.triangle_object_names.map((name) => skin_region_colors[name.replace(/\.[lr]$/, "")] ?? REFERENCE_COLOR);
-  return reference_mesh_from_positions(positions_world, raw.triangle_indices, triangle_colors);
+  // The head skin is 72 closed slabs with inner walls: its surface difference cannot be
+  // trusted below the surface (ReferenceMesh, plan-difference-shading.md Q7 A).
+  return reference_mesh_with_untrusted_inside_sign(reference_mesh_from_positions(positions_world, raw.triangle_indices, triangle_colors));
 }

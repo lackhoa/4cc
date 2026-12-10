@@ -1,7 +1,7 @@
 // Reference meshes the drawing pages (src/drawing_pages.ts) put behind the drawing, in
 // the skull's Frankfurt frame (mm * WORLD_PER_MM, same as the skull-* pages). Each takes
 // the page name, which only labels the console errors of a missing mesh.
-import { RawObjMesh, ReferenceMesh, fetch_reference_text, frankfurt_coordinates, parse_obj_mesh_raw, reference_mesh_from_positions } from "./reference";
+import { RawObjMesh, ReferenceMesh, TriangleRange, fetch_reference_text, frankfurt_coordinates, parse_obj_mesh_raw, reference_mesh_from_positions, reference_mesh_with_untrusted_inside_sign } from "./reference";
 import { Skull, WORLD_PER_MM, load_eyeball, load_mandible, load_skull, load_teeth_upper } from "./reference_skull_view";
 import { V3, v3, v3_scale } from "./math";
 import { ImportedMesh, LandmarkFit } from "./document";
@@ -19,11 +19,22 @@ function reference_mesh_from_skull_frame_mesh(mesh: Skull): ReferenceMesh {
   return reference_mesh_from_positions(mesh.positions.map((p) => v3_scale(p, WORLD_PER_MM)), mesh.triangle_indices);
 }
 
+// The meshes' triangles in order; each mesh's triangle ranges with an untrusted inside sign
+// move along with its triangles.
 function concatenate_reference_meshes(meshes: ReferenceMesh[]): ReferenceMesh {
+  const triangle_ranges_with_untrusted_inside_sign: TriangleRange[] = [];
+  let first_triangle_of_mesh = 0;
+  for (const mesh of meshes) {
+    for (const range of mesh.triangle_ranges_with_untrusted_inside_sign ?? []) {
+      triangle_ranges_with_untrusted_inside_sign.push({ first_triangle: first_triangle_of_mesh + range.first_triangle, triangle_count: range.triangle_count });
+    }
+    first_triangle_of_mesh += mesh.triangle_colors.length;
+  }
   return {
     triangle_positions: meshes.flatMap((mesh) => mesh.triangle_positions),
     triangle_normals: meshes.flatMap((mesh) => mesh.triangle_normals),
     triangle_colors: meshes.flatMap((mesh) => mesh.triangle_colors),
+    triangle_ranges_with_untrusted_inside_sign,
   };
 }
 
@@ -281,13 +292,25 @@ export async function load_body_skin_mesh(page_name: string): Promise<ReferenceM
 
 // Skull + mandible + upper teeth (the skull mesh stops at the alveolar edge, and the
 // mandible's own teeth come with it). A missing extra mesh is just left out.
+// The skull and the mandible (its lower teeth with it) have inner walls: their triangles are
+// marked as having an untrusted inside sign (ReferenceMesh, plan-difference-shading.md Q7 A);
+// the upper teeth are not.
 export async function load_skull_mandible_teeth_mesh(page_name: string): Promise<ReferenceMesh | null> {
   const skull = await load_skull(page_name);
   if (skull === null) return null;
   const [mandible, teeth_upper] = await Promise.all([load_mandible(page_name, skull.frame), load_teeth_upper(page_name, skull.frame)]);
-  const meshes = [skull, mandible, teeth_upper]
-    .filter((mesh): mesh is Skull => mesh !== null)
-    .map(reference_mesh_from_skull_frame_mesh);
+  const meshes_with_inside_sign_trust = [
+    { mesh: skull, has_untrusted_inside_sign: true },
+    { mesh: mandible, has_untrusted_inside_sign: true },
+    { mesh: teeth_upper, has_untrusted_inside_sign: false },
+  ];
+  const meshes: ReferenceMesh[] = [];
+  for (const { mesh, has_untrusted_inside_sign } of meshes_with_inside_sign_trust) {
+    if (mesh === null) continue;
+    const reference_mesh = reference_mesh_from_skull_frame_mesh(mesh);
+    if (has_untrusted_inside_sign) meshes.push(reference_mesh_with_untrusted_inside_sign(reference_mesh));
+    else meshes.push(reference_mesh);
+  }
   return concatenate_reference_meshes(meshes);
 }
 

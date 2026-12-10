@@ -435,10 +435,19 @@ export function signed_distance_to_mesh(grid: MeshSearchGrid, point: V3): number
 // signed_distance_to_mesh, looking only as far as `distance_limit`
 // (nearest_point_on_mesh_search_grid_within): null when the mesh is farther than that.
 export function signed_distance_to_mesh_within(grid: MeshSearchGrid, point: V3, distance_limit: number): number | null {
+  const signed_nearest = signed_nearest_point_on_mesh_search_grid_within(grid, point, distance_limit);
+  if (signed_nearest === null) return null;
+  return signed_nearest.signed_distance;
+}
+
+// signed_distance_to_mesh_within with the triangle the nearest point lies on (its index in
+// the mesh the grid was built from: build_mesh_search_grid keeps the mesh's triangle order).
+export type SignedNearestPoint = { signed_distance: number; triangle: number };
+export function signed_nearest_point_on_mesh_search_grid_within(grid: MeshSearchGrid, point: V3, distance_limit: number): SignedNearestPoint | null {
   const nearest = nearest_point_on_mesh_search_grid_within(grid, point, distance_limit);
   if (nearest === null) return null;
   const outward = outward_pseudonormal_at(grid, nearest);
   const side = (point.x - nearest.point.x) * outward.x + (point.y - nearest.point.y) * outward.y + (point.z - nearest.point.z) * outward.z;
-  if (side < 0) return -nearest.distance;
-  return nearest.distance;
+  if (side < 0) return { signed_distance: -nearest.distance, triangle: nearest.triangle };
+  return { signed_distance: nearest.distance, triangle: nearest.triangle };
 }
