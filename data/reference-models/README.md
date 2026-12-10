@@ -44,6 +44,9 @@ skull), so they line up with the head meshes as they are.
   inward (a Solidify modifier) and only the original faces are kept. The head skin file
   holds the whole thickened shell (outer, inner and rim), so the two differ there. At the neck
   74 boundary vertices of the body skin sit on head skin vertices (within 0.01 mm).
+  The "Urogenital region" is not the atlas's shape: its inner vertices were moved to a
+  smooth patch between the neighbour regions (Khoa, 2026-12-10, by
+  `tablet/tmp/flatten_urogenital_region_of_body_skin.py`; a new export needs it run again).
 
 ## `female-skull-hangar79-10k.obj`
 
