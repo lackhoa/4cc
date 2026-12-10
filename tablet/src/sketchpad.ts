@@ -301,6 +301,29 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // a load started for an older list drops its mesh (reload_reference_meshes_when_imported_meshes_change).
   let imported_meshes_of_loaded_meshes = "[]";
   let reference_mesh_reload_count = 0;
+  // Difference shading (difference_shading.ts): a layer's patches get their difference colors
+  // only once every mesh they are measured against has settled (loaded or failed) at least
+  // once. Measuring against some of them would read far points against the wrong mesh, slowly
+  // (about 0.5 ms a point), and the colors would be thrown away when the rest arrive. The
+  // page's reference and body meshes count for setup.difference_shading_reference_layer.
+  // A reload keeps the old meshes until the new ones arrive, so it does not count again.
+  const difference_shading_loads_pending_of_layer = new Map<Layer, number>();
+  const layers_with_difference_shading_meshes_settled = new Set<Layer>();
+  function start_difference_shading_mesh_load(layer: Layer | null): void {
+    if (layer === null) return;
+    difference_shading_loads_pending_of_layer.set(layer, (difference_shading_loads_pending_of_layer.get(layer) ?? 0) + 1);
+  }
+  function settle_difference_shading_mesh_load(layer: Layer | null): void {
+    if (layer === null) return;
+    const pending = (difference_shading_loads_pending_of_layer.get(layer) ?? 1) - 1;
+    difference_shading_loads_pending_of_layer.set(layer, pending);
+    if (pending > 0) return;
+    // The layer's own meshes start loading only when the layer is first shown: until then the
+    // page's meshes alone are not all of it.
+    const has_layer_meshes = setup.load_layer_reference_meshes !== undefined && setup.load_layer_reference_meshes[layer] !== undefined;
+    if (has_layer_meshes && !layer_reference_mesh_loads_started.has(layer)) return;
+    layers_with_difference_shading_meshes_settled.add(layer);
+  }
   // Reference opacity (plan-skin-over-skull-study.md Q6): the page's optional
   // `#reference_alpha` slider; below 1 the reference (eyeballs included) is drawn
   // translucent, sorted back to front (render.ts draw_reference_model_translucent).
@@ -438,12 +461,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       const reload_count_at_start = reference_mesh_reload_count;
       const imported_meshes = tablet_document.imported_meshes ?? [];
       const landmark_fits = tablet_document.landmark_fits ?? [];
+      start_difference_shading_mesh_load(layer);
+      start_difference_shading_mesh_load(layer);
       void layer_reference_mesh_loads.stored_side(imported_meshes, landmark_fits).then((mesh) => {
+        settle_difference_shading_mesh_load(layer);
         if (reload_count_at_start !== reference_mesh_reload_count) return;
         if (mesh !== null) layer_reference_meshes_of_stored_side.set(layer, mesh);
         request_render();
       });
       void layer_reference_mesh_loads.mirrored_side(imported_meshes, landmark_fits).then((mesh) => {
+        settle_difference_shading_mesh_load(layer);
         if (reload_count_at_start !== reference_mesh_reload_count) return;
         if (mesh !== null) layer_reference_meshes_of_mirrored_side.set(layer, mesh);
         request_render();
@@ -453,7 +480,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function load_body_mesh_with_imported_meshes_of_document(): void {
     if (setup.load_body_mesh === undefined) return;
     const reload_count_at_start = reference_mesh_reload_count;
+    start_difference_shading_mesh_load(setup.difference_shading_reference_layer ?? null);
     void setup.load_body_mesh(tablet_document.imported_meshes ?? [], tablet_document.landmark_fits ?? []).then((mesh) => {
+      settle_difference_shading_mesh_load(setup.difference_shading_reference_layer ?? null);
       if (reload_count_at_start !== reference_mesh_reload_count) return;
       body_mesh = mesh;
       request_render();
@@ -1833,7 +1862,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       is_mirrored_document: tablet_document.is_mirrored_across_midline === true,
     };
     const difference_shading_meshes_by_layer = new Map<Layer, DifferenceShadingMeshes>();
-    for (const layer of ALL_LAYERS) difference_shading_meshes_by_layer.set(layer, difference_shading_meshes_of_layer(difference_shading_references, layer));
+    for (const layer of ALL_LAYERS) {
+      // NOTE: a layer whose meshes have not all settled yet is measured against none
+      // (start_difference_shading_mesh_load): today's blue.
+      if (!layers_with_difference_shading_meshes_settled.has(layer)) {
+        difference_shading_meshes_by_layer.set(layer, { stored_side: [], mirrored_side: [] });
+        continue;
+      }
+      difference_shading_meshes_by_layer.set(layer, difference_shading_meshes_of_layer(difference_shading_references, layer));
+    }
     let some_patch_has_difference_colors = false;
     // The difference colors of one side of a patch, or null when that side keeps today's
     // look: the shade button is off; the side is marked, or flat in its own fill color; the
@@ -5471,7 +5508,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // the page back; `ready` stays false, so nothing typed from then on is saved.
     document_is_loading = false;
   });
+  start_difference_shading_mesh_load(setup.difference_shading_reference_layer ?? null);
   void setup.load_reference_mesh().then((mesh) => {
+    settle_difference_shading_mesh_load(setup.difference_shading_reference_layer ?? null);
     reference_mesh = mesh;
     request_render();
   });

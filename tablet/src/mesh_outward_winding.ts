@@ -15,7 +15,8 @@
 // times, a count that does not hang on how any triangle is wound. That covers
 // - a closed piece wound inside-out (negative volume, the head skin's slabs on one side);
 // - a closed piece that is a hollow in the solid, rightly with negative volume, and kept: the
-//   skull's tooth sockets, whose front is the empty socket;
+//   skull's tooth sockets, whose front is the empty socket (kept only when at most 1 sample
+//   in 5 reads inside, see inward_facing_triangles);
 // - an open piece (with a hole, or meeting another piece at an edge of three or more
 //   triangles), which has no volume to go by.
 // The ray count is fooled where a ray leaves through a hole or runs along a seam between
@@ -38,9 +39,18 @@ export function inward_facing_triangles(corners: Float64Array, vertex_of_corner:
   }
   const is_inward = new Array<boolean>(triangle_count).fill(false);
   for (const [piece, triangles] of triangles_of_piece) {
-    const is_closed_and_outward = piece_of_triangle.closed_pieces.has(piece) && signed_volume_of_triangles(corners, triangles) > 0;
+    const is_closed = piece_of_triangle.closed_pieces.has(piece);
+    const is_closed_and_outward = is_closed && signed_volume_of_triangles(corners, triangles) > 0;
     if (is_closed_and_outward) continue;
-    if (!most_samples_are_inside(corners, triangles, triangle_count)) continue;
+    const inside_share = share_of_samples_inside(corners, triangles, triangle_count);
+    // NOTE: a closed piece with negative volume is far more often an inside-out slab than a
+    // hollow, and the ray vote is fooled about 1 time in 5, so it is kept only on a clear
+    // "the front is empty" (the skull's tooth sockets read 0 or 1 in 10 inside; inside-out
+    // head skin slabs read 3 or 4 in 10). An open piece goes by the majority.
+    let is_turned: boolean;
+    if (is_closed) is_turned = inside_share > 0.2;
+    else is_turned = inside_share > 0.5;
+    if (!is_turned) continue;
     for (const triangle of triangles) is_inward[triangle] = true;
   }
   return is_inward;
@@ -128,8 +138,8 @@ function signed_volume_of_triangles(corners: Float64Array, triangles: number[]):
 // Up to PIECE_SAMPLES triangles spread over the piece vote: is the point just in front of the
 // triangle inside the mesh? Three rays along the normal, each tipped a little off it so it
 // does not run along an edge, count their crossings with every triangle of the mesh; two
-// odd counts of three say inside.
-function most_samples_are_inside(corners: Float64Array, triangles: number[], triangle_count: number): boolean {
+// odd counts of three say inside. Gives the share of the samples that are inside.
+function share_of_samples_inside(corners: Float64Array, triangles: number[], triangle_count: number): number {
   const PIECE_SAMPLES = 9;
   const tips = [[0.0123, 0.0071, -0.0097], [-0.031, 0.022, 0.017], [0.019, -0.027, 0.029]];
   const step = Math.max(1, Math.floor(triangles.length / PIECE_SAMPLES));
@@ -154,7 +164,8 @@ function most_samples_are_inside(corners: Float64Array, triangles: number[], tri
     votes++;
     if (odd_rays >= 2) inside_votes++;
   }
-  return inside_votes * 2 > votes;
+  if (votes === 0) return 0;
+  return inside_votes / votes;
 }
 
 function unit_normal_of(corners: Float64Array, triangle: number): [number, number, number] | null {

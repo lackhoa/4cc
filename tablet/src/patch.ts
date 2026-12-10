@@ -449,17 +449,24 @@ export function append_grid_mesh_with_normals(grid: SurfaceGrid, color: Color, o
 
 // append_grid_mesh_with_normals with a base color per grid point (difference shading).
 export function append_grid_mesh_with_normals_and_point_colors(grid: SurfaceGrid, color_of_point: ColorOfGridPoint, out: VertexSink): void {
-  const push_triangle = (corners: [number, number][]) => {
-    const a = grid.positions[corners[0][0]][corners[0][1]];
-    const b = grid.positions[corners[1][0]][corners[1][1]];
-    const c = grid.positions[corners[2][0]][corners[2][1]];
+  const push_triangle = (a: V3, color_a: Color, b: V3, color_b: Color, c: V3, color_c: Color) => {
     const normal = shading_normal(v3_cross(v3_sub(b, a), v3_sub(c, a)));
-    for (const [i, j] of corners) push_shaded_surface_vertex(out, grid.positions[i][j], color_of_point(i, j), normal);
+    push_shaded_surface_vertex(out, a, color_a, normal);
+    push_shaded_surface_vertex(out, b, color_b, normal);
+    push_shaded_surface_vertex(out, c, color_c, normal);
   };
   for (let j = 0; j < grid.rows; j++) {
     for (let i = 0; i < grid.columns; i++) {
-      push_triangle([[i, j], [i + 1, j], [i + 1, j + 1]]);
-      push_triangle([[i, j], [i + 1, j + 1], [i, j + 1]]);
+      const point_00 = grid.positions[i][j];
+      const point_10 = grid.positions[i + 1][j];
+      const point_11 = grid.positions[i + 1][j + 1];
+      const point_01 = grid.positions[i][j + 1];
+      const color_00 = color_of_point(i, j);
+      const color_10 = color_of_point(i + 1, j);
+      const color_11 = color_of_point(i + 1, j + 1);
+      const color_01 = color_of_point(i, j + 1);
+      push_triangle(point_00, color_00, point_10, color_10, point_11, color_11);
+      push_triangle(point_00, color_00, point_11, color_11, point_01, color_01);
     }
   }
 }

@@ -164,6 +164,23 @@ report_mesh("body skin (z-anatomy-body-skin)", raw_mesh_of_file("z-anatomy-body-
 report_mesh("skull (z-anatomy-head-skull)", raw_mesh_of_file("z-anatomy-head-skull.obj"), keeps_every_object, 150);
 report_mesh("mandible (z-anatomy-head-mandible)", raw_mesh_of_file("z-anatomy-head-mandible.obj"), keeps_every_object, 150);
 report_mesh("upper teeth (z-anatomy-head-teeth-upper)", raw_mesh_of_file("z-anatomy-head-teeth-upper.obj"), keeps_every_object, 150);
+// The app measures skull-draw's skull layer against skull, mandible and teeth as one mesh
+// (one search grid), in metres: the ray votes then also see the other parts (a tooth in its
+// socket). Joined here in mm, then once more in metres to see the same triangles turned.
+function joined_raw_meshes(raws: RawObjMesh[], scale: number): RawObjMesh {
+  const joined: RawObjMesh = { positions: [], triangle_indices: [], triangle_object_names: [] };
+  for (const raw of raws) {
+    const first_index = joined.positions.length;
+    for (const position of raw.positions) joined.positions.push(v3(position.x * scale, position.y * scale, position.z * scale));
+    for (const index of raw.triangle_indices) joined.triangle_indices.push(first_index + index);
+    joined.triangle_object_names.push(...raw.triangle_object_names);
+  }
+  return joined;
+}
+const head_bone_raws = ["z-anatomy-head-skull.obj", "z-anatomy-head-mandible.obj", "z-anatomy-head-teeth-upper.obj"].map(raw_mesh_of_file);
+report_mesh("skull + mandible + upper teeth joined (mm)", joined_raw_meshes(head_bone_raws, 1), keeps_every_object, 150);
+const joined_in_metres = joined_raw_meshes(head_bone_raws, 0.001);
+console.log(`    the same joined in metres: ${grid_of_objects(joined_in_metres, keeps_every_object).turned_triangle_count} triangles turned round`);
 const skeleton = raw_mesh_of_file("z-anatomy-body-skeleton.obj");
 const is_trunk_bone_name = (object_name: string): boolean => !is_arm_bone_name(object_name) && !is_leg_bone_name(object_name);
 report_mesh("trunk bones (body skeleton)", skeleton, is_trunk_bone_name, 150);

@@ -61,6 +61,7 @@ for (const ts of pieces.values()) {
     volume += corners[a] * (corners[a + 4] * corners[a + 8] - corners[a + 5] * corners[a + 7]) - corners[a + 1] * (corners[a + 3] * corners[a + 8] - corners[a + 5] * corners[a + 6]) + corners[a + 2] * (corners[a + 3] * corners[a + 7] - corners[a + 4] * corners[a + 6]);
   }
   const kind = is_closed ? `closed, volume ${(volume / 6).toFixed(0)}` : "open";
+  if (is_closed && volume < 0) console.log(`  left with negative volume after the fix: piece of ${ts.length} triangles (${names.slice(0, 3).join(", ")}), volume ${(volume / 6).toFixed(0)}, mean x ${mean_x.toFixed(1)}, ${inward}/${sampled} samples inward`);
   if (inward * 2 > sampled && shown++ < 25) console.log(`piece of ${ts.length} triangles (${names.slice(0, 3).join(", ")}), ${kind}, mean x ${mean_x.toFixed(1)}: ${inward}/${sampled} samples inward`);
 }
 console.log(`${pieces.size} pieces, ${shown} with an inward sample`);
