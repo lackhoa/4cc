@@ -17,7 +17,8 @@
 // A body mark keeps one row, read in front-view rows; the side view shows it shifted by
 // the difference of the two views' chin rows.
 // No DOM here: scripts run this under node.
-import { BODY_LANDMARK_NAMES, BodyLandmark, BodyLandmarkName } from "./body_landmarks";
+import { BODY_LANDMARK_NAMES, BodyLandmark, BodyLandmarkName, template_named_vertex_world_position } from "./body_landmarks";
+import { TabletDocument, vertex_world_position } from "./document";
 import { FitLandmarksFile, PIXELS_PER_WORLD_UNIT, WORLD_Y_ZERO_ROW_PIXELS } from "./loomis_girl_plate";
 import { V2, V3, v3 } from "./math";
 
@@ -50,6 +51,9 @@ export type FigureDrawingFrameMarks = {
 //  - read_from_front / read_from_side: the mark was placed by looking at that view; a
 //    coordinate no view gave is a guess.
 //  - note: what the mark was read from, and what was doubtful.
+//  - is_removed: the owner removed the landmark on the page (plan-body-landmarks.md Q14):
+//    the views draw no mark for it and the fit leaves it out; its numbers stay as they were,
+//    unused. Absent (an older file too) = not removed.
 export type FigureBodyMark = {
   name: BodyLandmarkName;
   front_half_width_pixels: number;
@@ -58,7 +62,12 @@ export type FigureBodyMark = {
   read_from_front: boolean;
   read_from_side: boolean;
   note: string;
+  is_removed?: true;
 };
+
+export function body_mark_is_removed(mark: FigureBodyMark): boolean {
+  return mark.is_removed === true;
+}
 
 // The file tablet/fit-landmarks/figure-drawing-body.json.
 export type FigureDrawingMarksFile = {
@@ -144,21 +153,45 @@ export function body_mark_world_position(frame: FigureDrawingFrame, mark: Figure
 }
 
 // The drawing's body marks as body landmarks (targets in the world frame), in
-// BODY_LANDMARK_NAMES order. Throws when a name is missing or doubled: the fit would hold
-// the body by fewer points than asked.
+// BODY_LANDMARK_NAMES order, without the removed ones. Throws when a name is missing or
+// doubled: the fit would hold the body by fewer points than asked.
 export function body_landmarks_of_figure_drawing(frame: FigureDrawingFrame, marks_file: FigureDrawingMarksFile): BodyLandmark[] {
-  return BODY_LANDMARK_NAMES.map((name) => {
+  const body_landmarks: BodyLandmark[] = [];
+  for (const name of BODY_LANDMARK_NAMES) {
     const marks = marks_file.body_marks.filter((mark) => mark.name === name);
     if (marks.length !== 1) throw new Error(`figure drawing marks: ${marks.length} marks named "${name}", needs exactly 1`);
-    return { vertex_name: name, target_position: body_mark_world_position(frame, marks[0]) };
-  });
+    if (body_mark_is_removed(marks[0])) continue;
+    body_landmarks.push({ vertex_name: name, target_position: body_mark_world_position(frame, marks[0]) });
+  }
+  return body_landmarks;
 }
 
 // How tall the figure stands, in world units: from the front view's head top down to the
-// lowest of the heel and big toe marks.
+// lowest of the heel and big toe marks that are not removed.
+// NOTE: with both foot marks removed the figure would have no foot; their kept rows (as they
+// were when removed) still give its height then, so the height ratio stays defined.
 export function figure_height_world(frame: FigureDrawingFrame, marks_file: FigureDrawingMarksFile): number {
-  const foot_rows = marks_file.body_marks.filter((mark) => mark.name === "heel" || mark.name === "big_toe_tip").map((mark) => mark.row_pixels);
+  const foot_marks = marks_file.body_marks.filter((mark) => mark.name === "heel" || mark.name === "big_toe_tip");
+  let foot_rows = foot_marks.filter((mark) => !body_mark_is_removed(mark)).map((mark) => mark.row_pixels);
+  if (foot_rows.length === 0) foot_rows = foot_marks.map((mark) => mark.row_pixels);
   return (Math.max(...foot_rows) - marks_file.frame_marks.front_head_top_row_pixels) / frame.pixels_per_world_unit;
+}
+
+// How tall the man (the template) stands, as figure_height_world measures the figure: from
+// his highest vertex down to the lower of his heel and big toe points.
+export function man_height_world(template_document: TabletDocument): number {
+  let head_top_y = -Infinity;
+  for (const vertex of template_document.vertices) head_top_y = Math.max(head_top_y, vertex_world_position(template_document, vertex).y);
+  const heel_y = template_named_vertex_world_position(template_document, "heel").y;
+  const big_toe_y = template_named_vertex_world_position(template_document, "big_toe_tip").y;
+  return head_top_y - Math.min(heel_y, big_toe_y);
+}
+
+// Figure height over man height: what a length of the man is scaled by where the drawing gives
+// none (a removed limb joint's segments, plan-body-landmarks.md Q14; the coordinate a one-view
+// mark's other view would have given, Q16).
+export function figure_to_man_height_ratio(template_document: TabletDocument, frame: FigureDrawingFrame, marks_file: FigureDrawingMarksFile): number {
+  return figure_height_world(frame, marks_file) / man_height_world(template_document);
 }
 
 // ---- the starting marks ---------------------------------------------------------------

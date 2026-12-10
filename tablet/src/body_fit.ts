@@ -13,6 +13,16 @@
 //  - legs: the same from the drawing's hip_joint (hip -> knee, knee -> ankle); heel and
 //    big_toe_tip are placed at the man's offsets from his ankle, scaled by the drawing's foot
 //    length (heel -> big toe) over the man's.
+// A removed limb landmark (plan-body-landmarks.md Q14: shoulder_joint, elbow, wrist,
+// middle_finger_tip, hip_joint, knee, ankle, heel, big_toe_tip) is not in the drawn
+// landmarks; the segments touching it are not turned or sized by the drawing:
+//  - the chain still passes through it: it gets a position (not a target) the next joint is
+//    placed from, and each segment with a removed end takes the man's direction and the man's
+//    length times the height ratio (figure height / man height);
+//  - a removed first joint: the first joint the drawing has becomes the chain's start, where
+//    it was drawn;
+//  - heel and big toe hang from the ankle's position (a removed ankle's too); with a foot mark
+//    removed there is no drawn foot length, and the height ratio scales the man's offsets.
 // The body matching page (fit-body-to-figure-drawing) shows these turns on the drawing.
 // No DOM here: scripts run this under node.
 import { BODY_LANDMARK_NAMES, BodyLandmark, BodyLandmarkName, placed_body_landmarks, template_named_vertex_world_position } from "./body_landmarks";
@@ -49,39 +59,74 @@ export const TURNED_LIMB_SEGMENTS: readonly TurnedLimbSegment[] = [
   { joint_name: "ankle", end_name: "big_toe_tip" },
 ];
 
-function target_of(body_landmarks: readonly BodyLandmark[], name: BodyLandmarkName): V3 {
-  const body_landmark = body_landmarks.find((landmark) => landmark.vertex_name === name);
-  if (body_landmark === undefined) throw new Error(`body fit: no body landmark "${name}"`);
+// Every limb landmark the pose places: removing one of these changes the pose (see the top
+// of the file), so the page says so beside it.
+export function body_landmark_is_turned_limb_point(name: BodyLandmarkName): boolean {
+  return TURNED_LIMB_SEGMENTS.some((segment) => segment.joint_name === name || segment.end_name === name);
+}
+
+// The turned segments with both ends drawn (not removed): the ones the drawing turns and
+// sizes, and the ones "show how the marks were turned" plays.
+export function turned_limb_segments_with_both_ends_drawn(drawn: readonly BodyLandmark[]): TurnedLimbSegment[] {
+  const drawn_names = new Set(drawn.map((landmark) => landmark.vertex_name));
+  return TURNED_LIMB_SEGMENTS.filter((segment) => drawn_names.has(segment.joint_name) && drawn_names.has(segment.end_name));
+}
+
+// The drawn target of `name`, null when that landmark was removed.
+function drawn_target_or_null(drawn: readonly BodyLandmark[], name: BodyLandmarkName): V3 | null {
+  const body_landmark = drawn.find((landmark) => landmark.vertex_name === name);
+  if (body_landmark === undefined) return null;
   return body_landmark.target_position;
 }
 
-// The targets of a chain of joints (shoulder, elbow, wrist, fingertip): the first joint where
-// the drawing has it, each next one along the man's segment direction at the drawing's
-// segment length.
-function chain_in_man_direction(template_document: TabletDocument, drawn: readonly BodyLandmark[], chain: readonly BodyLandmarkName[]): Map<BodyLandmarkName, V3> {
-  const targets = new Map<BodyLandmarkName, V3>();
-  targets.set(chain[0], target_of(drawn, chain[0]));
-  for (let i = 1; i < chain.length; i++) {
-    const man_direction = v3_normalize(v3_sub(template_named_vertex_world_position(template_document, chain[i]), template_named_vertex_world_position(template_document, chain[i - 1])));
-    const drawn_length = v3_length(v3_sub(target_of(drawn, chain[i]), target_of(drawn, chain[i - 1])));
-    targets.set(chain[i], v3_add(targets.get(chain[i - 1])!, v3_scale(man_direction, drawn_length)));
+// The positions of a chain of joints (shoulder, elbow, wrist, fingertip): the first joint the
+// drawing has stays where it was drawn, each next one along the man's segment direction, at
+// the drawing's segment length when both ends are drawn, else at the man's length times
+// height_ratio. A removed joint after the first drawn one gets a position too (the next joint
+// is placed from it); a removed joint before it gets none.
+function chain_in_man_direction(template_document: TabletDocument, drawn: readonly BodyLandmark[], chain: readonly BodyLandmarkName[], height_ratio: number): Map<BodyLandmarkName, V3> {
+  const positions = new Map<BodyLandmarkName, V3>();
+  for (let i = 0; i < chain.length; i++) {
+    const drawn_target = drawn_target_or_null(drawn, chain[i]);
+    let previous_position: V3 | undefined = undefined;
+    if (i > 0) previous_position = positions.get(chain[i - 1]);
+    if (previous_position === undefined) {
+      if (drawn_target !== null) positions.set(chain[i], drawn_target);
+      continue;
+    }
+    const man_segment = v3_sub(template_named_vertex_world_position(template_document, chain[i]), template_named_vertex_world_position(template_document, chain[i - 1]));
+    const previous_drawn_target = drawn_target_or_null(drawn, chain[i - 1]);
+    let length = v3_length(man_segment) * height_ratio;
+    if (drawn_target !== null && previous_drawn_target !== null) length = v3_length(v3_sub(drawn_target, previous_drawn_target));
+    positions.set(chain[i], v3_add(previous_position, v3_scale(v3_normalize(man_segment), length)));
   }
-  return targets;
+  return positions;
 }
 
 // The drawing's body landmarks with the arms and the legs turned to the man's directions;
-// see the top of the file.
-export function posed_body_landmarks(template_document: TabletDocument, drawn: readonly BodyLandmark[]): BodyLandmark[] {
-  const replaced = chain_in_man_direction(template_document, drawn, ARM_CHAIN);
-  const leg = chain_in_man_direction(template_document, drawn, LEG_CHAIN);
+// see the top of the file. height_ratio: figure height / man height
+// (figure_to_man_height_ratio), for the segments a removed landmark leaves without a drawn
+// length. A removed landmark stays out of the result.
+export function posed_body_landmarks(template_document: TabletDocument, drawn: readonly BodyLandmark[], height_ratio: number): BodyLandmark[] {
+  const replaced = chain_in_man_direction(template_document, drawn, ARM_CHAIN, height_ratio);
+  const leg = chain_in_man_direction(template_document, drawn, LEG_CHAIN, height_ratio);
   for (const [name, target] of leg) replaced.set(name, target);
   const man = (name: BodyLandmarkName): V3 => template_named_vertex_world_position(template_document, name);
-  const drawn_foot_length = v3_length(v3_sub(target_of(drawn, "big_toe_tip"), target_of(drawn, "heel")));
-  const man_foot_length = v3_length(v3_sub(man("big_toe_tip"), man("heel")));
-  const foot_scale = drawn_foot_length / man_foot_length;
-  const ankle = leg.get("ankle")!;
-  replaced.set("heel", v3_add(ankle, v3_scale(v3_sub(man("heel"), man("ankle")), foot_scale)));
-  replaced.set("big_toe_tip", v3_add(ankle, v3_scale(v3_sub(man("big_toe_tip"), man("ankle")), foot_scale)));
+  const drawn_heel = drawn_target_or_null(drawn, "heel");
+  const drawn_big_toe_tip = drawn_target_or_null(drawn, "big_toe_tip");
+  let foot_scale = height_ratio;
+  if (drawn_heel !== null && drawn_big_toe_tip !== null) {
+    const drawn_foot_length = v3_length(v3_sub(drawn_big_toe_tip, drawn_heel));
+    const man_foot_length = v3_length(v3_sub(man("big_toe_tip"), man("heel")));
+    foot_scale = drawn_foot_length / man_foot_length;
+  }
+  // NOTE: no ankle position only when hip_joint, knee and ankle are all removed; the foot
+  // marks then stay where they were drawn.
+  const ankle = leg.get("ankle");
+  if (ankle !== undefined) {
+    replaced.set("heel", v3_add(ankle, v3_scale(v3_sub(man("heel"), man("ankle")), foot_scale)));
+    replaced.set("big_toe_tip", v3_add(ankle, v3_scale(v3_sub(man("big_toe_tip"), man("ankle")), foot_scale)));
+  }
   return drawn.map((landmark) => {
     const target = replaced.get(landmark.vertex_name);
     if (target === undefined) return landmark;

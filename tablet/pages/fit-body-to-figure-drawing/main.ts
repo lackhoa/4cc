@@ -12,6 +12,10 @@
 // document, on his unwarped bones, in one view that turns; a tap selects a point (and its
 // mark), a drag of the selected point saves that one point into documents/<template>.json.
 // Undo covers both kinds of edit; "reset" resets the drawing's marks only.
+// "remove" takes the selected body landmark out of the fit (plan-body-landmarks.md Q14,
+// src/fit_landmark_editing.ts): its marks leave both views, its table row is greyed with an
+// "add back" button that puts its mark at the starting place; its model point stays. A tap
+// on a table row selects that mark.
 // "show how the marks were turned" (turned_marks.ts) plays, on both views of the drawing,
 // how the fit's pose turns each limb segment about its joint to the man's direction, and then
 // keeps the turned marks shown until it is pressed again or a mark or model point is edited.
@@ -19,11 +23,13 @@
 // URL parameter: template=<document> (default skull-zanatomy, the main model; a worktree
 // without the 18 points passes tmp-body-landmarks-with-points).
 import "../../pages.css";
+import { body_landmark_is_turned_limb_point } from "../../src/body_fit";
 import { BODY_LANDMARK_NAMES, BodyLandmarkName } from "../../src/body_landmarks";
+import { add_body_mark_back, remove_body_mark } from "../../src/fit_landmark_editing";
 import { start_model_points_pane } from "./model_points_pane";
 import {
   FIGURE_DRAWING_IMAGE, FIGURE_DRAWING_MARKS_NAME, FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, body_landmark_is_on_midline,
-  body_mark_world_position, fetch_figure_drawing_marks_file, figure_drawing_frame, figure_height_world, front_pixel_of_world, front_row_of_world_y,
+  body_mark_is_removed, body_mark_world_position, fetch_figure_drawing_marks_file, figure_drawing_frame, figure_height_world, front_pixel_of_world, front_row_of_world_y,
   loomis_chin_bottom_row_pixels, side_pixel_of_world, starting_figure_drawing_marks_file, world_y_of_front_row,
 } from "../../src/figure_drawing_frame";
 import { empty_document } from "../../src/document";
@@ -81,6 +87,7 @@ let model_message = ""; // the model pane's last load or save message
 let save_queue: Promise<void> = Promise.resolve();
 
 const fit_status = document.getElementById("fit_status")!;
+const remove_mark_button = document.getElementById("remove_mark_button") as HTMLButtonElement;
 
 function page_marks_of_file(file: FigureDrawingMarksFile): PageMark[] {
   const body_marks: PageMark[] = BODY_LANDMARK_NAMES.map((name) => {
@@ -109,8 +116,10 @@ function side_row_offset_pixels(file: FigureDrawingMarksFile): number {
   return file.frame_marks.side_chin_row_pixels - file.frame_marks.front_chin_row_pixels;
 }
 
+// A removed mark is drawn in neither view.
 function body_mark_pixels(file: FigureDrawingMarksFile, mark: FigureBodyMark, is_front_view: boolean, landmark_index: number): PlateMark[] {
   const frame_marks = file.frame_marks;
+  if (body_mark_is_removed(mark)) return [];
   if (!is_front_view) {
     return [{ landmark_index, side_sign: 1, image_pixel: { x: mark.side_column_pixels, y: mark.row_pixels + side_row_offset_pixels(file) } }];
   }
@@ -419,6 +428,27 @@ function reset_marks(): void {
   marks_edited();
 }
 
+// The selected body mark, null when nothing or a frame mark is selected.
+function selected_body_mark(): FigureBodyMark | null {
+  if (selected_mark_index === null || marks_file === null) return null;
+  const page_mark = page_marks[selected_mark_index];
+  if (page_mark.kind !== "body") return null;
+  return marks_file.body_marks[page_mark.body_mark_index];
+}
+
+function remove_selected_mark(): void {
+  const body_mark = selected_body_mark();
+  if (body_mark === null || body_mark_is_removed(body_mark)) return;
+  remove_body_mark(marks_file!, body_mark.name, remember_for_undo);
+  marks_edited();
+}
+
+function add_mark_back(name: BodyLandmarkName): void {
+  if (marks_file === null) return;
+  add_body_mark_back(marks_file, name, remember_for_undo);
+  marks_edited();
+}
+
 const plate_views = start_plate_views(
   FIGURE_DRAWING_VIEWS_LAYOUT,
   [{ front_view_id: "figure_front_view", profile_view_id: "figure_side_view", shown: () => null, marks: "editable", on_surface_skin_strokes_highlighted: false }],
@@ -440,10 +470,9 @@ const plate_views = start_plate_views(
 
 // The selected body mark's name, which the model pane shows selected too.
 function selected_body_landmark_name(): BodyLandmarkName | null {
-  if (selected_mark_index === null || marks_file === null) return null;
-  const page_mark = page_marks[selected_mark_index];
-  if (page_mark.kind !== "body") return null;
-  return marks_file.body_marks[page_mark.body_mark_index].name;
+  const body_mark = selected_body_mark();
+  if (body_mark === null) return null;
+  return body_mark.name;
 }
 
 const model_points_pane = start_model_points_pane(document.getElementById("model_view")!, {
@@ -506,13 +535,38 @@ function update_mark_table(): void {
   if (marks_file === null) return;
   page_marks.forEach((page_mark, mark_index) => {
     const row = document.createElement("tr");
-    if (mark_index === selected_mark_index) row.className = "selected";
+    row.dataset.markName = page_mark_name(marks_file!, page_mark);
+    if (mark_index === selected_mark_index) row.classList.add("selected");
+    // A tap on a row selects its mark (a removed mark has none in the views to tap); not a tap
+    // on its drop-down or button, which redrawing the table would close.
+    row.addEventListener("click", (event) => {
+      if ((event.target as HTMLElement).closest("select, button") !== null) return;
+      selected_mark_index = mark_index;
+      update_everything();
+    });
     const add_cell = (text: string): HTMLTableCellElement => {
       const cell = row.appendChild(document.createElement("td"));
       cell.textContent = text;
       return cell;
     };
-    if (page_mark.kind === "body") {
+    if (page_mark.kind === "body" && body_mark_is_removed(marks_file!.body_marks[page_mark.body_mark_index])) {
+      const body_mark = marks_file!.body_marks[page_mark.body_mark_index];
+      row.classList.add("removed");
+      add_cell(body_mark.name);
+      add_cell("removed");
+      add_cell("");
+      add_cell("");
+      const add_back_button = document.createElement("button");
+      add_back_button.textContent = "add back";
+      add_back_button.className = "add_back_button";
+      add_back_button.addEventListener("click", () => add_mark_back(body_mark.name));
+      row.appendChild(document.createElement("td")).appendChild(add_back_button);
+      let removed_note = "removed: the fit leaves it out; \"add back\" puts its mark at the starting place";
+      if (body_landmark_is_turned_limb_point(body_mark.name)) {
+        removed_note += ". A limb point: the limb segments touching it are not turned or sized by the drawing, they take the man's direction and his length scaled by the figure's height";
+      }
+      add_cell(removed_note).className = "note";
+    } else if (page_mark.kind === "body") {
       const body_mark = marks_file!.body_marks[page_mark.body_mark_index];
       add_cell(body_mark.name);
       add_cell(body_landmark_is_on_midline(body_mark.name) ? "midline" : String(body_mark.front_half_width_pixels));
@@ -541,7 +595,7 @@ function update_frame_text(): void {
     return;
   }
   const height = figure_height_world(frame, marks_file);
-  const pit_of_neck = marks_file.body_marks.find((mark) => mark.name === "pit_of_neck");
+  const pit_of_neck = marks_file.body_marks.find((mark) => mark.name === "pit_of_neck" && !body_mark_is_removed(mark));
   const pit_text = pit_of_neck === undefined ? "" : `; pit of the neck at y ${(body_mark_world_position(frame, pit_of_neck).y * MM_PER_METER).toFixed(1)} mm`;
   frame_text.textContent =
     `frame: figure head ${frame.figure_head_height_pixels} px = Loomis head ${(frame.loomis_head_height_world * MM_PER_METER).toFixed(1)} mm, ` +
@@ -562,6 +616,9 @@ function update_status(): void {
   if (selected_mark_index === null || marks_file === null) selected_name.textContent = "no mark selected";
   else selected_name.textContent = page_mark_name(marks_file, page_marks[selected_mark_index]);
   (document.getElementById("undo_mark_edit_button") as HTMLButtonElement).disabled = undo_stack.length === 0;
+  // remove acts on a selected body mark that is not removed yet.
+  const body_mark = selected_body_mark();
+  remove_mark_button.disabled = body_mark === null || body_mark_is_removed(body_mark);
 }
 
 function update_everything(): void {
@@ -576,6 +633,7 @@ function update_everything(): void {
 
 document.getElementById("undo_mark_edit_button")!.addEventListener("click", undo_mark_edit);
 document.getElementById("reset_marks_button")!.addEventListener("click", reset_marks);
+remove_mark_button.addEventListener("click", remove_selected_mark);
 turned_marks_button.addEventListener("click", toggle_turned_marks);
 
 async function load_marks(): Promise<void> {

@@ -17,7 +17,7 @@ import { TabletDocument, empty_document } from "../../src/document";
 import { load_body_skeleton_obj_world, load_skull_mandible_teeth_mesh } from "../../src/drawing_page_meshes";
 import { attach_orbit_controls } from "../../src/explainer/orbit_controls";
 import {
-  FigureDrawingFrame, FigureDrawingMarksFile, body_landmarks_of_figure_drawing, fetch_figure_drawing_marks_file, figure_drawing_frame, figure_height_world,
+  FigureDrawingFrame, FigureDrawingMarksFile, body_landmarks_of_figure_drawing, fetch_figure_drawing_marks_file, figure_drawing_frame, figure_height_world, figure_to_man_height_ratio,
   loomis_chin_bottom_row_pixels,
 } from "../../src/figure_drawing_frame";
 import { thin_plate_warp_point } from "../../src/landmark_fit";
@@ -134,7 +134,8 @@ function solve(): void {
   posed = [];
   if (fit_inputs !== null) {
     try {
-      posed = posed_body_landmarks(fit_inputs.template_document, fit_inputs.drawn);
+      const height_ratio = figure_to_man_height_ratio(fit_inputs.template_document, fit_inputs.frame, fit_inputs.marks_file);
+      posed = posed_body_landmarks(fit_inputs.template_document, fit_inputs.drawn, height_ratio);
       fit = solve_body_fit(fit_inputs.template_document, fit_inputs.loomis_file, posed);
       if (fit === null) failure_message = "the landmarks cannot be fitted (two on the same template point?)";
     } catch (error) {
@@ -265,10 +266,14 @@ function update_numbers(): void {
   const height = figure_height_world(frame, fit_inputs.marks_file);
   const head = head_distance_from_head_only_fit(fit_inputs.template_document, fit, fit_inputs.loomis_file);
   const midline = midline_check(fit.fitted_document);
-  const pose_rule = "in the man's pose: elbow, wrist and fingertip from the drawing's shoulder, knee and ankle from the drawing's hip, along the man's directions at the drawing's lengths; heel and big toe at the man's offsets from his ankle, scaled by the drawing's foot length over his";
+  const pose_rule = "in the man's pose: elbow, wrist and fingertip from the drawing's shoulder, knee and ankle from the drawing's hip, along the man's directions at the drawing's lengths; heel and big toe at the man's offsets from his ankle, scaled by the drawing's foot length over his; a segment touching a removed limb point takes the man's length scaled by the height ratio";
+  const drawn_names = new Set<string>(fit_inputs.drawn.map((landmark) => landmark.vertex_name));
+  const removed_names = BODY_LANDMARK_NAMES.filter((name) => !drawn_names.has(name));
+  let removed_text = "none removed";
+  if (removed_names.length > 0) removed_text = `removed: ${removed_names.join(", ")}`;
   const lines = [
     `frame: ${frame.pixels_per_world_unit.toFixed(1)} drawing pixels per meter (figure head ${frame.figure_head_height_pixels} px = Loomis head ${format_mm(frame.loomis_head_height_world)} mm); figure height ${format_mm(height)} mm = ${(height / frame.loomis_head_height_world).toFixed(2)} heads`,
-    `${fit.placed_landmarks.length} landmarks (${fit.placed_landmarks.length - BODY_LANDMARK_NAMES.length} head, ${BODY_LANDMARK_NAMES.length} body); ${pose_rule}`,
+    `${fit.placed_landmarks.length} landmarks (${fit.placed_landmarks.length - posed.length} head, ${posed.length} body, ${removed_text}); ${pose_rule}`,
     `head vertices (at or above the lowest head landmark, ${head.vertex_count}) against the head-only fit: median ${format_mm(head.median)} mm, largest ${format_mm(head.largest)} mm, ${head.count_over_one_mm} over 1 mm`,
     `midline: ${midline.vertices_at_negative_x} document vertices at x < 0, ${midline.midline_vertices_off_zero} midline vertices off x = 0`,
   ];

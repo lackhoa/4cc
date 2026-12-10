@@ -9,6 +9,10 @@
 // The bottom bar's elements are found by fixed ids (one editor per page):
 // add_landmark_button, landmark_name_field, remove_landmark_button,
 // undo_landmark_edit_button, redo_landmark_edit_button, reset_landmarks_button.
+// Also, at the bottom: remove and add back of a body mark on fit-body-to-figure-drawing,
+// whose marks are a fixed list rather than an editable one.
+import { BodyLandmarkName } from "./body_landmarks";
+import { FigureDrawingMarksFile, starting_figure_drawing_marks_file } from "./figure_drawing_frame";
 import { TemplatePoint } from "./loomis_girl_plate";
 
 export type EditableLandmark = { name: string; template_point: TemplatePoint };
@@ -186,4 +190,32 @@ export function create_fit_landmark_editor<F extends EditableLandmarksFile<Edita
 
   editor.update_bottom_bar();
   return editor;
+}
+
+// ---- the body marks of fit-body-to-figure-drawing ------------------------------------------
+// A body landmark is one of a fixed list (BODY_LANDMARK_NAMES), so its mark is not deleted:
+// "remove" keeps it in the marks file, marked removed (the views draw no mark for it, the fit
+// leaves it out), and "add back" puts its mark at the starting place again. The page passes
+// its own undo: remember_for_undo is called before the file changes; the page saves and
+// redraws after.
+
+export function remove_body_mark(marks_file: FigureDrawingMarksFile, name: BodyLandmarkName, remember_for_undo: () => void): void {
+  remember_for_undo();
+  const mark = marks_file.body_marks.find((body_mark) => body_mark.name === name)!;
+  mark.is_removed = true;
+  console.log(`body mark ${name}: removed`);
+}
+
+export function add_body_mark_back(marks_file: FigureDrawingMarksFile, name: BodyLandmarkName, remember_for_undo: () => void): void {
+  remember_for_undo();
+  const mark = marks_file.body_marks.find((body_mark) => body_mark.name === name)!;
+  const starting_mark = starting_figure_drawing_marks_file().body_marks.find((body_mark) => body_mark.name === name)!;
+  mark.front_half_width_pixels = starting_mark.front_half_width_pixels;
+  mark.row_pixels = starting_mark.row_pixels;
+  mark.side_column_pixels = starting_mark.side_column_pixels;
+  mark.read_from_front = starting_mark.read_from_front;
+  mark.read_from_side = starting_mark.read_from_side;
+  mark.note = starting_mark.note;
+  delete mark.is_removed;
+  console.log(`body mark ${name}: added back at the starting mark (row ${mark.row_pixels}, side column ${mark.side_column_pixels})`);
 }

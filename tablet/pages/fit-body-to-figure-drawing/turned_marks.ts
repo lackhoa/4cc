@@ -4,10 +4,12 @@
 // turned, in drawing pixels; the turned marks are posed_body_landmarks' targets through the
 // same world -> pixel mapping the marks use, so the picture cannot disagree with the fit.
 // No DOM: tmp scripts test it under node.
-import { TURNED_LIMB_SEGMENTS, posed_body_landmarks } from "../../src/body_fit";
+import { posed_body_landmarks, turned_limb_segments_with_both_ends_drawn } from "../../src/body_fit";
 import { BodyLandmark } from "../../src/body_landmarks";
 import { TabletDocument } from "../../src/document";
-import { FigureDrawingFrame, FigureDrawingMarksFile, body_landmarks_of_figure_drawing, front_pixel_of_world, side_pixel_of_world } from "../../src/figure_drawing_frame";
+import {
+  FigureDrawingFrame, FigureDrawingMarksFile, body_landmarks_of_figure_drawing, figure_to_man_height_ratio, front_pixel_of_world, side_pixel_of_world,
+} from "../../src/figure_drawing_frame";
 import { V2, V3, v3 } from "../../src/math";
 import { SegmentTurnAnimation, segment_turn_animation } from "./segment_turn_animation";
 
@@ -28,10 +30,13 @@ function pixels_of_landmarks(frame: FigureDrawingFrame, is_front_view: boolean, 
   return pixels;
 }
 
-// Throws as posed_body_landmarks does when the template lacks one of the limb points.
+// Throws as posed_body_landmarks does when the template lacks one of the limb points. A
+// segment with a removed end is not shown: the drawing neither turns nor sizes it.
 export function turned_marks_of_figure_drawing(template_document: TabletDocument, frame: FigureDrawingFrame, marks_file: FigureDrawingMarksFile): TurnedMarksOfView[] {
   const drawn = body_landmarks_of_figure_drawing(frame, marks_file);
-  const posed = posed_body_landmarks(template_document, drawn);
+  const height_ratio = figure_to_man_height_ratio(template_document, frame, marks_file);
+  const posed = posed_body_landmarks(template_document, drawn, height_ratio);
+  const segments = turned_limb_segments_with_both_ends_drawn(drawn);
   const views = [
     { is_front_view: true, side_sign: 1 },
     { is_front_view: true, side_sign: -1 },
@@ -41,7 +46,7 @@ export function turned_marks_of_figure_drawing(template_document: TabletDocument
     is_front_view: view.is_front_view,
     side_sign: view.side_sign,
     animation: segment_turn_animation(
-      TURNED_LIMB_SEGMENTS,
+      segments,
       pixels_of_landmarks(frame, view.is_front_view, view.side_sign, drawn),
       pixels_of_landmarks(frame, view.is_front_view, view.side_sign, posed),
     ),

@@ -14,7 +14,7 @@ import { readFileSync } from "node:fs";
 import { TURNED_LIMB_SEGMENTS, posed_body_landmarks } from "../src/body_fit";
 import { default_camera } from "../src/camera";
 import { TabletDocument, empty_document } from "../src/document";
-import { FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, body_landmark_is_on_midline, body_landmarks_of_figure_drawing, figure_drawing_frame, front_pixel_of_world, loomis_chin_bottom_row_pixels, side_pixel_of_world } from "../src/figure_drawing_frame";
+import { FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, body_landmark_is_on_midline, body_landmarks_of_figure_drawing, figure_drawing_frame, figure_to_man_height_ratio, front_pixel_of_world, loomis_chin_bottom_row_pixels, side_pixel_of_world } from "../src/figure_drawing_frame";
 import { FitLandmarksFile } from "../src/loomis_girl_plate";
 import { V2, v3 } from "../src/math";
 import { apply_document_state } from "../src/persistence";
@@ -62,7 +62,10 @@ function report(passed: boolean, what: string, detail: string): void {
 function check_view(frame: FigureDrawingFrame, marks_file: FigureDrawingMarksFile, template_document: TabletDocument, view: TurnedMarksOfView): void {
   const label = view_label(view);
   const animation = view.animation;
-  const limb_mark_names = [...animation.drawn_pixels.keys()].filter((name) => TURNED_LIMB_SEGMENTS.some((segment) => segment.joint_name === name || segment.end_name === name));
+  // The marks the animation moves: the ends of its segments (a limb point whose segments a
+  // removed landmark took away is in drawn_pixels but not played).
+  const limb_mark_names = [...segment_marks_at(animation, 0).keys()];
+  if (animation.segment_turns.length === TURNED_LIMB_SEGMENTS.length && limb_mark_names.length !== 9) throw new Error(`expected the 9 limb marks, got ${limb_mark_names.length}`);
 
   // 1. t = 0: as drawn, against the file's own pixels.
   const at_start = segment_marks_at(animation, 0);
@@ -74,7 +77,7 @@ function check_view(frame: FigureDrawingFrame, marks_file: FigureDrawingMarksFil
   report(worst_start < SAME_PIXEL_TOLERANCE, `${label}, t = 0 is the drawn marks`, `${limb_mark_names.length} marks, worst ${worst_start.toExponential(2)} px`);
 
   // 2. t = 1: posed_body_landmarks projected (worked out here again, not taken from the animation).
-  const posed = posed_body_landmarks(template_document, body_landmarks_of_figure_drawing(frame, marks_file));
+  const posed = posed_body_landmarks(template_document, body_landmarks_of_figure_drawing(frame, marks_file), figure_to_man_height_ratio(template_document, frame, marks_file));
   const at_end = segment_marks_at(animation, 1);
   let worst_end = 0;
   for (const name of limb_mark_names) {
@@ -136,6 +139,19 @@ function main(): void {
   const frame = figure_drawing_frame(marks_file.frame_marks, loomis_chin_bottom_row_pixels(loomis_file));
   const views = turned_marks_of_figure_drawing(template_document, frame, marks_file);
   for (const view of views) check_view(frame, marks_file, template_document, view);
+  // The same with a limb point removed (in memory): a middle joint and a chain's first joint.
+  // Its segments are not played and it is not in the animation.
+  for (const removed_name of ["elbow", "shoulder_joint", "ankle"]) {
+    console.log(`\n--- with ${removed_name} removed`);
+    const removed_file = structuredClone(marks_file);
+    removed_file.body_marks.find((mark) => mark.name === removed_name)!.is_removed = true;
+    const removed_views = turned_marks_of_figure_drawing(template_document, frame, removed_file);
+    for (const view of removed_views) {
+      const touching = view.animation.segment_turns.filter((turn) => turn.joint_name === removed_name || turn.end_name === removed_name);
+      report(touching.length === 0 && !view.animation.drawn_pixels.has(removed_name), `${view_label(view)}, ${removed_name} removed: not animated`, `${view.animation.segment_turns.length} segments played`);
+      check_view(frame, removed_file, template_document, view);
+    }
+  }
 }
 
 main();

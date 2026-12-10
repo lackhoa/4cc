@@ -42,6 +42,10 @@
   table.numbers th { color: var(--muted); font-weight: normal; }
   table.numbers td.note { color: var(--muted); max-width: 520px; }
   table.numbers tr.selected td { color: var(--accent); }
+  #mark_table tbody tr { cursor: pointer; }
+  /* A removed landmark: greyed, its "add back" button still at full strength. */
+  table.numbers tr.removed td { opacity: 0.45; }
+  table.numbers tr.removed td:has(.add_back_button) { opacity: 1; }
   #frame_text { font-size: 14px; margin: 8px 0; }
   #plate_missing_note { color: var(--yellow); }
 </style>
@@ -56,6 +60,7 @@
 
 <div class="controls" id="mark_bar">
   <button id="undo_mark_edit_button">undo</button>
+  <button id="remove_mark_button" disabled>remove</button>
   <button id="reset_marks_button">reset to the starting marks</button>
   <button id="turned_marks_button" data-state="off">show how the marks were turned</button>
   <span id="selected_mark_name">no mark selected</span>
@@ -95,7 +100,9 @@
   Drag a mark; every drag is saved to <code>fit-landmarks/figure-drawing-body.json</code> when it ends.
   Drag the "midline" triangle to move the front midline. The wheel or a pinch zooms, a drag on empty space
   moves the drawing, a double tap fits it again. "Read from" in the table says which views a mark was read
-  from; change it when you move a mark by what a view shows.
+  from; change it when you move a mark by what a view shows. A tap on a table row selects its mark.
+  "remove" takes the selected body landmark out of the fit: its marks go, its row is greyed, and "add back"
+  in the row puts its mark at the starting place. Undo undoes both. Its model point is not touched.
   The model pane (right, dark) moves the man's side of a pair: tap a point to select it, then drag it; it
   moves across the screen at its own depth. A drag anywhere else turns the model, the middle button moves
   it, the wheel zooms; "Front" (a drag moves x, y) and "Side" (depth, y) turn it back to a straight view.

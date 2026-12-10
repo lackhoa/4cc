@@ -16,7 +16,7 @@ import { head_distance_from_head_only_fit, measure_limb_bones, midline_check, po
 import { default_camera } from "../src/camera";
 import { TabletDocument, empty_document } from "../src/document";
 import {
-  FIGURE_DRAWING_MARKS_NAME, FigureDrawingMarksFile, body_landmarks_of_figure_drawing, figure_drawing_frame, figure_height_world, loomis_chin_bottom_row_pixels,
+  FIGURE_DRAWING_MARKS_NAME, FigureDrawingMarksFile, body_landmarks_of_figure_drawing, figure_drawing_frame, figure_height_world, figure_to_man_height_ratio, loomis_chin_bottom_row_pixels,
   starting_figure_drawing_marks_file,
 } from "../src/figure_drawing_frame";
 import { thin_plate_warp_point } from "../src/landmark_fit";
@@ -127,7 +127,11 @@ function main(): void {
   // ---- the fit, in the man's pose
   const bones = bone_vertices_by_object_name();
   console.log("\n=== fit, in the man's pose");
-  const posed = posed_body_landmarks(template_document, drawn);
+  // The pose's ratio (for segments a removed landmark leaves undrawn) is the one the pages use:
+  // highest vertex to the lower foot mark, not the top-to-heel one printed above.
+  const pose_height_ratio = figure_to_man_height_ratio(template_document, frame, marks_file);
+  console.log(`  the pose's height ratio (figure_to_man_height_ratio) ${pose_height_ratio.toFixed(4)}`);
+  const posed = posed_body_landmarks(template_document, drawn, pose_height_ratio);
   for (const landmark of posed) {
     const drawn_target = drawn.find((d) => d.vertex_name === landmark.vertex_name)!.target_position;
     const moved = v3_length(v3_sub(landmark.target_position, drawn_target));
