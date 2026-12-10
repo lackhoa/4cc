@@ -6,10 +6,12 @@
 // again and solves again.
 // URL parameters: template=<document> (default skull-zanatomy, the main model, which holds the
 // 18 body points; a worktree without them passes tmp-body-landmarks-with-points),
-// legs=as-drawn|man-direction, view=front|side, unwarped=1.
+// view=front|side, unwarped=1.
+// The fit runs in the man's pose: the arms' and the legs' marks are turned to his directions
+// (posed_body_landmarks); fit-body-to-figure-drawing shows those turns on the drawing.
 import "../../pages.css";
 import { BODY_LANDMARK_NAMES, BodyLandmark } from "../../src/body_landmarks";
-import { BodyFit, LegPose, head_distance_from_head_only_fit, measure_limb_bones, midline_check, posed_body_landmarks, solve_body_fit } from "../../src/body_fit";
+import { BodyFit, head_distance_from_head_only_fit, measure_limb_bones, midline_check, posed_body_landmarks, solve_body_fit } from "../../src/body_fit";
 import { OrbitCamera, camera_drawn_view_projection, camera_eye, default_camera } from "../../src/camera";
 import { TabletDocument, empty_document } from "../../src/document";
 import { load_body_skeleton_obj_world, load_skull_mandible_teeth_mesh } from "../../src/drawing_page_meshes";
@@ -46,7 +48,6 @@ let fit: BodyFit | null = null;
 let posed: BodyLandmark[] = [];
 let failure_message = "";
 
-const leg_pose_select = document.getElementById("leg_pose_select") as HTMLSelectElement;
 const unwarped_checkbox = document.getElementById("unwarped_visible") as HTMLInputElement;
 const marks_checkbox = document.getElementById("marks_visible") as HTMLInputElement;
 const fit_status = document.getElementById("fit_status")!;
@@ -54,7 +55,6 @@ const body_canvas = document.getElementById("body_canvas") as HTMLCanvasElement;
 const overlay_canvas = document.getElementById("body_overlay_canvas") as HTMLCanvasElement;
 document.getElementById("template_name")!.textContent = TEMPLATE_DOCUMENT_NAME;
 
-if (url_parameters.get("legs") === "as-drawn") leg_pose_select.value = "legs_as_drawn";
 if (url_parameters.get("unwarped") === "1") unwarped_checkbox.checked = true;
 
 // ---- loading --------------------------------------------------------------------------
@@ -134,7 +134,7 @@ function solve(): void {
   posed = [];
   if (fit_inputs !== null) {
     try {
-      posed = posed_body_landmarks(fit_inputs.template_document, fit_inputs.drawn, leg_pose_select.value as LegPose);
+      posed = posed_body_landmarks(fit_inputs.template_document, fit_inputs.drawn);
       fit = solve_body_fit(fit_inputs.template_document, fit_inputs.loomis_file, posed);
       if (fit === null) failure_message = "the landmarks cannot be fitted (two on the same template point?)";
     } catch (error) {
@@ -265,12 +265,10 @@ function update_numbers(): void {
   const height = figure_height_world(frame, fit_inputs.marks_file);
   const head = head_distance_from_head_only_fit(fit_inputs.template_document, fit, fit_inputs.loomis_file);
   const midline = midline_check(fit.fitted_document);
-  const leg_rule = leg_pose_select.value === "legs_in_man_direction"
-    ? "legs in the man's direction: knee and ankle from the drawing's hip along the man's thigh and shin at the drawing's lengths; heel and big toe at the man's offsets from his ankle, scaled by the drawing's foot length over his"
-    : "legs as drawn: knee, ankle, heel and big toe where the drawing has them";
+  const pose_rule = "in the man's pose: elbow, wrist and fingertip from the drawing's shoulder, knee and ankle from the drawing's hip, along the man's directions at the drawing's lengths; heel and big toe at the man's offsets from his ankle, scaled by the drawing's foot length over his";
   const lines = [
     `frame: ${frame.pixels_per_world_unit.toFixed(1)} drawing pixels per meter (figure head ${frame.figure_head_height_pixels} px = Loomis head ${format_mm(frame.loomis_head_height_world)} mm); figure height ${format_mm(height)} mm = ${(height / frame.loomis_head_height_world).toFixed(2)} heads`,
-    `${fit.placed_landmarks.length} landmarks (${fit.placed_landmarks.length - BODY_LANDMARK_NAMES.length} head, ${BODY_LANDMARK_NAMES.length} body); ${leg_rule}`,
+    `${fit.placed_landmarks.length} landmarks (${fit.placed_landmarks.length - BODY_LANDMARK_NAMES.length} head, ${BODY_LANDMARK_NAMES.length} body); ${pose_rule}`,
     `head vertices (at or above the lowest head landmark, ${head.vertex_count}) against the head-only fit: median ${format_mm(head.median)} mm, largest ${format_mm(head.largest)} mm, ${head.count_over_one_mm} over 1 mm`,
     `midline: ${midline.vertices_at_negative_x} document vertices at x < 0, ${midline.midline_vertices_off_zero} midline vertices off x = 0`,
   ];
@@ -294,7 +292,6 @@ function update_everything(): void {
 
 attach_orbit_controls([body_canvas], camera, draw_body_view);
 document.getElementById("fit_again_button")!.addEventListener("click", () => void fit_again());
-leg_pose_select.addEventListener("change", solve);
 unwarped_checkbox.addEventListener("change", draw_body_view);
 marks_checkbox.addEventListener("change", draw_body_view);
 document.getElementById("front_view_button")!.addEventListener("click", () => {

@@ -5,14 +5,15 @@
 //
 // The pose: the figure drawing's limbs hang and stand as the owner drew them, the man's as
 // the atlas has them. The fit is meant to give the man the drawing's proportions, not its
-// pose, so the drawn limb targets are turned back to the man's directions before the fit:
-//  - arms, always: from the drawing's shoulder_joint, each segment (shoulder -> elbow,
+// pose, so the fit always runs in the man's pose: the drawn limb targets are turned to the
+// man's directions before the fit (a pose read as a proportion would bend the bones):
+//  - arms: from the drawing's shoulder_joint, each segment (shoulder -> elbow,
 //    elbow -> wrist, wrist -> middle_finger_tip) keeps the drawing's 3D length and takes the
 //    man's direction;
-//  - legs, by LegPose: "legs_in_man_direction" does the same from the drawing's hip_joint
-//    (hip -> knee, knee -> ankle), and places heel and big_toe_tip at the man's offsets from
-//    his ankle, scaled by the drawing's foot length (heel -> big toe) over the man's;
-//    "legs_as_drawn" keeps the drawing's knee, ankle, heel and big toe.
+//  - legs: the same from the drawing's hip_joint (hip -> knee, knee -> ankle); heel and
+//    big_toe_tip are placed at the man's offsets from his ankle, scaled by the drawing's foot
+//    length (heel -> big toe) over the man's.
+// The body matching page (fit-body-to-figure-drawing) shows these turns on the drawing.
 // No DOM here: scripts run this under node.
 import { BODY_LANDMARK_NAMES, BodyLandmark, BodyLandmarkName, placed_body_landmarks, template_named_vertex_world_position } from "./body_landmarks";
 import { TabletDocument } from "./document";
@@ -23,9 +24,30 @@ import {
 import { FitLandmarksFile } from "./loomis_girl_plate";
 import { V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 
-export type LegPose = "legs_as_drawn" | "legs_in_man_direction";
-
 // ---- the pose -------------------------------------------------------------------------
+
+const ARM_CHAIN: readonly BodyLandmarkName[] = ["shoulder_joint", "elbow", "wrist", "middle_finger_tip"];
+const LEG_CHAIN: readonly BodyLandmarkName[] = ["hip_joint", "knee", "ankle"];
+
+// A limb segment posed_body_landmarks turns: the mark at end_name swings about the mark at
+// joint_name.
+export type TurnedLimbSegment = { joint_name: BodyLandmarkName; end_name: BodyLandmarkName };
+
+function segments_of_chain(chain: readonly BodyLandmarkName[]): TurnedLimbSegment[] {
+  const segments: TurnedLimbSegment[] = [];
+  for (let i = 1; i < chain.length; i++) segments.push({ joint_name: chain[i - 1], end_name: chain[i] });
+  return segments;
+}
+
+// Every segment posed_body_landmarks turns, a parent segment before its children; the
+// first joint of each chain (shoulder_joint, hip_joint) stays where it was drawn. The heel and
+// the big toe hang from the ankle.
+export const TURNED_LIMB_SEGMENTS: readonly TurnedLimbSegment[] = [
+  ...segments_of_chain(ARM_CHAIN),
+  ...segments_of_chain(LEG_CHAIN),
+  { joint_name: "ankle", end_name: "heel" },
+  { joint_name: "ankle", end_name: "big_toe_tip" },
+];
 
 function target_of(body_landmarks: readonly BodyLandmark[], name: BodyLandmarkName): V3 {
   const body_landmark = body_landmarks.find((landmark) => landmark.vertex_name === name);
@@ -47,21 +69,19 @@ function chain_in_man_direction(template_document: TabletDocument, drawn: readon
   return targets;
 }
 
-// The drawing's body landmarks with the arms (always) and the legs (by leg_pose) turned to
-// the man's directions; see the top of the file.
-export function posed_body_landmarks(template_document: TabletDocument, drawn: readonly BodyLandmark[], leg_pose: LegPose): BodyLandmark[] {
-  const replaced = chain_in_man_direction(template_document, drawn, ["shoulder_joint", "elbow", "wrist", "middle_finger_tip"]);
-  if (leg_pose === "legs_in_man_direction") {
-    const leg = chain_in_man_direction(template_document, drawn, ["hip_joint", "knee", "ankle"]);
-    for (const [name, target] of leg) replaced.set(name, target);
-    const man = (name: BodyLandmarkName): V3 => template_named_vertex_world_position(template_document, name);
-    const drawn_foot_length = v3_length(v3_sub(target_of(drawn, "big_toe_tip"), target_of(drawn, "heel")));
-    const man_foot_length = v3_length(v3_sub(man("big_toe_tip"), man("heel")));
-    const foot_scale = drawn_foot_length / man_foot_length;
-    const ankle = leg.get("ankle")!;
-    replaced.set("heel", v3_add(ankle, v3_scale(v3_sub(man("heel"), man("ankle")), foot_scale)));
-    replaced.set("big_toe_tip", v3_add(ankle, v3_scale(v3_sub(man("big_toe_tip"), man("ankle")), foot_scale)));
-  }
+// The drawing's body landmarks with the arms and the legs turned to the man's directions;
+// see the top of the file.
+export function posed_body_landmarks(template_document: TabletDocument, drawn: readonly BodyLandmark[]): BodyLandmark[] {
+  const replaced = chain_in_man_direction(template_document, drawn, ARM_CHAIN);
+  const leg = chain_in_man_direction(template_document, drawn, LEG_CHAIN);
+  for (const [name, target] of leg) replaced.set(name, target);
+  const man = (name: BodyLandmarkName): V3 => template_named_vertex_world_position(template_document, name);
+  const drawn_foot_length = v3_length(v3_sub(target_of(drawn, "big_toe_tip"), target_of(drawn, "heel")));
+  const man_foot_length = v3_length(v3_sub(man("big_toe_tip"), man("heel")));
+  const foot_scale = drawn_foot_length / man_foot_length;
+  const ankle = leg.get("ankle")!;
+  replaced.set("heel", v3_add(ankle, v3_scale(v3_sub(man("heel"), man("ankle")), foot_scale)));
+  replaced.set("big_toe_tip", v3_add(ankle, v3_scale(v3_sub(man("big_toe_tip"), man("ankle")), foot_scale)));
   return drawn.map((landmark) => {
     const target = replaced.get(landmark.vertex_name);
     if (target === undefined) return landmark;

@@ -12,6 +12,10 @@
 // document, on his unwarped bones, in one view that turns; a tap selects a point (and its
 // mark), a drag of the selected point saves that one point into documents/<template>.json.
 // Undo covers both kinds of edit; "reset" resets the drawing's marks only.
+// "show how the marks were turned" (turned_marks.ts) plays, on both views of the drawing,
+// how the fit's pose turns each limb segment about its joint to the man's direction, and then
+// keeps the turned marks shown until it is pressed again or a mark or model point is edited.
+// It is a picture only: it saves nothing.
 // URL parameter: template=<document> (default skull-zanatomy, the main model; a worktree
 // without the 18 points passes tmp-body-landmarks-with-points).
 import "../../pages.css";
@@ -26,6 +30,8 @@ import { empty_document } from "../../src/document";
 import { LOOMIS_GIRL_FIT_LANDMARKS_NAME, fetch_fit_landmarks_file, save_fit_landmarks_file } from "../../src/loomis_girl_plate";
 import { PlateMark, PlateViewsAdapter, PlateViewsLayout, start_plate_views } from "../../src/loomis_girl_plate_views";
 import { V2, V3, v3 } from "../../src/math";
+import { segment_marks_at } from "./segment_turn_animation";
+import { TurnedMarksOfView, turned_marks_of_figure_drawing } from "./turned_marks";
 
 const PAGE_NAME = "fit-body-to-figure-drawing";
 const MM_PER_METER = 1000;
@@ -225,12 +231,143 @@ const figure_drawing_adapter: PlateViewsAdapter = {
     },
   },
   background_vertex_pinning: null,
+  draw_over_marks: draw_turned_marks,
 };
+
+// ---- how the marks were turned ------------------------------------------------------------
+
+const TURN_ANIMATION_MILLISECONDS = 2500;
+const DRAWN_LIMB_STYLE = "#0a9a3a"; // the marks' green
+const TURNED_LIMB_STYLE = "#ff6a00"; // orange, as the man's own points in the model pane
+// NOTE: a segment shorter than this in the picture (seen end on) has no angle worth writing:
+// its direction in the picture is mostly noise.
+const SHORTEST_SEGMENT_WITH_ANGLE_TEXT_PIXELS = 3;
+
+// The turned marks, worked out when the button is pressed, and when their animation began;
+// null = not shown.
+type TurnedMarksDisplay = { views: TurnedMarksOfView[]; started_at_milliseconds: number };
+let turned_marks_display: TurnedMarksDisplay | null = null;
+let turned_marks_message = "";
+const turned_marks_button = document.getElementById("turned_marks_button") as HTMLButtonElement;
+
+function turn_animation_t(display: TurnedMarksDisplay): number {
+  return Math.min(1, (performance.now() - display.started_at_milliseconds) / TURN_ANIMATION_MILLISECONDS);
+}
+
+// The button says what pressing it does; data-state says what is shown ("off", "turning" or
+// "turned"), for tests.
+function update_turned_marks_button(): void {
+  if (turned_marks_display === null) {
+    turned_marks_button.textContent = "show how the marks were turned";
+    turned_marks_button.dataset.state = "off";
+    return;
+  }
+  turned_marks_button.textContent = "hide the turned marks";
+  if (turn_animation_t(turned_marks_display) < 1) turned_marks_button.dataset.state = "turning";
+  else turned_marks_button.dataset.state = "turned";
+}
+
+function animate_turned_marks(): void {
+  if (turned_marks_display === null) return;
+  plate_views.draw();
+  update_turned_marks_button();
+  if (turn_animation_t(turned_marks_display) < 1) requestAnimationFrame(animate_turned_marks);
+}
+
+function show_turned_marks(): void {
+  const frame = current_frame();
+  const template = model_points_pane.template_document();
+  if (frame === null || marks_file === null || template === null) {
+    turned_marks_message = "the turned marks need the marks and the model's 18 points loaded";
+    update_status();
+    return;
+  }
+  const views = turned_marks_of_figure_drawing(template, frame, marks_file);
+  turned_marks_message = "";
+  turned_marks_display = { views, started_at_milliseconds: performance.now() };
+  console.log(`${PAGE_NAME}: showing how the marks were turned`);
+  update_status();
+  requestAnimationFrame(animate_turned_marks);
+}
+
+// An edit of a mark or of a model point ends the display: it showed the marks as they were.
+function end_turned_marks_display(): void {
+  if (turned_marks_display === null) return;
+  turned_marks_display = null;
+  update_turned_marks_button();
+}
+
+function toggle_turned_marks(): void {
+  if (turned_marks_display !== null) {
+    end_turned_marks_display();
+    update_everything();
+    return;
+  }
+  show_turned_marks();
+}
+
+function draw_turned_marks(context: CanvasRenderingContext2D, is_front_view: boolean, canvas_scale: number): void {
+  if (turned_marks_display === null) return;
+  const t = turn_animation_t(turned_marks_display);
+  for (const view of turned_marks_display.views) {
+    if (view.is_front_view !== is_front_view) continue;
+    const animation = view.animation;
+    const marks_now = segment_marks_at(animation, t);
+    // The limbs as drawn: thin dashed green lines between the drawn marks.
+    context.strokeStyle = DRAWN_LIMB_STYLE;
+    context.lineWidth = 1.2 / canvas_scale;
+    context.setLineDash([4 / canvas_scale, 3 / canvas_scale]);
+    context.beginPath();
+    for (const turn of animation.segment_turns) {
+      const joint = animation.drawn_pixels.get(turn.joint_name)!;
+      const end = animation.drawn_pixels.get(turn.end_name)!;
+      context.moveTo(joint.x, joint.y);
+      context.lineTo(end.x, end.y);
+    }
+    context.stroke();
+    context.setLineDash([]);
+    // The limbs turning (turned, at the end): orange lines and a dot at each turned mark.
+    context.strokeStyle = TURNED_LIMB_STYLE;
+    context.fillStyle = TURNED_LIMB_STYLE;
+    context.lineWidth = 2 / canvas_scale;
+    context.beginPath();
+    for (const turn of animation.segment_turns) {
+      const joint = marks_now.get(turn.joint_name)!;
+      const end = marks_now.get(turn.end_name)!;
+      context.moveTo(joint.x, joint.y);
+      context.lineTo(end.x, end.y);
+    }
+    context.stroke();
+    for (const turn of animation.segment_turns) {
+      const end = marks_now.get(turn.end_name)!;
+      context.beginPath();
+      context.arc(end.x, end.y, 3.5 / canvas_scale, 0, 2 * Math.PI);
+      context.fill();
+    }
+    // The angle each segment has turned so far, in degrees, beside its middle.
+    context.font = `${12 / canvas_scale}px system-ui, sans-serif`;
+    context.lineWidth = 3 / canvas_scale;
+    context.strokeStyle = "#ffffff";
+    for (const turn of animation.segment_turns) {
+      if (!turn.has_direction_at_both_ends) continue;
+      if (Math.min(turn.drawn_length_pixels, turn.turned_length_pixels) < SHORTEST_SEGMENT_WITH_ANGLE_TEXT_PIXELS) continue;
+      const joint = marks_now.get(turn.joint_name)!;
+      const end = marks_now.get(turn.end_name)!;
+      const degrees = Math.abs(turn.turn_angle * t) * 180 / Math.PI;
+      const text = `${degrees.toFixed(0)}°`;
+      const text_x = (joint.x + end.x) / 2 + 6 / canvas_scale;
+      const text_y = (joint.y + end.y) / 2;
+      context.strokeText(text, text_x, text_y);
+      context.fillText(text, text_x, text_y);
+    }
+  }
+}
 
 // ---- editing ------------------------------------------------------------------------------
 
 function remember_for_undo(): void {
   if (marks_file === null) return;
+  end_turned_marks_display();
   undo_stack.push({ kind: "marks", file: structuredClone(marks_file) });
   update_everything();
 }
@@ -251,6 +388,7 @@ function save_marks_file(): void {
 }
 
 function marks_edited(): void {
+  end_turned_marks_display();
   save_marks_file();
   update_everything();
 }
@@ -258,6 +396,7 @@ function marks_edited(): void {
 function undo_mark_edit(): void {
   const previous = undo_stack.pop();
   if (previous === undefined) return;
+  end_turned_marks_display();
   if (previous.kind === "model point") {
     model_message = `undoing the move of model point ${previous.vertex_name}…`;
     update_everything();
@@ -321,6 +460,7 @@ const model_points_pane = start_model_points_pane(document.getElementById("model
     update_everything();
   },
   on_point_moved: (vertex_name, position_before) => {
+    end_turned_marks_display();
     undo_stack.push({ kind: "model point", vertex_name, position_before });
     update_everything();
   },
@@ -419,6 +559,7 @@ function update_status(): void {
   else if (marks_file === null) messages.push("loading the marks…");
   if (save_message !== "") messages.push(save_message);
   if (model_message !== "") messages.push(model_message);
+  if (turned_marks_message !== "") messages.push(turned_marks_message);
   fit_status.textContent = messages.join(" | ");
   const selected_name = document.getElementById("selected_mark_name")!;
   if (selected_mark_index === null || marks_file === null) selected_name.textContent = "no mark selected";
@@ -438,6 +579,7 @@ function update_everything(): void {
 
 document.getElementById("undo_mark_edit_button")!.addEventListener("click", undo_mark_edit);
 document.getElementById("reset_marks_button")!.addEventListener("click", reset_marks);
+turned_marks_button.addEventListener("click", toggle_turned_marks);
 names_checkbox.addEventListener("change", update_everything);
 
 async function load_marks(): Promise<void> {

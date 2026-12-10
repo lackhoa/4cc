@@ -23,18 +23,16 @@
   included) warped by ONE fit: the Loomis girl head's landmarks (<code>fit-landmarks/loomis-school-girl.json</code>)
   and the body marks of the figure drawing (<code>fit-landmarks/figure-drawing-body.json</code>, placed on
   <a href="/pages/fit-body-to-figure-drawing/">fit-body-to-figure-drawing</a>), mapped into the head's
-  world frame by the drawing's frame marks. The arms always take the man's directions, from the drawing's
-  shoulder and with the drawing's segment lengths; the legs by the switch below. Writes nothing.
+  world frame by the drawing's frame marks. The fit runs in the man's pose: the arms and the legs take the
+  man's directions, from the drawing's shoulder and hip and with the drawing's segment lengths
+  (<a href="/pages/fit-body-to-figure-drawing/">fit-body-to-figure-drawing</a> shows these turns on the drawing).
+  Writes nothing.
   Template document <code id="template_name"></code> (URL parameter <code>?template=</code>).
   <a href="/">main menu</a>
 </p>
 
 <div class="controls">
   <button id="fit_again_button">fit again</button>
-  <label>legs <select id="leg_pose_select">
-    <option value="legs_in_man_direction">in the man's direction</option>
-    <option value="legs_as_drawn">as drawn</option>
-  </select></label>
   <label><input type="checkbox" id="unwarped_visible"> the man unwarped, faint</label>
   <label><input type="checkbox" id="marks_visible" checked> body targets</label>
   <button id="front_view_button">front</button>

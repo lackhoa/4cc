@@ -2,9 +2,8 @@
 //  - fit-body-to-figure-drawing: the front view and the side view of the figure drawing
 //    with the marks, page widened so the drawing shows at about 2 screen pixels per drawing
 //    pixel: <output directory>/figure-marks.front.png, figure-marks.side.png;
-//  - try-body-fit, legs as drawn and legs in the man's direction, from the front and the
-//    side: body-fit.<legs-as-drawn|legs-man-direction>.<front|side>.png, and the page's
-//    numbers text and limb bone table printed;
+//  - try-body-fit (the fit in the man's pose) from the front and the side:
+//    body-fit.<front|side>.png, and the page's numbers text and limb bone table printed;
 //  - try-body-fit with the default template, to print what it says when the template
 //    lacks the body points.
 // Starts its own dev server of this checkout on <port> (tmp/vite_worktree_dev_server.config.ts)
@@ -91,23 +90,21 @@ try {
   await marks_page.close();
 
   // ---- the fit page ----
-  for (const [legs_parameter, file_legs_name] of [["as-drawn", "legs-as-drawn"], ["man-direction", "legs-man-direction"]]) {
-    for (const view of ["front", "side"]) {
-      const fit_page = await open_page(`http://localhost:${port}/pages/try-body-fit/?template=${template_name}&legs=${legs_parameter}&view=${view}`, 1400, 1100);
-      await fit_page.waitForFunction(() => document.querySelectorAll("#limb_bone_table tbody tr").length > 0 || (document.getElementById("fit_status").textContent ?? "").length > 8, { timeout: 120000 });
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      if (view === "front") {
-        console.log(`fit page (${file_legs_name}) status: ${await fit_page.$eval("#fit_status", (element) => element.textContent)}`);
-        console.log(await fit_page.$eval("#numbers_text", (element) => element.innerText));
-        const bone_rows = await fit_page.$$eval("#limb_bone_table tbody tr", (rows) => rows.map((row) => [...row.cells].map((cell) => cell.textContent).join(" | ")));
-        for (const row of bone_rows) console.log(`  ${row}`);
-      }
-      const element = await fit_page.$("#body_box");
-      const file_path = path.join(output_directory, `body-fit.${file_legs_name}.${view}.png`);
-      await element.screenshot({ path: file_path });
-      console.log(`wrote ${file_path}`);
-      await fit_page.close();
+  for (const view of ["front", "side"]) {
+    const fit_page = await open_page(`http://localhost:${port}/pages/try-body-fit/?template=${template_name}&view=${view}`, 1400, 1100);
+    await fit_page.waitForFunction(() => document.querySelectorAll("#limb_bone_table tbody tr").length > 0 || (document.getElementById("fit_status").textContent ?? "").length > 8, { timeout: 120000 });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    if (view === "front") {
+      console.log(`fit page status: ${await fit_page.$eval("#fit_status", (element) => element.textContent)}`);
+      console.log(await fit_page.$eval("#numbers_text", (element) => element.innerText));
+      const bone_rows = await fit_page.$$eval("#limb_bone_table tbody tr", (rows) => rows.map((row) => [...row.cells].map((cell) => cell.textContent).join(" | ")));
+      for (const row of bone_rows) console.log(`  ${row}`);
     }
+    const element = await fit_page.$("#body_box");
+    const file_path = path.join(output_directory, `body-fit.${view}.png`);
+    await element.screenshot({ path: file_path });
+    console.log(`wrote ${file_path}`);
+    await fit_page.close();
   }
 
   // ---- the default template, which in a worktree lacks the body points ----

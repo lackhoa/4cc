@@ -1,6 +1,6 @@
 // Steps 5 and 7 of plan-body-landmarks.md in numbers: the figure drawing's frame, its body
 // marks in the world frame next to the man's points, and the one fit of the man (Loomis
-// head pairs + the drawing's body pairs, src/body_fit.ts) for both leg settings, with what
+// head pairs + the drawing's body pairs, src/body_fit.ts) in the man's pose, with what
 // the try-body-fit page shows: head vertices against the head-only fit, the long limb bones'
 // lengths and bends, the midline checks.
 // Reads fit-landmarks/figure-drawing-body.json when it exists, else the starting marks
@@ -12,7 +12,7 @@
 // in the body-landmarks worktree pass --template tmp-body-landmarks-with-points.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { BODY_LANDMARK_NAMES, template_named_vertex_world_position } from "../src/body_landmarks";
-import { LegPose, head_distance_from_head_only_fit, measure_limb_bones, midline_check, posed_body_landmarks, solve_body_fit } from "../src/body_fit";
+import { head_distance_from_head_only_fit, measure_limb_bones, midline_check, posed_body_landmarks, solve_body_fit } from "../src/body_fit";
 import { default_camera } from "../src/camera";
 import { TabletDocument, empty_document } from "../src/document";
 import {
@@ -124,39 +124,37 @@ function main(): void {
     console.log(`  ${landmark.vertex_name.padEnd(22)} drawing ${format_mm_vector(landmark.target_position)}  man scaled ${format_mm_vector(man_scaled)}  apart ${format_mm(v3_length(v3_sub(landmark.target_position, man_scaled))).padStart(6)}`);
   }
 
-  // ---- the fit, both leg settings
+  // ---- the fit, in the man's pose
   const bones = bone_vertices_by_object_name();
-  for (const leg_pose of ["legs_in_man_direction", "legs_as_drawn"] as LegPose[]) {
-    console.log(`\n=== fit, ${leg_pose}`);
-    const posed = posed_body_landmarks(template_document, drawn, leg_pose);
-    for (const landmark of posed) {
-      const drawn_target = drawn.find((d) => d.vertex_name === landmark.vertex_name)!.target_position;
-      const moved = v3_length(v3_sub(landmark.target_position, drawn_target));
-      if (moved > 1e-9) console.log(`  posed ${landmark.vertex_name.padEnd(20)} ${format_mm_vector(landmark.target_position)} (${format_mm(moved)} mm from the drawn mark)`);
+  console.log("\n=== fit, in the man's pose");
+  const posed = posed_body_landmarks(template_document, drawn);
+  for (const landmark of posed) {
+    const drawn_target = drawn.find((d) => d.vertex_name === landmark.vertex_name)!.target_position;
+    const moved = v3_length(v3_sub(landmark.target_position, drawn_target));
+    if (moved > 1e-9) console.log(`  posed ${landmark.vertex_name.padEnd(20)} ${format_mm_vector(landmark.target_position)} (${format_mm(moved)} mm from the drawn mark)`);
+  }
+  const fit = solve_body_fit(template_document, loomis_file, posed);
+  if (fit === null) throw new Error("the fit cannot be solved");
+  const head = head_distance_from_head_only_fit(template_document, fit, loomis_file);
+  console.log(`  head vertices vs the head-only fit (${head.vertex_count} vertices): median ${format_mm(head.median)} mm, largest ${format_mm(head.largest)} mm, ${head.count_over_one_mm} over 1 mm`);
+  for (const bone of measure_limb_bones(bones, fit.warp)) {
+    console.log(`  ${bone.bone_name.padEnd(10)} axis ${format_mm(bone.length_before)} -> ${format_mm(bone.length_after)} mm, bend ${format_mm(bone.bend)} mm`);
+  }
+  // The stored side's bones too (`.l`, x > 0 before the fit): none may cross x = 0.
+  let bone_vertices_crossing = 0;
+  for (const [object_name, positions] of bones) {
+    if (!object_name.endsWith(".l")) continue;
+    for (const p of positions) {
+      if (thin_plate_warp_point(fit.warp, p).x < 0) bone_vertices_crossing++;
     }
-    const fit = solve_body_fit(template_document, loomis_file, posed);
-    if (fit === null) throw new Error(`${leg_pose}: the fit cannot be solved`);
-    const head = head_distance_from_head_only_fit(template_document, fit, loomis_file);
-    console.log(`  head vertices vs the head-only fit (${head.vertex_count} vertices): median ${format_mm(head.median)} mm, largest ${format_mm(head.largest)} mm, ${head.count_over_one_mm} over 1 mm`);
-    for (const bone of measure_limb_bones(bones, fit.warp)) {
-      console.log(`  ${bone.bone_name.padEnd(10)} axis ${format_mm(bone.length_before)} -> ${format_mm(bone.length_after)} mm, bend ${format_mm(bone.bend)} mm`);
-    }
-    // The stored side's bones too (`.l`, x > 0 before the fit): none may cross x = 0.
-    let bone_vertices_crossing = 0;
-    for (const [object_name, positions] of bones) {
-      if (!object_name.endsWith(".l")) continue;
-      for (const p of positions) {
-        if (thin_plate_warp_point(fit.warp, p).x < 0) bone_vertices_crossing++;
-      }
-    }
-    const midline = midline_check(fit.fitted_document);
-    console.log(`  midline: ${midline.vertices_at_negative_x} document vertices at x < 0, ${midline.midline_vertices_off_zero} midline vertices off x = 0; ${bone_vertices_crossing} stored-side bone vertices warped to x < 0`);
-    for (const name of BODY_LANDMARK_NAMES) {
-      const fitted_vertex = fit.fitted_document.vertices.find((vertex) => vertex.name === name)!;
-      const target = posed.find((landmark) => landmark.vertex_name === name)!.target_position;
-      const miss = v3_length(v3_sub(fitted_vertex.position, target));
-      if (miss > 0.0005) console.log(`  ${name} misses its target by ${format_mm(miss)} mm`);
-    }
+  }
+  const midline = midline_check(fit.fitted_document);
+  console.log(`  midline: ${midline.vertices_at_negative_x} document vertices at x < 0, ${midline.midline_vertices_off_zero} midline vertices off x = 0; ${bone_vertices_crossing} stored-side bone vertices warped to x < 0`);
+  for (const name of BODY_LANDMARK_NAMES) {
+    const fitted_vertex = fit.fitted_document.vertices.find((vertex) => vertex.name === name)!;
+    const target = posed.find((landmark) => landmark.vertex_name === name)!.target_position;
+    const miss = v3_length(v3_sub(fitted_vertex.position, target));
+    if (miss > 0.0005) console.log(`  ${name} misses its target by ${format_mm(miss)} mm`);
   }
 }
 

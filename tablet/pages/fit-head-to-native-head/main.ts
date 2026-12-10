@@ -351,6 +351,7 @@ const native_head_views_adapter: PlateViewsAdapter = {
       editor.file.landmarks[landmark_index].target = { native_vertex: native_vertex_id };
     },
   },
+  draw_over_marks: null,
 };
 
 const plate_views = start_plate_views(

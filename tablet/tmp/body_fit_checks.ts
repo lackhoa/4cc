@@ -2,16 +2,17 @@
 // writes nothing:
 //  1. how far each named body point of the template is from the nearest vertex of the bone
 //     mesh it belongs on (and from the nearest vertex of any bone), unwarped;
-//  2. which head vertices the body fit moves most against the head-only fit, both leg settings;
+//  2. which head vertices the body fit moves most against the head-only fit;
 //  3. the femur's length and bend with the guessed marks (hip_joint, crotch, coccyx_tip) left
-//     out one at a time and all three, both leg settings.
+//     out one at a time and all three.
+// The fit runs in the man's pose (posed_body_landmarks).
 // Usage (from tablet/):
 //   npx --no-install tsx tmp/body_fit_checks.ts [--template <document name>]
 // The template defaults to skull-zanatomy; in the body-landmarks worktree pass
 // --template tmp-body-landmarks-with-points.
 import { readFileSync } from "node:fs";
 import { BODY_LANDMARK_NAMES, BodyLandmarkName, template_named_vertex_world_position } from "../src/body_landmarks";
-import { LegPose, measure_limb_bones, posed_body_landmarks, solve_body_fit } from "../src/body_fit";
+import { measure_limb_bones, posed_body_landmarks, solve_body_fit } from "../src/body_fit";
 import { default_camera } from "../src/camera";
 import { TabletDocument, empty_document } from "../src/document";
 import { FigureDrawingMarksFile, body_landmarks_of_figure_drawing, figure_drawing_frame, loomis_chin_bottom_row_pixels } from "../src/figure_drawing_frame";
@@ -134,32 +135,30 @@ function check_points_against_bones(template_document: TabletDocument, bones: Ma
 // nonzero when the stiffness smooths the spline instead of meeting the pairs.
 function check_fit_residuals(template_document: TabletDocument, loomis_file: FitLandmarksFile, drawn: ReturnType<typeof body_landmarks_of_figure_drawing>, bones: Map<string, V3[]>): void {
   console.log(`\n=== 1b. the warped point and its warped bone vertex against the target (stiffness ${loomis_file.stiffness})`);
-  for (const leg_pose of ["legs_as_drawn", "legs_in_man_direction"] as LegPose[]) {
-    const posed = posed_body_landmarks(template_document, drawn, leg_pose);
-    const fit = solve_body_fit(template_document, loomis_file, posed);
-    if (fit === null) throw new Error(`${leg_pose}: no fit`);
-    const parts: string[] = [];
-    for (const landmark of posed) {
-      const template_position = template_named_vertex_world_position(template_document, landmark.vertex_name);
-      const warped = thin_plate_warp_point(fit.warp, template_position);
-      parts.push(`${landmark.vertex_name} ${format_mm(v3_length(v3_sub(warped, landmark.target_position)))}`);
-    }
-    console.log(`  ${leg_pose}: ${parts.join(", ")}`);
-    const fingertip = posed.find((landmark) => landmark.vertex_name === "middle_finger_tip")!;
-    const finger_bone = bones.get("Distal phalanx of third finger of hand.l")!;
-    const warped_finger_bone = finger_bone.map((p) => thin_plate_warp_point(fit.warp, p));
-    console.log(`    warped distal phalanx (third finger) nearest vertex to the fingertip target: ${format_mm(nearest_vertex(fingertip.target_position, warped_finger_bone).distance)} mm`);
-    // The pose moves some targets off the drawing's marks (the arms always, the legs in the
-    // man's direction): how far each moved target is from where the drawing has it.
-    const moved_parts: string[] = [];
-    for (const landmark of posed) {
-      const drawn_target = drawn.find((entry) => entry.vertex_name === landmark.vertex_name)!.target_position;
-      const offset = v3_sub(drawn_target, landmark.target_position);
-      if (v3_length(offset) < 0.0001) continue;
-      moved_parts.push(`${landmark.vertex_name} ${format_mm(v3_length(offset))} (drawn minus posed ${format_mm_vector(offset)})`);
-    }
-    console.log(`    the drawing's mark against the posed target, mm: ${moved_parts.join("; ")}`);
+  const posed = posed_body_landmarks(template_document, drawn);
+  const fit = solve_body_fit(template_document, loomis_file, posed);
+  if (fit === null) throw new Error("no fit");
+  const parts: string[] = [];
+  for (const landmark of posed) {
+    const template_position = template_named_vertex_world_position(template_document, landmark.vertex_name);
+    const warped = thin_plate_warp_point(fit.warp, template_position);
+    parts.push(`${landmark.vertex_name} ${format_mm(v3_length(v3_sub(warped, landmark.target_position)))}`);
   }
+  console.log(`  ${parts.join(", ")}`);
+  const fingertip = posed.find((landmark) => landmark.vertex_name === "middle_finger_tip")!;
+  const finger_bone = bones.get("Distal phalanx of third finger of hand.l")!;
+  const warped_finger_bone = finger_bone.map((p) => thin_plate_warp_point(fit.warp, p));
+  console.log(`    warped distal phalanx (third finger) nearest vertex to the fingertip target: ${format_mm(nearest_vertex(fingertip.target_position, warped_finger_bone).distance)} mm`);
+  // The pose moves the arms' and the legs' targets off the drawing's marks: how far each
+  // moved target is from where the drawing has it.
+  const moved_parts: string[] = [];
+  for (const landmark of posed) {
+    const drawn_target = drawn.find((entry) => entry.vertex_name === landmark.vertex_name)!.target_position;
+    const offset = v3_sub(drawn_target, landmark.target_position);
+    if (v3_length(offset) < 0.0001) continue;
+    moved_parts.push(`${landmark.vertex_name} ${format_mm(v3_length(offset))} (drawn minus posed ${format_mm_vector(offset)})`);
+  }
+  console.log(`    the drawing's mark against the posed target, mm: ${moved_parts.join("; ")}`);
 }
 
 // ---- 2. head vertices against the head-only fit
@@ -168,28 +167,26 @@ function check_head_vertices(template_document: TabletDocument, loomis_file: Fit
   const head_landmarks = placed_landmarks_of_fit_landmarks_file(template_document, loomis_file);
   const lowest_head_landmark_y = Math.min(...head_landmarks.map((landmark) => landmark.template_position.y));
   const named_vertices = template_document.vertices.filter((vertex) => vertex.name !== undefined);
-  for (const leg_pose of ["legs_as_drawn", "legs_in_man_direction"] as LegPose[]) {
-    const fit = solve_body_fit(template_document, loomis_file, posed_body_landmarks(template_document, drawn, leg_pose));
-    if (fit === null) throw new Error(`${leg_pose}: no fit`);
-    const fitted_by_id = new Map(fit.fitted_document.vertices.map((vertex) => [vertex.id, vertex.position]));
-    const head_only_by_id = new Map(fit.head_only_fitted_document.vertices.map((vertex) => [vertex.id, vertex.position]));
-    type Moved = { vertex_id: number; template_position: V3; distance: number; shift: V3 };
-    const moved: Moved[] = [];
-    // NOTE: as head_distance_from_head_only_fit: the head is every vertex at or above the
-    // lowest head landmark that is not a body point; positions are bone space of bone
-    // "skull", whose parent_from_bone is the identity, so they are world positions.
-    for (const vertex of template_document.vertices) {
-      if (vertex.name !== undefined && (BODY_LANDMARK_NAMES as readonly string[]).includes(vertex.name)) continue;
-      if (vertex.position.y < lowest_head_landmark_y) continue;
-      const shift = v3_sub(fitted_by_id.get(vertex.id)!, head_only_by_id.get(vertex.id)!);
-      moved.push({ vertex_id: vertex.id, template_position: vertex.position, distance: v3_length(shift), shift });
-    }
-    moved.sort((a, b) => b.distance - a.distance);
-    console.log(`\n=== 2. head vertices moved most against the head-only fit, ${leg_pose} (template position mm; nearest named vertex)`);
-    for (const entry of moved.slice(0, 12)) {
-      const nearest_named = named_vertices.reduce((best, vertex) => (v3_length(v3_sub(vertex.position, entry.template_position)) < v3_length(v3_sub(best.position, entry.template_position)) ? vertex : best));
-      console.log(`  vertex ${String(entry.vertex_id).padStart(5)} at ${format_mm_vector(entry.template_position).padEnd(18)} moved ${format_mm(entry.distance)} mm by ${format_mm_vector(entry.shift)}; nearest named: ${nearest_named.name} ${format_mm(v3_length(v3_sub(nearest_named.position, entry.template_position)))} mm away`);
-    }
+  const fit = solve_body_fit(template_document, loomis_file, posed_body_landmarks(template_document, drawn));
+  if (fit === null) throw new Error("no fit");
+  const fitted_by_id = new Map(fit.fitted_document.vertices.map((vertex) => [vertex.id, vertex.position]));
+  const head_only_by_id = new Map(fit.head_only_fitted_document.vertices.map((vertex) => [vertex.id, vertex.position]));
+  type Moved = { vertex_id: number; template_position: V3; distance: number; shift: V3 };
+  const moved: Moved[] = [];
+  // NOTE: as head_distance_from_head_only_fit: the head is every vertex at or above the
+  // lowest head landmark that is not a body point; positions are bone space of bone
+  // "skull", whose parent_from_bone is the identity, so they are world positions.
+  for (const vertex of template_document.vertices) {
+    if (vertex.name !== undefined && (BODY_LANDMARK_NAMES as readonly string[]).includes(vertex.name)) continue;
+    if (vertex.position.y < lowest_head_landmark_y) continue;
+    const shift = v3_sub(fitted_by_id.get(vertex.id)!, head_only_by_id.get(vertex.id)!);
+    moved.push({ vertex_id: vertex.id, template_position: vertex.position, distance: v3_length(shift), shift });
+  }
+  moved.sort((a, b) => b.distance - a.distance);
+  console.log("\n=== 2. head vertices moved most against the head-only fit (template position mm; nearest named vertex)");
+  for (const entry of moved.slice(0, 12)) {
+    const nearest_named = named_vertices.reduce((best, vertex) => (v3_length(v3_sub(vertex.position, entry.template_position)) < v3_length(v3_sub(best.position, entry.template_position)) ? vertex : best));
+    console.log(`  vertex ${String(entry.vertex_id).padStart(5)} at ${format_mm_vector(entry.template_position).padEnd(18)} moved ${format_mm(entry.distance)} mm by ${format_mm_vector(entry.shift)}; nearest named: ${nearest_named.name} ${format_mm(v3_length(v3_sub(nearest_named.position, entry.template_position)))} mm away`);
   }
 }
 
@@ -197,20 +194,18 @@ function check_head_vertices(template_document: TabletDocument, loomis_file: Fit
 
 function check_femur_without_guessed_marks(template_document: TabletDocument, loomis_file: FitLandmarksFile, drawn: ReturnType<typeof body_landmarks_of_figure_drawing>, bones: Map<string, V3[]>): void {
   const left_out_sets: BodyLandmarkName[][] = [[], ["hip_joint"], ["crotch"], ["coccyx_tip"], ["hip_joint", "crotch", "coccyx_tip"]];
-  for (const leg_pose of ["legs_as_drawn", "legs_in_man_direction"] as LegPose[]) {
-    console.log(`\n=== 3. femur (and tibia) with marks left out, ${leg_pose}`);
-    for (const left_out of left_out_sets) {
-      // NOTE: posing needs hip_joint (legs in the man's direction start from it), so the
-      // marks are posed first and left out of the fit after.
-      const posed = posed_body_landmarks(template_document, drawn, leg_pose).filter((landmark) => !left_out.includes(landmark.vertex_name));
-      const fit = solve_body_fit(template_document, loomis_file, posed);
-      if (fit === null) throw new Error(`${leg_pose} without ${left_out.join(", ")}: no fit`);
-      const measured = measure_limb_bones(bones, fit.warp);
-      const femur = measured.find((bone) => bone.bone_name === "Femur.l")!;
-      const tibia = measured.find((bone) => bone.bone_name === "Tibia.l")!;
-      const label = left_out.length === 0 ? "all marks" : `without ${left_out.join(", ")}`;
-      console.log(`  ${label.padEnd(40)} femur ${format_mm(femur.length_after)} mm, bend ${format_mm(femur.bend)} mm; tibia ${format_mm(tibia.length_after)} mm, bend ${format_mm(tibia.bend)} mm`);
-    }
+  console.log("\n=== 3. femur (and tibia) with marks left out");
+  for (const left_out of left_out_sets) {
+    // NOTE: posing needs hip_joint (the legs are turned from it), so the marks are posed
+    // first and left out of the fit after.
+    const posed = posed_body_landmarks(template_document, drawn).filter((landmark) => !left_out.includes(landmark.vertex_name));
+    const fit = solve_body_fit(template_document, loomis_file, posed);
+    if (fit === null) throw new Error(`without ${left_out.join(", ")}: no fit`);
+    const measured = measure_limb_bones(bones, fit.warp);
+    const femur = measured.find((bone) => bone.bone_name === "Femur.l")!;
+    const tibia = measured.find((bone) => bone.bone_name === "Tibia.l")!;
+    const label = left_out.length === 0 ? "all marks" : `without ${left_out.join(", ")}`;
+    console.log(`  ${label.padEnd(40)} femur ${format_mm(femur.length_after)} mm, bend ${format_mm(femur.bend)} mm; tibia ${format_mm(tibia.length_after)} mm, bend ${format_mm(tibia.bend)} mm`);
   }
 }
 

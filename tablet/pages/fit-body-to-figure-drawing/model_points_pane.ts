@@ -46,6 +46,9 @@ export type ModelPointsPane = {
   // Moves the point and saves it (the page's undo); resolves true when the server saved it.
   move_point_to: (vertex_name: BodyLandmarkName, position: V3) => Promise<boolean>;
   is_loaded: () => boolean;
+  // The template as the pane has it now (model point moves included); null until it is
+  // loaded with all 18 body points.
+  template_document: () => TabletDocument | null;
   show_front_view: () => void;
   show_side_view: () => void;
 };
@@ -351,6 +354,7 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
     draw,
     move_point_to,
     is_loaded: () => template_document !== null,
+    template_document: () => template_document,
     show_front_view: () => show_straight_view(0),
     show_side_view: () => show_straight_view(Math.PI / 2),
   };

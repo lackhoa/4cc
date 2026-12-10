@@ -159,6 +159,10 @@ export type PlateViewsAdapter = {
   front_midline: { column_pixels: () => number; move_to_column: (column_pixels: number) => void } | null;
   // Landmarks pinned to vertices of the scene's background document; null = none can be.
   background_vertex_pinning: BackgroundVertexPinning | null;
+  // The page's own drawing over the marks, in image pixel coordinates (the context's
+  // transform maps image pixels to the canvas; canvas_scale is canvas CSS pixels per image
+  // pixel, to keep line widths and text sizes steady when zoomed); null = none.
+  draw_over_marks: ((context: CanvasRenderingContext2D, is_front_view: boolean, canvas_scale: number) => void) | null;
 };
 
 export type BackgroundVertexPinning = {
@@ -359,6 +363,7 @@ function loomis_girl_plate_adapter(scene: () => PlateViewsScene): PlateViewsAdap
       },
     },
     background_vertex_pinning: null, // a plate mark is read off the picture: there is no background document
+    draw_over_marks: null,
   };
 }
 
@@ -694,6 +699,7 @@ function draw_overlay_layer(state: PlateViewsState, view: PlateView): void {
       labels.push({ text: is_missing_template_point ? `${landmark.name} (template point missing)` : landmark.name, image_pixel: marks[0].image_pixel, is_selected, style });
     }
   });
+  if (adapter.draw_over_marks !== null) adapter.draw_over_marks(context, view.is_front_view, canvas_scale);
 
   // CSS pixel coordinates from here: text and the midline handle keep their size when zoomed.
   context.setTransform(device_pixel_ratio, 0, 0, device_pixel_ratio, 0, 0);

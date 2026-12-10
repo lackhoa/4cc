@@ -293,6 +293,58 @@ try {
   await wait(300);
   check(differing_paths(template_before, read_template()).length === 0, "undoing the model moves put the template's points back as they were");
   // The undo stack holds marks steps under the model steps: undo them all.
+
+  // 10. "show how the marks were turned": it plays, the turned marks stay, it saves nothing;
+  // pressing it again hides them; a mark drag ends the display.
+  const turned_marks_state = () => page.$eval("#turned_marks_button", (button) => button.dataset.state);
+  const view_picture = async (view_id) => (await (await page.$(`#${view_id}`)).screenshot({ encoding: "base64" }));
+  check((await page.$("#turned_marks_button")) !== null, `the marks page has the button "${await page.$eval("#turned_marks_button", (button) => button.textContent)}"`);
+  const front_picture_before_turned = await view_picture("figure_front_view");
+  let marks_posts_while_turned = 0;
+  const count_marks_posts = (request) => {
+    if (request.url().includes("/api/fit-landmarks/") && request.method() === "POST") marks_posts_while_turned += 1;
+  };
+  page.on("request", count_marks_posts);
+  // NOTE: the file's bytes right around the press: the checks above rewrote it legitimately.
+  const marks_bytes_before_turned = fs.readFileSync(marks_path);
+  const pressed_at = Date.now();
+  await page.click("#turned_marks_button");
+  await wait(300);
+  check((await turned_marks_state()) === "turning", `after the press the button's state is "${await turned_marks_state()}", text "${await page.$eval("#turned_marks_button", (button) => button.textContent)}"`);
+  await wait(900);
+  await page.screenshot({ path: path.join(picture_directory, "figure-marks.turning-midway.page.png") });
+  await page.waitForFunction(() => document.getElementById("turned_marks_button").dataset.state === "turned", { timeout: 10000 });
+  console.log(`the turn played for about ${Date.now() - pressed_at} ms (from the press to the state "turned")`);
+  await wait(500);
+  check((await turned_marks_state()) === "turned", "the turned marks stay shown after the animation");
+  check(fs.readFileSync(marks_path).equals(marks_bytes_before_turned) && marks_posts_while_turned === 0, `the marks file is byte for byte as before the press; ${marks_posts_while_turned} marks saves while shown`);
+  const status_while_turned = await page.$eval("#fit_status", (element) => element.textContent);
+  console.log(`status while the turned marks are shown: ${status_while_turned}`);
+  const front_picture_turned = await view_picture("figure_front_view");
+  check(front_picture_turned !== front_picture_before_turned, "the front view's picture changed with the turned marks");
+  await (await page.$("#figure_front_view")).screenshot({ path: path.join(picture_directory, "figure-marks.turned.front.png") });
+  await (await page.$("#figure_side_view")).screenshot({ path: path.join(picture_directory, "figure-marks.turned.side.png") });
+  await page.screenshot({ path: path.join(picture_directory, "figure-marks.turned.page.png") });
+  // pressed again: hidden
+  await page.click("#turned_marks_button");
+  await wait(300);
+  check((await turned_marks_state()) === "off", `pressed again: state "${await turned_marks_state()}"`);
+  check((await view_picture("figure_front_view")) === front_picture_before_turned, "pressed again: the front view's picture is as before the first press");
+  page.off("request", count_marks_posts);
+  check(fs.readFileSync(marks_path).equals(marks_bytes_before_turned), "after hiding the turned marks the marks file is still byte for byte as before");
+  // shown again, then a mark dragged (the knee in the front view): the display ends
+  await page.click("#turned_marks_button");
+  await page.waitForFunction(() => document.getElementById("turned_marks_button").dataset.state === "turned", { timeout: 10000 });
+  marks_before = read_marks();
+  knee = body_mark_named(marks_before, "knee");
+  from = await page_point_of_image_pixel("figure_front_view", FRONT_REGION, { x: marks_before.frame_marks.front_midline_column_pixels + knee.front_half_width_pixels, y: knee.row_pixels });
+  saved = marks_save();
+  await drag(from, { x: from.x + 4, y: from.y + 4 });
+  check((await saved).ok(), "a knee drag while the turned marks are shown: save POST answered ok");
+  await wait(300);
+  check((await turned_marks_state()) === "off", `the mark drag ended the display: state "${await turned_marks_state()}", text "${await page.$eval("#turned_marks_button", (button) => button.textContent)}"`);
+  await (await page.$("#figure_front_view")).screenshot({ path: path.join(picture_directory, "figure-marks.turned-then-knee-dragged.front.png") });
+
   console.log(`status after the marks page: ${await page.$eval("#fit_status", (element) => element.textContent)}`);
   check(console_errors.length === 0, `no console errors on the marks page ${JSON.stringify(console_errors)}`);
   console_errors.length = 0;
@@ -327,14 +379,8 @@ try {
   await page.waitForFunction(() => document.getElementById("fit_status").textContent !== "fitting…", { timeout: 20000 });
   await wait(1000);
   check((await numbers_text()) === numbers_at_load, "fit again with the mark put back: the numbers are as at load");
-  // legs switch
-  const legs_before = await page.$eval("#leg_pose_select", (select) => select.value);
-  const picture_before_legs = await canvas_hash();
-  await page.select("#leg_pose_select", legs_before === "legs_as_drawn" ? "legs_in_man_direction" : "legs_as_drawn");
-  await wait(800);
-  check((await canvas_hash()) !== picture_before_legs, `legs switch from ${legs_before}: the picture changed`);
-  await page.select("#leg_pose_select", legs_before);
-  await wait(800);
+  // the fit always runs in the man's pose: no legs switch, and no word of one
+  check((await page.$("#leg_pose_select")) === null && (await page.$$("select")).length === 0, `the trial page has no legs switch (${(await page.$$("select")).length} select elements)`);
   // turning the view by dragging
   const box = await page.$eval("#body_overlay_canvas", (canvas) => { const r = canvas.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
   const picture_before_turn = await canvas_hash();
