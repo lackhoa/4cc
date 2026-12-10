@@ -56,6 +56,20 @@ try {
   const console_errors = [];
   page.on("console", (message) => { if (message.type() === "error") console_errors.push(message.text()); });
   page.on("pageerror", (error) => console_errors.push(String(error)));
+  // Every text drawn on a 2D canvas, with the id of the canvas or of the nearest element above
+  // it that has one, so a check can say which names a view drew. Cleared by the checks before
+  // the redraw they look at.
+  await page.evaluateOnNewDocument(() => {
+    window.drawn_texts = [];
+    const fill_text = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) {
+      window.drawn_texts.push({ view: this.canvas.closest("[id]")?.id ?? "?", text: String(text) });
+      return fill_text.call(this, text, ...rest);
+    };
+  });
+  const clear_drawn_texts = () => page.evaluate(() => { window.drawn_texts = []; });
+  // The distinct texts drawn in a view since the last clear.
+  const texts_drawn_in = (view_id) => page.evaluate((view_id) => [...new Set(window.drawn_texts.filter((entry) => entry.view === view_id).map((entry) => entry.text))], view_id);
   const marks_url = `http://localhost:${port}/pages/fit-body-to-figure-drawing/?template=${template_name}`;
 
   async function open_marks_page() {
@@ -157,18 +171,85 @@ try {
   check(knee_row !== null && knee_row[1] === String(knee_saved.front_half_width_pixels) && knee_row[2] === String(knee_saved.row_pixels), `after reload the table has knee ${JSON.stringify(knee_row?.slice(0, 4))}`);
   check(await page.$eval("#undo_mark_edit_button", (button) => button.disabled), "after reload undo is disabled (nothing to undo)");
 
-  // 5. "read from" choice
-  saved = marks_save();
-  await page.$$eval("#mark_table tbody tr", (rows) => {
-    const select = rows.find((r) => r.cells[0].textContent === "knee").querySelector("select");
-    select.value = "side only";
-    select.dispatchEvent(new Event("change"));
-  });
-  check((await saved).ok(), "read from: save POST answered ok");
+  // 5. "read from" choice. The knee selected (a click on its table row), so its name is drawn
+  // next to its mark in each view that draws the mark: "side only" draws it in the side view
+  // only, "front only" in the front view only; the pixel numbers stay as they are.
+  await page.$$eval("#mark_table tbody tr", (rows) => rows.find((r) => r.cells[0].textContent === "knee").cells[0].click());
   await wait(300);
+  check((await selected_name()) === "knee", `a click on the knee's table row selected ${await selected_name()}`);
+  // The texts each drawing view draws now: a click on the knee's table row (it is selected
+  // already) redraws everything, the texts are taken from that draw alone.
+  // NOTE: an edit redraws once before it changes the file (remember_for_undo): texts taken
+  // across an edit mix the old state and the new.
+  const texts_of_a_fresh_draw = async () => {
+    await clear_drawn_texts();
+    await page.$$eval("#mark_table tbody tr", (rows) => rows.find((r) => r.cells[0].textContent === "knee").cells[0].click());
+    await wait(300);
+    return { front: await texts_drawn_in("figure_front_view"), side: await texts_drawn_in("figure_side_view") };
+  };
+  const choose_read_from = async (read_from) => {
+    const save_answer = marks_save();
+    await page.$$eval("#mark_table tbody tr", (rows, read_from) => {
+      const select = rows.find((r) => r.cells[0].textContent === "knee").querySelector("select");
+      select.value = read_from;
+      select.dispatchEvent(new Event("change"));
+    }, read_from);
+    check((await save_answer).ok(), `read from "${read_from}": save POST answered ok`);
+    await wait(300);
+  };
+  const marks_before_read_from = read_marks();
+  await choose_read_from("side only");
   const knee_read_from = body_mark_named(read_marks(), "knee");
   check(knee_read_from.read_from_front === false && knee_read_from.read_from_side === true, `read from "side only": file has front ${knee_read_from.read_from_front}, side ${knee_read_from.read_from_side}`);
+  let { front: front_texts, side: side_texts } = await texts_of_a_fresh_draw();
+  check(!front_texts.includes("knee") && side_texts.includes("knee"), `"side only" knee: front view drew ${JSON.stringify(front_texts)}, side view drew ${JSON.stringify(side_texts)}`);
+  // Only the selected landmark's name is drawn (and the midline handle's word).
+  check(side_texts.every((text) => text === "knee" || text === "midline") && front_texts.every((text) => text === "knee" || text === "midline"), "only the selected landmark's name is drawn in the two views");
+  check((await table_row("knee"))[1] === "from the man", `"side only" knee's half width cell says "${(await table_row("knee"))[1]}"`);
   await page.screenshot({ path: path.join(picture_directory, "figure-marks.model-points.read-from-side-only.png") });
+  await choose_read_from("front only");
+  ({ front: front_texts, side: side_texts } = await texts_of_a_fresh_draw());
+  check(front_texts.includes("knee") && !side_texts.includes("knee"), `"front only" knee: front view drew ${JSON.stringify(front_texts)}, side view drew ${JSON.stringify(side_texts)}`);
+  check((await table_row("knee"))[3] === "from the man", `"front only" knee's side column cell says "${(await table_row("knee"))[3]}"`);
+  await page.screenshot({ path: path.join(picture_directory, "figure-marks.model-points.read-from-front-only.png") });
+  await choose_read_from("both views");
+  ({ front: front_texts, side: side_texts } = await texts_of_a_fresh_draw());
+  check(front_texts.includes("knee") && side_texts.includes("knee"), `"both views" knee: front view drew ${JSON.stringify(front_texts)}, side view drew ${JSON.stringify(side_texts)}`);
+  paths = differing_paths(marks_before_read_from, read_marks());
+  check(paths.length === 0, `"side only", "front only", then "both views": the file is as before (${paths.join(", ")})`);
+  check(!(await page.$("#landmark_names_visible")), "the marks page has no names checkbox");
+
+  // 5b. remove the knee, add it back, undo both
+  const marks_before_remove = read_marks();
+  saved = marks_save();
+  await page.click("#remove_mark_button");
+  check((await saved).ok(), "remove: save POST answered ok");
+  await wait(300);
+  paths = differing_paths(marks_before_remove, read_marks());
+  check(paths.length === 1 && /^body_marks\.\d+\.is_removed$/.test(paths[0]) && body_mark_named(read_marks(), "knee").is_removed === true, `remove changed ${paths.join(", ")}`);
+  ({ front: front_texts, side: side_texts } = await texts_of_a_fresh_draw());
+  check(!front_texts.includes("knee") && !side_texts.includes("knee"), `removed knee: front view drew ${JSON.stringify(front_texts)}, side view drew ${JSON.stringify(side_texts)}`);
+  const knee_row_classes = await page.$$eval("#mark_table tbody tr", (rows) => rows.find((r) => r.cells[0].textContent === "knee").className);
+  check(knee_row_classes.includes("removed") && (await table_row("knee"))[1] === "removed", `removed knee's row: class "${knee_row_classes}", cells ${JSON.stringify(await table_row("knee"))}`);
+  check(await page.$eval("#remove_mark_button", (button) => button.disabled), "remove is disabled while the selected mark is removed");
+  await page.screenshot({ path: path.join(picture_directory, "figure-marks.knee-removed.png") });
+  saved = marks_save();
+  await page.$$eval("#mark_table tbody tr", (rows) => rows.find((r) => r.cells[0].textContent === "knee").querySelector(".add_back_button").click());
+  check((await saved).ok(), "add back: save POST answered ok");
+  await wait(300);
+  const knee_added_back = body_mark_named(read_marks(), "knee");
+  check(knee_added_back.is_removed === undefined && (await table_row("knee"))[1] === String(knee_added_back.front_half_width_pixels), `added back knee: is_removed ${knee_added_back.is_removed}, half width ${knee_added_back.front_half_width_pixels}, row ${knee_added_back.row_pixels}, side column ${knee_added_back.side_column_pixels}`);
+  await page.screenshot({ path: path.join(picture_directory, "figure-marks.knee-added-back.png") });
+  saved = marks_save();
+  await page.click("#undo_mark_edit_button");
+  await saved;
+  await wait(300);
+  check(body_mark_named(read_marks(), "knee").is_removed === true, "undo of add back: the knee is removed again");
+  saved = marks_save();
+  await page.click("#undo_mark_edit_button");
+  await saved;
+  await wait(300);
+  check(differing_paths(marks_before_remove, read_marks()).length === 0, "undo of remove: the file is as before the remove");
 
   // 6. reset, then undo the reset
   const marks_before_reset = read_marks();
@@ -349,6 +430,24 @@ try {
   check(console_errors.length === 0, `no console errors on the marks page ${JSON.stringify(console_errors)}`);
   console_errors.length = 0;
 
+  // ---- the two head pages: no names checkbox; with nothing selected no landmark name is drawn
+  const fit_landmarks_directory = path.join(tablet_directory, "fit-landmarks");
+  const all_landmark_names = new Set(fs.readdirSync(fit_landmarks_directory).filter((file_name) => file_name.endsWith(".json")).flatMap((file_name) => {
+    const file = JSON.parse(fs.readFileSync(path.join(fit_landmarks_directory, file_name), "utf8"));
+    return [...(file.landmarks ?? []), ...(file.body_marks ?? [])].map((landmark) => landmark.name);
+  }));
+  for (const head_page of ["fit-head-to-loomis-girl", "fit-head-to-native-head"]) {
+    await page.goto(`http://localhost:${port}/pages/${head_page}/`, { waitUntil: "networkidle0" });
+    await wait(2000);
+    const names_drawn = await page.evaluate(() => [...new Set(window.drawn_texts.map((entry) => `${entry.view}: ${entry.text}`))]);
+    const landmark_names_drawn = names_drawn.filter((entry) => all_landmark_names.has(entry.slice(entry.indexOf(": ") + 2)));
+    check(!(await page.$("#landmark_names_visible")), `${head_page} has no names checkbox`);
+    check(landmark_names_drawn.length === 0, `${head_page} with nothing selected drew no landmark name (${names_drawn.length} distinct texts: ${JSON.stringify(names_drawn.slice(0, 8))})`);
+    await page.screenshot({ path: path.join(picture_directory, `${head_page}.no-names.png`) });
+    check(console_errors.length === 0, `no console errors on ${head_page} ${JSON.stringify(console_errors)}`);
+    console_errors.length = 0;
+  }
+
   // ---- the trial page, after a mark changed (the marks file still has the test's edits)
   fs.writeFileSync(marks_path, marks_bytes_before);
   await page.setViewport({ width: 1400, height: 950, deviceScaleFactor: 1 });
@@ -379,6 +478,21 @@ try {
   await page.waitForFunction(() => document.getElementById("fit_status").textContent !== "fitting…", { timeout: 20000 });
   await wait(1000);
   check((await numbers_text()) === numbers_at_load, "fit again with the mark put back: the numbers are as at load");
+  // the elbow removed on disk, then "fit again": the fit runs without it and says so
+  const elbow_removed_marks = read_marks();
+  body_mark_named(elbow_removed_marks, "elbow").is_removed = true;
+  fs.writeFileSync(marks_path, JSON.stringify(elbow_removed_marks, null, 1));
+  await page.click("#fit_again_button");
+  await page.waitForFunction(() => document.getElementById("fit_status").textContent !== "fitting…", { timeout: 20000 });
+  await wait(1000);
+  const numbers_elbow_removed = await numbers_text();
+  const landmarks_line = numbers_elbow_removed.match(/\d+ landmarks \([^)]*\)/)?.[0];
+  check(numbers_elbow_removed.includes("removed: elbow") && numbers_elbow_removed !== numbers_at_load, `fit again with the elbow removed: "${landmarks_line}"; the numbers changed`);
+  await page.screenshot({ path: path.join(picture_directory, "try-body-fit.elbow-removed.png") });
+  fs.writeFileSync(marks_path, marks_bytes_before);
+  await page.click("#fit_again_button");
+  await page.waitForFunction(() => document.getElementById("fit_status").textContent !== "fitting…", { timeout: 20000 });
+  await wait(1000);
   // the fit always runs in the man's pose: no legs switch, and no word of one
   check((await page.$("#leg_pose_select")) === null && (await page.$$("select")).length === 0, `the trial page has no legs switch (${(await page.$$("select")).length} select elements)`);
   // turning the view by dragging
