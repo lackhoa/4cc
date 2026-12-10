@@ -181,16 +181,39 @@ export function mirrored_landmark_pairs(template_position: V3, target_position: 
   ];
 }
 
-// The template warped so its landmarks land on their marks (the girl plate's landmark
-// file): the pairs are built here, the fit is fitted_document_from_landmark_pairs.
-export function fitted_document_from_landmarks(template_document: TabletDocument, landmarks_file: FitLandmarksFile): TabletDocument | null {
+// One landmark of a fit with both of its positions in the fit's one world frame (meters;
+// x = side, the stored side x >= 0; y up; z front), whatever source it came from: the girl
+// plate's marks (placed_landmarks_of_fit_landmarks_file), the native head's vertices
+// (native_head_fit), the body's named points (placed_body_landmarks in body_landmarks.ts).
+// Landmarks of several sources go into one fit by concatenating their lists; the sources
+// must agree on the frame (same scale, same origin), nothing here checks that.
+export type PlacedLandmark = { name: string; template_position: V3; target_position: V3 };
+
+// The pairs of the fit from placed landmarks, mirrored (mirrored_landmark_pairs), in the
+// order of the list.
+export function landmark_pairs_of_placed_landmarks(placed_landmarks: readonly PlacedLandmark[]): LandmarkPair[] {
   const pairs: LandmarkPair[] = [];
+  for (const placed of placed_landmarks) pairs.push(...mirrored_landmark_pairs(placed.template_position, placed.target_position));
+  return pairs;
+}
+
+// The girl plate's landmark file placed in world space, in the file's order. A landmark
+// whose template point the template does not have is left out.
+export function placed_landmarks_of_fit_landmarks_file(template_document: TabletDocument, landmarks_file: FitLandmarksFile): PlacedLandmark[] {
+  const placed_landmarks: PlacedLandmark[] = [];
   for (const landmark of landmarks_file.landmarks) {
     const template_position = template_point_world_position(template_document, landmark.template_point);
     if (template_position === null) continue;
     const target_position = fit_landmark_mark_world_position(landmark, template_position_is_on_midline(template_position));
-    pairs.push(...mirrored_landmark_pairs(template_position, target_position));
+    placed_landmarks.push({ name: landmark.name, template_position: template_position, target_position: target_position });
   }
+  return placed_landmarks;
+}
+
+// The template warped so its landmarks land on their marks (the girl plate's landmark
+// file): the pairs are built here, the fit is fitted_document_from_landmark_pairs.
+export function fitted_document_from_landmarks(template_document: TabletDocument, landmarks_file: FitLandmarksFile): TabletDocument | null {
+  const pairs = landmark_pairs_of_placed_landmarks(placed_landmarks_of_fit_landmarks_file(template_document, landmarks_file));
   return fitted_document_from_landmark_pairs(template_document, pairs, landmarks_file.stiffness);
 }
 

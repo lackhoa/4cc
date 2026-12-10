@@ -200,8 +200,9 @@ export async function fetch_fit_landmarks_file(name: string): Promise<FitLandmar
   }
 }
 
-// True when the server stored the file.
-export async function save_fit_landmarks_file(name: string, file: FitLandmarksFile): Promise<boolean> {
+// True when the server stored the file. Any file under fit-landmarks/ (the figure drawing's
+// marks file is another shape, figure_drawing_frame.ts).
+export async function save_fit_landmarks_file<File = FitLandmarksFile>(name: string, file: File): Promise<boolean> {
   try {
     const response = await fetch(`/api/fit-landmarks/${encodeURIComponent(name)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(file, null, 1) });
     if (!response.ok) console.error(`saving fit landmarks '${name}' failed: status ${response.status}`);

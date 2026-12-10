@@ -5,7 +5,7 @@
 // fit-head-to-native-head shows it live while the landmarks are edited.
 // No DOM here: the script runs this under node.
 import { TabletDocument, enforce_midline, stroke_control_points, vertex_position } from "./document";
-import { LandmarkPair, fitted_document_from_landmark_pairs, mirrored_landmark_pairs } from "./landmark_fit";
+import { PlacedLandmark, fitted_document_from_landmark_pairs, landmark_pairs_of_placed_landmarks } from "./landmark_fit";
 import { TemplatePoint, template_point_world_position } from "./loomis_girl_plate";
 import { V3 } from "./math";
 import { update_pinned_vertex_positions } from "./patch";
@@ -21,7 +21,7 @@ export type NativeHeadLandmarksFile = {
   stiffness: number;
   landmarks: NativeHeadLandmark[];
 };
-export type PlacedNativeHeadLandmark = { name: string; template_position: V3; target_position: V3 };
+export type PlacedNativeHeadLandmark = PlacedLandmark;
 // fitted_document is null when there is no warp (no landmark placed). A landmark whose
 // template point or native vertex is missing is left out, with a message saying why.
 export type NativeHeadFit = {
@@ -76,8 +76,7 @@ export function native_head_fit(prepared_scan_head: TabletDocument, native_head:
     }
     placed_landmarks.push({ name: landmark.name, template_position: template_position, target_position: target_position });
   }
-  const pairs: LandmarkPair[] = [];
-  for (const placed of placed_landmarks) pairs.push(...mirrored_landmark_pairs(placed.template_position, placed.target_position));
+  const pairs = landmark_pairs_of_placed_landmarks(placed_landmarks);
   const fitted_document = fitted_document_from_landmark_pairs(prepared_scan_head, pairs, stiffness);
   return { fitted_document: fitted_document, placed_landmarks: placed_landmarks, unplaced_landmark_messages: unplaced_landmark_messages };
 }

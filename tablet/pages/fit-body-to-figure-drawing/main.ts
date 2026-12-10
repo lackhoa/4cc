@@ -1,0 +1,461 @@
+// Page `fit-body-to-figure-drawing` (plan-body-landmarks.md step 6): the marks of the
+// man's 18 body points and of the figure drawing's frame (src/figure_drawing_frame.ts) on
+// the owner's figure drawing, front view and side view, in the generic plate views.
+// The drawing's views show no 3D model: they only place marks. try-body-fit fits the man to them.
+// A mark of the list `marks` below is either a body mark (one per BODY_LANDMARK_NAMES) or
+// a frame mark (head top and chin per view, the side ear canal); the front midline is the
+// views' midline handle.
+// Every drag is saved to fit-landmarks/figure-drawing-body.json when it ends; nothing is
+// saved until the file (or the starting marks, when the server has none) has loaded.
+// Beside the drawing, the model pane (model_points_pane.ts, plan-body-landmarks.md Q8 = A)
+// shows the man's side of each body landmark, the named points of the template document, on
+// his unwarped bones; a drag there saves that one point into documents/<template>.json.
+// Undo covers both kinds of edit; "reset" resets the drawing's marks only.
+// URL parameter: template=<document> (default skull-zanatomy, the main model; a worktree
+// without the 18 points passes tmp-body-landmarks-with-points).
+import "../../pages.css";
+import { BODY_LANDMARK_NAMES, BodyLandmarkName } from "../../src/body_landmarks";
+import { start_model_points_pane } from "./model_points_pane";
+import {
+  FIGURE_DRAWING_IMAGE, FIGURE_DRAWING_MARKS_NAME, FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, body_landmark_is_on_midline,
+  body_mark_world_position, fetch_figure_drawing_marks_file, figure_drawing_frame, figure_height_world, front_pixel_of_world, front_row_of_world_y,
+  loomis_chin_bottom_row_pixels, side_pixel_of_world, starting_figure_drawing_marks_file, world_y_of_front_row,
+} from "../../src/figure_drawing_frame";
+import { empty_document } from "../../src/document";
+import { LOOMIS_GIRL_FIT_LANDMARKS_NAME, fetch_fit_landmarks_file, save_fit_landmarks_file } from "../../src/loomis_girl_plate";
+import { PlateMark, PlateViewsAdapter, PlateViewsLayout, start_plate_views } from "../../src/loomis_girl_plate_views";
+import { V2, V3, v3 } from "../../src/math";
+
+const PAGE_NAME = "fit-body-to-figure-drawing";
+const MM_PER_METER = 1000;
+const TEMPLATE_DOCUMENT_NAME = new URLSearchParams(window.location.search).get("template") ?? "skull-zanatomy";
+
+// The drawing has the front view around columns 1150-1800 and the side view around
+// 1950-2379, the figure from row 60 to 1650.
+const FIGURE_DRAWING_VIEWS_LAYOUT: PlateViewsLayout = {
+  // NOTE: the views draw no 3D document here (the pairs' shown() is null), so this scale,
+  // which only sets the 3D camera, need not follow the frame marks.
+  pixels_per_world_unit: 1175,
+  front_region: { left: 1150, top: 60, width: 650, height: 1590 },
+  profile_region: { left: 1900, top: 60, width: 479, height: 1590 },
+  plate_image: FIGURE_DRAWING_IMAGE,
+  background_stroke_color: null,
+  paper_style: "#fff",
+  label_outline_style: "#ffffff",
+  skin_stroke_color: { r: 0.91, g: 0.15, b: 0.16 },
+  skull_stroke_color: { r: 0.16, g: 0.38, b: 0.91 },
+  landmark_style: "#0a9a3a",
+  selected_landmark_style: "#d6007f",
+  landmark_pin_distance_pixels: 0,
+};
+
+// ---- the marks --------------------------------------------------------------------------
+
+type FrameMarkName = "front head top" | "front chin bottom" | "side head top" | "side chin bottom" | "side ear canal";
+const FRAME_MARK_NAMES: readonly FrameMarkName[] = ["front head top", "front chin bottom", "side head top", "side chin bottom", "side ear canal"];
+
+// The marks in the views' order: the body marks in BODY_LANDMARK_NAMES order, then the frame marks.
+type PageMark = { kind: "body"; body_mark_index: number } | { kind: "frame"; frame_mark_name: FrameMarkName };
+
+// The file as the server had it when the page loaded (or the starting marks); null = not
+// loaded yet: the page shows no marks and saves nothing.
+let marks_file: FigureDrawingMarksFile | null = null;
+let page_marks: PageMark[] = [];
+// One undo step: the marks file before an edit of the drawing's marks, or a model point's
+// position before a drag in the model pane (undone by saving that position again).
+type UndoStep = { kind: "marks"; file: FigureDrawingMarksFile } | { kind: "model point"; vertex_name: BodyLandmarkName; position_before: V3 };
+let undo_stack: UndoStep[] = [];
+let selected_mark_index: number | null = null;
+let loomis_chin_row_pixels: number | null = null;
+let failure_message = "";
+let save_message = "";
+let model_message = ""; // the model pane's last load or save message
+// Saves run one after another, so an older one never lands after a newer one.
+let save_queue: Promise<void> = Promise.resolve();
+
+const names_checkbox = document.getElementById("landmark_names_visible") as HTMLInputElement;
+const fit_status = document.getElementById("fit_status")!;
+
+function page_marks_of_file(file: FigureDrawingMarksFile): PageMark[] {
+  const body_marks: PageMark[] = BODY_LANDMARK_NAMES.map((name) => {
+    const body_mark_index = file.body_marks.findIndex((mark) => mark.name === name);
+    if (body_mark_index < 0) throw new Error(`figure drawing marks: no mark named "${name}"`);
+    return { kind: "body", body_mark_index };
+  });
+  const frame_marks: PageMark[] = FRAME_MARK_NAMES.map((frame_mark_name) => ({ kind: "frame", frame_mark_name }));
+  return [...body_marks, ...frame_marks];
+}
+
+function page_mark_name(file: FigureDrawingMarksFile, page_mark: PageMark): string {
+  if (page_mark.kind === "frame") return page_mark.frame_mark_name;
+  return file.body_marks[page_mark.body_mark_index].name;
+}
+
+// The frame from the marks as they are now; null until the files are loaded.
+function current_frame(): FigureDrawingFrame | null {
+  if (marks_file === null || loomis_chin_row_pixels === null) return null;
+  return figure_drawing_frame(marks_file.frame_marks, loomis_chin_row_pixels);
+}
+
+// ---- views ------------------------------------------------------------------------------
+
+function side_row_offset_pixels(file: FigureDrawingMarksFile): number {
+  return file.frame_marks.side_chin_row_pixels - file.frame_marks.front_chin_row_pixels;
+}
+
+function body_mark_pixels(file: FigureDrawingMarksFile, mark: FigureBodyMark, is_front_view: boolean, landmark_index: number): PlateMark[] {
+  const frame_marks = file.frame_marks;
+  if (!is_front_view) {
+    return [{ landmark_index, side_sign: 1, image_pixel: { x: mark.side_column_pixels, y: mark.row_pixels + side_row_offset_pixels(file) } }];
+  }
+  if (body_landmark_is_on_midline(mark.name)) {
+    return [{ landmark_index, side_sign: 1, image_pixel: { x: frame_marks.front_midline_column_pixels, y: mark.row_pixels } }];
+  }
+  // x >= 0 (the figure's left) is the right of the picture.
+  return [1, -1].map((side_sign) => ({
+    landmark_index,
+    side_sign,
+    image_pixel: { x: frame_marks.front_midline_column_pixels + side_sign * mark.front_half_width_pixels, y: mark.row_pixels },
+  }));
+}
+
+// A frame mark shows in its own view only. The head top and chin marks sit on the front
+// midline / the side ear canal column: only their row counts.
+function frame_mark_pixel(file: FigureDrawingMarksFile, frame_mark_name: FrameMarkName, is_front_view: boolean): V2 | null {
+  const frame_marks = file.frame_marks;
+  const is_front_mark = frame_mark_name.startsWith("front");
+  if (is_front_mark !== is_front_view) return null;
+  if (frame_mark_name === "front head top") return { x: frame_marks.front_midline_column_pixels, y: frame_marks.front_head_top_row_pixels };
+  if (frame_mark_name === "front chin bottom") return { x: frame_marks.front_midline_column_pixels, y: frame_marks.front_chin_row_pixels };
+  if (frame_mark_name === "side head top") return { x: frame_marks.side_ear_canal_column_pixels, y: frame_marks.side_head_top_row_pixels };
+  if (frame_mark_name === "side chin bottom") return { x: frame_marks.side_ear_canal_column_pixels, y: frame_marks.side_chin_row_pixels };
+  return { x: frame_marks.side_ear_canal_column_pixels, y: frame_marks.side_ear_canal_row_pixels };
+}
+
+function marks_of_landmark(is_front_view: boolean, landmark_index: number): PlateMark[] {
+  if (marks_file === null) return [];
+  const page_mark = page_marks[landmark_index];
+  if (page_mark.kind === "body") return body_mark_pixels(marks_file, marks_file.body_marks[page_mark.body_mark_index], is_front_view, landmark_index);
+  const image_pixel = frame_mark_pixel(marks_file, page_mark.frame_mark_name, is_front_view);
+  if (image_pixel === null) return [];
+  return [{ landmark_index, side_sign: 1, image_pixel }];
+}
+
+function mark_is_read_from_view(is_front_view: boolean, landmark_index: number): boolean {
+  if (marks_file === null) return false;
+  const page_mark = page_marks[landmark_index];
+  if (page_mark.kind === "frame") return true;
+  const body_mark = marks_file.body_marks[page_mark.body_mark_index];
+  if (is_front_view) return body_mark.read_from_front;
+  return body_mark.read_from_side;
+}
+
+// Whole pixels: the marks are read off a drawing.
+function move_mark_to(is_front_view: boolean, mark: PlateMark): void {
+  if (marks_file === null) throw new Error("a mark moved before the marks file loaded");
+  const column = Math.round(mark.image_pixel.x);
+  const row = Math.round(mark.image_pixel.y);
+  const frame_marks = marks_file.frame_marks;
+  const page_mark = page_marks[mark.landmark_index];
+  if (page_mark.kind === "body") {
+    const body_mark = marks_file.body_marks[page_mark.body_mark_index];
+    if (!is_front_view) {
+      body_mark.side_column_pixels = column;
+      body_mark.row_pixels = row - side_row_offset_pixels(marks_file);
+      return;
+    }
+    body_mark.row_pixels = row;
+    if (!body_landmark_is_on_midline(body_mark.name)) body_mark.front_half_width_pixels = Math.max(0, (column - frame_marks.front_midline_column_pixels) * mark.side_sign);
+    return;
+  }
+  const frame_mark_name = page_mark.frame_mark_name;
+  if (frame_mark_name === "front head top") frame_marks.front_head_top_row_pixels = row;
+  else if (frame_mark_name === "front chin bottom") frame_marks.front_chin_row_pixels = row;
+  else if (frame_mark_name === "side head top") frame_marks.side_head_top_row_pixels = row;
+  else if (frame_mark_name === "side chin bottom") frame_marks.side_chin_row_pixels = row;
+  else {
+    frame_marks.side_ear_canal_column_pixels = column;
+    frame_marks.side_ear_canal_row_pixels = row;
+  }
+}
+
+// The frame the views' 3D camera uses (nothing 3D is drawn, so any frame near the right one
+// serves): the drawing's frame when it is known, else the starting marks' frame with the
+// Loomis chin row as fit-landmarks/loomis-school-girl.json has it.
+function frame_for_views(): FigureDrawingFrame {
+  const frame = current_frame();
+  if (frame !== null) return frame;
+  return figure_drawing_frame(starting_figure_drawing_marks_file().frame_marks, 665.1332);
+}
+
+function camera_pivot_at_image_pixel(is_front_view: boolean, image_pixel: V2): V3 {
+  const frame = frame_for_views();
+  const y = world_y_of_front_row(frame, image_pixel.y);
+  if (is_front_view) return v3((image_pixel.x - frame.front_midline_column_pixels) / frame.pixels_per_world_unit, y, 0);
+  return v3(0, y - frame.side_row_offset_pixels / frame.pixels_per_world_unit, (frame.side_ear_canal_column_pixels - image_pixel.x) / frame.pixels_per_world_unit);
+}
+
+function image_pixel_from_world(is_front_view: boolean, position: V3): V2 {
+  const frame = frame_for_views();
+  if (is_front_view) return front_pixel_of_world(frame, position);
+  return side_pixel_of_world(frame, position);
+}
+
+const template_document = empty_document(); // no template: no mark is "missing"
+
+const figure_drawing_adapter: PlateViewsAdapter = {
+  scene: () => ({
+    template_document,
+    landmarks: marks_file === null ? [] : page_marks.map((page_mark) => ({ name: page_mark_name(marks_file!, page_mark), template_point: { vertex: -1 } })),
+    selected_landmark_index: selected_mark_index,
+    landmark_names_visible: names_checkbox.checked,
+    background_document: null,
+  }),
+  image_pixel_from_world,
+  camera_pivot_at_image_pixel,
+  marks_of_landmark,
+  mark_is_read_from_view,
+  move_mark_to,
+  front_midline: {
+    column_pixels: () => marks_file?.frame_marks.front_midline_column_pixels ?? starting_figure_drawing_marks_file().frame_marks.front_midline_column_pixels,
+    move_to_column: (column_pixels) => {
+      if (marks_file === null) return;
+      marks_file.frame_marks.front_midline_column_pixels = Math.round(column_pixels);
+    },
+  },
+  background_vertex_pinning: null,
+};
+
+// ---- editing ------------------------------------------------------------------------------
+
+function remember_for_undo(): void {
+  if (marks_file === null) return;
+  undo_stack.push({ kind: "marks", file: structuredClone(marks_file) });
+  update_everything();
+}
+
+function save_marks_file(): void {
+  if (marks_file === null) return;
+  const file_to_save = structuredClone(marks_file);
+  save_queue = save_queue.then(async () => {
+    const is_saved = await save_fit_landmarks_file(FIGURE_DRAWING_MARKS_NAME, file_to_save);
+    if (is_saved) {
+      save_message = `saved ${new Date().toLocaleTimeString()}`;
+      failure_message = "";
+    } else {
+      failure_message = `saving ${FIGURE_DRAWING_MARKS_NAME} failed (see the console)`;
+    }
+    update_status();
+  });
+}
+
+function marks_edited(): void {
+  save_marks_file();
+  update_everything();
+}
+
+function undo_mark_edit(): void {
+  const previous = undo_stack.pop();
+  if (previous === undefined) return;
+  if (previous.kind === "model point") {
+    model_message = `undoing the move of model point ${previous.vertex_name}…`;
+    update_everything();
+    void model_points_pane.move_point_to(previous.vertex_name, previous.position_before).then((is_saved) => {
+      // NOTE: a refused undo goes back on the stack, so it can be tried again.
+      if (!is_saved) undo_stack.push(previous);
+      update_everything();
+    });
+    return;
+  }
+  if (marks_file === null) return;
+  marks_file = previous.file;
+  page_marks = page_marks_of_file(marks_file);
+  marks_edited();
+}
+
+function reset_marks(): void {
+  if (marks_file === null) return;
+  remember_for_undo();
+  marks_file = starting_figure_drawing_marks_file();
+  page_marks = page_marks_of_file(marks_file);
+  marks_edited();
+}
+
+const plate_views = start_plate_views(
+  FIGURE_DRAWING_VIEWS_LAYOUT,
+  [{ front_view_id: "figure_front_view", profile_view_id: "figure_side_view", shown: () => null, marks: "editable", on_surface_skin_strokes_highlighted: false }],
+  figure_drawing_adapter,
+  {
+    is_editable: () => marks_file !== null,
+    on_drag_started: remember_for_undo,
+    on_dragged: update_everything,
+    on_drag_ended: marks_edited,
+    on_landmark_selected: (landmark_index) => {
+      selected_mark_index = landmark_index;
+      update_everything();
+    },
+    landmark_adding_on_views: null,
+  },
+);
+
+// ---- the model pane -------------------------------------------------------------------------
+
+// The selected body mark's name, which the model pane shows selected too.
+function selected_body_landmark_name(): BodyLandmarkName | null {
+  if (selected_mark_index === null || marks_file === null) return null;
+  const page_mark = page_marks[selected_mark_index];
+  if (page_mark.kind !== "body") return null;
+  return marks_file.body_marks[page_mark.body_mark_index].name;
+}
+
+const model_points_pane = start_model_points_pane(document.getElementById("model_front_view")!, document.getElementById("model_side_view")!, {
+  page_name: PAGE_NAME,
+  template_document_name: TEMPLATE_DOCUMENT_NAME,
+  names_visible: () => names_checkbox.checked,
+  selected_point_name: selected_body_landmark_name,
+  on_point_selected: (vertex_name) => {
+    if (marks_file === null) return;
+    const mark_index = page_marks.findIndex((page_mark) => page_mark.kind === "body" && marks_file!.body_marks[page_mark.body_mark_index].name === vertex_name);
+    if (mark_index >= 0) selected_mark_index = mark_index;
+    update_everything();
+  },
+  on_point_moved: (vertex_name, position_before) => {
+    undo_stack.push({ kind: "model point", vertex_name, position_before });
+    update_everything();
+  },
+  on_status: (message) => {
+    model_message = message;
+    update_status();
+  },
+});
+
+// ---- the table ------------------------------------------------------------------------------
+
+type ReadFrom = "both views" | "front only" | "side only" | "guess";
+const READ_FROM_CHOICES: readonly ReadFrom[] = ["both views", "front only", "side only", "guess"];
+
+function read_from_of_body_mark(mark: FigureBodyMark): ReadFrom {
+  if (mark.read_from_front && mark.read_from_side) return "both views";
+  if (mark.read_from_front) return "front only";
+  if (mark.read_from_side) return "side only";
+  return "guess";
+}
+
+function set_read_from_of_body_mark(mark: FigureBodyMark, read_from: ReadFrom): void {
+  mark.read_from_front = read_from === "both views" || read_from === "front only";
+  mark.read_from_side = read_from === "both views" || read_from === "side only";
+}
+
+function read_from_select(body_mark: FigureBodyMark): HTMLSelectElement {
+  const select = document.createElement("select");
+  for (const choice of READ_FROM_CHOICES) select.appendChild(new Option(choice, choice));
+  select.value = read_from_of_body_mark(body_mark);
+  select.addEventListener("change", () => {
+    remember_for_undo();
+    // The undo copy is taken; the mark is found again by name in the file as it is now.
+    const current_mark = marks_file!.body_marks.find((mark) => mark.name === body_mark.name)!;
+    set_read_from_of_body_mark(current_mark, select.value as ReadFrom);
+    marks_edited();
+  });
+  return select;
+}
+
+function update_mark_table(): void {
+  const tbody = document.querySelector("#mark_table tbody")!;
+  tbody.textContent = "";
+  if (marks_file === null) return;
+  page_marks.forEach((page_mark, mark_index) => {
+    const row = document.createElement("tr");
+    if (mark_index === selected_mark_index) row.className = "selected";
+    const add_cell = (text: string): HTMLTableCellElement => {
+      const cell = row.appendChild(document.createElement("td"));
+      cell.textContent = text;
+      return cell;
+    };
+    if (page_mark.kind === "body") {
+      const body_mark = marks_file!.body_marks[page_mark.body_mark_index];
+      add_cell(body_mark.name);
+      add_cell(body_landmark_is_on_midline(body_mark.name) ? "midline" : String(body_mark.front_half_width_pixels));
+      add_cell(String(body_mark.row_pixels));
+      add_cell(String(body_mark.side_column_pixels));
+      row.appendChild(document.createElement("td")).appendChild(read_from_select(body_mark));
+      add_cell(body_mark.note).className = "note";
+    } else {
+      const pixel = frame_mark_pixel(marks_file!, page_mark.frame_mark_name, page_mark.frame_mark_name.startsWith("front"))!;
+      add_cell(page_mark.frame_mark_name);
+      add_cell("");
+      add_cell(String(pixel.y));
+      add_cell(page_mark.frame_mark_name === "side ear canal" ? String(pixel.x) : "");
+      add_cell("frame");
+      add_cell("").className = "note";
+    }
+    tbody.appendChild(row);
+  });
+}
+
+function update_frame_text(): void {
+  const frame_text = document.getElementById("frame_text")!;
+  const frame = current_frame();
+  if (frame === null || marks_file === null) {
+    frame_text.textContent = "";
+    return;
+  }
+  const height = figure_height_world(frame, marks_file);
+  const pit_of_neck = marks_file.body_marks.find((mark) => mark.name === "pit_of_neck");
+  const pit_text = pit_of_neck === undefined ? "" : `; pit of the neck at y ${(body_mark_world_position(frame, pit_of_neck).y * MM_PER_METER).toFixed(1)} mm`;
+  frame_text.textContent =
+    `frame: figure head ${frame.figure_head_height_pixels} px = Loomis head ${(frame.loomis_head_height_world * MM_PER_METER).toFixed(1)} mm, ` +
+    `${frame.pixels_per_world_unit.toFixed(1)} px per meter; figure ${(height * MM_PER_METER).toFixed(1)} mm = ${(height / frame.loomis_head_height_world).toFixed(2)} heads; ` +
+    `midline column ${frame.front_midline_column_pixels}, ear canal column ${frame.side_ear_canal_column_pixels}, side rows = front rows + ${frame.side_row_offset_pixels}; ` +
+    `y = 0 at front row ${front_row_of_world_y(frame, 0).toFixed(1)}${pit_text}`;
+}
+
+function update_status(): void {
+  const messages: string[] = [];
+  if (failure_message !== "") messages.push(failure_message);
+  else if (marks_file === null) messages.push("loading the marks…");
+  if (save_message !== "") messages.push(save_message);
+  if (model_message !== "") messages.push(model_message);
+  fit_status.textContent = messages.join(" | ");
+  const selected_name = document.getElementById("selected_mark_name")!;
+  if (selected_mark_index === null || marks_file === null) selected_name.textContent = "no mark selected";
+  else selected_name.textContent = page_mark_name(marks_file, page_marks[selected_mark_index]);
+  (document.getElementById("undo_mark_edit_button") as HTMLButtonElement).disabled = undo_stack.length === 0;
+}
+
+function update_everything(): void {
+  plate_views.draw();
+  model_points_pane.draw();
+  update_mark_table();
+  update_frame_text();
+  update_status();
+}
+
+// ---- wiring ---------------------------------------------------------------------------------
+
+document.getElementById("undo_mark_edit_button")!.addEventListener("click", undo_mark_edit);
+document.getElementById("reset_marks_button")!.addEventListener("click", reset_marks);
+names_checkbox.addEventListener("change", update_everything);
+
+async function load_marks(): Promise<void> {
+  const [loaded_marks_file, loomis_file] = await Promise.all([fetch_figure_drawing_marks_file(), fetch_fit_landmarks_file(LOOMIS_GIRL_FIT_LANDMARKS_NAME)]);
+  if (loaded_marks_file === null) {
+    failure_message = `could not load ${FIGURE_DRAWING_MARKS_NAME} (is the server running?); nothing will be saved`;
+    update_everything();
+    return;
+  }
+  try {
+    page_marks = page_marks_of_file(loaded_marks_file);
+    if (loomis_file !== null) loomis_chin_row_pixels = loomis_chin_bottom_row_pixels(loomis_file);
+    else failure_message = "could not load the Loomis landmarks: the frame numbers are not shown";
+    marks_file = loaded_marks_file;
+    console.log(`${PAGE_NAME}: ${loaded_marks_file.body_marks.length} body marks loaded`);
+  } catch (error) {
+    failure_message = String(error);
+    console.error(`${PAGE_NAME}: `, error);
+  }
+  update_everything();
+}
+
+update_everything();
+void load_marks();

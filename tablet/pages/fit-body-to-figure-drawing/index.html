@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fit the body to the figure drawing</title>
+<style>
+  /* Wider than the other pages: the drawing's two views and the model's two views side by side.
+     NOTE: "body > main", not "main": pages.css is imported by main.ts, so it lands after this
+     style element and its "main" rule would win. */
+  body > main { max-width: 1500px; }
+  /* Each view is as tall as the window allows (whole figure in sight at a normal window height),
+     its width from the drawing's region. */
+  .views { display: flex; gap: 10px; align-items: flex-start; --view_height: clamp(560px, calc(100vh - 40px), 1500px); }
+  .views figure { margin: 0; flex: none; }
+  .plate_view, .model_view { height: var(--view_height); }
+  figure.front .plate_view { aspect-ratio: 650 / 1590; }
+  figure.profile .plate_view { aspect-ratio: 480 / 1590; }
+  .plate_view { position: relative; margin: 10px 0; }
+  .plate_view canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; background: transparent; }
+  .plate_view canvas:first-child { position: static; }
+  /* The model pane: the man's own points on his unwarped bones, dark, so it is not read as the drawing. */
+  figure.model { border-left: 2px solid #ff8c1a; padding-left: 10px; }
+  figure.model .model_views { display: flex; gap: 6px; }
+  /* The man is about 0.6 m wide with his arms and 0.45 m deep, in a view 1.9 m high. */
+  .model_view { position: relative; margin: 10px 0; border-radius: 4px; overflow: hidden; }
+  #model_front_view { aspect-ratio: 34 / 100; }
+  #model_side_view { aspect-ratio: 25 / 100; }
+  /* NOTE: transparent: pages.css gives every canvas an opaque background, which would hide the
+     bone canvas under the point canvas. */
+  .model_view canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; border-radius: 0; background: transparent; }
+  figure.model figcaption { font-size: 13px; color: var(--muted); max-width: 420px; }
+  #mark_bar button:disabled { opacity: 0.4; cursor: default; }
+  #selected_mark_name { font-size: 14px; color: var(--accent); min-width: 180px; display: inline-block; }
+  /* A line of its own, always there: a status that appears or grows (a model point saved) would
+     otherwise wrap the bar and move the views down under the pointer. */
+  #fit_status { font-size: 13px; color: var(--yellow); flex-basis: 100%; height: 1.5em; line-height: 1.5em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; font-size: 14px; }
+  .legend span.entry { display: inline-flex; align-items: center; gap: 6px; }
+  .legend svg { width: 22px; height: 14px; }
+  table.numbers { border-collapse: collapse; font-size: 14px; }
+  table.numbers th, table.numbers td { text-align: left; padding: 2px 14px 2px 0; vertical-align: top; }
+  table.numbers th { color: var(--muted); font-weight: normal; }
+  table.numbers td.note { color: var(--muted); max-width: 520px; }
+  table.numbers tr.selected td { color: var(--accent); }
+  #frame_text { font-size: 14px; margin: 8px 0; }
+  #plate_missing_note { color: var(--yellow); }
+</style>
+</head>
+<body>
+<main>
+<h1>Fit the body to the figure drawing</h1>
+<p class="sub">
+  Mark the man's 18 body points and the frame (head top and chin in each view, the front midline, the side
+  ear canal) on the figure drawing. <a href="../try-body-fit/">try-body-fit</a> warps the man's bones by these marks.
+</p>
+
+<div class="controls" id="mark_bar">
+  <button id="undo_mark_edit_button">undo</button>
+  <button id="reset_marks_button">reset to the starting marks</button>
+  <span id="selected_mark_name">no mark selected</span>
+  <label><input type="checkbox" id="landmark_names_visible" checked> names</label>
+  <label>drawing <input type="range" id="plate_opacity" min="0" max="1" step="0.05" value="1"></label>
+  <span id="fit_status"></span>
+</div>
+<p id="plate_missing_note" hidden>The drawing (public/figure-front-and-side.jpg) is not there.</p>
+<div class="views">
+  <figure class="front"><div class="plate_view" id="figure_front_view"></div></figure>
+  <figure class="profile"><div class="plate_view" id="figure_side_view"></div></figure>
+  <figure class="model">
+    <div class="model_views">
+      <div class="model_view" id="model_front_view"></div>
+      <div class="model_view" id="model_side_view"></div>
+    </div>
+    <figcaption>
+      The model: the man's own points (orange squares; hollow = the mirrored side) on his unwarped bones.
+      Drag one to move it on the model; it is saved into the template document when the drag ends.
+    </figcaption>
+  </figure>
+</div>
+<div class="legend">
+  <span class="entry"><svg viewBox="0 0 22 14"><path d="M5 7 H17 M11 1 V13" stroke="#0a9a3a" stroke-width="1.8"/></svg> read from this view</span>
+  <span class="entry"><svg viewBox="0 0 22 14"><circle cx="11" cy="7" r="4.5" fill="none" stroke="#0a9a3a" stroke-width="1.8"/></svg> not read from this view (from the other view, or a guess)</span>
+  <span class="entry">A midline point has one mark on the front midline: drag it up or down; its depth is the side view's.</span>
+  <span style="display:none">
+    <input type="checkbox" id="plate_surfaces_visible">
+    <input type="checkbox" id="plate_skull_visible">
+    <input type="checkbox" id="plate_landmarks_visible" checked>
+  </span>
+</div>
+<p class="hint">
+  Drag a mark; every drag is saved to <code>fit-landmarks/figure-drawing-body.json</code> when it ends.
+  Drag the "midline" triangle to move the front midline. The wheel or a pinch zooms, a drag on empty space
+  moves the drawing, a double tap fits it again. "Read from" in the table says which views a mark was read
+  from; change it when you move a mark by what a view shows.
+  The model pane (right, dark) moves the man's side of a pair: drag a square in its front view (x, y) or side
+  view (depth, y); each drag is saved into <code>documents/&lt;template&gt;.json</code> (URL parameter
+  <code>?template=</code>, default skull-zanatomy), only that one point. Undo undoes it too; reset does not.
+</p>
+
+<div id="frame_text"></div>
+<table class="numbers" id="mark_table">
+  <thead><tr><th>mark</th><th>half width</th><th>row</th><th>side column</th><th>read from</th><th>note</th></tr></thead>
+  <tbody></tbody>
+</table>
+</main>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>

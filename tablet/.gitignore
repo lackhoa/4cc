@@ -15,3 +15,5 @@ bone_merge_remarks/
 documents/*.before-puts-*.json
 # Scratch: one-off scripts, logs, backups. A script worth keeping does not live in tmp/.
 tmp/
+# Khoa's figure drawing behind the fit-body-to-figure-drawing page: his own drawing, kept out of the public repo.
+public/figure-front-and-side.jpg
