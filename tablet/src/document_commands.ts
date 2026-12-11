@@ -79,7 +79,8 @@ export function document_problems(tablet_document: TabletDocument): string[] {
   }
   for (const patch of tablet_document.patches) {
     const layers = new Set(patch.strokes.map((stroke_id) => stroke_by_id(tablet_document, stroke_id).layer));
-    if (layers.size > 1) problems.push(`patch ${patch.id} has lines on more than one layer (${patch_lines_by_layer_text(tablet_document, patch)})`);
+    // A patch that stores its layer has a borrowed line, of another layer.
+    if (layers.size > 1 && patch.layer === undefined) problems.push(`patch ${patch.id} has lines on more than one layer (${patch_lines_by_layer_text(tablet_document, patch)})`);
     if (resolve_patch_fill(patch, tablet_document) === null) problems.push(`patch ${patch.id} has no fill: its lines do not close into a surface`);
   }
   return problems;
@@ -88,10 +89,16 @@ export function document_problems(tablet_document: TabletDocument): string[] {
 // Puts the given lines, and every line of the given patches, on `layer`. Points have no
 // layer of their own: they follow the lines ending on them. Returns the ids of the lines
 // that changed layer. A patch left with lines on two layers is for document_problems to find.
+// Of a patch that stores its layer, only the lines on that layer move: its borrowed line stays.
 export function move_to_layer(tablet_document: TabletDocument, layer: Layer, patch_ids: PatchId[], stroke_ids: StrokeId[]): StrokeId[] {
   const all_stroke_ids = new Set<StrokeId>();
   for (const patch_id of patch_ids) {
-    for (const stroke_id of require_patch(tablet_document, patch_id).strokes) all_stroke_ids.add(stroke_id);
+    const patch = require_patch(tablet_document, patch_id);
+    for (const stroke_id of patch.strokes) {
+      if (patch.layer !== undefined && stroke_by_id(tablet_document, stroke_id).layer !== patch.layer) continue;
+      all_stroke_ids.add(stroke_id);
+    }
+    if (patch.layer !== undefined) patch.layer = layer;
   }
   for (const stroke_id of stroke_ids) all_stroke_ids.add(stroke_id);
 

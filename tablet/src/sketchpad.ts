@@ -17,7 +17,7 @@
 import { HotkeyAction, hotkey_action_of_key_press, is_nudge_action, text_with_hotkey } from "./keymap";
 import { CameraSnapState, OrbitCamera, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
 import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, vertex_ends_midline_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
-import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
+import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, StrokePick, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
 import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
@@ -25,7 +25,7 @@ import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_me
 import { lines_between_patches, merge_patches_across_lines, merge_patches_refusal_reason, merge_two_patches_refusal_reason } from "./patch_merge";
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
-import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
+import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
   BorderContours, BorderPieceLook, BorderSurface, OutlinePullBorders, append_border_contour_ribbons, border_contours_of, outline_pull_borders_of,
@@ -926,6 +926,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     return { kind: "patch", patch: patch.patch, is_mirrored_side: patch.is_mirrored_side };
   }
 
+  // The line under the pen on a visible layer other than the active one, or null.
+  function pick_line_to_borrow(screen: V2): StrokePick | null {
+    const layers = visible_layers();
+    layers.delete(active_layer);
+    const visibility_filter = surface_drawn ? point_visibility_test_for_one_pick() : undefined;
+    return pick_stroke(tablet_document, camera, screen, canvas, layers, mirrored_side_is_drawn_now(), visibility_filter);
+  }
+
   // Whether a selected item is drawn on its mirrored picture: the selection is on the
   // mirrored side and the item has a mirrored picture. An item with none is shown where it is.
   function selected_stroke_is_shown_mirrored(stroke: Stroke): boolean {
@@ -1541,6 +1549,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const ribbon_points_ms_before = ribbon_milliseconds.points;
     const ribbon_samples_ms_before = ribbon_milliseconds.samples;
     const ribbon_triangles_ms_before = ribbon_milliseconds.triangles;
+    const borrowed_lines = edit_state === null ? [] : edit_state.borrowed_lines;
     const loop_started_ms = performance.now();
     for (const stroke of tablet_document.strokes) {
       if (!layer_is_drawn(stroke.layer)) continue;
@@ -1550,7 +1559,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       // (plan-tablet-select-mirrored-side Q3). A stroke with no mirrored picture shows them
       // where it is.
       const has_mirrored_picture = stroke_mirrored_picture_is_drawn(stroke);
-      const highlighted = stroke.id === highlighted_stroke || extra_selection.includes(stroke.id);
+      const highlighted = stroke.id === highlighted_stroke || extra_selection.includes(stroke.id) || borrowed_lines.includes(stroke.id);
       const highlighted_side_is_mirrored = selected_stroke_is_shown_mirrored(stroke);
       const is_highlighted_on_stored_side = highlighted && !highlighted_side_is_mirrored;
       const is_highlighted_on_mirrored_side = highlighted && highlighted_side_is_mirrored;
@@ -2733,7 +2742,19 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       set_armed_tool(null); // tap off the curve = cancel, selection kept
       return;
     }
-    select_tap_target(pick_tap_target(position), multi);
+    const target = pick_tap_target(position);
+    if (multi && target.kind === "nothing") {
+      // Nothing of the active layer under the pen: a line of another layer is picked or dropped.
+      const picked = pick_line_to_borrow(position);
+      if (picked !== null) {
+        if (stroke_mirrored_picture_is_drawn(stroke_by_id(tablet_document, picked.stroke_id))) selection_is_on_mirrored_side = picked.is_mirrored_side;
+        const borrowed = edit_state.borrowed_lines;
+        if (borrowed.includes(picked.stroke_id)) edit_state.borrowed_lines = borrowed.filter((id) => id !== picked.stroke_id);
+        else borrowed.push(picked.stroke_id);
+        return;
+      }
+    }
+    select_tap_target(target, multi);
   }
 
   const line_button = document.getElementById("line_button") as HTMLButtonElement;
@@ -3182,20 +3203,27 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     merge_selected_lines();
   }
   merge_button.addEventListener("click", merge_selected);
-  // Patch: fill the selected strokes (primary + extras, 2 or more). Which fill
-  // they get is derived per frame from their corners (patch.ts).
+  // The lines the patch button fills: the selected ones, then the borrowed ones.
+  function lines_for_patch(): StrokeId[] {
+    return edit_state === null ? [] : [...selected_strokes(), ...edit_state.borrowed_lines];
+  }
+  // Patch: fill the lines of lines_for_patch (2 or more). Which fill
+  // they get is derived per frame from their corners (patch.ts). A patch with a borrowed
+  // line stores the active layer as its own.
   patch_button.addEventListener("click", () => {
-    if (edit_state === null || extra_selection.length === 0) return;
+    const lines = lines_for_patch();
+    if (edit_state === null || lines.length < 2) return;
     // Strokes that give no fill (the loop doesn't close, or it has more than 4 corners)
     // make no patch: the selection stays, so the missing stroke can be added to it.
-    const fill = resolve_patch_fill({ id: -1, strokes: [edit_state.stroke_id, ...extra_selection] }, tablet_document);
+    const fill = resolve_patch_fill({ id: -1, strokes: lines }, tablet_document);
     if (fill === null) {
       show_change_notice("no patch: these strokes don't close into a loop of 2 to 4 sides");
       return;
     }
     begin_history_step(history, tablet_document);
-    add_patch(tablet_document, [edit_state.stroke_id, ...extra_selection]);
-    end_edit_step(`make patch [${[edit_state.stroke_id, ...extra_selection].join(" ")}]`);
+    const patch_id = add_patch(tablet_document, lines);
+    if (edit_state.borrowed_lines.length > 0) patch_by_id(tablet_document, patch_id)!.layer = active_layer;
+    end_edit_step(`make patch [${lines.join(" ")}]`);
     edit_state = null;
     extra_selection = [];
     request_render();
@@ -4661,7 +4689,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_button_availability(split_button, line_selected, null);
     set_button_availability(smooth_button, two_lines_selected, null);
     set_button_availability(straighten_button, line_selected, null);
-    set_button_availability(patch_button, edit_state !== null && extra_selection.length > 0, null);
+    set_button_availability(patch_button, lines_for_patch().length >= 2, null);
     set_button_availability(midline_button, line_or_vertex_selected, null);
     set_button_availability(on_surface_button, edit_state !== null, null);
     set_button_availability(one_handle_button, edit_state !== null, null);
@@ -5132,7 +5160,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // With one vertex and one line, or one vertex and one patch, selected and the pin
     // allowed, the pin button too: it pins the vertex to that line / surface. With one
     // vertex alone, the pin button: the next tap says what to pin it to.
-    const only_one_line_selected = edit_state !== null && extra_selection.length === 0 && selected_vertex === null && extra_vertex === null;
+    const only_one_line_selected = lines_for_patch().length === 1 && selected_vertex === null && extra_vertex === null;
     const pins_selected_pair = selected_pin_to_line_pair() !== null || selected_pin_to_surface_pair() !== null;
     if (only_one_line_selected || pins_selected_pair || vertex_waiting_to_be_pinned() !== null) {
       pin_button.click();

@@ -440,6 +440,7 @@ export type PatchId = number;
 export type Patch = {
   id: PatchId;
   strokes: StrokeId[];
+  layer?: Layer; // set on a patch with a borrowed line (a line of another layer used as an edge); absent = patch_layer reads it from the lines
   fill_color?: Rgb; // sRGB, drawn flat (no shading, no contour); absent = the app's shaded surface
   is_one_sided?: boolean; // not drawn on the mirrored side of a document mirrored across the midline
   // As Stroke.converted_from_reference_bone; a layer copy does not carry it.
@@ -975,10 +976,10 @@ export function vertex_is_on_layers_check(tablet_document: TabletDocument, layer
   return (vertex_id) => vertices_on_layers.has(vertex_id) || !vertices_with_a_stroke.has(vertex_id);
 }
 
-// A patch is on the layer of its first boundary stroke (a patch across layers
-// is not expected; the layer panel's lock/hide act on whole patches).
+// A patch is on its stored layer, else on the layer of its first boundary stroke
+// (the layer panel's lock/hide act on whole patches).
 export function patch_layer(patch: Patch, tablet_document: TabletDocument): Layer {
-  return stroke_by_id(tablet_document, patch.strokes[0]).layer;
+  return patch.layer ?? stroke_by_id(tablet_document, patch.strokes[0]).layer;
 }
 
 // Whether a patch is on the bone: every stroke of its boundary is (stroke_handle_bone_id).
@@ -2006,6 +2007,8 @@ export function copy_layer_strokes(tablet_document: TabletDocument, from_layer: 
   const copied_patch = new Map<PatchId, PatchId>();
   for (const patch of [...tablet_document.patches]) {
     if (patch_layer(patch, tablet_document) !== from_layer) continue;
+    // A borrowed line is not copied, so the copy would have a hole in its edge.
+    if (patch.strokes.some((stroke_id) => !copied_stroke.has(stroke_id))) continue;
     const copy_id = add_patch(tablet_document, patch.strokes.map((stroke_id) => copied_stroke.get(stroke_id)!));
     const copy = tablet_document.patches.find((candidate) => candidate.id === copy_id)!;
     if (patch.fill_color !== undefined) copy.fill_color = { ...patch.fill_color };

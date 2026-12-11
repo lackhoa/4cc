@@ -185,6 +185,9 @@ export function merge_patches_across_lines_unchecked(tablet_document: TabletDocu
     }
     const merged_id = add_patch(tablet_document, strokes);
     const merged = tablet_document.patches.pop()!; // add_patch appends: moved into the first patch's place below
+    // The stored layer of a patch with a borrowed line: the merged patch has that line too.
+    const layer = group.find((patch) => patch.layer !== undefined)?.layer;
+    if (layer !== undefined) merged.layer = layer;
     // Bone name: the one name of the group, or none (Q3; two names were refused).
     const names = bone_names_of_patches(group);
     if (names.length === 1) merged.converted_from_reference_bone = names[0];

@@ -52,6 +52,9 @@ export type EditState = {
   selected_handle: "p1" | "p2" | null; // the handle the nudge keys move, set by a tap on it; survives pen-up
   last_screen: V2 | null; // previous pen position while a drag is active
   moving_lines: MovingLines | null; // pen is down on the body of a selected line
+  // The picked lines of other layers (ctrl-tap), for the patch button alone: no other edit
+  // sees them. Here, so that they go with the primary selected line.
+  borrowed_lines: StrokeId[];
 };
 
 // A drag that started on the body of a selected line: it moves every selected line.
@@ -66,6 +69,7 @@ export type MovingLines = {
 export function begin_edit_state(stroke_id: StrokeId): EditState {
   return {
     stroke_id, dragging: null, dragging_pin: null, selected_handle: null, last_screen: null, moving_lines: null,
+    borrowed_lines: [],
   };
 }
 
