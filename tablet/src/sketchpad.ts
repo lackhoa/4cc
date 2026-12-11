@@ -480,8 +480,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // making another layer active hides the one left. The active layer can be hidden too, to
   // peek at what is under it (active_layer_is_hidden). The page's optional `#layer_panel`
   // switches both (the layer panel below).
-  // The picture view also leaves out the locked layers (layer_is_drawn): there they are
-  // only something to draw over, like a reference.
+  // The eyes say what is drawn in the picture view too (layer_is_drawn).
   // Until the document has loaded, a page that lets the document decide draws on the first layer.
   // (active_layer_waits_for_document: the view settings then still say
   // "first_layer_with_strokes", not that placeholder).
@@ -661,10 +660,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function pickable_layers(): Set<Layer> {
     return new Set(ALL_LAYERS.filter((layer) => !hidden_layers.has(layer) && !locked_layers.has(layer)));
   }
-  // Whether this frame draws the layer's strokes, contours, fills and spheres.
+  // Whether the layer's strokes, contours, fills and spheres are drawn, in either view.
   function layer_is_drawn(layer: Layer): boolean {
-    if (hidden_layers.has(layer)) return false;
-    return !(is_picture_view && locked_layers.has(layer));
+    return !hidden_layers.has(layer);
   }
   let edit_state: EditState | null = null; // non-null = a stroke is selected (the primary)
   // Ctrl-tapped additions to the selection (plan-tablet-multi-select-patch.md
@@ -2146,7 +2144,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
 
   // The grids of every fill rebuild_surface_mesh draws while "surf" is on: patches
-  // on drawn layers (layer_is_drawn: in the edit view locked ones too) and their mirrored
+  // on drawn layers (layer_is_drawn: locked ones too) and their mirrored
   // halves (plan-tablet-pick-ignores-hidden-vertices Q5), and the spheres. The fills hide
   // vertices from picking.
   function drawn_surface_grids(): SurfaceGrid[] {
