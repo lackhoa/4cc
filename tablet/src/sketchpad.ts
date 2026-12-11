@@ -39,7 +39,7 @@ import { PageViewSettings, PageViewSettingsWriter, SavedPageViewSettings, create
 import { VIEW_STATE_WRITE_INTERVAL_MS, ViewStateEntry, fetch_view_state_entry, post_view_state_entry, view_state_device_name } from "./view_state";
 import { ALWAYS_DRAWN_FACING_WITHIN_TURNS, DEFAULT_JUNCTION_WIDTH, stroke_is_always_drawn, stroke_is_drawn_whole_in_picture } from "./document";
 import { ImportedMesh, LandmarkFit } from "./document";
-import { Mat4, V2, V3, mat4_transform_point, v3, v3_add, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
+import { Mat4, V2, V3, mat4_transform_point, v3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
 import { WORLD_PER_MM } from "./reference_skull_view";
 import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_fractions, ribbon_camera_basis, ribbon_milliseconds, stroke_length_fraction_at } from "./ribbon";
@@ -243,6 +243,13 @@ const STYLE_MODE_HAIRLINE_PIXELS = 1;
 // The cross-section's sliders go this far past everything the page can show, at each end, as
 // a fraction of its size in that direction.
 const CROSS_SECTION_SLIDER_MARGIN = 0.02;
+// The edges of the box the cross-section keeps, drawn over everything while its panel is
+// open and it is on: a violet that nothing else on the page draws in, this many CSS pixels wide.
+const CROSS_SECTION_BOX_COLOR = { r: 0.7, g: 0.35, b: 1.0 };
+const CROSS_SECTION_BOX_EDGE_WIDTH_PIXELS = 2;
+// The dark ring around a cut handle, so the dot reads on a light bone as on the background.
+const CUT_HANDLE_RING_COLOR = { r: 0.08, g: 0.08, b: 0.1 };
+const CUT_HANDLE_RING_PIXELS = 1.5;
 
 // True while the focus is in a field the keyboard writes into (a name, a width number):
 // the page's shortcut keys then belong to that field. A slider or a checkbox that still
@@ -400,6 +407,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let cross_section_is_on = opening_page_view_settings.cross_section_is_on;
   const cross_section_cuts: CrossSectionCuts = { ...opening_page_view_settings.cross_section_cuts };
   let cross_section: CrossSection | null = cross_section_is_on ? cross_section_of_cuts(cross_section_cuts) : null;
+  // Where the cuts that are off sit (measured_cross_section_range), measured again when next
+  // asked for after a mesh comes or goes or the panel opens.
+  let cross_section_range: CrossSection | null = null;
+  let cross_section_range_is_measured = false;
+  // The cut handle the mouse is dragging (cut_handle_drag_begin).
+  let cut_handle_drag: CutHandleDrag | null = null;
   let surface_drawn = opening_page_view_settings.surface_drawn; // "surf" button: off = no fill, the reference shows through everywhere
   let patches_shaded = opening_page_view_settings.patches_shaded; // "shade" button: off = a patch without its own fill color is filled flat in the background color
   // "picture" button (plan-head-picture-from-contours-and-chosen-lines Q1): on = draw
@@ -820,6 +833,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   type PinHost = Extract<HotItem, { kind: "stroke" | "patch" }>;
   let hover_screen: V2 | null = null; // null while the pen is down or off the canvas
   let hot_item: HotItem | null = null;
+  // The cut handle under the hovering mouse, or the one being dragged (cut_handle_at). It is
+  // asked before everything else, so while one is hot `hot_item` is null.
+  let hot_cut: CutName | null = null;
   // The running width drag (stroke_width_drag_begin), and the line and number the tint
   // shows this frame (resolve_stroke_width_tint).
   let stroke_width_drag: StrokeWidthDrag | null = null;
@@ -1197,8 +1213,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     next_frame_is_camera_only = false;
     // During a camera gesture nothing is hovered on purpose, and the pick (a ray against
     // every patch) was a third of a hovered frame: no hot item until the pen moves again.
-    if (frame_is_camera_only) hot_item = null;
-    else hot_item = timed("frame.hot_item", resolve_hot_item);
+    // A cut handle under the mouse comes first, as it does for the mouse-down.
+    hot_cut = null;
+    hot_item = null;
+    if (cut_handle_drag !== null) {
+      hot_cut = cut_handle_drag.handle.cut;
+    } else if (!frame_is_camera_only && hover_screen !== null) {
+      const handle_under_mouse = cut_handle_at(hover_screen);
+      if (handle_under_mouse !== null) hot_cut = handle_under_mouse.cut;
+    }
+    if (!frame_is_camera_only && hot_cut === null) hot_item = timed("frame.hot_item", resolve_hot_item);
     stroke_width_tint = resolve_stroke_width_tint();
     refresh_style_panel_picked_number();
     // Ribbons are camera-facing (desktop parity) — retessellate every frame.
@@ -2321,6 +2345,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const comparison = setup.comparison_overlay?.();
     const line_vertices: number[] = comparison === undefined ? [] : [...comparison.line_vertices];
     const triangle_vertices: number[] = [];
+    // The cross-section's box next, under every marker; its handles go last, over them all
+    // (append_cut_handles).
+    const box = cross_section_box();
+    if (box !== null) append_cross_section_box_edges(box, triangle_vertices);
 
     // Vertices have no marker of their own: only the hot vertex (grown) and the
     // selected vertex (anchor-sized, in the highlight colour) draw. The selected one
@@ -2357,6 +2385,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // or end markers (its own width tint on the line stays).
     if (edit_state === null || style_mode_is_on()) {
       // Empty unless the page has a comparison overlay (no editor line is added above).
+      append_cut_handles(triangle_vertices);
       upload_edit_overlay(line_vertices, triangle_vertices);
       return;
     }
@@ -2409,7 +2438,85 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     };
     push_marker(points.p0, anchor_half, anchor_color(selected_stroke.p0_vertex), is_hot_vertex(selected_stroke.p0_vertex));
     push_marker(points.p3, anchor_half, anchor_color(selected_stroke.p3_vertex), is_hot_vertex(selected_stroke.p3_vertex));
+    append_cut_handles(triangle_vertices);
     upload_edit_overlay(line_vertices, triangle_vertices);
+  }
+
+  // A segment as a band of the same screen width all along (the overlay's lines are one
+  // pixel wide): a quad whose long sides are offset across the line of sight by as much as
+  // `width_pixels` covers at each end's depth. The part behind the eye is cut off first.
+  function append_screen_wide_segment(
+    start: V3, end: V3, width_pixels: number, color: { r: number; g: number; b: number }, out: number[],
+  ): void {
+    // Short of the near plane (camera.ts NEAR), so no end of the band is clipped away.
+    const nearest_depth = 0.01;
+    const eye = camera_eye(camera);
+    const forward = camera_basis(camera).forward;
+    let a = start;
+    let b = end;
+    let depth_a = v3_dot(v3_sub(a, eye), forward);
+    let depth_b = v3_dot(v3_sub(b, eye), forward);
+    if (depth_a < nearest_depth && depth_b < nearest_depth) return;
+    if (depth_a < nearest_depth) {
+      a = v3_lerp(a, b, (nearest_depth - depth_a) / (depth_b - depth_a));
+      depth_a = nearest_depth;
+    }
+    if (depth_b < nearest_depth) {
+      b = v3_lerp(b, a, (nearest_depth - depth_b) / (depth_a - depth_b));
+      depth_b = nearest_depth;
+    }
+    // Across the plane through the eye and the segment: across the segment on the screen.
+    const across = v3_cross(v3_sub(b, a), v3_sub(a, eye));
+    const across_length = v3_length(across);
+    if (across_length === 0) return; // seen end-on: a point on the screen
+    // camera_world_units_per_pixel is at the pivot's depth, the camera's distance.
+    const half_width_per_depth = (width_pixels / 2) * camera_world_units_per_pixel(camera, canvas.clientHeight) / camera.distance;
+    const offset_a = v3_scale(across, (half_width_per_depth * depth_a) / across_length);
+    const offset_b = v3_scale(across, (half_width_per_depth * depth_b) / across_length);
+    const corners = [v3_sub(a, offset_a), v3_add(a, offset_a), v3_add(b, offset_b), v3_sub(b, offset_b)];
+    for (const index of [0, 1, 2, 0, 2, 3]) {
+      const corner = corners[index];
+      out.push(corner.x, corner.y, corner.z, color.r, color.g, color.b);
+    }
+  }
+
+  // The twelve edges of the cross-section's box, over everything (the overlay draws with no
+  // depth test).
+  function append_cross_section_box_edges(box: CrossSection, out: number[]): void {
+    // Corner `index` takes the highest x, y, z where its bit 1, 2, 4 is set.
+    const corner = (index: number) => v3(
+      (index & 1) !== 0 ? box.highest.x : box.lowest.x,
+      (index & 2) !== 0 ? box.highest.y : box.lowest.y,
+      (index & 4) !== 0 ? box.highest.z : box.lowest.z,
+    );
+    for (let index = 0; index < 8; index++) {
+      for (const bit of [1, 2, 4]) {
+        // Each edge once, from its corner with the bit clear.
+        if ((index & bit) !== 0) continue;
+        append_screen_wide_segment(corner(index), corner(index | bit), CROSS_SECTION_BOX_EDGE_WIDTH_PIXELS, CROSS_SECTION_BOX_COLOR, out);
+      }
+    }
+  }
+
+  // The cut handles shown now, each a dot ringed in dark; the hot one grows and turns
+  // HOT_COLOR, as the other handles do.
+  function append_cut_handles(out: number[]): void {
+    const basis = camera_basis(camera);
+    const units_per_pixel = camera_world_units_per_pixel(camera, canvas.clientHeight);
+    const eye = camera_eye(camera);
+    const forward = basis.forward;
+    for (const handle of cut_handles_shown()) {
+      const is_hot = handle.cut === hot_cut;
+      let half_size_pixels = HANDLE_SIZE_PIXELS / 2;
+      if (is_hot) half_size_pixels *= HOT_SIZE_SCALE;
+      let color = HANDLE_COLOR;
+      if (is_hot) color = HOT_COLOR;
+      // Sized at the handle's own depth, so it is the same size near and far.
+      const units_per_pixel_at_handle = units_per_pixel * v3_dot(v3_sub(handle.position, eye), forward) / camera.distance;
+      const ring_half_size = (half_size_pixels + CUT_HANDLE_RING_PIXELS) * units_per_pixel_at_handle;
+      append_billboard_disc(handle.position, ring_half_size, basis.right, basis.up, CUT_HANDLE_RING_COLOR, out);
+      append_billboard_disc(handle.position, half_size_pixels * units_per_pixel_at_handle, basis.right, basis.up, color, out);
+    }
   }
 
   function upload_edit_overlay(line_vertices: number[], triangle_vertices: number[]): void {
@@ -2896,8 +3003,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       cancel_extrude();
       return;
     }
-    // Not in the middle of another pen gesture: its history step is open.
-    if (pen_down_screen !== null) return;
+    // Not in the middle of another pen gesture: its history step is open. Nor while a cut
+    // handle is dragged: that drag has the mouse until it comes up.
+    if (pen_down_screen !== null || cut_handle_drag !== null) return;
     let stroke_ids: StrokeId[];
     let is_mirrored_side: boolean;
     if (edit_state !== null) {
@@ -4373,6 +4481,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         request_render();
         return;
       }
+      // A cut handle under the mouse is grabbed before anything else, whatever tool is armed.
+      // Its drag moves a cut, not the document: no history step.
+      const cut_handle = cut_handle_at(position);
+      if (cut_handle !== null) {
+        cut_handle_drag_begin(cut_handle, position);
+        hover_screen = null;
+        request_render();
+        return;
+      }
       // An armed tool's tap reads the lines on screen (Q5); arming opened the eye, but the
       // blink slider can have moved since.
       if (armed_tool !== null) reset_blink_before_edit();
@@ -4435,6 +4552,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (extrude_wait !== null) {
         extrude_pen_move(extrude_wait, position);
         request_render();
+        return;
+      }
+      if (cut_handle_drag !== null) {
+        // move_cut_to_slider asks for the frame.
+        cut_handle_drag_move(cut_handle_drag, position);
         return;
       }
       if (pen_down_screen !== null) {
@@ -4526,6 +4648,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (extrude_wait !== null) {
         // The pen up after a move writes the "extrude" entry; without one it gives up.
         extrude_pen_up(extrude_wait);
+        hover_screen = position;
+        animation_playback_pen_or_slider_up(animation_playback, performance.now());
+        request_render();
+        return;
+      }
+      if (cut_handle_drag !== null) {
+        // A click on a handle selects nothing under it.
+        cut_handle_drag = null;
         hover_screen = position;
         animation_playback_pen_or_slider_up(animation_playback, performance.now());
         request_render();
@@ -4952,23 +5082,148 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     return { lowest, highest };
   }
-  // Each slider's two ends: a little outside everything the page can show. Run when the panel
-  // opens, and when a mesh comes in while it is open.
-  function refresh_cross_section_slider_ends(): void {
+  // A cut's handle, in the middle of the box's side the cut makes. `axis_direction`: the unit
+  // vector of the direction's axis, along which the handle drags.
+  type CutHandle = { cut: CutName; direction: CrossSectionDirection; is_low_cut: boolean; position: V3; axis_direction: V3 };
+  // `cut_at_mouse_down`: where the cut was, its end of the range if it was off.
+  // `distance_at_mouse_down`: cut_handle_distance_under_mouse then; null until the mouse no
+  // longer looks along the handle's line.
+  type CutHandleDrag = { handle: CutHandle; cut_at_mouse_down: number; distance_at_mouse_down: number | null };
+  // Where a cut that is off sits, at each end of each direction: a little outside everything
+  // the page can show, rounded as the sliders show it. The sliders' ends and the box drawn
+  // while the panel is open (cross_section_box) both come from it. Null on an empty
+  // page. Kept until a mesh comes or goes or the panel opens: the measure walks every
+  // triangle, too slow for every frame. A drawing that grows meanwhile is not taken in.
+  function measured_cross_section_range(): CrossSection | null {
+    if (cross_section_range_is_measured) return cross_section_range;
+    cross_section_range_is_measured = true;
     const { lowest, highest } = everything_shown_extent();
-    for (const { axis, low_cut, high_cut } of CROSS_SECTION_DIRECTIONS) {
-      if (lowest[axis] > highest[axis]) continue; // an empty page
+    if (lowest.x > highest.x) {
+      // An empty page: nothing took in a point, on any axis.
+      cross_section_range = null;
+      return null;
+    }
+    const range: CrossSection = { lowest: v3(0, 0, 0), highest: v3(0, 0, 0) };
+    for (const { axis } of CROSS_SECTION_DIRECTIONS) {
       const margin = (highest[axis] - lowest[axis]) * CROSS_SECTION_SLIDER_MARGIN;
-      for (const cut_name of [low_cut, high_cut]) {
-        const slider = cross_section_sliders.get(cut_name)!;
-        slider.min = (lowest[axis] - margin).toFixed(4);
-        slider.max = (highest[axis] + margin).toFixed(4);
+      range.lowest[axis] = Number((lowest[axis] - margin).toFixed(4));
+      range.highest[axis] = Number((highest[axis] + margin).toFixed(4));
+    }
+    cross_section_range = range;
+    return range;
+  }
+  // Each slider's two ends: the range, measured afresh. Run when the panel opens, and when a
+  // mesh comes in while it is open.
+  function refresh_cross_section_slider_ends(): void {
+    cross_section_range_is_measured = false;
+    const range = measured_cross_section_range();
+    if (range !== null) {
+      for (const { axis, low_cut, high_cut } of CROSS_SECTION_DIRECTIONS) {
+        for (const cut_name of [low_cut, high_cut]) {
+          const slider = cross_section_sliders.get(cut_name)!;
+          slider.min = String(range.lowest[axis]);
+          slider.max = String(range.highest[axis]);
+        }
       }
     }
     refresh_cross_section_panel();
   }
+  // A mesh came or went, or the panel opened or closed: the range is measured again when next
+  // asked for, at once while the panel is open.
   function refresh_open_cross_section_slider_ends(): void {
-    if (cross_section_panel !== null && cross_section_panel.classList.contains("open")) refresh_cross_section_slider_ends();
+    cross_section_range_is_measured = false;
+    if (cross_section_panel_is_open()) refresh_cross_section_slider_ends();
+  }
+  function cross_section_panel_is_open(): boolean {
+    return cross_section_panel !== null && cross_section_panel.classList.contains("open");
+  }
+  // The box the cross-section keeps, shown while the panel is open and the cross-section is
+  // on: each cut where it is, a cut that is off at its end of the range, so with no cut moved
+  // the box wraps everything the page shows. Null otherwise and on an empty page; with the
+  // panel closed the cuts still cut, only the box is not drawn. One box: it is not mirrored.
+  function cross_section_box(): CrossSection | null {
+    if (!cross_section_is_on || !cross_section_panel_is_open()) return null;
+    const range = measured_cross_section_range();
+    if (range === null) return null;
+    const box: CrossSection = { lowest: v3(0, 0, 0), highest: v3(0, 0, 0) };
+    for (const { axis, low_cut, high_cut } of CROSS_SECTION_DIRECTIONS) {
+      box.lowest[axis] = cross_section_cuts[low_cut] ?? range.lowest[axis];
+      box.highest[axis] = cross_section_cuts[high_cut] ?? range.highest[axis];
+    }
+    return box;
+  }
+  // The handles of the box's sides, each in the middle of its side, shown with the box
+  // (cross_section_box). A handle the eye looks at along its direction is left out: its drag
+  // would run off to infinity (distance_along_loop_normal), so it is neither drawn nor
+  // grabbed. So is one behind the eye.
+  function cut_handles_shown(): CutHandle[] {
+    const box = cross_section_box();
+    if (box === null) return [];
+    const eye = camera_eye(camera);
+    const forward = camera_basis(camera).forward;
+    const middle = v3_scale(v3_add(box.lowest, box.highest), 0.5);
+    const handles: CutHandle[] = [];
+    for (const direction of CROSS_SECTION_DIRECTIONS) {
+      const axis_direction = v3(0, 0, 0);
+      axis_direction[direction.axis] = 1;
+      for (const is_low_cut of [true, false]) {
+        const position = { ...middle };
+        position[direction.axis] = is_low_cut ? box.lowest[direction.axis] : box.highest[direction.axis];
+        if (v3_dot(v3_sub(position, eye), forward) <= 0) continue;
+        const ray_to_handle = { origin: eye, direction: v3_sub(position, eye) };
+        if (distance_along_loop_normal(ray_to_handle, position, axis_direction) === null) continue;
+        const cut = is_low_cut ? direction.low_cut : direction.high_cut;
+        handles.push({ cut, direction, is_low_cut, position, axis_direction });
+      }
+    }
+    return handles;
+  }
+  // The handle within the pick radius of `screen`, the nearest if more than one. None while
+  // extrude waits for its drag: that drag has the mouse.
+  function cut_handle_at(screen: V2): CutHandle | null {
+    if (extrude_wait !== null) return null;
+    const project = camera_screen_projector(camera, canvas.clientWidth, canvas.clientHeight);
+    let nearest: CutHandle | null = null;
+    let nearest_distance = CONTROL_POINT_PICK_RADIUS_PIXELS;
+    for (const handle of cut_handles_shown()) {
+      const handle_screen = project(handle.position);
+      if (handle_screen === null) continue;
+      const distance = Math.hypot(handle_screen.x - screen.x, handle_screen.y - screen.y);
+      if (distance > nearest_distance) continue;
+      nearest = handle;
+      nearest_distance = distance;
+    }
+    return nearest;
+  }
+  // Where along the handle's direction the mouse is: the point of the handle's line nearest
+  // the mouse's ray, as extrude drags its loop. Null while the mouse looks along the line.
+  function cut_handle_distance_under_mouse(handle: CutHandle, screen: V2): number | null {
+    const ray = camera_pen_ray(camera, screen, canvas.clientWidth, canvas.clientHeight);
+    return distance_along_loop_normal(ray, handle.position, handle.axis_direction);
+  }
+  // A mouse-down on a cut handle starts its drag. The cut moves only along its own direction,
+  // by as much as the mouse moved along it since the mouse-down, so it does not jump.
+  function cut_handle_drag_begin(handle: CutHandle, screen: V2): void {
+    cut_handle_drag = {
+      handle,
+      cut_at_mouse_down: handle.position[handle.direction.axis],
+      distance_at_mouse_down: cut_handle_distance_under_mouse(handle, screen),
+    };
+  }
+  // The drag moves the cut as its slider would (move_cut_to_slider): the slider keeps it in
+  // the range and follows, the opposite cut is pushed along, and the move is saved with the
+  // page's view settings. No history step: the document is not changed.
+  function cut_handle_drag_move(drag: CutHandleDrag, screen: V2): void {
+    const distance = cut_handle_distance_under_mouse(drag.handle, screen);
+    if (distance === null) return; // the mouse looks along the line: the cut stays
+    if (drag.distance_at_mouse_down === null) {
+      // The mouse-down looked along the line: the drag starts from here.
+      drag.distance_at_mouse_down = distance;
+      return;
+    }
+    const slider = cross_section_sliders.get(drag.handle.cut)!;
+    slider.value = String(drag.cut_at_mouse_down + distance - drag.distance_at_mouse_down);
+    move_cut_to_slider(drag.handle.direction, drag.handle.is_low_cut);
   }
   // Shows the switch and the six cuts as they are now.
   function refresh_cross_section_panel(): void {
@@ -5017,8 +5272,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
   // The cross-section's panel, optional per page: the switch, then a row per direction with
   // a slider for each of its two cuts. A slider's value is where its cut is, in world meters;
-  // at the end it starts from, the cut is off. Sliders rather than a pen drag, so they never
-  // compete with the orbit.
+  // at the end it starts from, the cut is off. While the panel is open the cross-section's box
+  // is drawn and its handles drag the same cuts with the mouse (cut_handles_shown); a pen or a
+  // finger only turns the view.
   if (cross_section_button !== null && cross_section_panel !== null) {
     cross_section_switch.type = "checkbox";
     cross_section_switch.addEventListener("change", () => {
@@ -5043,6 +5299,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     cross_section_button.addEventListener("click", () => {
       cross_section_panel.classList.toggle("open");
       refresh_open_cross_section_slider_ends();
+      request_render(); // the box and its handles show with the panel
     });
     refresh_cross_section_panel();
   }
@@ -6080,6 +6337,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     debug_uploaded_imported_mesh_triangle_counts: () => uploaded_imported_meshes.map((mesh) => mesh.triangle_colors.length),
     // The item under the pen as the last frame resolved it (null on a camera-only frame).
     debug_hot_item: () => hot_item,
+    // The cut handle lit in the last frame, and the handles shown now with where each is on screen.
+    debug_hot_cut: () => hot_cut,
+    debug_cut_handles: () => {
+      const project = camera_screen_projector(camera, canvas.clientWidth, canvas.clientHeight);
+      return cut_handles_shown().map((handle) => ({ cut: handle.cut, position: handle.position, screen: project(handle.position) }));
+    },
+    debug_cross_section_cuts: () => ({ ...cross_section_cuts }),
     // The next surface mesh goes up whole (so a check can compare a frame drawn from the
     // buffer kept slice by slice with one drawn from a whole upload).
     debug_forget_uploaded_surface_slices: () => {
