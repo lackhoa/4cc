@@ -1,0 +1,109 @@
+// The sketchpad's hotkeys: which keys run which action. To rebind an action, change its
+// keys here; the button labels follow. What each action does is `hotkey_actions` in
+// sketchpad.ts.
+//
+// An action can have several keys; the first one is shown on its button. No keys = no hotkey.
+// "ctrl+" is cmd too on a Mac. Letters are written in lower case, whatever Caps Lock says.
+
+export type HotkeyAction =
+  | "draw_line"
+  | "merge"
+  | "patch_or_pin"
+  | "extrude"
+  | "toggle_always_drawn"
+  | "toggle_style"
+  | "delete"
+  | "unselect_all"
+  | "undo"
+  | "redo"
+  | "snap_camera"
+  | "toggle_reference"
+  | "toggle_surfaces"
+  | "toggle_picture_view"
+  | NudgeAction;
+
+// A nudge reads shift (a bigger step) and ctrl (inside the line's plane) itself, so its keys
+// are written without them, and work with them held too.
+export type NudgeAction =
+  | "nudge_left"
+  | "nudge_right"
+  | "nudge_down"
+  | "nudge_up"
+  | "nudge_away"
+  | "nudge_closer";
+
+type Letter = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m"
+  | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z";
+type Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9";
+type NamedKey = "arrowleft" | "arrowright" | "arrowdown" | "arrowup" | "delete" | "backspace" | "escape" | "enter" | "tab";
+type Punctuation = "`" | "-" | "=" | "[" | "]" | "\\" | ";" | "'" | "," | "." | "/";
+type Key = Letter | Digit | NamedKey | Punctuation;
+export type Hotkey = `${"" | "ctrl+"}${"" | "shift+"}${Key}`;
+
+export const keymap: Record<HotkeyAction, Hotkey[]> = {
+  draw_line: ["l"],
+  merge: ["m"],
+  patch_or_pin: ["p"], // whichever of the two buttons fits the selection
+  extrude: ["e"],
+  toggle_always_drawn: ["k"],
+  toggle_style: ["w"],
+  delete: ["d", "delete", "backspace"],
+  unselect_all: ["escape"],
+
+  undo: ["ctrl+z"],
+  redo: ["ctrl+shift+z"],
+
+  snap_camera: ["a"],
+  toggle_reference: ["r", "q"],
+  toggle_surfaces: ["s"],
+  toggle_picture_view: ["v"],
+
+  nudge_left: ["arrowleft"],
+  nudge_right: ["arrowright"],
+  nudge_down: ["arrowdown"],
+  nudge_up: ["arrowup"],
+  nudge_away: ["i"], // in, away from the viewer
+  nudge_closer: ["o"],
+};
+
+function action_of_each_hotkey(): Map<string, HotkeyAction> {
+  const action_by_hotkey = new Map<string, HotkeyAction>();
+  for (const action of Object.keys(keymap) as HotkeyAction[]) {
+    for (const hotkey of keymap[action]) {
+      const other_action = action_by_hotkey.get(hotkey);
+      if (other_action !== undefined) {
+        const message = `keymap.ts: "${hotkey}" is bound to both ${other_action} and ${action}`;
+        document.body.textContent = message; // else the page is just blank
+        throw new Error(message);
+      }
+      action_by_hotkey.set(hotkey, action);
+    }
+  }
+  return action_by_hotkey;
+}
+const action_by_hotkey = action_of_each_hotkey();
+
+export function is_nudge_action(action: HotkeyAction): action is NudgeAction {
+  return action.startsWith("nudge_");
+}
+
+// The action a key press runs, or null.
+export function hotkey_action_of_key_press(event: KeyboardEvent): HotkeyAction | null {
+  if (event.altKey) return null;
+  const key = event.key.toLowerCase();
+  let hotkey = key;
+  if (event.shiftKey) hotkey = `shift+${hotkey}`;
+  if (event.ctrlKey || event.metaKey) hotkey = `ctrl+${hotkey}`;
+  const action = action_by_hotkey.get(hotkey);
+  if (action !== undefined) return action;
+
+  const action_of_bare_key = action_by_hotkey.get(key);
+  if (action_of_bare_key !== undefined && is_nudge_action(action_of_bare_key)) return action_of_bare_key;
+  return null;
+}
+
+// A button's text with the action's first key after it: "merge (M)".
+export function text_with_hotkey(text: string, action: HotkeyAction): string {
+  if (keymap[action].length === 0) return text;
+  return `${text} (${keymap[action][0].toUpperCase()})`;
+}

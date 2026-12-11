@@ -134,15 +134,12 @@ function fill_bone_list(bone_names: string[], picked_bone_name: string | null): 
 
 // A text field right above the list: the list then shows only the bones whose name holds every
 // word typed (split at white space, upper and lower case alike, any order); empty = all bones.
-// The sketchpad's shortcut keys listen on window and not all of them skip a focused field
-// ("i", "o", "a", Ctrl+Z do not), so the field keeps its key presses to itself.
 function add_bone_search_field(): void {
   const field = document.createElement("input");
   field.type = "search";
   field.placeholder = "search bones";
   field.autocomplete = "off";
   field.spellcheck = false;
-  field.addEventListener("keydown", (event) => event.stopPropagation());
   field.addEventListener("input", () => {
     const words = field.value.toLowerCase().split(/\s+/).filter((word) => word !== "");
     for (const item of Array.from(bone_list.children) as HTMLLIElement[]) {

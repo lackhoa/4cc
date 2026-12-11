@@ -14,6 +14,7 @@
 // drawing page of `src/drawing_pages.ts` (skull-draw: the same editor over the
 // Z-Anatomy skull). The page's HTML supplies the canvas and the toolbar buttons by id.
 
+import { HotkeyAction, hotkey_action_of_key_press, is_nudge_action, text_with_hotkey } from "./keymap";
 import { CameraSnapState, OrbitCamera, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
 import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
@@ -2940,10 +2941,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // changes on pen gestures, not just button presses.
   // With a vertex and a line (or a patch) selected and the pair allowed, the
   // button pins the vertex there instead, and its label says so.
+  const pin_button_text = text_with_hotkey("pin", "patch_or_pin");
   function refresh_pin_button_armed(): void {
     const pins_selected_pair = selected_pin_to_line_pair() !== null || selected_pin_to_surface_pair() !== null;
     pin_button.classList.toggle("armed", armed_tool === "pin" || (!pins_selected_pair && selected_pinned_vertex() !== null));
-    const label = selected_pin_to_line_pair() !== null ? "pin to line" : selected_pin_to_surface_pair() !== null ? "pin to surface" : "pin (P)";
+    const label = selected_pin_to_line_pair() !== null ? "pin to line" : selected_pin_to_surface_pair() !== null ? "pin to surface" : pin_button_text;
     if (pin_button.textContent !== label) pin_button.textContent = label;
   }
   function set_armed_tool(tool: ArmedTool | null): void {
@@ -3703,9 +3705,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // field took the focus), so a selection changed meanwhile does not get it.
   let raw_number_typed_for: StrokeId | null = null;
   const all_profile_numbers = [...raw_numbers, ...fade_numbers];
-  function raw_number_has_focus(): boolean {
-    return all_profile_numbers.some((number) => number === document.activeElement);
-  }
   // The lowest value a width or fade number can be set to, as a width drag: not below zero
   // (or below where it is, for a number that is already negative).
   function lowest_profile_number(stored_value: number): number {
@@ -3966,8 +3965,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
 
   // Keyboard nudge of the selected vertex (plan-sketchpad-vertex-nudge-link.md
-  // Q76-Q78): h/l along the camera's right, j/k along its up, i/o along forward
-  // (i = in, away from the viewer). Step is screen pixels at the pivot depth,
+  // Q76-Q78): along the camera's right, its up, or its forward (away from the viewer). Step is screen pixels at the pivot depth,
   // Shift multiplies by 5; a run of nudges on one vertex is one history entry
   // (Khoa 2026-09-27, supersedes plan Q78's one-per-key). A midline vertex is
   // snapped back by the pass in request_render, so it just doesn't leave x = 0;
@@ -4041,77 +4039,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     end_edit_step(`nudge handle ${handle} of stroke ${edit_state.stroke_id}`, true);
     request_render();
   }
-  window.addEventListener("keydown", (event) => {
-    if (!owns_keyboard()) return;
-    if (raw_number_has_focus()) return; // the keys are the number being typed
-    // The only modifier chord the sketchpad takes: Ctrl/cmd + a nudge key while a
-    // handle is selected = nudge inside the line's plane (a bare nudge swings).
-    // Every other chord is the browser's.
-    const modifier_held = event.ctrlKey || event.metaKey || event.altKey;
-    const handle_selected = edit_state !== null && edit_state.selected_handle !== null;
-    const in_plane = (event.ctrlKey || event.metaKey) && !event.altKey;
-    if (modifier_held && !(handle_selected && in_plane)) return;
-    const nudge = (right_steps: number, up_steps: number, forward_steps: number) => {
-      if (handle_selected) {
-        event.preventDefault(); // Ctrl + arrows / i / o are browser shortcuts
-        nudge_selected_handle(right_steps, up_steps, forward_steps, event.shiftKey, in_plane);
-      } else {
-        event.preventDefault(); // the arrows scroll the page
-        nudge_selected_vertex(right_steps, up_steps, forward_steps, event.shiftKey);
-      }
-    };
-    const typing = keyboard_is_typing_into_a_field();
-    switch (event.key.toLowerCase()) {
-      case "arrowleft": if (!typing) nudge(-1, 0, 0); break;
-      case "arrowright": if (!typing) nudge(1, 0, 0); break;
-      case "arrowdown": if (!typing) nudge(0, -1, 0); break;
-      case "arrowup": if (!typing) nudge(0, 1, 0); break;
-      case "i": nudge(0, 0, 1); break;
-      case "o": nudge(0, 0, -1); break;
-      // l = the line button, p = the patch button. Not while typing a name or a width.
-      // With exactly one line and no vertex selected, where the patch button does nothing,
-      // p = the pin button instead: the next tap on the line drops a pinned vertex.
-      // With one vertex and one line, or one vertex and one patch, selected and the pin
-      // allowed, p = the pin button too: it pins the vertex to that line / surface.
-      case "l":
-        if (modifier_held || event.repeat || typing) return;
-        line_button.click();
-        break;
-      // e = the extrude button (plan-tablet-extrude-a-loop-of-lines.md Q5). While extrude
-      // waits for its drag the key never gets here: it gives the extrude up first.
-      case "e":
-        if (modifier_held || event.repeat || typing) return;
-        begin_extrude();
-        break;
-      case "p": {
-        if (modifier_held || event.repeat || typing) return;
-        const only_one_line_selected = edit_state !== null && extra_selection.length === 0 && selected_vertex === null && extra_vertex === null;
-        const pins_selected_pair = selected_pin_to_line_pair() !== null || selected_pin_to_surface_pair() !== null;
-        if (only_one_line_selected || pins_selected_pair) {
-          pin_button.click();
-        } else {
-          patch_button.click();
-        }
-        break;
-      }
-      // Delete / Backspace (a Mac keyboard's "delete") / d = the del button, lock
-      // included (plan-patch-subcurve-boundary.md Q12). Not while typing a name
-      // or a width.
-      case "d":
-      case "delete":
-      case "backspace":
-        if (modifier_held || typing) return;
-        event.preventDefault();
-        delete_button.click();
-        break;
-      // Escape = unselect all (lines, handle, vertices, patch) and disarm any
-      // armed tool. Not while typing a name or a width.
-      case "escape":
-        if (modifier_held || typing) return;
-        clear_selection_after_history_jump();
-        break;
+  // One step of a nudge hotkey, on the selected handle if there is one, else on the selected vertex.
+  function nudge_selection(event: KeyboardEvent, right_steps: number, up_steps: number, forward_steps: number): void {
+    if (edit_state !== null && edit_state.selected_handle !== null) {
+      const in_plane = event.ctrlKey || event.metaKey;
+      nudge_selected_handle(right_steps, up_steps, forward_steps, event.shiftKey, in_plane);
+    } else {
+      nudge_selected_vertex(right_steps, up_steps, forward_steps, event.shiftKey);
     }
-  });
+  }
 
   function pen_orbit(position: V2): void {
     if (pen_orbit_last_screen === null) return;
@@ -4584,19 +4520,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   };
 
   const view_button = document.getElementById("view_button") as HTMLButtonElement;
-  view_button.addEventListener("click", () => {
+  function snap_camera(): void {
     camera_snap_to_axis_view(camera, camera_snap_state);
     request_render();
-  });
-  window.addEventListener("keydown", (event) => {
-    if (!owns_keyboard()) return;
-    if (raw_number_has_focus()) return; // the keys are the number being typed
-    if (event.key === "a" && !event.repeat && !event.ctrlKey && !event.metaKey) {
-      camera_snap_to_axis_view(camera, camera_snap_state);
-      request_render();
-    }
-  });
-
+  }
+  view_button.addEventListener("click", snap_camera);
   // Undo/redo buttons + desktop shortcuts (the two/three-finger taps went with
   // touch editing: a tablet is a viewer).
   const undo_button = document.getElementById("undo_button") as HTMLButtonElement;
@@ -4637,16 +4565,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     });
     current_row!.scrollIntoView({ block: "nearest" });
   }
-  window.addEventListener("keydown", (event) => {
-    if (!owns_keyboard()) return;
-    if (raw_number_has_focus()) return; // Ctrl+Z undoes the typing there
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
-      event.preventDefault();
-      if (event.shiftKey) perform_redo();
-      else perform_undo();
-    }
-  });
-
   // Reference mesh on/off: the "ref" button, or its hotkey (the desktop app's works too).
   const reference_button = document.getElementById("reference_button") as HTMLButtonElement;
   function toggle_reference_visible(): void {
@@ -4687,19 +4605,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   window.addEventListener("change", (event) => {
     const changed = event.target;
     if (changed instanceof HTMLInputElement && changed.type === "range") changed.blur();
-  });
-  window.addEventListener("keydown", (event) => {
-    if (!owns_keyboard()) return;
-    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (keyboard_is_typing_into_a_field()) return;
-    if (event.key === "r" || event.key === "q") toggle_reference_visible();
-    if (event.key === "s") toggle_surface_drawn();
-    if (event.key === "v") toggle_picture_view();
-    if (event.key === "k") document_toggle_always_drawn();
-    // Only while the merge button is shown (a mergeable pair of vertices or two lines
-    // are selected, in style mode too; a refused line merge says why).
-    if (event.key === "m" && merge_fits_selection()) merge_selected();
-    if (event.key === "w") style_button.click();
   });
   // Eyeballs with the reference (Q9): the mesh is fetched on the first arm only.
   const eyeball_button = document.getElementById("eyeball_button") as HTMLButtonElement | null;
@@ -4963,7 +4868,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const surface_button = document.getElementById("surface_button") as HTMLButtonElement;
   function refresh_surface_button(): void {
     surface_button.classList.toggle("armed", surface_drawn);
-    surface_button.textContent = surface_drawn ? "surf (S)" : "no surf (S)";
+    surface_button.textContent = text_with_hotkey(surface_drawn ? "surf" : "no surf", "toggle_surfaces");
   }
   function toggle_surface_drawn(): void {
     surface_drawn = !surface_drawn;
@@ -4995,6 +4900,83 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     clear_selection_after_history_jump();
   }
   picture_button.addEventListener("click", toggle_picture_view);
+
+  // Hotkeys: a key press runs the action keymap.ts binds it to. Not here: the keys a text
+  // field reads itself, and modifiers held during a drag.
+  function patch_or_pin(): void {
+    // With exactly one line and no vertex selected, where the patch button does nothing,
+    // the pin button instead: the next tap on the line drops a pinned vertex.
+    // With one vertex and one line, or one vertex and one patch, selected and the pin
+    // allowed, the pin button too: it pins the vertex to that line / surface.
+    const only_one_line_selected = edit_state !== null && extra_selection.length === 0 && selected_vertex === null && extra_vertex === null;
+    const pins_selected_pair = selected_pin_to_line_pair() !== null || selected_pin_to_surface_pair() !== null;
+    if (only_one_line_selected || pins_selected_pair) {
+      pin_button.click();
+    } else {
+      patch_button.click();
+    }
+  }
+  function merge_if_it_fits_selection(): void {
+    // Only while the merge button is shown (a mergeable pair of vertices or two lines
+    // are selected, in style mode too; a refused line merge says why).
+    if (merge_fits_selection()) merge_selected();
+  }
+  const hotkey_actions: Record<HotkeyAction, (event: KeyboardEvent) => void> = {
+    draw_line: () => line_button.click(),
+    merge: merge_if_it_fits_selection,
+    patch_or_pin: patch_or_pin,
+    // (plan-tablet-extrude-a-loop-of-lines.md Q5) While extrude waits for its drag the key
+    // never gets here: it gives the extrude up first.
+    extrude: begin_extrude,
+    toggle_always_drawn: document_toggle_always_drawn,
+    toggle_style: () => style_button.click(),
+    // The del button, lock included (plan-patch-subcurve-boundary.md Q12).
+    delete: () => delete_button.click(),
+    // Lines, handle, vertices, patch; disarms any armed tool too.
+    unselect_all: clear_selection_after_history_jump,
+    undo: perform_undo,
+    redo: perform_redo,
+    snap_camera: snap_camera,
+    toggle_reference: toggle_reference_visible,
+    toggle_surfaces: toggle_surface_drawn,
+    toggle_picture_view: toggle_picture_view,
+    nudge_left: (event) => nudge_selection(event, -1, 0, 0),
+    nudge_right: (event) => nudge_selection(event, 1, 0, 0),
+    nudge_down: (event) => nudge_selection(event, 0, -1, 0),
+    nudge_up: (event) => nudge_selection(event, 0, 1, 0),
+    nudge_away: (event) => nudge_selection(event, 0, 0, 1),
+    nudge_closer: (event) => nudge_selection(event, 0, 0, -1),
+  };
+  const actions_repeated_while_held: HotkeyAction[] = ["undo", "redo", "delete"]; // and the nudges
+  window.addEventListener("keydown", (event) => {
+    if (!owns_keyboard()) return;
+    if (keyboard_is_typing_into_a_field()) return;
+    const action = hotkey_action_of_key_press(event);
+    if (action === null) return;
+    if (is_nudge_action(action)) {
+      // Ctrl/cmd + a nudge key is a nudge only while a handle is selected; else it is the browser's.
+      const handle_selected = edit_state !== null && edit_state.selected_handle !== null;
+      if ((event.ctrlKey || event.metaKey) && !handle_selected) return;
+    } else if (event.repeat && !actions_repeated_while_held.includes(action)) {
+      return;
+    }
+    event.preventDefault(); // the arrows scroll the page, and some chords are browser shortcuts
+    hotkey_actions[action](event);
+  });
+
+  // The pin and surface buttons are not here: their text changes, so it is set where it changes.
+  function show_hotkey_on_button(button: HTMLButtonElement | null, action: HotkeyAction): void {
+    if (button === null) return; // a page without this button
+    button.textContent = text_with_hotkey(button.textContent!, action);
+  }
+  show_hotkey_on_button(line_button, "draw_line");
+  show_hotkey_on_button(merge_button, "merge");
+  show_hotkey_on_button(patch_button, "patch_or_pin");
+  show_hotkey_on_button(extrude_button, "extrude");
+  show_hotkey_on_button(always_drawn_button, "toggle_always_drawn");
+  show_hotkey_on_button(style_button, "toggle_style");
+  show_hotkey_on_button(reference_button, "toggle_reference");
+  show_hotkey_on_button(picture_button, "toggle_picture_view");
 
   // The view the page shows (src/view_link.ts): camera, eye sliders, picture or edit view,
   // the one selected stroke. window.debug_view_link() writes it as a link to this page, and
