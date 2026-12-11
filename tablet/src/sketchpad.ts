@@ -2229,7 +2229,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The document's imported meshes shown now, in draw order. They are part of the drawing:
   // they go with their layer's lines, not with the "ref" button.
   function visible_imported_meshes(): ReferenceMesh[] {
-    if (is_picture_view) return [];
     const meshes: ReferenceMesh[] = [];
     for (const layer of ALL_LAYERS) {
       if (hidden_layers.has(layer)) continue;
