@@ -4312,9 +4312,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       pen_orbit_last_screen = null;
       hover_screen = null; // nothing is hot while the pen is down
       if (armed_tool === "line") {
-        // The fills a tap would pick catch the pen's ends, only while "surf" is on.
-        const line_surface_layers = surface_drawn ? pickable_layers() : null;
-        line_state = line_pen_down(tablet_document, camera, position, canvas, line_start_vertex, line_surface_layers);
+        line_state = line_pen_down(tablet_document, camera, position, canvas, line_start_vertex);
         update_preview_line();
       } else if (style_mode_is_on() && armed_tool === null) {
         // Style mode: a line under the pen becomes the selected line (unless it already
@@ -4373,7 +4371,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       }
       if (armed_tool === "line") {
         if (line_state !== null) {
-          line_pen_move(line_state, tablet_document, camera, position, canvas);
+          line_pen_move(line_state, camera, position, canvas);
           update_preview_line();
         }
       } else if (pen_orbit_last_screen !== null) {
