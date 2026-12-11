@@ -54,8 +54,8 @@ function stroke_text(tablet_document: TabletDocument, stroke_id: StrokeId, is_on
   ];
   const side_text = stroke_side_text(tablet_document, stroke, is_on_mirrored_side);
   if (side_text !== null) parts.push(side_text);
-  const patches = tablet_document.patches.flatMap((patch, index) => (patch.strokes.includes(stroke_id) ? [index] : []));
-  const patch_texts = patches.map((index) => (resolve_patch_fill(tablet_document.patches[index], tablet_document) === null ? `${index}(no fill)` : `${index}`));
+  const patches = tablet_document.patches.filter((patch) => patch.strokes.includes(stroke_id));
+  const patch_texts = patches.map((patch) => (resolve_patch_fill(patch, tablet_document) === null ? `${patch.id}(no fill)` : `${patch.id}`));
   if (patches.length > 0) parts.push(`in patch ${patch_texts.join(" ")}`);
   const pinned = pins_on_stroke(tablet_document, stroke_id).map((pin) => `v${pin.vertex}`);
   if (pinned.length > 0) parts.push(`pins ${pinned.join(" ")}`);
@@ -80,12 +80,15 @@ function vertex_text(tablet_document: TabletDocument, vertex_id: VertexId): stri
   const pin = pin_by_vertex(tablet_document, vertex_id);
   if (pin !== null) parts.push(`pinned to line ${pin.host_stroke} at t ${pin.t.toFixed(3)}`);
   const surface_pin = surface_pin_by_vertex(tablet_document, vertex_id);
-  // The patch by its list position, the number "in patch N" shows on a line.
-  const patch_index = surface_pin === null ? -1 : tablet_document.patches.findIndex((patch) => patch.id === surface_pin.patch);
-  if (surface_pin !== null) parts.push(`on surface (patch ${patch_index} at u ${surface_pin.u.toFixed(3)}, v ${surface_pin.v.toFixed(3)})`);
+  if (surface_pin !== null) parts.push(`on surface (patch ${surface_pin.patch} at u ${surface_pin.u.toFixed(3)}, v ${surface_pin.v.toFixed(3)})`);
   for (const knot of smooth_knots_at_vertex(tablet_document, vertex_id)) parts.push(`smooth ${knot.stroke_a}~${knot.stroke_b}`);
   if (vertex.midline === true) parts.push("midline");
   return parts.join("  ");
+}
+
+function patch_text(tablet_document: TabletDocument, patch_index: number): string {
+  const patch = tablet_document.patches[patch_index];
+  return `patch ${patch.id}  lines ${patch.strokes.join(" ")}`;
 }
 
 export function describe_selection(tablet_document: TabletDocument, selection: SelectionSnapshot): string {
@@ -100,10 +103,10 @@ export function describe_selection(tablet_document: TabletDocument, selection: S
     if (selection.extra_vertex !== null) lines.push(`+ ${vertex_text(tablet_document, selection.extra_vertex)}`);
   }
   if (selection.patch !== null) {
-    lines.push(`patch ${selection.patch}  lines ${tablet_document.patches[selection.patch].strokes.join(" ")}`);
+    lines.push(patch_text(tablet_document, selection.patch));
   }
   if (selection.extra_patch !== null) {
-    lines.push(`+ patch ${selection.extra_patch}  lines ${tablet_document.patches[selection.extra_patch].strokes.join(" ")}`);
+    lines.push(`+ ${patch_text(tablet_document, selection.extra_patch)}`);
   }
   if (lines.length === 0) lines.push("nothing selected");
   const hot = selection.hot;
@@ -114,7 +117,7 @@ export function describe_selection(tablet_document: TabletDocument, selection: S
     } else if (hot.kind === "vertex") {
       hot_text = short_vertex_text(tablet_document, hot.vertex);
     } else if (hot.kind === "patch") {
-      hot_text = `patch ${hot.patch}`;
+      hot_text = `patch ${tablet_document.patches[hot.patch].id}`;
     } else {
       hot_text = `handle ${hot.key}`;
     }

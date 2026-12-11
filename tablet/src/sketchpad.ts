@@ -3341,8 +3341,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (nearest === null) return;
     begin_history_step(history, tablet_document);
     pin_vertex_to_surface(tablet_document, pair.vertex, patch, nearest.u, nearest.v);
-    // The label says the patch's list position, as the selection readout does.
-    end_edit_step(`pin vertex ${pair.vertex} to surface ${pair.patch_index}`);
+    end_edit_step(`pin vertex ${pair.vertex} to surface ${patch.id}`);
     request_render();
   }
 
