@@ -73,7 +73,7 @@ export function camera_basis(camera: OrbitCamera): { right: V3; up: V3; forward:
 // the camera's look_at uses world up and would flip at the pole.
 export type CameraSnapView = { yaw: number; pitch: number };
 
-// Snap-to-axis-view state (desktop `snap_camera`, key A): the last two snap
+// Snap-to-axis-view state (desktop `snap_camera`): the last two snap
 // views, so snapping while already snapped toggles back to the previous view.
 export type CameraSnapState = { previous_snap_view: CameraSnapView; current_snap_view: CameraSnapView };
 

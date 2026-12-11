@@ -779,8 +779,8 @@ function show_view_choice(): void {
   draw();
 }
 
-// Key B toggles "Actual bone", unless the key is typed into a text field. A focused
-// checkbox or radio (it keeps focus after a click) takes no typing, so B still works there.
+// The hotkey toggles "Actual bone", unless it is typed into a text field. A focused
+// checkbox or radio (it keeps focus after a click) takes no typing, so the hotkey still works there.
 function toggle_bone_on_key_b(event: KeyboardEvent): void {
   if (event.key !== "b" && event.key !== "B") return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;

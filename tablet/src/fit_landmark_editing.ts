@@ -168,8 +168,7 @@ export function create_fit_landmark_editor<F extends EditableLandmarksFile<Edita
     if (e.key === "Enter" || e.key === "Escape") landmark_name_field.blur();
   });
 
-  // Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes, Delete removes the selected landmark,
-  // Escape disarms "add landmark".
+  // Hotkeys: undo, redo, remove the selected landmark, disarm "add landmark".
   window.addEventListener("keydown", (e) => {
     if (document.activeElement === landmark_name_field) return; // the keys belong to the name being typed
     const is_command = e.ctrlKey || e.metaKey;

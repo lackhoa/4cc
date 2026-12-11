@@ -361,7 +361,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const clip_plane: ClipPlane = { normal: v3(1, 0, 0), offset: 0, enabled: false };
   let surface_drawn = opening_page_view_settings.surface_drawn; // "surf" button: off = no fill, the reference shows through everywhere
   let patches_shaded = opening_page_view_settings.patches_shaded; // "shade" button: off = a patch without its own fill color is filled flat in the background color
-  // "picture" button / V key (plan-head-picture-from-contours-and-chosen-lines Q1): on = draw
+  // "picture" button (plan-head-picture-from-contours-and-chosen-lines Q1): on = draw
   // and pick only the always drawn strokes (stroke_is_always_drawn), plus the computed contours. A view
   // state, never saved in the document. Strokes the eye looks at within their limit are
   // drawn too (stroke_is_drawn_whole_in_picture, plan-stroke-drawn-by-camera-angle).
@@ -2713,7 +2713,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // meanwhile (gestures.ts never hands them to the pen handlers).
   // A loop selected on its mirrored picture is dragged there: the stored loop read through
   // the mirrored camera and pen (camera_of_side), so its picture follows the pen.
-  // Optional: the button is on the draw page and the bone-cuts page; the E key works on any.
+  // Optional: the button is on the draw page and the bone-cuts page; the hotkey works on any.
   const extrude_button = document.getElementById("extrude_button") as HTMLButtonElement | null;
   type ExtrudeWait = {
     normal: V3; // unit, stored side
@@ -2899,7 +2899,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const always_drawn_button = document.getElementById("always_drawn_button") as HTMLButtonElement;
   // Like the one handle button: marks the selected lines as always drawn, or unmarks them
   // (all to the opposite of the primary's), lit when the primary has the full facing
-  // within limit (stroke_is_always_drawn). Also the K key.
+  // within limit (stroke_is_always_drawn). Its hotkey does the same.
   // In the picture view an unmarked line stops being drawn, but stays selected with its
   // handles until the selection changes (plan-head-picture-from-contours-and-chosen-lines Q3).
   function refresh_always_drawn_button_armed(): void {
@@ -2984,7 +2984,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_armed_tool("line");
     line_start_vertex = selected_vertex;
   });
-  // Merge (M) (plan-merge-patches-and-one-word-merge.md): one button for the two merges,
+  // Merge (plan-merge-patches-and-one-word-merge.md): one button for the two merges,
   // whichever the selection is: two points, or two lines.
   // Two points: with two vertices selected (tap A, ctrl-tap B), A is merged into B:
   // A's stroke ends move onto B, B stays where it is and takes the selection.
@@ -2995,8 +2995,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (!vertex_can_merge_into(tablet_document, selected_vertex, extra_vertex)) return null;
     return { vertex: selected_vertex, target_vertex: extra_vertex };
   }
-  // The merge button and key M share this, so the two never merge points differently;
-  // M merges them exactly when the button is shown (selected_point_pair_to_merge, refresh_lock_buttons).
+  // The merge button and its hotkey share this, so the two never merge points differently;
+  // the hotkey merges them exactly when the button is shown (selected_point_pair_to_merge, refresh_lock_buttons).
   function merge_selected_points(): void {
     const pair = selected_point_pair_to_merge();
     if (pair === null) return;
@@ -3012,8 +3012,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function merge_fits_selection(): boolean {
     return selected_point_pair_to_merge() !== null || single_extra_stroke() !== null;
   }
-  // The merge button and key M: merge the two points, else the two lines. A refused
-  // line merge says why (the greyed button's tooltip, and a notice for M).
+  // The merge button and its hotkey: merge the two points, else the two lines. A refused
+  // line merge says why (the greyed button's tooltip, and a notice for the hotkey).
   function merge_selected(): void {
     if (selected_point_pair_to_merge() !== null) {
       merge_selected_points();
@@ -4575,7 +4575,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // ref/surf must not be able to erase a document); delete strokes one by one, or undo.
 
   // Snap the camera to the nearest frontal/profile/back view, level, top-down or
-  // bottom-up (desktop key A); snapping again toggles back to the previous view.
+  // bottom-up; snapping again toggles back to the previous view.
   // previous starts at profile so the very first snap from frontal has somewhere
   // to toggle to.
   const camera_snap_state: CameraSnapState = {
@@ -4647,7 +4647,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
   });
 
-  // Reference mesh on/off: the "ref" button, or the r key (q too, the desktop app's key).
+  // Reference mesh on/off: the "ref" button, or its hotkey (the desktop app's works too).
   const reference_button = document.getElementById("reference_button") as HTMLButtonElement;
   function toggle_reference_visible(): void {
     reference_visible = !reference_visible;
@@ -4696,10 +4696,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (event.key === "s") toggle_surface_drawn();
     if (event.key === "v") toggle_picture_view();
     if (event.key === "k") document_toggle_always_drawn();
-    // M merges while the merge button is shown (a mergeable pair of vertices or two lines
+    // Only while the merge button is shown (a mergeable pair of vertices or two lines
     // are selected, in style mode too; a refused line merge says why).
     if (event.key === "m" && merge_fits_selection()) merge_selected();
-    // W turns style mode on / off, as the "style" button.
     if (event.key === "w") style_button.click();
   });
   // Eyeballs with the reference (Q9): the mesh is fetched on the first arm only.
@@ -4960,7 +4959,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     });
   }
 
-  // Surfaces on/off: the "surf" button, or the s key.
+  // Surfaces on/off: the "surf" button, or its hotkey.
   const surface_button = document.getElementById("surface_button") as HTMLButtonElement;
   function refresh_surface_button(): void {
     surface_button.classList.toggle("armed", surface_drawn);
@@ -4987,7 +4986,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     });
   }
 
-  // Picture view on/off: the "picture" button, or the v key. It drops the selection, like
+  // Picture view on/off: the "picture" button, or its hotkey. It drops the selection, like
   // a layer toggle: the selected line or vertex may just have stopped being drawn and picked.
   const picture_button = document.getElementById("picture_button") as HTMLButtonElement;
   function toggle_picture_view(): void {
