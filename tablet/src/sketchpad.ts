@@ -366,7 +366,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // state, never saved in the document. Strokes the eye looks at within their limit are
   // drawn too (stroke_is_drawn_whole_in_picture, plan-stroke-drawn-by-camera-angle).
   let is_picture_view = false;
-  // "mirror" button / M key (plan-mirror-switch-and-saved-view-settings Q1-Q4): off = the edit
+  // "mirror" button (plan-mirror-switch-and-saved-view-settings Q1-Q4): off = the edit
   // view of a document mirrored across the midline leaves out the mirrored side: the mirror
   // picture of its lines, fills, spheres and contours (not drawn, picked, hovered, labelled,
   // nor in the hidden-surface test) and the other side's arm and leg bones. A view switch:
@@ -2984,7 +2984,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_armed_tool("line");
     line_start_vertex = selected_vertex;
   });
-  // Merge (W) (plan-merge-patches-and-one-word-merge.md): one button for the two merges,
+  // Merge (M) (plan-merge-patches-and-one-word-merge.md): one button for the two merges,
   // whichever the selection is: two points, or two lines.
   // Two points: with two vertices selected (tap A, ctrl-tap B), A is merged into B:
   // A's stroke ends move onto B, B stays where it is and takes the selection.
@@ -2995,8 +2995,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (!vertex_can_merge_into(tablet_document, selected_vertex, extra_vertex)) return null;
     return { vertex: selected_vertex, target_vertex: extra_vertex };
   }
-  // The merge button and key W share this, so the two never merge points differently;
-  // W merges them exactly when the button is shown (selected_point_pair_to_merge, refresh_lock_buttons).
+  // The merge button and key M share this, so the two never merge points differently;
+  // M merges them exactly when the button is shown (selected_point_pair_to_merge, refresh_lock_buttons).
   function merge_selected_points(): void {
     const pair = selected_point_pair_to_merge();
     if (pair === null) return;
@@ -3012,8 +3012,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function merge_fits_selection(): boolean {
     return selected_point_pair_to_merge() !== null || single_extra_stroke() !== null;
   }
-  // The merge button and key W: merge the two points, else the two lines. A refused
-  // line merge says why (the greyed button's tooltip, and a notice for W).
+  // The merge button and key M: merge the two points, else the two lines. A refused
+  // line merge says why (the greyed button's tooltip, and a notice for M).
   function merge_selected(): void {
     if (selected_point_pair_to_merge() !== null) {
       merge_selected_points();
@@ -4658,7 +4658,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   reference_button.addEventListener("click", toggle_reference_visible);
   reference_button.classList.toggle("armed", reference_visible);
   // The mirrored side on/off in the edit view (mirrored_side_is_drawn_now): the "mirror"
-  // button, or the m key. A view switch: the document stays mirrored. The button is shown
+  // button. A view switch: the document stays mirrored. The button is shown
   // only while the document is mirrored (refresh_mirror_button, from request_render, so a
   // document switch shows or hides it); the page of the hairline fit has no button.
   function toggle_mirrored_side_shown(): void {
@@ -4695,15 +4695,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (event.key === "r" || event.key === "q") toggle_reference_visible();
     if (event.key === "s") toggle_surface_drawn();
     if (event.key === "v") toggle_picture_view();
-    if (event.key === "m") toggle_mirrored_side_shown(); // nothing while the document is not mirrored
     if (event.key === "k") document_toggle_always_drawn();
-    // W merges while the merge button is shown (a mergeable pair of vertices or two lines
-    // are selected, in style mode too; a refused line merge says why); otherwise it turns style
-    // mode on / off, as the "style" button.
-    if (event.key === "w") {
-      if (merge_fits_selection()) merge_selected();
-      else style_button.click();
-    }
+    // M merges while the merge button is shown (a mergeable pair of vertices or two lines
+    // are selected, in style mode too; a refused line merge says why).
+    if (event.key === "m" && merge_fits_selection()) merge_selected();
+    // W turns style mode on / off, as the "style" button.
+    if (event.key === "w") style_button.click();
   });
   // Eyeballs with the reference (Q9): the mesh is fetched on the first arm only.
   const eyeball_button = document.getElementById("eyeball_button") as HTMLButtonElement | null;
