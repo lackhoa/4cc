@@ -4,7 +4,7 @@
 //                                           `autodraw_tablet_*` localStorage keys.
 //   /draw/?page=<page name>                 a drawing page of src/drawing_pages.ts: its document,
 //                                           layers and reference mesh.
-//   /draw/?document=<name>[&layer=<layer>]  any document without a record: no mesh, the other
+//   /draw/?document=<name>[&layer=<layer>]  any document without a record: no reference mesh, the other
 //                                           layers shown locked; without `layer`, new strokes go
 //                                           to the first layer that has strokes.
 // Any of the three can also carry a view (camera, eye sliders, picture or edit view, the
@@ -18,10 +18,11 @@
 // A document link's `?layer=` wins over its saved active layer.
 // The URL is parsed here and only here; a bad one says so on the page instead of drawing.
 import { ALL_LAYERS, Layer } from "../src/document";
+import { load_imported_meshes_of_layer_and_side } from "../src/drawing_page_meshes";
 import { DrawingPage, drawing_page_storage_key_prefix, find_drawing_page } from "../src/drawing_pages";
 import { ReferenceMesh, fetch_reference_mesh } from "../src/reference";
 import { default_page_view_settings, load_page_view_settings, page_view_settings_name } from "../src/page_view_settings";
-import { LayerReferenceMeshLoads, start_sketchpad } from "../src/sketchpad";
+import { ImportedMeshesLoad, LayerReferenceMeshLoads, start_sketchpad } from "../src/sketchpad";
 import { ViewPose, parse_view_pose } from "../src/view_link";
 import { DEFAULT_VIEW_STATE_USER_NAME, VIEW_STATE_NAME_PATTERN } from "../src/view_state";
 
@@ -71,6 +72,12 @@ function hide_element(id: string): void {
   document.getElementById(id)!.hidden = true;
 }
 
+// Every kind of page draws the imported meshes of the document it opens. `page_name` only
+// labels console errors.
+function imported_meshes_load_of_page(page_name: string): ImportedMeshesLoad {
+  return (layer, is_mirrored_side, imported_meshes, landmark_fits) => load_imported_meshes_of_layer_and_side(page_name, layer, is_mirrored_side, imported_meshes, landmark_fits);
+}
+
 async function start_plain_sketchpad(view_pose: ViewPose): Promise<void> {
   const storage_key_prefix = "autodraw_tablet";
   const first_opening = { active_layer: "skull" as const, hidden_layers: [], patches_shaded_at_start: false };
@@ -79,6 +86,7 @@ async function start_plain_sketchpad(view_pose: ViewPose): Promise<void> {
     view_pose_from_link: view_pose,
     load_reference_mesh: () => fetch_reference_mesh("/reference/skull.obj"),
     reference_mesh_layer: null,
+    load_imported_meshes: imported_meshes_load_of_page("plain sketchpad"),
     default_document_name: "untitled",
     storage_key_prefix,
     can_switch_documents: true,
@@ -103,9 +111,10 @@ async function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_s
   for (const layer of ALL_LAYERS) {
     const layer_reference_mesh_loaders = page.layer_reference_meshes[layer];
     if (layer_reference_mesh_loaders === undefined) continue;
+    const load_mirrored_side = layer_reference_mesh_loaders.mirrored_side;
     load_layer_reference_meshes[layer] = {
-      stored_side: (imported_meshes, landmark_fits) => layer_reference_mesh_loaders.stored_side(page.page_name, imported_meshes, landmark_fits),
-      mirrored_side: (imported_meshes, landmark_fits) => layer_reference_mesh_loaders.mirrored_side(page.page_name, imported_meshes, landmark_fits),
+      stored_side: (imported_meshes) => layer_reference_mesh_loaders.stored_side(page.page_name, imported_meshes),
+      mirrored_side: load_mirrored_side === null ? null : (imported_meshes) => load_mirrored_side(page.page_name, imported_meshes),
     };
   }
   const load_layer_measuring_only_meshes: Partial<Record<Layer, () => Promise<ReferenceMesh | null>>> = {};
@@ -128,9 +137,10 @@ async function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_s
     },
     reference_mesh_layer: page.reference_mesh_layer,
     difference_shading_reference_layer: page.difference_shading_reference_layer,
-    load_body_mesh: load_body_mesh === null ? undefined : (imported_meshes, landmark_fits) => load_body_mesh(page.page_name, imported_meshes, landmark_fits),
+    load_body_mesh: load_body_mesh === null ? undefined : (imported_meshes) => load_body_mesh(page.page_name, imported_meshes),
     load_eyeball_mesh: load_eyeball_mesh === null ? undefined : () => load_eyeball_mesh(page.page_name),
     load_layer_reference_meshes,
+    load_imported_meshes: imported_meshes_load_of_page(page.page_name),
     load_layer_measuring_only_meshes,
     default_document_name: page.document_name,
     storage_key_prefix,
@@ -160,6 +170,7 @@ async function start_document_link(document_name: string, active_layer: Layer | 
     view_pose_from_link: view_pose,
     load_reference_mesh: async () => null,
     reference_mesh_layer: null,
+    load_imported_meshes: imported_meshes_load_of_page(document_name),
     default_document_name: document_name,
     storage_key_prefix,
     can_switch_documents: false,

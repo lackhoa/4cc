@@ -51,7 +51,7 @@ import { SET_BONE_NAMES } from "./limb_bone_names";
 import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
-import { BACKGROUND_COLOR, ClipPlane, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_eyeball_stroke_meshes, set_lines_hidden, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
+import { BACKGROUND_COLOR, ClipPlane, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
 // The camera as the contour ribbons read it (the eye the chains are found from, the screen
 // plane they are widened in, the view rays they are pulled along), by value: the camera
@@ -77,13 +77,17 @@ type KeptContourRibbons = { camera: ContourCameraKey; blend: ContourWidthBlend; 
 type WrapRow = { vertex: VertexId; method: MeshProjectionMethod; push_mm: number };
 
 // The loads of one layer's reference bones, one mesh per side: the stored side (+x, the side a
-// mirrored document stores) and the mirrored side. Each takes the document's imported meshes
-// (ImportedMesh), which it draws in place of the reference bones they name, and the
-// document's landmark fits (LandmarkFit), whose warps move the imported meshes.
+// mirrored document stores) and the mirrored side (null = the stored side's mesh is all there
+// is). Each takes the document's imported meshes (ImportedMesh): the reference bones they
+// name, and those bones' other sides, are left out.
 export type LayerReferenceMeshLoads = {
-  stored_side: (imported_meshes: readonly ImportedMesh[], landmark_fits: readonly LandmarkFit[]) => Promise<ReferenceMesh | null>;
-  mirrored_side: (imported_meshes: readonly ImportedMesh[], landmark_fits: readonly LandmarkFit[]) => Promise<ReferenceMesh | null>;
+  stored_side: (imported_meshes: readonly ImportedMesh[]) => Promise<ReferenceMesh | null>;
+  mirrored_side: ((imported_meshes: readonly ImportedMesh[]) => Promise<ReferenceMesh | null>) | null;
 };
+
+// The load of the document's imported meshes of one layer on one side of the midline, as one
+// mesh; the document's landmark fits (LandmarkFit) move them. null = the layer has none.
+export type ImportedMeshesLoad = (layer: Layer, is_mirrored_side: boolean, imported_meshes: readonly ImportedMesh[], landmark_fits: readonly LandmarkFit[]) => Promise<ReferenceMesh | null>;
 
 // What differs between the pages that run the sketchpad.
 export type SketchpadSetup = {
@@ -91,9 +95,8 @@ export type SketchpadSetup = {
   load_reference_mesh: () => Promise<ReferenceMesh | null>;
   // The rest of the body (plan-body-reference-model.md step 3), shown whenever the reference
   // is; undefined = the page has none. Its own mesh, so `reference_mesh` stays the head
-  // alone for wrap_skull_onto_skin. Takes the document's imported meshes, which it leaves out,
-  // and its landmark fits (as LayerReferenceMeshLoads).
-  load_body_mesh?: (imported_meshes: readonly ImportedMesh[], landmark_fits: readonly LandmarkFit[]) => Promise<ReferenceMesh | null>;
+  // alone for wrap_skull_onto_skin. Takes the document's imported meshes, which it leaves out.
+  load_body_mesh?: (imported_meshes: readonly ImportedMesh[]) => Promise<ReferenceMesh | null>;
   // A second mesh shown with the reference while the page's optional `#eyeball_button`
   // is armed (plan-skin-over-skull-study.md Q9); undefined = the page has none.
   load_eyeball_mesh?: () => Promise<ReferenceMesh | null>;
@@ -103,6 +106,11 @@ export type SketchpadSetup = {
   // midline: the mirrored side's is hidden with the mirror picture of the lines ("mirror"
   // switch, mirrored_side_is_drawn_now).
   load_layer_reference_meshes?: Partial<Record<Layer, LayerReferenceMeshLoads>>;
+  // The document's imported meshes of a layer (ImportedMesh). They are part of the drawing:
+  // drawn opaque while that layer's lines are shown, whatever the "ref" button and the
+  // opacity slider say; never in the picture view. Loaded the first time the layer is shown;
+  // undefined = the page leaves them out.
+  load_imported_meshes?: ImportedMeshesLoad;
   // A mesh a layer's shaded patches are measured against (difference_shading.ts) but which
   // is never drawn (drawing_pages.ts layer_measuring_only_meshes): skin-draw's skull layer
   // is measured against the skull + mandible, as on skull-draw. Loaded the first time its
@@ -308,6 +316,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // Not cleared by a reload of the imported meshes: these meshes do not depend on them.
   const layer_measuring_only_mesh_loads_started = new Set<Layer>();
   const layer_measuring_only_meshes = new Map<Layer, ReferenceMesh>();
+  // setup.load_imported_meshes: the layers whose loads (both sides) have started, and the
+  // meshes loaded so far, one map per side. Kept apart from the reference bones above: they
+  // are part of the drawing (visible_imported_meshes).
+  const layer_imported_mesh_loads_started = new Set<Layer>();
+  const layer_imported_meshes_of_stored_side = new Map<Layer, ReferenceMesh>();
+  const layer_imported_meshes_of_mirrored_side = new Map<Layer, ReferenceMesh>();
   // The document's imported meshes and landmark fits the body mesh and the layer meshes were
   // loaded with (imported_meshes_key_of_document, none = []), and a count of the reloads, so
   // a load started for an older list drops its mesh (reload_reference_meshes_when_imported_meshes_change).
@@ -336,6 +350,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // page's meshes alone are not all of it.
     const has_layer_meshes = setup.load_layer_reference_meshes !== undefined && setup.load_layer_reference_meshes[layer] !== undefined;
     if (has_layer_meshes && !layer_reference_mesh_loads_started.has(layer)) return;
+    // The same for its imported meshes.
+    if (setup.load_imported_meshes !== undefined && !layer_imported_mesh_loads_started.has(layer)) return;
     // The same for its measuring-only mesh.
     const has_measuring_only_mesh = setup.load_layer_measuring_only_meshes !== undefined && setup.load_layer_measuring_only_meshes[layer] !== undefined;
     if (has_measuring_only_mesh && !layer_measuring_only_mesh_loads_started.has(layer)) return;
@@ -352,6 +368,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // vertices (for debug_frame_vertex_hash).
   let uploaded_reference_meshes: ReferenceMesh[] = [];
   let uploaded_reference_vertices: Float32Array = new Float32Array(0);
+  // The document's imported meshes whose vertices are on the GPU now (rebuild_imported_mesh).
+  let uploaded_imported_meshes: ReferenceMesh[] = [];
   // The edit overlay's line and triangle vertices last sent to the GPU
   // (upload_edit_overlay), for debug_frame_vertex_hash.
   let uploaded_overlay_line_vertices: Float32Array = new Float32Array(0);
@@ -466,17 +484,19 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (layers_with_eye_on.has(layer)) locked_layers.add(layer);
       else hidden_layers.add(layer);
     }
-    load_reference_meshes_of_shown_layers();
+    load_meshes_of_shown_layers();
   }
   // Starts the load of the reference mesh of each shown layer that has one and is not
   // loaded yet; the frame after it arrives draws it (visible_reference_meshes). The layer's
-  // measuring-only mesh starts with it (load_measuring_only_mesh_of_layer).
-  function load_reference_meshes_of_shown_layers(): void {
+  // imported meshes (load_imported_meshes_of_layer) and its measuring-only mesh
+  // (load_measuring_only_mesh_of_layer) start with it.
+  function load_meshes_of_shown_layers(): void {
     for (const layer of ALL_LAYERS) {
       if (hidden_layers.has(layer)) continue;
-      // Both loads are started here, in one pass, before either can settle: the layer
-      // counts as settled only once both have started (settle_difference_shading_mesh_load).
+      // All the loads are started here, in one pass, before any can settle: the layer
+      // counts as settled only once all have started (settle_difference_shading_mesh_load).
       load_drawn_reference_meshes_of_layer(layer);
+      load_imported_meshes_of_layer(layer);
       load_measuring_only_mesh_of_layer(layer);
     }
   }
@@ -506,19 +526,42 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     layer_reference_mesh_loads_started.add(layer);
     const reload_count_at_start = reference_mesh_reload_count;
     const imported_meshes = tablet_document.imported_meshes ?? [];
-    const landmark_fits = tablet_document.landmark_fits ?? [];
+    // Both loads are counted before either starts, so neither settles the layer alone.
     start_difference_shading_mesh_load(layer);
-    start_difference_shading_mesh_load(layer);
-    void layer_reference_mesh_loads.stored_side(imported_meshes, landmark_fits).then((mesh) => {
+    if (layer_reference_mesh_loads.mirrored_side !== null) start_difference_shading_mesh_load(layer);
+    void layer_reference_mesh_loads.stored_side(imported_meshes).then((mesh) => {
       settle_difference_shading_mesh_load(layer);
       if (reload_count_at_start !== reference_mesh_reload_count) return;
       if (mesh !== null) layer_reference_meshes_of_stored_side.set(layer, mesh);
       request_render();
     });
-    void layer_reference_mesh_loads.mirrored_side(imported_meshes, landmark_fits).then((mesh) => {
+    if (layer_reference_mesh_loads.mirrored_side === null) return;
+    void layer_reference_mesh_loads.mirrored_side(imported_meshes).then((mesh) => {
       settle_difference_shading_mesh_load(layer);
       if (reload_count_at_start !== reference_mesh_reload_count) return;
       if (mesh !== null) layer_reference_meshes_of_mirrored_side.set(layer, mesh);
+      request_render();
+    });
+  }
+  // The document's imported meshes of a layer (setup.load_imported_meshes), both sides, once
+  // per list of imported meshes (reload_reference_meshes_when_imported_meshes_change).
+  function load_imported_meshes_of_layer(layer: Layer): void {
+    if (setup.load_imported_meshes === undefined) return;
+    if (layer_imported_mesh_loads_started.has(layer)) return;
+    layer_imported_mesh_loads_started.add(layer);
+    load_imported_meshes_of_layer_and_side(setup.load_imported_meshes, layer, /* is_mirrored_side */ false, layer_imported_meshes_of_stored_side);
+    load_imported_meshes_of_layer_and_side(setup.load_imported_meshes, layer, /* is_mirrored_side */ true, layer_imported_meshes_of_mirrored_side);
+  }
+  function load_imported_meshes_of_layer_and_side(load_imported_meshes: ImportedMeshesLoad, layer: Layer, is_mirrored_side: boolean, loaded_meshes_of_side: Map<Layer, ReferenceMesh>): void {
+    const reload_count_at_start = reference_mesh_reload_count;
+    start_difference_shading_mesh_load(layer);
+    void load_imported_meshes(layer, is_mirrored_side, tablet_document.imported_meshes ?? [], tablet_document.landmark_fits ?? []).then((mesh) => {
+      settle_difference_shading_mesh_load(layer);
+      if (reload_count_at_start !== reference_mesh_reload_count) return;
+      // No mesh also replaces a loaded one: the document may have lost its imported meshes
+      // (another document opened, an undo).
+      if (mesh === null) loaded_meshes_of_side.delete(layer);
+      else loaded_meshes_of_side.set(layer, mesh);
       request_render();
     });
   }
@@ -526,17 +569,18 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (setup.load_body_mesh === undefined) return;
     const reload_count_at_start = reference_mesh_reload_count;
     start_difference_shading_mesh_load(setup.difference_shading_reference_layer ?? null);
-    void setup.load_body_mesh(tablet_document.imported_meshes ?? [], tablet_document.landmark_fits ?? []).then((mesh) => {
+    void setup.load_body_mesh(tablet_document.imported_meshes ?? []).then((mesh) => {
       settle_difference_shading_mesh_load(setup.difference_shading_reference_layer ?? null);
       if (reload_count_at_start !== reference_mesh_reload_count) return;
       body_mesh = mesh;
       request_render();
     });
   }
-  // The imported meshes are drawn by the body mesh and the layer meshes; when the document's
-  // list differs from the one they were loaded with (a document loaded or taken over, an
-  // undo), they load again; so do they when its landmark fits differ, which move them. Until
-  // then the old meshes stay on screen. A document without imported meshes never reloads.
+  // The document's imported meshes are drawn, and left out of the body mesh and the layers'
+  // reference bones; when the document's list differs from the one these were loaded with (a
+  // document loaded or taken over, an undo), they all load again; so do they when its
+  // landmark fits differ, which move the imported meshes. Until then the old meshes stay on
+  // screen. A document without imported meshes never reloads.
   // The warps are solved in the loads, so once per reload, never per frame.
   function imported_meshes_key_of_document(): string {
     const imported_meshes = tablet_document.imported_meshes ?? [];
@@ -549,7 +593,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     imported_meshes_of_loaded_meshes = imported_meshes_of_document;
     reference_mesh_reload_count++;
     layer_reference_mesh_loads_started.clear();
-    load_reference_meshes_of_shown_layers();
+    layer_imported_mesh_loads_started.clear();
+    load_meshes_of_shown_layers();
     load_body_mesh_with_imported_meshes_of_document();
   }
   set_layers_from_active_layer_and_eyes();
@@ -1079,6 +1124,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (!frame_is_camera_only || !surface_mesh_built_without_hot_patch) timed("frame.surface_mesh", rebuild_surface_mesh);
     set_surface_camera_forward(renderer, camera_basis(camera).forward);
     timed("frame.reference_mesh", rebuild_reference_mesh);
+    timed("frame.imported_mesh", rebuild_imported_mesh);
     timed("frame.edit_overlay", rebuild_edit_overlay);
     const view_projection = camera_view_projection(camera, canvas.width / canvas.height);
     const clip = clip_plane.enabled ? clip_plane : null;
@@ -1909,6 +1955,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       body_mesh,
       layer_meshes_of_stored_side: layer_reference_meshes_of_stored_side,
       layer_meshes_of_mirrored_side: layer_reference_meshes_of_mirrored_side,
+      layer_imported_meshes_of_stored_side,
+      layer_imported_meshes_of_mirrored_side,
       layer_measuring_only_meshes, // measured, never drawn (load_measuring_only_mesh_of_layer)
     };
     const difference_shading_meshes_by_layer = new Map<Layer, DifferenceShadingMeshes>();
@@ -2140,6 +2188,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
   }
 
+  // The mirrored side's bones go with the mirror picture of the lines (mirrored_side_is_drawn_now),
+  // except on a document that is not mirrored: there both sides are drawn lines, so both
+  // sides' bones stay, whatever the "mirror" switch says.
+  function mirrored_side_bones_are_shown(): boolean {
+    return tablet_document.is_mirrored_across_midline !== true || mirrored_side_is_drawn_now();
+  }
+
   // The meshes the reference shows now, in draw order.
   function visible_reference_meshes(): ReferenceMesh[] {
     if (!reference_visible) return [];
@@ -2150,17 +2205,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (setup.reference_mesh_layer !== null) page_meshes_are_shown = !hidden_layers.has(setup.reference_mesh_layer);
     if (page_meshes_are_shown && reference_mesh !== null) meshes.push(reference_mesh);
     if (page_meshes_are_shown && body_mesh !== null) meshes.push(body_mesh);
-    // A layer's reference bones go with its lines: drawn while the layer is not hidden. The
-    // mirrored side's bones go with the mirror picture of the lines (mirrored_side_is_drawn_now),
-    // except on a document that is not mirrored: there both sides are drawn lines, so both
-    // sides' bones stay, whatever the "mirror" switch says.
-    const mirrored_side_bones_are_shown = tablet_document.is_mirrored_across_midline !== true || mirrored_side_is_drawn_now();
+    // A layer's reference bones go with its lines: drawn while the layer is not hidden.
     for (const layer of ALL_LAYERS) {
       if (hidden_layers.has(layer)) continue;
       const stored_side_mesh = layer_reference_meshes_of_stored_side.get(layer);
       if (stored_side_mesh !== undefined) meshes.push(stored_side_mesh);
       const mirrored_side_mesh = layer_reference_meshes_of_mirrored_side.get(layer);
-      if (mirrored_side_bones_are_shown && mirrored_side_mesh !== undefined) meshes.push(mirrored_side_mesh);
+      if (mirrored_side_bones_are_shown() && mirrored_side_mesh !== undefined) meshes.push(mirrored_side_mesh);
     }
     const eyeballs_are_shown = page_meshes_are_shown && eyeball_visible;
     if (eyeballs_are_shown && eyeball_mesh !== null) meshes.push(eyeball_mesh);
@@ -2181,6 +2232,33 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       uploaded_reference_meshes = meshes;
     }
     set_reference_model_shading(renderer, camera_basis(camera).forward, reference_alpha);
+  }
+
+  // The document's imported meshes shown now, in draw order. They are part of the drawing:
+  // they go with their layer's lines, not with the "ref" button.
+  function visible_imported_meshes(): ReferenceMesh[] {
+    if (is_picture_view) return [];
+    const meshes: ReferenceMesh[] = [];
+    for (const layer of ALL_LAYERS) {
+      if (hidden_layers.has(layer)) continue;
+      const stored_side_mesh = layer_imported_meshes_of_stored_side.get(layer);
+      if (stored_side_mesh !== undefined) meshes.push(stored_side_mesh);
+      const mirrored_side_mesh = layer_imported_meshes_of_mirrored_side.get(layer);
+      if (mirrored_side_bones_are_shown() && mirrored_side_mesh !== undefined) meshes.push(mirrored_side_mesh);
+    }
+    return meshes;
+  }
+
+  // Like rebuild_reference_mesh, for the document's imported meshes, which are always opaque.
+  function rebuild_imported_mesh(): void {
+    const meshes = visible_imported_meshes();
+    const meshes_changed = meshes.length !== uploaded_imported_meshes.length
+      || meshes.some((mesh, index) => mesh !== uploaded_imported_meshes[index]);
+    if (meshes_changed) {
+      set_imported_model_vertices(renderer, reference_vertices_from_meshes(meshes));
+      uploaded_imported_meshes = meshes;
+    }
+    set_imported_model_camera_forward(renderer, camera_basis(camera).forward);
   }
 
   function rebuild_edit_overlay(): void {
@@ -5755,6 +5833,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }),
     // The triangle count of each reference mesh on the GPU now, in draw order (visible_reference_meshes).
     debug_uploaded_reference_mesh_triangle_counts: () => uploaded_reference_meshes.map((mesh) => mesh.triangle_colors.length),
+    // The same for the document's imported meshes (visible_imported_meshes).
+    debug_uploaded_imported_mesh_triangle_counts: () => uploaded_imported_meshes.map((mesh) => mesh.triangle_colors.length),
     // The item under the pen as the last frame resolved it (null on a camera-only frame).
     debug_hot_item: () => hot_item,
     // The next surface mesh goes up whole (so a check can compare a frame drawn from the

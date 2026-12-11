@@ -59,6 +59,9 @@ export type DifferenceShadingReferences = {
   body_mesh: ReferenceMesh | null;
   layer_meshes_of_stored_side: ReadonlyMap<Layer, ReferenceMesh>;
   layer_meshes_of_mirrored_side: ReadonlyMap<Layer, ReferenceMesh>;
+  // The document's imported meshes of each layer (SketchpadSetup.load_imported_meshes).
+  layer_imported_meshes_of_stored_side: ReadonlyMap<Layer, ReferenceMesh>;
+  layer_imported_meshes_of_mirrored_side: ReadonlyMap<Layer, ReferenceMesh>;
   // Meshes a layer is measured against but that the page never draws
   // (SketchpadSetup.load_layer_measuring_only_meshes): skin-draw's skull layer is measured
   // against the skull + mandible + upper teeth, which skull-draw has as its reference mesh, so
@@ -74,10 +77,11 @@ export type DifferenceShadingMeshes = { stored_side: ReferenceMesh[]; mirrored_s
 // on both sides; so do a layer's own meshes, both of them, on both sides: the nearest one
 // wins, and a far one costs little (surface_difference_mm asks the nearest box first).
 // A layer's "stored side" mesh is not always the stored side alone: on skin-draw the skull
-// layer's stored-side mesh holds the trunk's reference bones of both sides (and the midline
-// imported bones, which have no mirrored-side copy), its mirrored-side mesh only the
-// imported bones of that side. On a document that is not mirrored the stored side has the
-// patches of both sides anyway. A mesh with no triangles is left out (nothing to measure to).
+// layer's stored-side mesh holds the trunk's reference bones of both sides. On a document
+// that is not mirrored the stored side has the patches of both sides anyway. A mesh with no
+// triangles is left out (nothing to measure to).
+// The document's imported meshes of the layer count too, but only beside the page's own
+// reference for that layer: a page without one (a document link) measures nothing.
 // A layer's measuring-only mesh counts on both sides too, like its drawn meshes; it is last
 // in the list, so the order stays the same frame to frame (the colour cache compares lists
 // in order).
@@ -89,9 +93,14 @@ export function difference_shading_meshes_of_layer(references: DifferenceShading
   }
   const stored_side_mesh = references.layer_meshes_of_stored_side.get(layer);
   const mirrored_side_mesh = references.layer_meshes_of_mirrored_side.get(layer);
+  const imported_mesh_of_stored_side = references.layer_imported_meshes_of_stored_side.get(layer);
+  const imported_mesh_of_mirrored_side = references.layer_imported_meshes_of_mirrored_side.get(layer);
   const measuring_only_mesh = references.layer_measuring_only_meshes.get(layer);
   if (stored_side_mesh !== undefined) both_sides.push(stored_side_mesh);
   if (mirrored_side_mesh !== undefined) both_sides.push(mirrored_side_mesh);
+  const page_has_reference_for_layer = both_sides.length > 0;
+  if (page_has_reference_for_layer && imported_mesh_of_stored_side !== undefined) both_sides.push(imported_mesh_of_stored_side);
+  if (page_has_reference_for_layer && imported_mesh_of_mirrored_side !== undefined) both_sides.push(imported_mesh_of_mirrored_side);
   if (measuring_only_mesh !== undefined) both_sides.push(measuring_only_mesh);
   const has_triangles = (mesh: ReferenceMesh): boolean => mesh.triangle_positions.length > 0;
   // A mesh with a measuring copy (the outer wall only, ReferenceMesh measuring_mesh) is

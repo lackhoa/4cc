@@ -228,6 +228,8 @@ export type LineRenderer = {
   // The reference model: drawn first (depth writes on) when opaque, by
   // draw_reference_model_translucent in the caller's blended pass when not.
   reference: ReferenceModel;
+  // The document's imported meshes: part of the drawing, drawn opaque right after the reference.
+  imported_model: ReferenceModel;
   stroke_buffer: WebGLBuffer; // committed stroke ribbons, triangle list
   stroke_buffer_capacity_bytes: number; // see upload_into_growing_buffer
   stroke_vertex_count: number;
@@ -340,6 +342,7 @@ export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
     u_clip_plane: gl.getUniformLocation(program, "u_clip_plane")!,
     u_clip_enabled: gl.getUniformLocation(program, "u_clip_enabled")!,
     reference: create_reference_model(gl),
+    imported_model: create_reference_model(gl),
     stroke_buffer: gl.createBuffer()!,
     stroke_buffer_capacity_bytes: 0,
     stroke_vertex_count: 0,
@@ -494,7 +497,17 @@ export function create_reference_model(gl: WebGLRenderingContext): ReferenceMode
 // vertices: the reference.ts FLOATS_PER_REFERENCE_VERTEX triangle list of every mesh shown;
 // empty array hides the reference. Uploaded once, kept until the next call.
 export function set_reference_model_vertices(renderer: LineRenderer, vertices: Float32Array): void {
-  const model = renderer.reference;
+  upload_model_vertices(renderer.reference, vertices);
+  console.log(`reference model: uploaded ${renderer.reference.vertex_count / 3} triangles`);
+}
+
+// The same for the document's imported meshes, which render_frame always draws opaque.
+export function set_imported_model_vertices(renderer: LineRenderer, vertices: Float32Array): void {
+  upload_model_vertices(renderer.imported_model, vertices);
+  console.log(`imported model: uploaded ${renderer.imported_model.vertex_count / 3} triangles`);
+}
+
+function upload_model_vertices(model: ReferenceModel, vertices: Float32Array): void {
   const gl = model.gl;
   gl.bindBuffer(gl.ARRAY_BUFFER, model.vertex_buffer);
   gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
@@ -514,13 +527,17 @@ export function set_reference_model_vertices(renderer: LineRenderer, vertices: F
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, model.index_buffer);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, model.sorted_indices.byteLength, gl.DYNAMIC_DRAW);
   model.sorted_eye = null;
-  console.log(`reference model: uploaded ${triangle_count} triangles`);
 }
 
 // The headlight direction and the opacity of the next draw of the reference.
 export function set_reference_model_shading(renderer: LineRenderer, camera_forward: V3, alpha: number): void {
   renderer.reference.camera_forward = camera_forward;
   renderer.reference.alpha = alpha;
+}
+
+// The headlight direction of the next draw of the imported meshes.
+export function set_imported_model_camera_forward(renderer: LineRenderer, camera_forward: V3): void {
+  renderer.imported_model.camera_forward = camera_forward;
 }
 
 function sort_reference_model(model: ReferenceModel, eye: V3): void {
@@ -962,6 +979,10 @@ export function render_frame(renderer: LineRenderer, view_projection: Mat4, clip
 
   if (renderer.reference.vertex_count > 0 && renderer.reference.alpha >= 1) {
     draw_reference_model_opaque(renderer.reference, view_projection, clip);
+    gl.useProgram(renderer.program);
+  }
+  if (renderer.imported_model.vertex_count > 0) {
+    draw_reference_model_opaque(renderer.imported_model, view_projection, clip);
     gl.useProgram(renderer.program);
   }
 
