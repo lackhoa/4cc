@@ -14,6 +14,7 @@ export type SelectionSnapshot = {
   vertex: VertexId | null;
   extra_vertex: VertexId | null;
   patch: number | null; // index into tablet_document.patches
+  extra_patch: number | null; // a second one, index too
   hot:
     | { kind: "stroke"; stroke_id: StrokeId }
     | { kind: "handle"; key: "p1" | "p2" }
@@ -100,6 +101,9 @@ export function describe_selection(tablet_document: TabletDocument, selection: S
   }
   if (selection.patch !== null) {
     lines.push(`patch ${selection.patch}  lines ${tablet_document.patches[selection.patch].strokes.join(" ")}`);
+  }
+  if (selection.extra_patch !== null) {
+    lines.push(`+ patch ${selection.extra_patch}  lines ${tablet_document.patches[selection.extra_patch].strokes.join(" ")}`);
   }
   if (lines.length === 0) lines.push("nothing selected");
   const hot = selection.hot;

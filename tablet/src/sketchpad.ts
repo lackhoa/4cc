@@ -22,7 +22,7 @@ import { begin_history_step, cancel_history_step, clear_history, create_history_
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
 import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
 import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_merge";
-import { merge_patches_across_lines, merge_patches_refusal_reason } from "./patch_merge";
+import { lines_between_patches, merge_patches_across_lines, merge_patches_refusal_reason, merge_two_patches_refusal_reason } from "./patch_merge";
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
 import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
@@ -616,8 +616,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // Patch selection (plan-patch-subcurve-boundary.md Q9-Q11): a tap on a fill
   // that hit no vertex and no stroke. Index into tablet_document.patches
   // (patches have no ids); exclusive with the stroke and vertex selections.
-  // Only `del` acts on it. Cleared wherever the others are.
+  // Cleared wherever the others are.
   let selected_patch: number | null = null;
+  // Second patch: ctrl-tap on another fill while one is selected. Never set without
+  // selected_patch, and cleared wherever that is. Index too.
+  let extra_patch: number | null = null;
   // The side the selection is shown on (plan-tablet-select-mirrored-side Q2): true when the
   // last tap that selected something hit a mirrored picture. The selection itself is the
   // stored items either way. Set by select_tap_target; a tap on an item with no mirrored
@@ -1186,6 +1189,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       vertex: selected_vertex,
       extra_vertex: extra_vertex,
       patch: selected_patch,
+      extra_patch: extra_patch,
       hot: hot_item,
     });
   }
@@ -1262,7 +1266,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       const selected_ids = new Set(selected_strokes());
       for (const stroke of tablet_document.strokes) if (selected_ids.has(stroke.id)) add_name(stroke.converted_from_reference_bone);
     }
-    if (selected_patch !== null) add_name(tablet_document.patches[selected_patch].converted_from_reference_bone);
+    for (const patch of selected_patches()) add_name(patch.converted_from_reference_bone);
     if (has_unnamed) names.push(null);
     return names;
   }
@@ -1311,13 +1315,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const stroke_ids = tablet_document.strokes.filter((stroke) => stroke.converted_from_reference_bone === bone_name).map((stroke) => stroke.id);
     if (stroke_ids.length === 0) return;
     selected_patch = null;
+    extra_patch = null;
     selected_vertex = null;
     extra_vertex = null;
     edit_state = begin_edit_state(stroke_ids[0]);
     extra_selection = stroke_ids.slice(1);
     request_render();
   }
-  // Gives the selected lines and patch the bone name `bone_name`, or with null no bone name
+  // Gives the selected lines and patches the bone name `bone_name`, or with null no bone name
   // and is_set_to_no_bone (the automatic naming then leaves them alone). One undo step; its end
   // (end_edit_step) marks the bones that lost or gained a piece "edited by hand".
   // A patch that lists a changed line, not itself selected, follows its lines: it gets the
@@ -1334,19 +1339,19 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       }
     };
     const stroke_ids = new Set(selected_strokes());
-    const patch = selected_patch === null ? null : tablet_document.patches[selected_patch];
+    const patches = selected_patches();
     begin_history_step(history, tablet_document);
     for (const stroke of tablet_document.strokes) if (stroke_ids.has(stroke.id)) set_piece(stroke);
-    if (patch !== null) set_piece(patch);
+    for (const patch of patches) set_piece(patch);
     const stroke_by_id_now = new Map(tablet_document.strokes.map((stroke) => [stroke.id, stroke]));
     for (const other_patch of tablet_document.patches) {
-      if (other_patch === patch || !other_patch.strokes.some((stroke_id) => stroke_ids.has(stroke_id))) continue;
+      if (patches.includes(other_patch) || !other_patch.strokes.some((stroke_id) => stroke_ids.has(stroke_id))) continue;
       const lines = other_patch.strokes.map((stroke_id) => stroke_by_id_now.get(stroke_id)!);
       const all_carry_the_name = bone_name !== null && lines.every((line) => line.converted_from_reference_bone === bone_name);
       const all_set_to_no_bone = bone_name === null && lines.every((line) => line.is_set_to_no_bone === true);
       if (all_carry_the_name || all_set_to_no_bone) set_piece(other_patch);
     }
-    const pieces = [...[...stroke_ids].map((stroke_id) => `stroke ${stroke_id}`), ...(patch === null ? [] : [`patch ${patch.id}`])];
+    const pieces = [...[...stroke_ids].map((stroke_id) => `stroke ${stroke_id}`), ...patches.map((patch) => `patch ${patch.id}`)];
     end_edit_step(`set bone ${bone_name ?? NO_BONE} on ${pieces.join(" ")}`);
     request_render();
   }
@@ -1943,7 +1948,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       // (plan-tablet-select-mirrored-side Q3). A marked side is drawn shaded in the marked
       // color; selected wins the color, then hot.
       const has_mirrored_picture = patch_mirrored_picture_is_drawn(patch);
-      const is_selected = index === selected_patch;
+      const is_selected = index === selected_patch || index === extra_patch;
       const selected_side_is_mirrored = selected_patch_is_shown_mirrored(patch);
       const is_hot = index === hot_patch;
       const is_pin_host = selected_vertex_surface_pin !== null && selected_vertex_surface_pin.patch === patch.id;
@@ -2422,6 +2427,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function select_stroke_by_tap(picked: StrokeId, multi: boolean): void {
     if (!multi) {
       selected_patch = null;
+      extra_patch = null;
       selected_vertex = null;
       extra_vertex = null;
       extra_selection = [];
@@ -2445,7 +2451,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // or vertex and keeps the rest, the other kinds included
   // (plan-sketchpad-pin-vertex-to-selected-line.md Q1, and the patch since
   // plan-sketchpad-pin-vertex-to-selected-surface.md Q1). Vertices: two at most;
-  // patches: one.
+  // patches: two at most.
   // The side of the tap becomes the side of the whole selection, ctrl-taps included,
   // unless the tapped item has no mirrored picture (plan-tablet-select-mirrored-side Q2).
   function select_tap_target(target: TapTarget, multi: boolean): void {
@@ -2474,6 +2480,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         edit_state = null;
         extra_selection = [];
         selected_patch = null;
+        extra_patch = null;
         selected_vertex = target.vertex;
         extra_vertex = null;
         break;
@@ -2488,9 +2495,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         break;
       case "patch":
         if (multi) {
-          // Ctrl-tap on a patch's fill sets / clears the patch, the lines and
-          // vertices stay (surface plan Q1).
-          selected_patch = selected_patch === target.patch ? null : target.patch;
+          // Ctrl-tap on a patch's fill adds / drops the patch, the lines and
+          // vertices stay (surface plan Q1). Two at most, as for vertices.
+          if (selected_patch === null) {
+            selected_patch = target.patch;
+          } else if (target.patch === selected_patch) {
+            selected_patch = extra_patch;
+            extra_patch = null;
+          } else {
+            extra_patch = extra_patch === target.patch ? null : target.patch;
+          }
           break;
         }
         edit_state = null;
@@ -2498,6 +2512,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         selected_vertex = null;
         extra_vertex = null;
         selected_patch = target.patch;
+        extra_patch = null;
         break;
       case "nothing":
         edit_state = null;
@@ -2505,9 +2520,18 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         selected_vertex = null;
         extra_vertex = null;
         selected_patch = null;
+        extra_patch = null;
         selection_is_on_mirrored_side = false;
         break;
     }
+  }
+
+  // The selected patches: none, one or two.
+  function selected_patches(): Patch[] {
+    const patches: Patch[] = [];
+    if (selected_patch !== null) patches.push(tablet_document.patches[selected_patch]);
+    if (extra_patch !== null) patches.push(tablet_document.patches[extra_patch]);
+    return patches;
   }
 
   // Whether the tapped vertex, line or patch is also drawn on the mirrored side. A handle
@@ -2698,6 +2722,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const copies = duplicate_strokes(tablet_document, strokes, world_shift);
     end_edit_step(`duplicate strokes ${strokes.join(" ")}`);
     selected_patch = null;
+    extra_patch = null;
     selected_vertex = null;
     extra_vertex = null;
     edit_state = begin_edit_state(copies.get(edit_state.stroke_id)!);
@@ -2723,7 +2748,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     is_mirrored_side: boolean;
     selection_before: {
       primary: StrokeId | null; extra_selection: StrokeId[]; selected_vertex: VertexId | null;
-      extra_vertex: VertexId | null; selected_patch: number | null; on_mirrored_side: boolean;
+      extra_vertex: VertexId | null; selected_patch: number | null; extra_patch: number | null; on_mirrored_side: boolean;
     };
     // Set at pen down, null while the pen is up or (with the pen down) while it looks along
     // the normal: then the first ray that sees the normal sets it, so nothing jumps.
@@ -2748,12 +2773,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (edit_state !== null) {
       stroke_ids = selected_strokes();
       is_mirrored_side = selected_stroke_is_shown_mirrored(stroke_by_id(tablet_document, edit_state.stroke_id));
-    } else if (selected_patch !== null && selected_patch < tablet_document.patches.length) {
+    } else if (selected_patch !== null && extra_patch === null && selected_patch < tablet_document.patches.length) {
       const patch = tablet_document.patches[selected_patch];
       stroke_ids = [...patch.strokes];
       is_mirrored_side = selected_patch_is_shown_mirrored(patch);
     } else {
-      show_change_notice("extrude: select the lines of a closed loop, or a patch");
+      show_change_notice("extrude: select the lines of a closed loop, or one patch");
       return;
     }
     const found = loop_to_extrude(tablet_document, stroke_ids);
@@ -2769,7 +2794,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     const selection_before = {
       primary: edit_state === null ? null : edit_state.stroke_id, extra_selection: [...extra_selection], selected_vertex,
-      extra_vertex, selected_patch, on_mirrored_side: selection_is_on_mirrored_side,
+      extra_vertex, selected_patch, extra_patch, on_mirrored_side: selection_is_on_mirrored_side,
     };
     const loop_stroke_ids = found.loop.map((oriented) => oriented.stroke.id);
     begin_history_step(history, tablet_document);
@@ -2782,6 +2807,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // The new loop is the selection, the copy of the primary line its primary.
     const primary_index = edit_state === null ? 0 : Math.max(0, loop_stroke_ids.indexOf(edit_state.stroke_id));
     selected_patch = null;
+    extra_patch = null;
     selected_vertex = null;
     extra_vertex = null;
     set_armed_tool(null);
@@ -2811,6 +2837,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     selected_vertex = before.selected_vertex;
     extra_vertex = before.extra_vertex;
     selected_patch = before.selected_patch;
+    extra_patch = before.extra_patch;
     selection_is_on_mirrored_side = before.on_mirrored_side;
     show_change_notice("extrude given up");
     request_render();
@@ -2986,8 +3013,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_armed_tool("line");
     line_start_vertex = selected_vertex;
   });
-  // Merge (plan-merge-patches-and-one-word-merge.md): one button for the two merges,
-  // whichever the selection is: two points, or two lines.
+  // Merge (plan-merge-patches-and-one-word-merge.md): one button for the three merges,
+  // whichever the selection is: two points, two lines, or two patches
+  // (plan-select-and-merge-patches.md Q1).
   // Two points: with two vertices selected (tap A, ctrl-tap B), A is merged into B:
   // A's stroke ends move onto B, B stays where it is and takes the selection.
   // Hidden when the pair is refused (see vertex_can_merge_into).
@@ -3010,20 +3038,33 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     extra_vertex = null;
     request_render();
   }
-  // The merge button shows for a mergeable pair of points or for two lines (refresh_lock_buttons).
+  // The merge button shows for a mergeable pair of points, for two lines or for two patches
+  // (refresh_lock_buttons).
   function merge_fits_selection(): boolean {
-    return selected_point_pair_to_merge() !== null || single_extra_stroke() !== null;
+    return selected_point_pair_to_merge() !== null || single_extra_stroke() !== null || selected_patch_pair_to_merge() !== null;
   }
-  // The merge button and its hotkey: merge the two points, else the two lines. A refused
-  // line merge says why (the greyed button's tooltip, and a notice for the hotkey).
+  // Why the merge button is greyed, or null: the points are never refused while it shows.
+  function selected_merge_refusal_reason(): string | null {
+    if (selected_point_pair_to_merge() !== null) return null;
+    const patch_pair = selected_patch_pair_to_merge();
+    if (patch_pair !== null) return selected_patch_pair_merge_refusal_reason(patch_pair);
+    return selected_lines_merge_refusal_reason();
+  }
+  // The merge button and its hotkey: merge the two points, else the two lines or the two
+  // patches. A refused merge says why (the greyed button's tooltip, and a notice for the hotkey).
   function merge_selected(): void {
     if (selected_point_pair_to_merge() !== null) {
       merge_selected_points();
       return;
     }
-    const refusal = selected_lines_merge_refusal_reason();
+    const refusal = selected_merge_refusal_reason();
     if (refusal !== null) {
       show_change_notice(`no merge: ${refusal}`);
+      return;
+    }
+    const patch_pair = selected_patch_pair_to_merge();
+    if (patch_pair !== null) {
+      merge_patch_pair(patch_pair);
       return;
     }
     merge_selected_lines();
@@ -3083,16 +3124,45 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // changes. While a gesture is under way (history.pending) the last answer stands.
   let merge_patches_refusal_cache: { key: string; snapshot: string | undefined; reason: string | null } | null = null;
   function selected_merge_patches_refusal_reason(): string | null {
+    return cached_merge_patches_refusal_reason(`lines ${selected_strokes().join(",")}`, () => merge_patches_refusal_reason(tablet_document, selected_strokes()));
+  }
+  // `selection_key`: what is to be merged, as text.
+  function cached_merge_patches_refusal_reason(selection_key: string, find_refusal_reason: () => string | null): string | null {
     const key = [
-      selected_strokes().join(","), history.position, history.entries.length,
+      selection_key, history.position, history.entries.length,
       tablet_document.next_stroke_id, tablet_document.next_patch_id, tablet_document.strokes.length, tablet_document.patches.length,
     ].join("|");
     const snapshot = history.entries[history.position]?.snapshot;
     const cache = merge_patches_refusal_cache;
     if (cache !== null && cache.key === key && (history.pending !== null || cache.snapshot === snapshot)) return cache.reason;
-    const reason = merge_patches_refusal_reason(tablet_document, selected_strokes());
+    const reason = find_refusal_reason();
     merge_patches_refusal_cache = { key, snapshot, reason };
     return reason;
+  }
+
+  // Two patches and nothing else selected: the merge button merges them across the lines
+  // between them, as "merge patches" does with those lines selected.
+  type PatchPair = { patch_a: Patch; patch_b: Patch };
+  function selected_patch_pair_to_merge(): PatchPair | null {
+    if (edit_state !== null || selected_vertex !== null) return null;
+    const patches = selected_patches();
+    if (patches.length !== 2) return null;
+    return { patch_a: patches[0], patch_b: patches[1] };
+  }
+  function selected_patch_pair_merge_refusal_reason(pair: PatchPair): string | null {
+    return cached_merge_patches_refusal_reason(`patches ${pair.patch_a.id},${pair.patch_b.id}`, () => merge_two_patches_refusal_reason(tablet_document, pair.patch_a, pair.patch_b));
+  }
+  function merge_patch_pair(pair: PatchPair): void {
+    reset_blink_before_edit();
+    begin_history_step(history, tablet_document);
+    const merged = merge_patches_across_lines(tablet_document, lines_between_patches(tablet_document, pair.patch_a, pair.patch_b));
+    end_edit_step(`merge patches ${pair.patch_a.id} ${pair.patch_b.id}`);
+    if (merged === null) return;
+    // The new patch is selected.
+    const merged_patch_index = tablet_document.patches.findIndex((patch) => patch.id === merged.merged_patch_ids[0]);
+    selected_patch = merged_patch_index < 0 ? null : merged_patch_index;
+    extra_patch = null;
+    request_render();
   }
   merge_patches_button.addEventListener("click", () => {
     if (!merge_patches_fits_selection()) return;
@@ -3113,6 +3183,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     edit_state = null;
     extra_selection = [];
     selected_patch = null;
+    extra_patch = null;
     request_render();
   });
 
@@ -3254,7 +3325,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // moves its pin. Done by the pin button, not when the pair is refused (Q5).
   // Both stay selected (Q6).
   function selected_pin_to_surface_pair(): { vertex: VertexId; patch_index: number } | null {
-    if (selected_patch === null || selected_vertex === null || extra_vertex !== null) return null;
+    if (selected_patch === null || extra_patch !== null || selected_vertex === null || extra_vertex !== null) return null;
     const patch = tablet_document.patches[selected_patch];
     if (patch === undefined || !vertex_can_pin_to_selected_surface(tablet_document, selected_vertex, patch)) return null;
     // A patch's sub-curve ends at its current line pin.
@@ -4067,6 +4138,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     selected_vertex = null;
     extra_vertex = null;
     selected_patch = null;
+    extra_patch = null;
     set_armed_tool(null);
     request_render();
   }
@@ -4423,10 +4495,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_button_availability(
       delete_button, !patch_and_other_selected && (selected_patch !== null || (line_or_vertex_selected && !vertex_and_line_selected)), delete_lock_reason, true,
     );
-    // Merge: two points (never refused while shown), or two lines (greyed when refused).
+    // Merge: two points (never refused while shown), two lines or two patches (greyed when refused).
     const merge_started_ms = performance.now();
-    const merges_points = selected_point_pair_to_merge() !== null;
-    set_button_availability(merge_button, merge_fits_selection(), merges_points ? null : selected_lines_merge_refusal_reason());
+    set_button_availability(merge_button, merge_fits_selection(), selected_merge_refusal_reason());
     const merge_patches_fits = merge_patches_fits_selection();
     set_button_availability(merge_patches_button, merge_patches_fits, merge_patches_fits ? selected_merge_patches_refusal_reason() : null);
     add_frame_timing("buttons.lock.merge", merge_started_ms);
@@ -4460,11 +4531,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (selected_patch !== null && (edit_state !== null || selected_vertex !== null)) return; // which is meant is unclear (surface plan Q2)
     if (selected_patch !== null) {
       begin_history_step(history, tablet_document);
-      const deleted = tablet_document.patches[selected_patch];
-      tablet_document.patches.splice(selected_patch, 1);
+      const deleted = selected_patches();
+      for (const patch of deleted) tablet_document.patches.splice(tablet_document.patches.indexOf(patch), 1);
       drop_surface_pins_of_missing_patches(tablet_document); // its points on surface become free vertices
-      end_edit_step(`delete patch [${deleted.strokes.join(" ")}]`);
+      end_edit_step(`delete ${deleted.map((patch) => `patch [${patch.strokes.join(" ")}]`).join(" ")}`);
       selected_patch = null;
+      extra_patch = null;
       request_render();
       return;
     }
@@ -4917,8 +4989,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
   }
   function merge_if_it_fits_selection(): void {
-    // Only while the merge button is shown (a mergeable pair of vertices or two lines
-    // are selected, in style mode too; a refused line merge says why).
+    // Only while the merge button is shown (a mergeable pair of vertices, two lines or two
+    // patches are selected, in style mode too; a refused merge says why).
     if (merge_fits_selection()) merge_selected();
   }
   const hotkey_actions: Record<HotkeyAction, (event: KeyboardEvent) => void> = {
@@ -5164,6 +5236,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     edit_state = stroke_ids.length === 0 ? null : begin_edit_state(stroke_ids[0]);
     extra_selection = stroke_ids.slice(1);
     selected_patch = null;
+    extra_patch = null;
     if (linked_selection.patch_id !== null) {
       const patch_index = tablet_document.patches.findIndex((patch) => patch.id === linked_selection.patch_id);
       if (patch_index >= 0 && patch_layer(tablet_document.patches[patch_index], tablet_document) === active_layer) selected_patch = patch_index;
@@ -5205,6 +5278,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     selected_vertex = null;
     extra_vertex = null;
     selected_patch = null;
+    extra_patch = null;
     set_armed_tool(null);
     refresh_layer_panel();
     request_render();
@@ -5307,6 +5381,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     selected_vertex = null;
     extra_vertex = null;
     selected_patch = null;
+    extra_patch = null;
     set_armed_tool(null);
     clear_history(history); // history is per-document (Q5)
     // Same as at startup: no input while the new file is on its way. An edit made then went

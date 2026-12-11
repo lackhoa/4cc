@@ -1,7 +1,8 @@
 // Merge patches across lines (plan-merge-patches-and-one-word-merge.md Q1, Q3, Q5 option A):
 // each selected line that has a patch on both sides goes, and the two patches beside it
 // become one. A ring of lines between two rows of patches is one selection: every pair
-// across the ring merges, and the lengthwise lines stay.
+// across the ring merges, and the lengthwise lines stay. The lines can also be found from
+// the two patches that are to become one (lines_between_patches).
 //
 // All or nothing: merge_patches_refusal_reason runs the whole merge on a copy of the
 // document first, and refuses (in plain words, as stroke_merge_refusal_reason does) when any line
@@ -351,6 +352,26 @@ export function merge_patches_across_lines(tablet_document: TabletDocument, line
   if (trial.refusal_reason !== null || trial.merged === null) return null;
   copy_document_into(tablet_document, trial.trial_document);
   return trial.merged;
+}
+
+// The lines that go when two patches become one: each line that both run along the same
+// piece of. A line that they run along end to end (a long outline line) is not one: the
+// merged patch runs along both pieces. Empty when the two do not touch along a line.
+export function lines_between_patches(tablet_document: TabletDocument, patch_a: Patch, patch_b: Patch): StrokeId[] {
+  return patch_a.strokes.filter((line_id) => {
+    if (!patch_b.strokes.includes(line_id)) return false;
+    const line = stroke_by_id(tablet_document, line_id);
+    const piece_a = line_piece_used_by_patch(tablet_document, patch_a, line);
+    const piece_b = line_piece_used_by_patch(tablet_document, patch_b, line);
+    return piece_a.start.t < piece_b.end.t && piece_b.start.t < piece_a.end.t;
+  });
+}
+
+// Why two patches cannot become one, or null when they may.
+export function merge_two_patches_refusal_reason(tablet_document: TabletDocument, patch_a: Patch, patch_b: Patch): string | null {
+  const lines = lines_between_patches(tablet_document, patch_a, patch_b);
+  if (lines.length === 0) return "the two patches do not touch along a line";
+  return merge_patches_refusal_reason(tablet_document, lines);
 }
 
 type TrialMerge = { refusal_reason: string | null; trial_document: TabletDocument; merged: PatchesMergedAcrossLines | null };
