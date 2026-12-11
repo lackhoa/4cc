@@ -1242,7 +1242,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   set_bone_select.addEventListener("change", () => {
     const picked = set_bone_select.value;
     set_bone_select.value = SET_BONE_PROMPT;
-    // Off the select, so the keys (ctrl+z) go to the canvas again.
+    // Off the select, so the keys go to the canvas again.
     set_bone_select.blur();
     if (picked === SET_BONE_PROMPT) return;
     set_bone_of_selection(picked === NO_BONE ? null : picked);
@@ -2887,7 +2887,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }, true);
   // Any key but a lone modifier gives it up too, and does nothing else (Escape included:
   // the selection goes back to the one before the press, not to nothing).
-  // A held key's repeats are swallowed without giving up (holding E would otherwise undo
+  // A held key's repeats are swallowed without giving up (holding the extrude hotkey would otherwise undo
   // its own press). A browser chord (Ctrl+R) or an F key still does what the browser does.
   window.addEventListener("keydown", (event) => {
     if (extrude_wait === null || !owns_keyboard()) return;
@@ -4070,7 +4070,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_armed_tool(null);
     request_render();
   }
-  // While extrude waits for its drag, an undo (ctrl-z or the undo button), a redo or a
+  // While extrude waits for its drag, an undo (its hotkey or button), a redo or a
   // jump in the history panel only gives the extrude up.
   function perform_undo(): void {
     if (extrude_wait !== null) return cancel_extrude();

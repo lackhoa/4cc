@@ -23,7 +23,8 @@ export type HotkeyAction =
   | NudgeAction;
 
 // A nudge reads shift (a bigger step) and ctrl (inside the line's plane) itself, so its keys
-// are written without them, and work with them held too.
+// are written without them, and work with them held too. Do not bind another action to ctrl
+// or shift + a nudge key: it would take that press from the nudge.
 export type NudgeAction =
   | "nudge_left"
   | "nudge_right"
@@ -47,7 +48,7 @@ export const keymap: Record<HotkeyAction, Hotkey[]> = {
   extrude: ["e"],
   toggle_always_drawn: ["k"],
   toggle_style: ["w"],
-  delete: ["d", "delete", "backspace"],
+  delete: ["d", "delete", "backspace"], // a Mac keyboard's "delete" is backspace
   unselect_all: ["escape"],
 
   undo: ["ctrl+z"],
