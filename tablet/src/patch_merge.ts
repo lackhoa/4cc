@@ -21,7 +21,7 @@
 
 import { Patch, PatchId, Stroke, StrokeId, TabletDocument, VertexId, add_patch, delete_stroke, drop_surface_pins_of_missing_patches, garbage_collect_vertices, pin_by_vertex, pins_on_stroke, stroke_by_id, stroke_control_points, vertex_is_on_midline } from "./document";
 import { V3, v3_dot, v3_length, v3_normalize, v3_sub } from "./math";
-import { resolve_patch_fill } from "./patch";
+import { Junction, chain_into_loop, resolve_patch_fill } from "./patch";
 import { merge_adjacent_strokes } from "./stroke_merge";
 
 export type PatchesMergedAcrossLines = {
@@ -79,6 +79,52 @@ function bone_names_of_patches(patches: readonly Patch[]): string[] {
   return names;
 }
 
+// The piece of a line a patch's loop runs along, with start.t < end.t. A patch whose loop
+// does not close counts as using the whole line.
+type LinePiece = { patch: Patch; start: Junction; end: Junction };
+
+function line_piece_used_by_patch(tablet_document: TabletDocument, patch: Patch, line: Stroke): LinePiece {
+  const loop = chain_into_loop(patch.strokes.map((id) => stroke_by_id(tablet_document, id)), tablet_document);
+  const oriented = loop?.find((candidate) => candidate.stroke === line);
+  if (oriented === undefined) {
+    return { patch, start: { vertex: line.p0_vertex, t: 0 }, end: { vertex: line.p3_vertex, t: 1 } };
+  }
+  if (oriented.reversed) return { patch, start: oriented.end, end: oriented.start };
+  return { patch, start: oriented.start, end: oriented.end };
+}
+
+// Why the patches of `group` cannot become one because of a line that two of them list and
+// that is not selected, or null. Two patches that run along the same stretch of it would
+// leave it inside the merged patch. Two that run along stretches end to end, meeting where
+// a selected line ends, are fine: the merged patch runs along both. Stretches apart from
+// each other are refused, since a loop runs along one piece of a line.
+function unselected_shared_line_refusal_reason(tablet_document: TabletDocument, group: readonly Patch[], selected: ReadonlySet<StrokeId>): string | null {
+  const selected_line_ends = new Set<VertexId>();
+  for (const line_id of selected) {
+    const line = stroke_by_id(tablet_document, line_id);
+    selected_line_ends.add(line.p0_vertex);
+    selected_line_ends.add(line.p3_vertex);
+  }
+  const line_ids = unique_line_ids(group.flatMap((patch) => patch.strokes));
+  for (const line_id of line_ids) {
+    if (selected.has(line_id)) continue;
+    const patches = group.filter((patch) => patch.strokes.includes(line_id));
+    if (patches.length < 2) continue;
+    const line = stroke_by_id(tablet_document, line_id);
+    const pieces = patches.map((patch) => line_piece_used_by_patch(tablet_document, patch, line));
+    pieces.sort((a, b) => a.start.t - b.start.t);
+    for (let i = 1; i < pieces.length; i++) {
+      const before = pieces[i - 1];
+      const after = pieces[i];
+      const patch_ids = `patches ${before.patch.id} and ${after.patch.id}`;
+      if (after.start.t < before.end.t) return `line ${line_id} also lies between ${patch_ids}, and is not selected`;
+      const meet_at_selected_line = after.start.vertex === before.end.vertex && selected_line_ends.has(after.start.vertex);
+      if (!meet_at_selected_line) return `${patch_ids} also lie along line ${line_id}, on pieces that do not meet at a selected line`;
+    }
+  }
+  return null;
+}
+
 // Why these lines cannot go, from the document alone (no trial run), or null.
 function selection_refusal_reason(tablet_document: TabletDocument, line_ids: readonly StrokeId[]): string | null {
   if (line_ids.length === 0) return "no line selected";
@@ -110,14 +156,8 @@ function selection_refusal_reason(tablet_document: TabletDocument, line_ids: rea
     // Through an unnamed patch, two named ones can still land in one group.
     const names = bone_names_of_patches(group);
     if (names.length > 1) return `the patches that would become one carry two bone names, ${names[0]} and ${names[1]}`;
-    // A line two patches of the group share stays inside the merged patch unless it goes too.
-    for (const patch of group) {
-      for (const stroke_id of patch.strokes) {
-        if (selected.has(stroke_id)) continue;
-        const other = group.find((other_patch) => other_patch !== patch && other_patch.strokes.includes(stroke_id));
-        if (other !== undefined) return `line ${stroke_id} also lies between patches ${patch.id} and ${other.id}, and is not selected`;
-      }
-    }
+    const shared_line_refusal = unselected_shared_line_refusal_reason(tablet_document, group, selected);
+    if (shared_line_refusal !== null) return shared_line_refusal;
   }
   return null;
 }
@@ -211,7 +251,8 @@ function merge_lines_through_point(tablet_document: TabletDocument, kept: Stroke
 // left and they turn by less than MAX_TURN_DEGREES_TO_MERGE_LINES, the two become one.
 // Left alone: corners, points with a third line (or with one line, or a pinned point),
 // two lines of two different bones, points on the midline of a mirrored document (the
-// mirror images of the lines end there too), and any line merge that would cost a patch its fill
+// mirror images of the lines end there too) unless both lines are midline lines, and any
+// line merge that would cost a patch its fill
 // (checked right after each line merge; such a merge is undone by starting step 2 over from a copy
 // taken at its start, without that point). Returns the line merges made.
 //
@@ -254,12 +295,14 @@ function merge_lines_through_points_until_a_fill_is_lost(
   for (const vertex of vertices) {
     if (skipped.has(vertex)) continue;
     if (!tablet_document.vertices.some((candidate) => candidate.id === vertex)) continue;
-    if (tablet_document.is_mirrored_across_midline === true && vertex_is_on_midline(tablet_document, vertex)) continue;
     if (pin_by_vertex(tablet_document, vertex) !== null) continue;
     // Counted afresh at each point: an earlier line merge here renamed or removed lines.
     const ending = tablet_document.strokes.filter((stroke) => stroke.p0_vertex === vertex || stroke.p3_vertex === vertex);
     if (ending.length !== 2) continue;
     if (ending.some((stroke) => stroke.p0_vertex === stroke.p3_vertex)) continue;
+    // Two midline lines are their own mirror images, so nothing else ends at their point.
+    const are_midline_lines = ending.every((stroke) => stroke.midline === true);
+    if (tablet_document.is_mirrored_across_midline === true && vertex_is_on_midline(tablet_document, vertex) && !are_midline_lines) continue;
     if (ending[0].converted_from_reference_bone !== ending[1].converted_from_reference_bone) continue;
     const turn = turn_degrees_through_point(tablet_document, ending[0], ending[1], vertex);
     if (turn === null || turn >= MAX_TURN_DEGREES_TO_MERGE_LINES) continue;

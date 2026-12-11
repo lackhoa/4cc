@@ -28,7 +28,7 @@ const COONS_GRID = 16; // grid cells per side
 // A vertex where the loop may switch from one stroke to another: one of the
 // stroke's endpoints (t = 0 / 1) or a vertex pinned to it
 // (plan-patch-subcurve-boundary.md Q1).
-type Junction = { vertex: VertexId; t: number };
+export type Junction = { vertex: VertexId; t: number };
 // The piece of a stroke the loop runs along, from the `start` junction to the
 // `end` junction — the whole cubic when both are endpoints, a sub-curve when
 // either is a pin. `reversed` = the piece runs against the stroke's own
