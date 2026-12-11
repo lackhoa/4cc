@@ -123,10 +123,19 @@ export type SketchpadSetup = {
   reference_mesh_layer: Layer | null;
   // The layer whose shaded patches are coloured by their surface difference to
   // `load_reference_mesh` and `load_body_mesh` (difference_shading.ts). Separate from
-  // `reference_mesh_layer`, which says when they are drawn: skin-draw's skin is drawn with
-  // no layer but is the skin layer's reference. A layer's `load_layer_reference_meshes`
-  // are its reference whatever this says. Undefined = null: no layer.
+  // `reference_mesh_layer`, which says when they are drawn. A layer's
+  // `load_layer_reference_meshes` are its reference whatever this says, except on the layers
+  // of `layers_measured_against_page_meshes_only`. Undefined = null: no layer.
   difference_shading_reference_layer?: Layer | null;
+  // The layers whose shaded patches are measured against `load_reference_mesh` and
+  // `load_body_mesh` alone, shown or not, never against the layer's own bones: skin-draw's
+  // skin, arm and leg layers, all drawn skin there. Undefined = none.
+  layers_measured_against_page_meshes_only?: readonly Layer[];
+  // The parts of the body mesh that belong to a layer of their own (skin-draw's arm and leg
+  // skin): drawn with the reference while that layer is shown, both sides whatever the
+  // "mirror" switch says. Loaded when the page starts; only drawn, the patches are measured
+  // against the meshes above. Undefined = none.
+  load_layer_body_mesh_parts?: Partial<Record<Layer, () => Promise<ReferenceMesh | null>>>;
   default_document_name: string; // opened when localStorage remembers no current document
   storage_key_prefix: string; // localStorage keys `<prefix>_current_document`, `<prefix>_crash_buffer`, `<prefix>_camera`, `<prefix>_new_line_width`
   // True: the docs panel lists every server document plus "new…"/"rename…". False: the
@@ -304,6 +313,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let reference_mesh: ReferenceMesh | null = null;
   let reference_visible = opening_page_view_settings.reference_visible;
   let body_mesh: ReferenceMesh | null = null; // setup.load_body_mesh, shown with reference_mesh
+  const layer_body_mesh_parts = new Map<Layer, ReferenceMesh>(); // setup.load_layer_body_mesh_parts, those loaded so far
   let eyeball_mesh: ReferenceMesh | null = null; // loaded on the first arm of `#eyeball_button`
   let eyeball_visible = false;
   // setup.load_layer_reference_meshes: the layers whose loads (both sides) have started, and
@@ -331,18 +341,25 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // only once every mesh they are measured against has settled (loaded or failed) at least
   // once. Measuring against some of them would read far points against the wrong mesh, slowly
   // (about 0.5 ms a point), and the colors would be thrown away when the rest arrive. The
-  // page's reference and body meshes count for setup.difference_shading_reference_layer.
+  // page's reference and body meshes count for the layers measured against them
+  // (layers_measured_against_page_meshes).
   // A reload keeps the old meshes until the new ones arrive, so it does not count again.
   // A layer's measuring-only mesh (setup.load_layer_measuring_only_meshes) counts for its
   // layer, loaded at the same moment as the layer's own meshes.
   const difference_shading_loads_pending_of_layer = new Map<Layer, number>();
   const layers_with_difference_shading_meshes_settled = new Set<Layer>();
-  function start_difference_shading_mesh_load(layer: Layer | null): void {
-    if (layer === null) return;
+  const layers_measured_against_page_meshes: Layer[] = [...(setup.layers_measured_against_page_meshes_only ?? [])];
+  if (setup.difference_shading_reference_layer !== undefined && setup.difference_shading_reference_layer !== null) layers_measured_against_page_meshes.push(setup.difference_shading_reference_layer);
+  function start_difference_shading_load_of_page_mesh(): void {
+    for (const layer of layers_measured_against_page_meshes) start_difference_shading_mesh_load(layer);
+  }
+  function settle_difference_shading_load_of_page_mesh(): void {
+    for (const layer of layers_measured_against_page_meshes) settle_difference_shading_mesh_load(layer);
+  }
+  function start_difference_shading_mesh_load(layer: Layer): void {
     difference_shading_loads_pending_of_layer.set(layer, (difference_shading_loads_pending_of_layer.get(layer) ?? 0) + 1);
   }
-  function settle_difference_shading_mesh_load(layer: Layer | null): void {
-    if (layer === null) return;
+  function settle_difference_shading_mesh_load(layer: Layer): void {
     const pending = (difference_shading_loads_pending_of_layer.get(layer) ?? 1) - 1;
     difference_shading_loads_pending_of_layer.set(layer, pending);
     if (pending > 0) return;
@@ -568,9 +585,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function load_body_mesh_with_imported_meshes_of_document(): void {
     if (setup.load_body_mesh === undefined) return;
     const reload_count_at_start = reference_mesh_reload_count;
-    start_difference_shading_mesh_load(setup.difference_shading_reference_layer ?? null);
+    start_difference_shading_load_of_page_mesh();
     void setup.load_body_mesh(tablet_document.imported_meshes ?? []).then((mesh) => {
-      settle_difference_shading_mesh_load(setup.difference_shading_reference_layer ?? null);
+      settle_difference_shading_load_of_page_mesh();
       if (reload_count_at_start !== reference_mesh_reload_count) return;
       body_mesh = mesh;
       request_render();
@@ -1951,6 +1968,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // against, worked out once a frame.
     const difference_shading_references = {
       page_meshes_layer: setup.difference_shading_reference_layer ?? null,
+      layers_measured_against_page_meshes_only: setup.layers_measured_against_page_meshes_only ?? [],
       reference_mesh,
       body_mesh,
       layer_meshes_of_stored_side: layer_reference_meshes_of_stored_side,
@@ -2205,9 +2223,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (setup.reference_mesh_layer !== null) page_meshes_are_shown = !hidden_layers.has(setup.reference_mesh_layer);
     if (page_meshes_are_shown && reference_mesh !== null) meshes.push(reference_mesh);
     if (page_meshes_are_shown && body_mesh !== null) meshes.push(body_mesh);
-    // A layer's reference bones go with its lines: drawn while the layer is not hidden.
+    // A layer's part of the body mesh and its reference bones go with its lines: drawn while
+    // the layer is not hidden.
     for (const layer of ALL_LAYERS) {
       if (hidden_layers.has(layer)) continue;
+      const body_mesh_part = layer_body_mesh_parts.get(layer);
+      if (body_mesh_part !== undefined) meshes.push(body_mesh_part);
       const stored_side_mesh = layer_reference_meshes_of_stored_side.get(layer);
       if (stored_side_mesh !== undefined) meshes.push(stored_side_mesh);
       const mirrored_side_mesh = layer_reference_meshes_of_mirrored_side.get(layer);
@@ -5691,13 +5712,21 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // the page back; `ready` stays false, so nothing typed from then on is saved.
     document_is_loading = false;
   });
-  start_difference_shading_mesh_load(setup.difference_shading_reference_layer ?? null);
+  start_difference_shading_load_of_page_mesh();
   void setup.load_reference_mesh().then((mesh) => {
-    settle_difference_shading_mesh_load(setup.difference_shading_reference_layer ?? null);
+    settle_difference_shading_load_of_page_mesh();
     reference_mesh = mesh;
     request_render();
   });
   load_body_mesh_with_imported_meshes_of_document();
+  for (const layer of ALL_LAYERS) {
+    const load_body_mesh_part = setup.load_layer_body_mesh_parts?.[layer];
+    if (load_body_mesh_part === undefined) continue;
+    void load_body_mesh_part().then((mesh) => {
+      if (mesh !== null) layer_body_mesh_parts.set(layer, mesh);
+      request_render();
+    });
+  }
   // First draft of the skin drawing (plan-skin-from-skull-wrap.md): copy the skull layer
   // onto the skin layer, then move each copied vertex outward onto the reference mesh,
   // which on the skin-draw page is the skin. Endpoints only: move_vertex rotates the

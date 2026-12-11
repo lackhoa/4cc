@@ -123,6 +123,12 @@ async function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_s
     if (layer_measuring_only_mesh_loader === undefined) continue;
     load_layer_measuring_only_meshes[layer] = () => layer_measuring_only_mesh_loader(page.page_name);
   }
+  const load_layer_body_mesh_parts: Partial<Record<Layer, () => Promise<ReferenceMesh | null>>> = {};
+  for (const layer of ALL_LAYERS) {
+    const layer_body_mesh_part_loader = page.layer_body_mesh_parts[layer];
+    if (layer_body_mesh_part_loader === undefined) continue;
+    load_layer_body_mesh_parts[layer] = () => layer_body_mesh_part_loader(page.page_name);
+  }
   const storage_key_prefix = drawing_page_storage_key_prefix(page);
   const saved_page_view_settings = await load_page_view_settings(
     page_view_settings_name(storage_key_prefix),
@@ -137,6 +143,8 @@ async function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_s
     },
     reference_mesh_layer: page.reference_mesh_layer,
     difference_shading_reference_layer: page.difference_shading_reference_layer,
+    layers_measured_against_page_meshes_only: page.layers_measured_against_page_meshes_only,
+    load_layer_body_mesh_parts,
     load_body_mesh: load_body_mesh === null ? undefined : (imported_meshes) => load_body_mesh(page.page_name, imported_meshes),
     load_eyeball_mesh: load_eyeball_mesh === null ? undefined : () => load_eyeball_mesh(page.page_name),
     load_layer_reference_meshes,

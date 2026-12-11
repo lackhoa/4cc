@@ -83,8 +83,9 @@ const arm_mirrored = cube_mesh(5, v3(-40, -40, 0), false);
 const empty_mesh = reference_mesh_from_positions([], []);
 const no_layer_meshes = new Map<Layer, ReferenceMesh>();
 const skin_draw: DifferenceShadingReferences = {
-  page_meshes_layer: "skin", reference_mesh: head_skin, body_mesh: body_skin,
+  page_meshes_layer: "skin", layers_measured_against_page_meshes_only: [], reference_mesh: head_skin, body_mesh: body_skin,
   layer_meshes_of_stored_side: no_layer_meshes, layer_meshes_of_mirrored_side: no_layer_meshes,
+  layer_imported_meshes_of_stored_side: no_layer_meshes, layer_imported_meshes_of_mirrored_side: no_layer_meshes,
   layer_measuring_only_meshes: no_layer_meshes,
 };
 const same_meshes = (a: ReferenceMesh[], b: ReferenceMesh[]): boolean => a.length === b.length && a.every((mesh, index) => mesh === b[index]);
@@ -92,7 +93,8 @@ check(same_meshes(difference_shading_meshes_of_layer(skin_draw, "skin").stored_s
 check(difference_shading_meshes_of_layer(skin_draw, "skull").stored_side.length === 0, "skin-draw: skull against nothing");
 check(difference_shading_meshes_of_layer(skin_draw, "arm").stored_side.length === 0, "skin-draw: arm against nothing");
 const skull_draw_mirrored: DifferenceShadingReferences = {
-  page_meshes_layer: "skull", reference_mesh: head_skin, body_mesh: body_skin,
+  page_meshes_layer: "skull", layers_measured_against_page_meshes_only: [], reference_mesh: head_skin, body_mesh: body_skin,
+  layer_imported_meshes_of_stored_side: no_layer_meshes, layer_imported_meshes_of_mirrored_side: no_layer_meshes,
   layer_meshes_of_stored_side: new Map<Layer, ReferenceMesh>([["skull", trunk_stored], ["arm", arm_stored], ["leg", empty_mesh]]),
   layer_meshes_of_mirrored_side: new Map<Layer, ReferenceMesh>([["skull", trunk_mirrored], ["arm", arm_mirrored]]),
   layer_measuring_only_meshes: no_layer_meshes,
@@ -119,6 +121,23 @@ const measured_skull_layer = difference_shading_meshes_of_layer(skin_draw_with_m
 check(same_meshes(measured_skull_layer.stored_side, [trunk_stored, trunk_mirrored, skull_mandible]) && same_meshes(measured_skull_layer.mirrored_side, [trunk_stored, trunk_mirrored, skull_mandible]), "skin-draw: skull layer against the trunk bones and the measuring-only skull, both sides");
 check(same_meshes(difference_shading_meshes_of_layer(skin_draw_with_measuring_only_skull, "skin").stored_side, [head_skin, body_skin]), "skin-draw: the measuring-only skull is not the skin layer's");
 check(difference_shading_meshes_of_layer(skin_draw_with_measuring_only_skull, "leg").stored_side.length === 0, "a measuring-only mesh with no triangles is left out");
+// Imported meshes count beside the page's reference for the layer, and not without one.
+const imported_arm = cube_mesh(5, v3(50, -40, 0), false);
+const imported_of_stored_side = new Map<Layer, ReferenceMesh>([["skull", imported_arm], ["arm", imported_arm], ["skin", imported_arm]]);
+const skull_draw_with_imported: DifferenceShadingReferences = { ...skull_draw_mirrored, layer_imported_meshes_of_stored_side: imported_of_stored_side };
+check(same_meshes(difference_shading_meshes_of_layer(skull_draw_with_imported, "skull").stored_side, [head_skin, body_skin, trunk_stored, trunk_mirrored, imported_arm]), "skull-draw: skull against its imported bones too");
+check(same_meshes(difference_shading_meshes_of_layer(skull_draw_with_imported, "arm").stored_side, [arm_stored, arm_mirrored, imported_arm]), "skull-draw: arm against its imported bones too");
+check(difference_shading_meshes_of_layer(skull_draw_with_imported, "skin").stored_side.length === 0, "imported bones alone are no reference");
+// Skin-draw's whole-skin layers: the page's meshes alone (the body mesh's measuring mesh in
+// its place), never the layer's bones.
+const trunk_skin = { ...cube_mesh(5, v3(0, -40, 0), false), measuring_mesh: body_skin };
+const skin_draw_whole_skin: DifferenceShadingReferences = {
+  ...skull_draw_with_imported, page_meshes_layer: null, layers_measured_against_page_meshes_only: ["skin", "arm", "leg"], body_mesh: trunk_skin,
+};
+for (const layer of ["skin", "arm", "leg"] as Layer[]) {
+  check(same_meshes(difference_shading_meshes_of_layer(skin_draw_whole_skin, layer).stored_side, [head_skin, body_skin]), `skin-draw: ${layer} against the whole skin alone`);
+}
+check(same_meshes(difference_shading_meshes_of_layer(skin_draw_whole_skin, "skull").stored_side, [trunk_stored, trunk_mirrored, imported_arm]), "skin-draw: skull against its bones, not the skin");
 
 // 4. Several meshes: the nearest one decides, with its sign.
 const two_grids = [mesh_search_grid_of(head_skin), mesh_search_grid_of(body_skin)];

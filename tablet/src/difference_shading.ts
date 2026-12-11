@@ -55,6 +55,9 @@ export type DifferenceShadingReferences = {
   // The layer the page's reference mesh and body mesh are the reference of
   // (SketchpadSetup.difference_shading_reference_layer); null = no layer.
   page_meshes_layer: Layer | null;
+  // The layers measured against the page's reference mesh and body mesh and nothing else
+  // (SketchpadSetup.layers_measured_against_page_meshes_only).
+  layers_measured_against_page_meshes_only: readonly Layer[];
   reference_mesh: ReferenceMesh | null; // null = none on the page, or not loaded yet
   body_mesh: ReferenceMesh | null;
   layer_meshes_of_stored_side: ReadonlyMap<Layer, ReferenceMesh>;
@@ -87,27 +90,36 @@ export type DifferenceShadingMeshes = { stored_side: ReferenceMesh[]; mirrored_s
 // in order).
 export function difference_shading_meshes_of_layer(references: DifferenceShadingReferences, layer: Layer): DifferenceShadingMeshes {
   const both_sides: ReferenceMesh[] = [];
-  if (references.page_meshes_layer === layer) {
+  const is_measured_against_page_meshes_only = references.layers_measured_against_page_meshes_only.includes(layer);
+  if (references.page_meshes_layer === layer || is_measured_against_page_meshes_only) {
     if (references.reference_mesh !== null) both_sides.push(references.reference_mesh);
     if (references.body_mesh !== null) both_sides.push(references.body_mesh);
   }
-  const stored_side_mesh = references.layer_meshes_of_stored_side.get(layer);
-  const mirrored_side_mesh = references.layer_meshes_of_mirrored_side.get(layer);
-  const imported_mesh_of_stored_side = references.layer_imported_meshes_of_stored_side.get(layer);
-  const imported_mesh_of_mirrored_side = references.layer_imported_meshes_of_mirrored_side.get(layer);
-  const measuring_only_mesh = references.layer_measuring_only_meshes.get(layer);
-  if (stored_side_mesh !== undefined) both_sides.push(stored_side_mesh);
-  if (mirrored_side_mesh !== undefined) both_sides.push(mirrored_side_mesh);
-  const page_has_reference_for_layer = both_sides.length > 0;
-  if (page_has_reference_for_layer && imported_mesh_of_stored_side !== undefined) both_sides.push(imported_mesh_of_stored_side);
-  if (page_has_reference_for_layer && imported_mesh_of_mirrored_side !== undefined) both_sides.push(imported_mesh_of_mirrored_side);
-  if (measuring_only_mesh !== undefined) both_sides.push(measuring_only_mesh);
+  if (!is_measured_against_page_meshes_only) both_sides.push(...own_meshes_of_layer(references, layer, /* page_meshes_are_its_reference */ both_sides.length > 0));
   const has_triangles = (mesh: ReferenceMesh): boolean => mesh.triangle_positions.length > 0;
   // A mesh with a measuring copy (the outer wall only, ReferenceMesh measuring_mesh) is
   // measured against the copy; the copy is one object per load, so the order and identity
   // of the list stay the same frame to frame.
   const meshes = both_sides.map((mesh) => mesh.measuring_mesh ?? mesh).filter(has_triangles);
   return { stored_side: meshes, mirrored_side: [...meshes] };
+}
+
+// The meshes of the layer itself it is measured against: its reference bones, its imported
+// meshes, its measuring-only mesh.
+function own_meshes_of_layer(references: DifferenceShadingReferences, layer: Layer, page_meshes_are_its_reference: boolean): ReferenceMesh[] {
+  const own_meshes: ReferenceMesh[] = [];
+  const stored_side_mesh = references.layer_meshes_of_stored_side.get(layer);
+  const mirrored_side_mesh = references.layer_meshes_of_mirrored_side.get(layer);
+  const imported_mesh_of_stored_side = references.layer_imported_meshes_of_stored_side.get(layer);
+  const imported_mesh_of_mirrored_side = references.layer_imported_meshes_of_mirrored_side.get(layer);
+  const measuring_only_mesh = references.layer_measuring_only_meshes.get(layer);
+  if (stored_side_mesh !== undefined) own_meshes.push(stored_side_mesh);
+  if (mirrored_side_mesh !== undefined) own_meshes.push(mirrored_side_mesh);
+  const page_has_reference_for_layer = page_meshes_are_its_reference || own_meshes.length > 0;
+  if (page_has_reference_for_layer && imported_mesh_of_stored_side !== undefined) own_meshes.push(imported_mesh_of_stored_side);
+  if (page_has_reference_for_layer && imported_mesh_of_mirrored_side !== undefined) own_meshes.push(imported_mesh_of_mirrored_side);
+  if (measuring_only_mesh !== undefined) own_meshes.push(measuring_only_mesh);
+  return own_meshes;
 }
 
 // One search grid per mesh, built the first time a patch is measured against it (a mesh

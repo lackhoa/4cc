@@ -22,6 +22,7 @@
 import { readFileSync } from "node:fs";
 import { Layer } from "../src/document";
 import { find_drawing_page } from "../src/drawing_pages";
+import { load_imported_meshes_of_layer_and_side } from "../src/drawing_page_meshes";
 import { DifferenceShadingReferences, difference_shading_meshes_of_layer, mesh_search_grid_of, trusted_surface_difference_mm } from "../src/difference_shading";
 import { ReferenceMesh } from "../src/reference";
 import { WORLD_PER_MM, load_mandible, load_skull, load_teeth_upper } from "../src/reference_skull_view";
@@ -47,14 +48,22 @@ const PAGE_NAME = "check-difference-shading-untrusted-meshes";
 async function references_of_page(page_name: string): Promise<DifferenceShadingReferences> {
   const page = find_drawing_page(page_name)!;
   const reference_mesh = page.load_reference_mesh === null ? null : await page.load_reference_mesh(PAGE_NAME);
-  const body_mesh = page.load_body_mesh === null ? null : await page.load_body_mesh(PAGE_NAME, imported_meshes, landmark_fits);
+  const body_mesh = page.load_body_mesh === null ? null : await page.load_body_mesh(PAGE_NAME, imported_meshes);
   const layer_meshes_of_stored_side = new Map<Layer, ReferenceMesh>();
   const layer_meshes_of_mirrored_side = new Map<Layer, ReferenceMesh>();
   for (const [layer, loaders] of Object.entries(page.layer_reference_meshes)) {
-    const stored_side = await loaders!.stored_side(PAGE_NAME, imported_meshes, landmark_fits);
-    const mirrored_side = await loaders!.mirrored_side(PAGE_NAME, imported_meshes, landmark_fits);
+    const stored_side = await loaders!.stored_side(PAGE_NAME, imported_meshes);
+    const mirrored_side = loaders!.mirrored_side === null ? null : await loaders!.mirrored_side(PAGE_NAME, imported_meshes);
     if (stored_side !== null) layer_meshes_of_stored_side.set(layer as Layer, stored_side);
     if (mirrored_side !== null) layer_meshes_of_mirrored_side.set(layer as Layer, mirrored_side);
+  }
+  const layer_imported_meshes_of_stored_side = new Map<Layer, ReferenceMesh>();
+  const layer_imported_meshes_of_mirrored_side = new Map<Layer, ReferenceMesh>();
+  for (const layer of ["skull", "arm", "leg"] as Layer[]) {
+    const stored_side = await load_imported_meshes_of_layer_and_side(PAGE_NAME, layer, false, imported_meshes, landmark_fits);
+    const mirrored_side = await load_imported_meshes_of_layer_and_side(PAGE_NAME, layer, true, imported_meshes, landmark_fits);
+    if (stored_side !== null) layer_imported_meshes_of_stored_side.set(layer, stored_side);
+    if (mirrored_side !== null) layer_imported_meshes_of_mirrored_side.set(layer, mirrored_side);
   }
   // The page's measuring-only meshes, read from its record like the rest (not imported here),
   // so a row fails if the record does not name them.
@@ -63,7 +72,11 @@ async function references_of_page(page_name: string): Promise<DifferenceShadingR
     const mesh = await loader!(PAGE_NAME);
     if (mesh !== null) layer_measuring_only_meshes.set(layer as Layer, mesh);
   }
-  return { page_meshes_layer: page.difference_shading_reference_layer, reference_mesh, body_mesh, layer_meshes_of_stored_side, layer_meshes_of_mirrored_side, layer_measuring_only_meshes };
+  return {
+    page_meshes_layer: page.difference_shading_reference_layer, layers_measured_against_page_meshes_only: page.layers_measured_against_page_meshes_only,
+    reference_mesh, body_mesh, layer_meshes_of_stored_side, layer_meshes_of_mirrored_side,
+    layer_imported_meshes_of_stored_side, layer_imported_meshes_of_mirrored_side, layer_measuring_only_meshes,
+  };
 }
 
 const skin_draw = await references_of_page("skin-draw");

@@ -9,7 +9,7 @@
 import { readFileSync } from "node:fs";
 import { ImportedMesh, Layer } from "../src/document";
 import { find_drawing_page } from "../src/drawing_pages";
-import { load_body_skeleton_obj_world } from "../src/drawing_page_meshes";
+import { load_body_skeleton_obj_world, load_imported_meshes_of_layer_and_side } from "../src/drawing_page_meshes";
 import { ReferenceMesh } from "../src/reference";
 
 const REFERENCE_MODELS_DIRECTORY = `${import.meta.dirname}/../../data/reference-models`;
@@ -31,12 +31,24 @@ const PAGE_NAME = "imported-meshes-check";
 type MeshesOfPage = { body: ReferenceMesh; layer_sides: Map<string, ReferenceMesh> };
 
 async function load_meshes_of_page(imported_meshes: ImportedMesh[]): Promise<MeshesOfPage> {
-  // No landmark fits: the imported vertices stay where the file has them.
-  const body = (await page.load_body_mesh!(PAGE_NAME, imported_meshes, []))!;
+  const body = (await page.load_body_mesh!(PAGE_NAME, imported_meshes))!;
+  // Each layer's side as one mesh: its reference bones, then its imported bones (the page
+  // loads the two apart).
   const layer_sides = new Map<string, ReferenceMesh>();
-  for (const [layer, loaders] of Object.entries(page.layer_reference_meshes)) {
-    layer_sides.set(`${layer} stored side`, (await loaders!.stored_side(PAGE_NAME, imported_meshes, []))!);
-    layer_sides.set(`${layer} mirrored side`, (await loaders!.mirrored_side(PAGE_NAME, imported_meshes, []))!);
+  for (const layer of ["skull", "arm", "leg"] as Layer[]) {
+    for (const is_mirrored of [false, true]) {
+      const loaders = page.layer_reference_meshes[layer];
+      const load_reference_bones = is_mirrored ? loaders?.mirrored_side : loaders?.stored_side;
+      const reference_bones = load_reference_bones ? await load_reference_bones(PAGE_NAME, imported_meshes) : null;
+      // No landmark fits: the imported vertices stay where the file has them.
+      const imported_bones = await load_imported_meshes_of_layer_and_side(PAGE_NAME, layer, is_mirrored, imported_meshes, []);
+      const meshes = [reference_bones, imported_bones].filter((mesh) => mesh !== null);
+      layer_sides.set(`${layer} ${is_mirrored ? "mirrored" : "stored"} side`, {
+        triangle_positions: meshes.flatMap((mesh) => mesh.triangle_positions),
+        triangle_normals: meshes.flatMap((mesh) => mesh.triangle_normals),
+        triangle_colors: meshes.flatMap((mesh) => mesh.triangle_colors),
+      });
+    }
   }
   return { body, layer_sides };
 }

@@ -4,7 +4,7 @@
 // every record. Adding a drawing page = adding a record here.
 import { ImportedMesh, Layer } from "./document";
 import { ReferenceMesh } from "./reference";
-import { load_body_skeleton_arms_mesh_of_mirrored_side, load_body_skeleton_arms_mesh_of_stored_side, load_body_skeleton_legs_mesh_of_mirrored_side, load_body_skeleton_legs_mesh_of_stored_side, load_body_skeleton_trunk_mesh, load_body_skin_mesh, load_eyeball_mesh_in_skull_frame, load_skin_reference_mesh, load_skull_mandible_teeth_mesh } from "./drawing_page_meshes";
+import { load_body_skeleton_arms_mesh_of_mirrored_side, load_body_skeleton_arms_mesh_of_stored_side, load_body_skeleton_legs_mesh_of_mirrored_side, load_body_skeleton_legs_mesh_of_stored_side, load_body_skeleton_trunk_mesh, load_body_skin_arms_mesh, load_body_skin_legs_mesh, load_body_skin_trunk_mesh, load_eyeball_mesh_in_skull_frame, load_skin_reference_mesh, load_skull_mandible_teeth_mesh } from "./drawing_page_meshes";
 
 // Loads a mesh in world units; null = it could not be loaded. Called with the page name,
 // which only labels console errors.
@@ -42,6 +42,13 @@ export type DrawingPage = {
   // The layer whose shaded patches are coloured by their surface difference to the reference
   // mesh and the body mesh (SketchpadSetup.difference_shading_reference_layer); null = none.
   difference_shading_reference_layer: Layer | null;
+  // The layers whose shaded patches are measured against the reference mesh and the body mesh
+  // alone, never against the layer's own bones
+  // (SketchpadSetup.layers_measured_against_page_meshes_only). [] = none.
+  layers_measured_against_page_meshes_only: Layer[];
+  // The parts of the body mesh that belong to a layer of their own: drawn with the reference
+  // while that layer is shown, both sides whatever the "mirror" switch says. {} = none.
+  layer_body_mesh_parts: Partial<Record<Layer, ReferenceMeshLoader>>;
   // The rest of the body, shown and hidden with the reference by the "ref" button
   // (plan-body-reference-model.md Q2). Kept apart from `load_reference_mesh`, which the
   // skin wrap projects onto (sketchpad.ts wrap_skull_onto_skin). null = the head alone.
@@ -76,6 +83,8 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_reference_mesh: load_skull_mandible_teeth_mesh,
     reference_mesh_layer: "skull", // the skull and the trunk bones go with the skull layer
     difference_shading_reference_layer: "skull",
+    layers_measured_against_page_meshes_only: [],
+    layer_body_mesh_parts: {},
     load_body_mesh: load_body_skeleton_trunk_mesh, // the bones below the skull, the arms and legs apart
     load_eyeball_mesh: null,
     layer_reference_meshes: {
@@ -106,14 +115,20 @@ export const DRAWING_PAGES: DrawingPage[] = [
     active_layer: "skin",
     hidden_layers: [],
     load_reference_mesh: load_skin_reference_mesh,
-    reference_mesh_layer: null,
-    // The head skin and the body skin are the skin layer's reference (plan-difference-shading Q6).
-    difference_shading_reference_layer: "skin",
-    load_body_mesh: load_body_skin_mesh, // the skin below the head
+    // The reference skin in three parts, each shown with its layer: the head and the trunk
+    // with the skin layer, the arms and the legs with theirs.
+    reference_mesh_layer: "skin",
+    difference_shading_reference_layer: null, // the list below takes its place
+    // The whole reference skin, hidden parts included, is the reference of all three (the
+    // trunk's measuring mesh is the whole body skin).
+    layers_measured_against_page_meshes_only: ["skin", "arm", "leg"],
+    load_body_mesh: load_body_skin_trunk_mesh,
+    layer_body_mesh_parts: { arm: load_body_skin_arms_mesh, leg: load_body_skin_legs_mesh },
     load_eyeball_mesh: load_eyeball_mesh_in_skull_frame,
     // The skeleton under the skin, each layer's bones shown with that layer as on skull-draw.
     // The page has no body-skeleton body mesh, so the skull layer brings all the trunk's
-    // reference bones, both sides in one mesh.
+    // reference bones, both sides in one mesh. The arm and leg bones are only drawn: those
+    // layers are measured against the skin.
     layer_reference_meshes: {
       skull: { stored_side: load_body_skeleton_trunk_mesh, mirrored_side: null },
       arm: { stored_side: load_body_skeleton_arms_mesh_of_stored_side, mirrored_side: load_body_skeleton_arms_mesh_of_mirrored_side },
@@ -141,6 +156,8 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_reference_mesh: null,
     reference_mesh_layer: null,
     difference_shading_reference_layer: null,
+    layers_measured_against_page_meshes_only: [],
+    layer_body_mesh_parts: {},
     load_body_mesh: null,
     load_eyeball_mesh: null,
     layer_reference_meshes: {},
@@ -164,6 +181,8 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_reference_mesh: null,
     reference_mesh_layer: null,
     difference_shading_reference_layer: null,
+    layers_measured_against_page_meshes_only: [],
+    layer_body_mesh_parts: {},
     load_body_mesh: null,
     load_eyeball_mesh: null,
     layer_reference_meshes: {},
@@ -184,6 +203,8 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_reference_mesh: null,
     reference_mesh_layer: null,
     difference_shading_reference_layer: null,
+    layers_measured_against_page_meshes_only: [],
+    layer_body_mesh_parts: {},
     load_body_mesh: null,
     load_eyeball_mesh: null,
     layer_reference_meshes: {},

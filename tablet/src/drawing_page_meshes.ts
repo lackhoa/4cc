@@ -6,6 +6,7 @@ import { MANDIBLE_NAME, SKULL_NAME, Skull, WORLD_PER_MM, load_eyeball, load_mand
 import { V3, v3, v3_scale } from "./math";
 import { ImportedMesh, LandmarkFit, Layer } from "./document";
 import { imported_mesh_vertex_placement_of_landmark_fits } from "./landmark_fit";
+import { is_arm_skin_region_name, is_leg_skin_region_name } from "./limb_skin_region_names";
 
 export { load_skin_reference_mesh } from "./skin_reference_mesh";
 
@@ -292,10 +293,52 @@ export function load_body_skeleton_legs_mesh_of_mirrored_side(page_name: string,
   return load_body_skeleton_limb_mesh_of_side(page_name, imported_meshes, is_leg_bone_name, /* is_mirrored_side */ true, "leg", "LEG_BONE_NAMES");
 }
 
-export async function load_body_skin_mesh(page_name: string): Promise<ReferenceMesh | null> {
+// The skin below the head in three parts, both sides in each part, split by skin region
+// name (limb_skin_region_names.ts).
+export type BodySkinParts = { trunk: ReferenceMesh; arms: ReferenceMesh; legs: ReferenceMesh };
+
+// The body skin is fetched, parsed and split once for all of its loaders below; the first
+// caller's page name labels its console messages.
+let body_skin_parts_promise: Promise<BodySkinParts | null> | null = null;
+
+function load_body_skin_parts(page_name: string): Promise<BodySkinParts | null> {
+  if (body_skin_parts_promise === null) body_skin_parts_promise = load_and_split_body_skin(page_name);
+  return body_skin_parts_promise;
+}
+
+async function load_and_split_body_skin(page_name: string): Promise<BodySkinParts | null> {
   const obj_world = await load_body_obj_in_skull_frame(page_name, BODY_SKIN_NAME);
   if (obj_world === null) return null;
-  return reference_mesh_from_positions(obj_world.positions, obj_world.triangle_indices);
+  const is_trunk_skin_region_name = (object_name: string): boolean => !is_arm_skin_region_name(object_name) && !is_leg_skin_region_name(object_name);
+  const trunk = reference_mesh_of_objects(obj_world, is_trunk_skin_region_name);
+  // NOTE: the trunk is drawn alone but measured against as the whole body skin. Cutting the
+  // measured mesh too would leave holes at the shoulders and hips, where the search grid
+  // could take the inside for the outside.
+  const whole_body_skin = reference_mesh_from_positions(obj_world.positions, obj_world.triangle_indices);
+  return {
+    trunk: { ...trunk, measuring_mesh: whole_body_skin },
+    arms: reference_mesh_of_objects(obj_world, is_arm_skin_region_name),
+    legs: reference_mesh_of_objects(obj_world, is_leg_skin_region_name),
+  };
+}
+
+// The trunk skin; its measuring mesh is the whole body skin, arms and legs included.
+export async function load_body_skin_trunk_mesh(page_name: string): Promise<ReferenceMesh | null> {
+  const body_skin_parts = await load_body_skin_parts(page_name);
+  if (body_skin_parts === null) return null;
+  return body_skin_parts.trunk;
+}
+
+export async function load_body_skin_arms_mesh(page_name: string): Promise<ReferenceMesh | null> {
+  const body_skin_parts = await load_body_skin_parts(page_name);
+  if (body_skin_parts === null) return null;
+  return body_skin_parts.arms;
+}
+
+export async function load_body_skin_legs_mesh(page_name: string): Promise<ReferenceMesh | null> {
+  const body_skin_parts = await load_body_skin_parts(page_name);
+  if (body_skin_parts === null) return null;
+  return body_skin_parts.legs;
 }
 
 // Skull + mandible + upper teeth (the skull mesh stops at the alveolar edge, and the

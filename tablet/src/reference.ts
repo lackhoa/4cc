@@ -23,9 +23,10 @@ const REFERENCE_HEIGHT_WORLD_UNITS = 0.2; // meters
 // `triangle_ranges_facing_out`: triangles already wound to face out, which the search grid
 // must not turn round (mesh_search_grid.ts): the measuring copies are open sheets, which the
 // winding fix there (closed pieces by volume, open ones by ray votes) cannot read.
-// `measuring_mesh`: what difference shading measures against in place of this mesh, a copy
+// `measuring_mesh`: what difference shading measures against in place of this mesh: a copy
 // with the inner walls taken out (data/reference-models/*.measuring.obj, made by
-// tablet/tmp/make_head_measuring_copies.ts); the page still draws this mesh. One object per
+// tablet/tmp/make_head_measuring_copies.ts), or, for a mesh that is part of a bigger one,
+// the whole one (the trunk skin); the page still draws this mesh. One object per
 // load, so the search grid cache (keyed by the mesh) builds its grid once.
 export type ReferenceMesh = {
   triangle_positions: V3[];
