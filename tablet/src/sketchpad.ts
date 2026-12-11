@@ -475,10 +475,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // layers are not drawn (and not picked either). A vertex is on the layers of
   // its strokes (vertex_is_on_layers), a patch on its first stroke's.
   // Only the active layer is ever pickable: every other layer is locked while its eye switch
-  // is on, hidden while it is off (set_layers_from_active_layer_and_eyes). The active layer
-  // is shown whatever its eye says, and switching the active layer changes no eye: with
-  // every eye off, making another layer active hides the one left. The page's optional
-  // `#layer_panel` switches both (the layer panel below).
+  // is on, hidden while it is off (set_layers_from_active_layer_and_eyes). Making
+  // a layer active shows it whatever its eye says, and changes no eye: with every eye off,
+  // making another layer active hides the one left. The active layer can be hidden too, to
+  // peek at what is under it (active_layer_is_hidden). The page's optional `#layer_panel`
+  // switches both (the layer panel below).
   // The picture view also leaves out the locked layers (layer_is_drawn): there they are
   // only something to draw over, like a reference.
   // Until the document has loaded, a page that lets the document decide draws on the first layer.
@@ -493,11 +494,20 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const layers_with_eye_on = new Set<Layer>(opening_page_view_settings.layers_with_eye_on);
   const locked_layers = new Set<Layer>();
   const hidden_layers = new Set<Layer>();
+  // The active layer's eye was tapped off: until it is tapped on, or a layer is made active,
+  // nothing can be edited. No layer is pickable then, so nothing can be selected; the armed
+  // tools (set_armed_tool) and undo / redo / history jumps refuse
+  // (editing_is_refused_while_active_layer_is_hidden). Not saved: the page opens with the
+  // active layer shown.
+  let active_layer_is_hidden = false;
   function set_layers_from_active_layer_and_eyes(): void {
     locked_layers.clear();
     hidden_layers.clear();
     for (const layer of ALL_LAYERS) {
-      if (layer === active_layer) continue;
+      if (layer === active_layer) {
+        if (active_layer_is_hidden) hidden_layers.add(layer);
+        continue;
+      }
       if (layers_with_eye_on.has(layer)) locked_layers.add(layer);
       else hidden_layers.add(layer);
     }
@@ -3074,7 +3084,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const label = selected_pin_to_line_pair() !== null ? "pin to line" : selected_pin_to_surface_pair() !== null ? "pin to surface" : pin_button_text;
     if (pin_button.textContent !== label) pin_button.textContent = label;
   }
+  // True = refused, and the notice says why.
+  function editing_is_refused_while_active_layer_is_hidden(): boolean {
+    if (!active_layer_is_hidden) return false;
+    show_change_notice(`the ${active_layer} layer is hidden: switch its eye on to edit`);
+    return true;
+  }
   function set_armed_tool(tool: ArmedTool | null): void {
+    if (tool !== null && editing_is_refused_while_active_layer_is_hidden()) return;
     // Each tool's tap reads a position on screen (Q5): the eye opens when it is armed, so
     // the tap lands on the lines as they are stored.
     if (tool !== null) reset_blink_before_edit();
@@ -4243,14 +4260,17 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // While extrude waits for its drag, an undo (its hotkey or button), a redo or a
   // jump in the history panel only gives the extrude up.
   function perform_undo(): void {
+    if (editing_is_refused_while_active_layer_is_hidden()) return;
     if (extrude_wait !== null) return cancel_extrude();
     if (undo(history, tablet_document)) clear_selection_after_history_jump();
   }
   function perform_redo(): void {
+    if (editing_is_refused_while_active_layer_is_hidden()) return;
     if (extrude_wait !== null) return cancel_extrude();
     if (redo(history, tablet_document)) clear_selection_after_history_jump();
   }
   function perform_history_jump(position: number): void {
+    if (editing_is_refused_while_active_layer_is_hidden()) return;
     if (extrude_wait !== null) return cancel_extrude();
     if (jump_history(history, tablet_document, position)) clear_selection_after_history_jump();
   }
@@ -5352,8 +5372,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // Layer panel (plan-skin-over-skull-study.md): the page's optional `#layer_panel`, a
   // list floating over the canvas under the toolbar. Its header "layers" folds the list
   // away and opens it again. One row per layer, in ALL_LAYERS order: the eye switch on the
-  // left (on = the layer is shown, locked; off = hidden; the active layer's eye is drawn
-  // on and a tap on it does nothing), the layer name on the right (a tap makes the layer
+  // left (on = the layer is shown, locked; off = hidden; the active layer's eye off =
+  // hidden and nothing can be edited), the layer name on the right (a tap makes the layer
   // the active one; the active row is highlighted). A tap that changes what is shown drops
   // the selection and the armed tool, since the selected item may just have become
   // unpickable or invisible, and goes through request_render, which rebuilds the meshes in
@@ -5366,7 +5386,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function refresh_layer_panel(): void {
     for (const [layer, button] of layer_panel_name_buttons) button.classList.toggle("active", layer === active_layer);
     for (const [layer, button] of layer_panel_eye_buttons) {
-      const eye_is_drawn_on = layer === active_layer || layers_with_eye_on.has(layer);
+      const eye_is_drawn_on = layer === active_layer ? !active_layer_is_hidden : layers_with_eye_on.has(layer);
       button.classList.toggle("armed", eye_is_drawn_on);
     }
   }
@@ -5383,13 +5403,17 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
   function switch_active_layer(new_active_layer: Layer): void {
     active_layer = new_active_layer;
+    active_layer_is_hidden = false;
     active_layer_waits_for_document = false; // chosen before the document loaded: kept
     set_layers_from_active_layer_and_eyes();
     schedule_page_view_settings_save();
     drop_selection_after_layer_change();
   }
   function toggle_layer_eye(layer: Layer): void {
-    if (layers_with_eye_on.has(layer)) {
+    const is_shown = !hidden_layers.has(layer);
+    // Kept in the eye set too, so the layer stays hidden when another one is made active.
+    if (layer === active_layer) active_layer_is_hidden = is_shown;
+    if (is_shown) {
       layers_with_eye_on.delete(layer);
     } else {
       layers_with_eye_on.add(layer);
@@ -5416,20 +5440,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       const eye_button = document.createElement("button");
       eye_button.className = "layer_panel_eye";
       eye_button.textContent = "\u{1F441}";
-      eye_button.title = `show or hide the ${layer} layer (shown layers other than the active one cannot be edited)`;
-      // The active layer is shown whatever its eye says: a tap on its eye changes nothing
-      // and keeps the selection.
-      eye_button.addEventListener("click", () => {
-        if (layer === active_layer) return;
-        toggle_layer_eye(layer);
-      });
+      eye_button.title = `show or hide the ${layer} layer (only the active layer can be edited, and only while shown)`;
+      eye_button.addEventListener("click", () => toggle_layer_eye(layer));
       const name_button = document.createElement("button");
       name_button.className = "layer_panel_name";
       name_button.textContent = layer;
       name_button.title = `edit the ${layer} layer`;
-      // A tap on the active layer's own name changes nothing and keeps the selection.
+      // A tap on the active layer's own name shows it again if it is hidden; else it changes
+      // nothing and keeps the selection.
       name_button.addEventListener("click", () => {
-        if (layer === active_layer) return;
+        if (layer === active_layer && !active_layer_is_hidden) return;
         switch_active_layer(layer);
       });
       row.append(eye_button, name_button);
