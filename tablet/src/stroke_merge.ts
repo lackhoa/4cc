@@ -7,7 +7,7 @@
 // smooth knots of stroke B carry over to the merged stroke
 // (plan-join-lines-through-patches.html).
 
-import { DEFAULT_STROKE_WIDTHS, StrokeId, StrokeProfileKind, StrokeWidths, TabletDocument, VertexId, bezier_point, clear_vertex_junction_values, delete_stroke, drop_surface_pins_of_missing_patches, enforce_smooth_knots_of_stroke, nearest_point_on_stroke_world, pin_by_vertex, set_stroke_world_handle_offsets, store_stroke_middle_values, stroke_by_id, stroke_control_points, stroke_handles_from_control_points, stroke_fade_profile, stroke_width_at, stroke_width_profile, vertex_by_id, vertex_position } from "./document";
+import { DEFAULT_STROKE_WIDTHS, StrokeId, StrokeProfileKind, StrokeWidths, TabletDocument, VertexId, bezier_point, clear_vertex_junction_values, delete_stroke, drop_surface_pins_of_missing_patches, enforce_smooth_knots_of_stroke, nearest_point_on_stroke_world, patch_layer, pin_by_vertex, set_stroke_world_handle_offsets, store_patch_layer_unless_all_lines_are_on_it, store_stroke_middle_values, stroke_by_id, stroke_control_points, stroke_handles_from_control_points, stroke_fade_profile, stroke_width_at, stroke_width_profile, vertex_by_id, vertex_position } from "./document";
 import { V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import { resolve_patch_fill, update_pinned_vertex_positions } from "./patch";
 import { drawn_stroke_points, polyline_length_fractions } from "./ribbon";
@@ -174,12 +174,15 @@ function shared_vertex_pin_refusal_reason(
 }
 
 // Every patch listing `replaced_stroke` lists `kept_stroke` instead (once). A
-// patch left with a single stroke is removed.
+// patch left with a single stroke is removed. Each patch stays on its layer, also when
+// `kept_stroke` is on another one.
 export function replace_stroke_in_patches(tablet_document: TabletDocument, replaced_stroke: StrokeId, kept_stroke: StrokeId): void {
   for (const patch of tablet_document.patches) {
     if (!patch.strokes.includes(replaced_stroke)) continue;
+    const layer = patch_layer(patch, tablet_document);
     const without_replaced = patch.strokes.filter((id) => id !== replaced_stroke);
     patch.strokes = without_replaced.includes(kept_stroke) ? without_replaced : [...without_replaced, kept_stroke];
+    store_patch_layer_unless_all_lines_are_on_it(patch, layer, tablet_document);
   }
   tablet_document.patches = tablet_document.patches.filter((patch) => patch.strokes.length >= 2);
   drop_surface_pins_of_missing_patches(tablet_document);

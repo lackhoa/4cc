@@ -52,9 +52,6 @@ export type EditState = {
   selected_handle: "p1" | "p2" | null; // the handle the nudge keys move, set by a tap on it; survives pen-up
   last_screen: V2 | null; // previous pen position while a drag is active
   moving_lines: MovingLines | null; // pen is down on the body of a selected line
-  // The picked lines of other layers, for the patch button alone: no other edit
-  // sees them. Here, so that they go with the primary selected line.
-  borrowed_lines: StrokeId[];
 };
 
 // A drag that started on the body of a selected line: it moves every selected line.
@@ -69,7 +66,6 @@ export type MovingLines = {
 export function begin_edit_state(stroke_id: StrokeId): EditState {
   return {
     stroke_id, dragging: null, dragging_pin: null, selected_handle: null, last_screen: null, moving_lines: null,
-    borrowed_lines: [],
   };
 }
 
@@ -121,7 +117,7 @@ export type StrokePick = { stroke_id: StrokeId; is_mirrored_side: boolean };
 
 // Nearest stroke within pick range of a screen tap, or null. Distance is to
 // the projected polyline's segments (polyline_point_nearest_screen). Only strokes
-// on `layers` count (the sketchpad passes the layers neither locked nor hidden).
+// on `layers` count.
 // With `tests_mirrored_side`, the mirrored picture of each stroke that has one
 // (stroke_has_mirrored_picture) is a candidate too, as drawn, after the stored one:
 // a candidate replaces the best only when strictly nearer, so on an equal distance
@@ -217,8 +213,7 @@ export function nearest_t_on_stroke_screen(
 }
 
 // Nearest pinned vertex riding the edited stroke within pick range (its
-// vertex id), or null. A vertex with lines on none of `layers` is skipped: a line's
-// own layer does not move what another layer pinned to it.
+// vertex id), or null. A vertex with lines on none of `layers` is skipped.
 function pick_pin_on_stroke(
   tablet_document: TabletDocument, stroke_id: StrokeId, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement,
   layers: ReadonlySet<Layer>,
@@ -262,17 +257,20 @@ export function screen_of_side(screen: V2, canvas: HTMLCanvasElement, is_mirrore
   return { x: canvas.clientWidth - screen.x, y: screen.y };
 }
 
+// Runs a pick on the layers the sketchpad allows, in its order (sketchpad.ts pick_active_layer_first).
+type PickOnLayers = <Picked>(pick: (layers: ReadonlySet<Layer>) => Picked | null) => Picked | null;
+
 // Returns false when the pen landed on no control point or pin of the stroke, nor on
 // the body of a selected line — the caller should treat the drag as a camera orbit.
 // `is_mirrored_side`: the pen is on the stroke's mirrored picture (see camera_of_side).
-// The body is picked last, with pick_stroke over `layers` (and `is_point_visible`), on
+// The body is picked last, with pick_stroke through `pick_on_layers` (and `is_point_visible`), on
 // either picture of a mirrored line (the mirrored one only when `tests_mirrored_side`: the
 // view draws it); the nearest line must be one of `selected_stroke_ids`
 // (the edited stroke and the other selected lines). That drag moves them all (MovingLines),
 // on the picture the pen landed on.
 export function edit_pen_down(
   state: EditState, tablet_document: TabletDocument, real_camera: OrbitCamera, real_screen: V2, canvas: HTMLCanvasElement,
-  is_mirrored_side: boolean, selected_stroke_ids: readonly StrokeId[], layers: ReadonlySet<Layer>,
+  is_mirrored_side: boolean, selected_stroke_ids: readonly StrokeId[], pick_on_layers: PickOnLayers,
   is_point_visible: ((world_position: V3) => boolean) | undefined, tests_mirrored_side: boolean,
 ): boolean {
   const camera = camera_of_side(real_camera, is_mirrored_side);
@@ -287,7 +285,7 @@ export function edit_pen_down(
   // mirrored picture already, so the stored side is asked for.
   state.dragging = pick_stroke_point(stroke, tablet_document, camera, screen, canvas, false);
   if (state.dragging !== "p1" && state.dragging !== "p2") {
-    const pinned_vertex = pick_pin_on_stroke(tablet_document, state.stroke_id, camera, screen, canvas, layers);
+    const pinned_vertex = pick_on_layers((layers) => pick_pin_on_stroke(tablet_document, state.stroke_id, camera, screen, canvas, layers));
     if (pinned_vertex !== null) {
       state.dragging = null;
       state.dragging_pin = pinned_vertex;
@@ -304,7 +302,7 @@ export function edit_pen_down(
   }
   state.moving_lines = null;
   if (state.dragging === null && state.dragging_pin === null) {
-    const picked = pick_stroke(tablet_document, real_camera, real_screen, canvas, layers, tests_mirrored_side, is_point_visible);
+    const picked = pick_on_layers((layers) => pick_stroke(tablet_document, real_camera, real_screen, canvas, layers, tests_mirrored_side, is_point_visible));
     if (picked !== null && selected_stroke_ids.includes(picked.stroke_id)) {
       state.moving_lines = {
         vertices: unpinned_end_vertices_of_strokes(tablet_document, selected_stroke_ids),

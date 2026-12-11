@@ -54,7 +54,7 @@ export const SKULL_BONE_ID: BoneId = "skull";
 // document by a script (tmp/add_eyeball_bone_and_iris.ts); most documents have none.
 export const EYEBALL_BONE_ID: BoneId = "eyeball";
 
-// Which drawing a stroke belongs to. Layers are shown, hidden and locked
+// Which drawing a stroke belongs to. Layers are shown and hidden
 // separately (plan-skin-over-skull-study.md Q10); the active layer decides the
 // bone of new vertices (Q15).
 // `skull` also holds the bones drawn below the skull (spine, ribcage, pelvis); `arm` and
@@ -440,7 +440,7 @@ export type PatchId = number;
 export type Patch = {
   id: PatchId;
   strokes: StrokeId[];
-  layer?: Layer; // set on a patch with a borrowed line (a line of another layer used as an edge); absent = patch_layer reads it from the lines
+  layer?: Layer; // set on a patch with a line of another layer than its own; absent = patch_layer reads it from the lines
   fill_color?: Rgb; // sRGB, drawn flat (no shading, no contour); absent = the app's shaded surface
   is_one_sided?: boolean; // not drawn on the mirrored side of a document mirrored across the midline
   // As Stroke.converted_from_reference_bone; a layer copy does not carry it.
@@ -949,7 +949,7 @@ export function drop_surface_pins_of_missing_patches(tablet_document: TabletDocu
 }
 
 // A vertex is on the layers of the strokes ending on it. A vertex no stroke
-// uses (a bare landmark) is on every layer: nothing could hide or lock it.
+// uses (a bare landmark) is on every layer: no layer's eye hides it.
 export function vertex_is_on_layers(tablet_document: TabletDocument, vertex_id: VertexId, layers: ReadonlySet<Layer>): boolean {
   let has_stroke = false;
   for (const stroke of tablet_document.strokes) {
@@ -977,9 +977,16 @@ export function vertex_is_on_layers_check(tablet_document: TabletDocument, layer
 }
 
 // A patch is on its stored layer, else on the layer of its first boundary stroke
-// (the layer panel's lock/hide act on whole patches).
+// (the layer panel shows and hides whole patches).
 export function patch_layer(patch: Patch, tablet_document: TabletDocument): Layer {
   return patch.layer ?? stroke_by_id(tablet_document, patch.strokes[0]).layer;
+}
+
+// Puts a patch on `layer`, for an operation that chose or changed its lines: the layer is
+// stored unless every line is on it (patch_layer then reads the same one).
+export function store_patch_layer_unless_all_lines_are_on_it(patch: Patch, layer: Layer, tablet_document: TabletDocument): void {
+  const all_lines_are_on_layer = patch.strokes.every((stroke_id) => stroke_by_id(tablet_document, stroke_id).layer === layer);
+  if (!all_lines_are_on_layer) patch.layer = layer;
 }
 
 // Whether a patch is on the bone: every stroke of its boundary is (stroke_handle_bone_id).
@@ -1950,9 +1957,13 @@ export function extrude_loop(tablet_document: TabletDocument, loop_stroke_ids: r
   const side_patches: PatchId[] = [];
   for (const id of loop_stroke_ids) {
     const line = stroke_by_id(tablet_document, id);
-    side_patches.push(add_patch(tablet_document, [
+    const side_patch_id = add_patch(tablet_document, [
       id, joining_line_of.get(line.p3_vertex)!, copy_of.get(id)!, joining_line_of.get(line.p0_vertex)!,
-    ]));
+    ]);
+    const side_patch = tablet_document.patches.find((patch) => patch.id === side_patch_id)!;
+    // In a loop of lines of two layers a joining line can be on another layer than this one.
+    store_patch_layer_unless_all_lines_are_on_it(side_patch, line.layer, tablet_document);
+    side_patches.push(side_patch_id);
   }
   for (const cap of caps) cap.strokes = cap.strokes.map((id) => copy_of.get(id)!);
   return { new_loop, new_vertex_of, joining_line_of, side_patches };
@@ -2007,7 +2018,7 @@ export function copy_layer_strokes(tablet_document: TabletDocument, from_layer: 
   const copied_patch = new Map<PatchId, PatchId>();
   for (const patch of [...tablet_document.patches]) {
     if (patch_layer(patch, tablet_document) !== from_layer) continue;
-    // A borrowed line is not copied, so the copy would have a hole in its edge.
+    // A line of another layer is not copied, so the copy would have a hole in its edge.
     if (patch.strokes.some((stroke_id) => !copied_stroke.has(stroke_id))) continue;
     const copy_id = add_patch(tablet_document, patch.strokes.map((stroke_id) => copied_stroke.get(stroke_id)!));
     const copy = tablet_document.patches.find((candidate) => candidate.id === copy_id)!;

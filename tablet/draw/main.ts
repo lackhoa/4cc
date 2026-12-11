@@ -5,7 +5,7 @@
 //   /draw/?page=<page name>                 a drawing page of src/drawing_pages.ts: its document,
 //                                           layers and reference mesh.
 //   /draw/?document=<name>[&layer=<layer>]  any document without a record: no reference mesh, the other
-//                                           layers shown locked; without `layer`, new strokes go
+//                                           layers shown in grey; without `layer`, new strokes go
 //                                           to the first layer that has strokes.
 // Any of the three can also carry a view (camera, eye sliders, picture or edit view, the
 // selected stroke): the parameters of src/view_link.ts, written by window.debug_view_link().

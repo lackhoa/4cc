@@ -31,9 +31,8 @@ export type DrawingPage = {
   // to the others. Like hidden_layers and patches_shaded_at_start, a first-opening value:
   // after that the page opens on its saved view settings (src/page_view_settings.ts).
   active_layer: Layer;
-  // A layer other than the active one is shown locked (in the edit view only, never picked
-  // or drawn on) while its eye switch in the layer panel is on, hidden (neither drawn nor
-  // picked) while it is off.
+  // A layer other than the active one is shown and can be edited while its eye switch in the
+  // layer panel is on, hidden (neither drawn nor picked) while it is off.
   hidden_layers: Layer[]; // the layers whose eye switch is off when the page first opens; [] = all on
   load_reference_mesh: ReferenceMeshLoader | null; // null = no mesh behind the drawing, no "ref" button
   // The layer the reference mesh and the body mesh (and the eyeballs) belong to: drawn only
@@ -100,7 +99,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
   },
   // Page `skin-draw` (plan-skin-over-skull-study.md): the sketchpad drawing the skin over
   // the finished skull. It opens the SAME document as skull-draw, `skull-zanatomy`: the skull
-  // strokes + landmarks live on its `skull` layer (shown locked while the skin is the active
+  // strokes + landmarks live on its `skull` layer (shown in grey while the skin is the active
   // layer; the layer panel switches to it), the skin goes on
   // the `skin` layer. The reference is the Z-Anatomy skin mesh in the skull's Frankfurt frame,
   // its mouth and eyebrow regions colored, the eyeballs behind a toggle.
@@ -110,7 +109,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
   {
     page_name: "skin-draw",
     document_name: "skull-zanatomy",
-    // The skull is done: the page opens drawing skin over it, the skull strokes locked
+    // The skull is done: the page opens drawing skin over it, the skull strokes in grey
     // until the layer panel switches to the skull (Q4/Q10).
     active_layer: "skin",
     hidden_layers: [],
@@ -141,7 +140,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     layer_measuring_only_meshes: { skull: load_skull_mandible_teeth_mesh },
     shows_opacity_and_clip_sliders: true,
     patches_shaded_at_start: false,
-    description_html: "the skin drawn over the finished skull: the same <code>skull-zanatomy</code> document as skull-draw (skull layer locked) over the Z-Anatomy skin mesh, with opacity slider, eyeballs and a sagittal clip plane.",
+    description_html: "the skin drawn over the finished skull: the same <code>skull-zanatomy</code> document as skull-draw (skull layer in grey) over the Z-Anatomy skin mesh, with opacity slider, eyeballs and a sagittal clip plane.",
   },
   // Document `native-head`, the head drawing ported from the native C++ editor. The document
   // is stored one-sided and mirrored across the midline (`is_mirrored_across_midline`,
@@ -150,7 +149,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
   {
     page_name: "native-head-draw",
     document_name: "native-head",
-    // Every stroke of the ported head is on the `skin` layer; nothing is hidden or locked.
+    // Every stroke of the ported head is on the `skin` layer; nothing is hidden or grey.
     active_layer: "skin",
     hidden_layers: [],
     load_reference_mesh: null,
@@ -170,8 +169,8 @@ export const DRAWING_PAGES: DrawingPage[] = [
   // `skull-zanatomy` copied, mirrored, its centre plane closed and warped to the native
   // head's proportions (tmp/make_corrected_head_document.ts), with the native features
   // copied in as loose skin strokes (tmp/copy_native_features_into_corrected_head.ts).
-  // The skin is drawn here; the skull came along unchanged and opens locked (Q2, Q3); the
-  // layer panel switches to it to adjust it.
+  // The skin is drawn here; the skull came along unchanged and opens in grey (Q2, Q3); the
+  // layer panel switches to it.
   // No scan mesh: the scan's skin no longer matches the warped head.
   {
     page_name: "head-corrected-draw",
@@ -189,7 +188,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     layer_measuring_only_meshes: {},
     shows_opacity_and_clip_sliders: false,
     patches_shaded_at_start: false,
-    description_html: "the corrected head, document <code>head-corrected</code>: the scan head warped to the native head's proportions, one side stored and the other mirrored, the skull layer locked, no reference mesh.",
+    description_html: "the corrected head, document <code>head-corrected</code>: the scan head warped to the native head's proportions, one side stored and the other mirrored, the skull layer in grey, no reference mesh.",
   },
   // Document `contour-stub-minimal`: two patches that share one thick stroke (width 0.8 mm,
   // the others 0.5 mm) and meet at a small angle along it. In the picture view (key `v`) the

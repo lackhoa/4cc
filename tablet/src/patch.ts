@@ -1598,7 +1598,7 @@ export function refit_on_surface_stroke_control_points(tablet_document: TabletDo
 // nearest to the eye when several overlap, or null. Every triangle of the
 // per-frame surface grid is projected and tested in 2D, so what you see is
 // what you pick. Callers try vertices and strokes first.
-// Only patches on `layers` count (the sketchpad passes the layers neither locked nor hidden).
+// Only patches on `layers` count.
 // `grid_of_patch` gives each patch's grid (the sketchpad passes its cached ones).
 // With `mirrored_grid_of_patch`, the mirrored picture of each patch that has one
 // (patch_has_mirrored_picture) is tested too, after the stored one: on an equal distance

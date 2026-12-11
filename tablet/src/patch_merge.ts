@@ -20,7 +20,7 @@
 // has its stored patch on one side and that patch's own mirror image on the other: there
 // is no second patch to merge with, and it is refused as such.
 
-import { Patch, PatchId, Stroke, StrokeId, TabletDocument, VertexId, add_patch, delete_stroke, drop_surface_pins_of_missing_patches, garbage_collect_vertices, pin_by_vertex, pins_on_stroke, stroke_by_id, stroke_control_points, vertex_is_on_midline } from "./document";
+import { Patch, PatchId, Stroke, StrokeId, TabletDocument, VertexId, add_patch, delete_stroke, drop_surface_pins_of_missing_patches, garbage_collect_vertices, patch_layer, pin_by_vertex, pins_on_stroke, store_patch_layer_unless_all_lines_are_on_it, stroke_by_id, stroke_control_points, vertex_is_on_midline } from "./document";
 import { V3, v3_dot, v3_length, v3_normalize, v3_sub } from "./math";
 import { Junction, chain_into_loop, resolve_patch_fill } from "./patch";
 import { merge_adjacent_strokes } from "./stroke_merge";
@@ -185,9 +185,8 @@ export function merge_patches_across_lines_unchecked(tablet_document: TabletDocu
     }
     const merged_id = add_patch(tablet_document, strokes);
     const merged = tablet_document.patches.pop()!; // add_patch appends: moved into the first patch's place below
-    // The stored layer of a patch with a borrowed line: the merged patch has that line too.
-    const layer = group.find((patch) => patch.layer !== undefined)?.layer;
-    if (layer !== undefined) merged.layer = layer;
+    // The first patch's layer.
+    store_patch_layer_unless_all_lines_are_on_it(merged, patch_layer(group[0], tablet_document), tablet_document);
     // Bone name: the one name of the group, or none (Q3; two names were refused).
     const names = bone_names_of_patches(group);
     if (names.length === 1) merged.converted_from_reference_bone = names[0];

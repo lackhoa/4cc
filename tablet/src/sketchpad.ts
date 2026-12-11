@@ -17,7 +17,7 @@
 import { HotkeyAction, hotkey_action_of_key_press, is_nudge_action, text_with_hotkey } from "./keymap";
 import { CameraSnapState, OrbitCamera, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
 import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, vertex_ends_midline_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
-import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, StrokePick, pick_vertex, screen_of_side } from "./edit_mode";
+import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
 import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
@@ -157,9 +157,8 @@ export type SketchpadSetup = {
   patches_shaded_at_start: boolean; // the "shade" button is on when the page opens
   // Layers (plan-skin-over-skull-study.md Q4/Q10): new strokes go to
   // `active_layer`, the layer the page opens on; the page's optional `#layer_panel` switches
-  // to any other layer. A layer other than the active one is shown locked (drawn in the
-  // edit view only, never picked or drawn on) while its eye switch in the panel is on,
-  // hidden while it is off.
+  // to any other layer. A layer other than the active one is shown and can be edited while its
+  // eye switch in the panel is on, hidden while it is off.
   // "first_layer_with_strokes": decided once the document has loaded
   // (`first_layer_with_strokes`, src/document.ts); a link that names only a document.
   active_layer: Layer | "first_layer_with_strokes";
@@ -216,11 +215,10 @@ const HANDLE_COLOR = { r: 0.45, g: 0.8, b: 1.0 };
 const HANDLE_LINE_COLOR = { r: 0.5, g: 0.5, b: 0.55 };
 const KNOT_COLOR = { r: 0.55, g: 1.0, b: 0.55 }; // smooth knots (smooth_knots)
 const SURFACE_COLOR = { r: 0.45, g: 0.55, b: 0.7 };
-// A locked layer (a layer other than the active one, e.g. the skull under the skin on the
-// skin page) draws in its own colours, so it reads as the thing drawn over, not the thing
-// being drawn.
-const LOCKED_LAYER_STROKE_COLOR = { r: 0.4, g: 0.27, b: 0.13 };
-const LOCKED_LAYER_SURFACE_COLOR = { r: 0.66, g: 0.6, b: 0.48 };
+// A layer other than the active one (e.g. the skull under the skin on the skin page) draws in
+// its own colours, so it reads as the thing drawn over, not the thing being drawn.
+const OTHER_LAYER_STROKE_COLOR = { r: 0.4, g: 0.27, b: 0.13 };
+const OTHER_LAYER_SURFACE_COLOR = { r: 0.66, g: 0.6, b: 0.48 };
 // An inhibited stroke (stroke_is_inhibited) in the edit view: a gray most of the way from
 // STROKE_COLOR to the background.
 const INHIBITED_STROKE_COLOR = { r: 0.33, g: 0.33, b: 0.33 };
@@ -471,11 +469,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // shown while the document is mirrored (refresh_mirror_button).
   const mirror_button = document.getElementById("mirror_button") as HTMLButtonElement | null;
   // Layers (plan-skin-over-skull-study.md): new strokes and their vertices go to
-  // active_layer; locked layers are ignored by every pick and snap; hidden
-  // layers are not drawn (and not picked either). A vertex is on the layers of
-  // its strokes (vertex_is_on_layers), a patch on its first stroke's.
-  // Only the active layer is ever pickable: every other layer is locked while its eye switch
-  // is on, hidden while it is off (set_layers_from_active_layer_and_eyes). Making
+  // active_layer; hidden layers are not drawn, and not picked either. A vertex is on
+  // the layers of its strokes (vertex_is_on_layers), a patch on its own (patch_layer).
+  // Every layer that is drawn is pickable (pickable_layers): another layer than the active one
+  // is drawn while its eye switch is on, hidden while it is off
+  // (set_layers_from_active_layer_and_eyes). Making
   // a layer active shows it whatever its eye says, and changes no eye: with every eye off,
   // making another layer active hides the one left. The active layer can be hidden too, to
   // peek at what is under it (active_layer_is_hidden). The page's optional `#layer_panel`
@@ -491,7 +489,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The layers whose eye switch is on: at the start, as in the view settings (the page's
   // first opening: all but its `hidden_layers`).
   const layers_with_eye_on = new Set<Layer>(opening_page_view_settings.layers_with_eye_on);
-  const locked_layers = new Set<Layer>();
   const hidden_layers = new Set<Layer>();
   // The active layer's eye was tapped off: until it is tapped on, or a layer is made active,
   // nothing can be edited. No layer is pickable then, so nothing can be selected; the armed
@@ -500,15 +497,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // active layer shown.
   let active_layer_is_hidden = false;
   function set_layers_from_active_layer_and_eyes(): void {
-    locked_layers.clear();
     hidden_layers.clear();
     for (const layer of ALL_LAYERS) {
       if (layer === active_layer) {
         if (active_layer_is_hidden) hidden_layers.add(layer);
         continue;
       }
-      if (layers_with_eye_on.has(layer)) locked_layers.add(layer);
-      else hidden_layers.add(layer);
+      if (!layers_with_eye_on.has(layer)) hidden_layers.add(layer);
     }
     load_meshes_of_shown_layers();
   }
@@ -657,8 +652,21 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function visible_layers(): Set<Layer> {
     return new Set(ALL_LAYERS.filter((layer) => !hidden_layers.has(layer)));
   }
+  // What you can see, you can edit; but with the active layer hidden, nothing.
   function pickable_layers(): Set<Layer> {
-    return new Set(ALL_LAYERS.filter((layer) => !hidden_layers.has(layer) && !locked_layers.has(layer)));
+    if (active_layer_is_hidden) return new Set();
+    return visible_layers();
+  }
+  // A pick of one kind of thing (a vertex, a line or a surface), which is `pick` run on a set
+  // of layers: what it finds on the active layer, else what it finds on any pickable layer.
+  function pick_active_layer_first<Picked>(pick: (layers: ReadonlySet<Layer>) => Picked | null): Picked | null {
+    const layers = pickable_layers();
+    if (layers.size === 0) return null;
+    const picked_on_active_layer = pick(new Set([active_layer]));
+    if (picked_on_active_layer !== null) return picked_on_active_layer;
+    layers.delete(active_layer); // tried just above
+    if (layers.size === 0) return null;
+    return pick(layers);
   }
   // Whether the layer's strokes, contours, fills and spheres are drawn, in either view.
   function layer_is_drawn(layer: Layer): boolean {
@@ -886,11 +894,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // A mirrored side that is not drawn is not picked either (mirrored_side_is_drawn_now).
     const mirrored_side_is_drawn = mirrored_side_is_drawn_now();
     const vertex_mirrored_positions = timed("pick.mirrored_positions", drawn_mirrored_vertex_positions);
-    const vertex = timed("pick.vertex", () => pick_vertex(tablet_document, camera, screen, canvas, pickable_layers(), vertex_mirrored_positions, vertex_visibility_filter));
+    const vertex = timed("pick.vertex", () => pick_active_layer_first(
+      (layers) => pick_vertex(tablet_document, camera, screen, canvas, layers, vertex_mirrored_positions, vertex_visibility_filter),
+    ));
     if (vertex !== null) return { kind: "vertex", vertex: vertex.vertex, is_mirrored_side: vertex.is_mirrored_side };
-    const stroke = timed("pick.stroke", () => pick_stroke(tablet_document, camera, screen, canvas, pickable_layers(), /* tests_mirrored_side */ mirrored_side_is_drawn, visibility_filter));
+    const stroke = timed("pick.stroke", () => pick_active_layer_first(
+      (layers) => pick_stroke(tablet_document, camera, screen, canvas, layers, /* tests_mirrored_side */ mirrored_side_is_drawn, visibility_filter),
+    ));
     if (stroke !== null) return { kind: "stroke", stroke_id: stroke.stroke_id, is_mirrored_side: stroke.is_mirrored_side };
-    const patch = timed("pick.patch", () => pick_drawn_patch(screen, pickable_layers())); // fill = last resort (Q10)
+    const patch = timed("pick.patch", () => pick_active_layer_first((layers) => pick_drawn_patch(screen, layers))); // fill = last resort (Q10)
     if (patch === null) return { kind: "nothing" };
     return { kind: "patch", patch: patch.patch, is_mirrored_side: patch.is_mirrored_side };
   }
@@ -924,14 +936,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (patch === null) return null;
     if (!vertex_can_pin_to_selected_surface(tablet_document, vertex, tablet_document.patches[patch.patch])) return null;
     return { kind: "patch", patch: patch.patch, is_mirrored_side: patch.is_mirrored_side };
-  }
-
-  // The line under the pen on a visible layer other than the active one, or null.
-  function pick_line_to_borrow(screen: V2): StrokePick | null {
-    const layers = visible_layers();
-    layers.delete(active_layer);
-    const visibility_filter = surface_drawn ? point_visibility_test_for_one_pick() : undefined;
-    return pick_stroke(tablet_document, camera, screen, canvas, layers, mirrored_side_is_drawn_now(), visibility_filter);
   }
 
   // Whether a selected item is drawn on its mirrored picture: the selection is on the
@@ -968,7 +972,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // works on the stored picture (plan-tablet-select-mirrored-side, out of scope for now).
   function pick_style_mode_stroke(screen: V2): StrokeId | null {
     const visibility_filter = surface_drawn ? point_visibility_test_for_one_pick() : undefined;
-    const picked = timed("pick.stroke", () => pick_stroke(tablet_document, camera, screen, canvas, pickable_layers(), /* tests_mirrored_side */ false, visibility_filter));
+    const picked = timed("pick.stroke", () => pick_active_layer_first(
+      (layers) => pick_stroke(tablet_document, camera, screen, canvas, layers, /* tests_mirrored_side */ false, visibility_filter),
+    ));
     return picked?.stroke_id ?? null;
   }
 
@@ -992,7 +998,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (armed_tool === "pin_selected_vertex") return pick_pin_host(hover_screen);
     if (armed_tool !== null) {
       // Pin / split armed: the tap feeds the tool, which only reads curves, on the stored side.
-      const picked = pick_stroke(tablet_document, camera, hover_screen, canvas, pickable_layers(), /* tests_mirrored_side */ false);
+      const screen = hover_screen;
+      const picked = pick_active_layer_first(
+        (layers) => pick_stroke(tablet_document, camera, screen, canvas, layers, /* tests_mirrored_side */ false),
+      );
       if (picked === null) return null;
       return { kind: "stroke", stroke_id: picked.stroke_id, is_mirrored_side: false };
     }
@@ -1549,7 +1558,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const ribbon_points_ms_before = ribbon_milliseconds.points;
     const ribbon_samples_ms_before = ribbon_milliseconds.samples;
     const ribbon_triangles_ms_before = ribbon_milliseconds.triangles;
-    const borrowed_lines = edit_state === null ? [] : edit_state.borrowed_lines;
     const loop_started_ms = performance.now();
     for (const stroke of tablet_document.strokes) {
       if (!layer_is_drawn(stroke.layer)) continue;
@@ -1559,7 +1567,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       // (plan-tablet-select-mirrored-side Q3). A stroke with no mirrored picture shows them
       // where it is.
       const has_mirrored_picture = stroke_mirrored_picture_is_drawn(stroke);
-      const highlighted = stroke.id === highlighted_stroke || extra_selection.includes(stroke.id) || borrowed_lines.includes(stroke.id);
+      const highlighted = stroke.id === highlighted_stroke || extra_selection.includes(stroke.id);
       const highlighted_side_is_mirrored = selected_stroke_is_shown_mirrored(stroke);
       const is_highlighted_on_stored_side = highlighted && !highlighted_side_is_mirrored;
       const is_highlighted_on_mirrored_side = highlighted && highlighted_side_is_mirrored;
@@ -1716,7 +1724,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       const is_opaque_eyeball = sphere.transparent !== true && sphere_is_on_bone(sphere, tablet_document, EYEBALL_BONE_ID);
       if (is_picture_view && is_opaque_eyeball) continue;
       let sphere_outline_color = STROKE_COLOR;
-      if (locked_layers.has(sphere.layer)) sphere_outline_color = LOCKED_LAYER_STROKE_COLOR;
+      if (sphere.layer !== active_layer) sphere_outline_color = OTHER_LAYER_STROKE_COLOR;
       // As append_sphere_outline_ribbons picks its sinks.
       const outline_is_on_eyeball_bone = sphere_is_on_bone(sphere, tablet_document, EYEBALL_BONE_ID);
       let outline_sink = vertices;
@@ -1799,7 +1807,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       frame_contour_geometries[frame_contour_geometries.length - 1] = geometry;
       frame_contour_mirroring[frame_contour_mirroring.length - 1] = is_mirrored;
       const grid = geometry.grid;
-      const color = locked_layers.has(layer) ? LOCKED_LAYER_STROKE_COLOR : STROKE_COLOR;
+      const color = layer === active_layer ? STROKE_COLOR : OTHER_LAYER_STROKE_COLOR;
       // Width and fade from the patch's boundary strokes (plan Q8), the same on both sides.
       const blend = timed("contours.widths", () => cached_contour_width_blend(contour_width_blends, geometry.fill, grid, tablet_document));
       const contour_start = vertices.length;
@@ -1890,7 +1898,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
   function stroke_own_color(stroke: Stroke): Rgb {
     if (stroke.line_color !== undefined) return stroke.line_color;
-    if (locked_layers.has(stroke.layer)) return LOCKED_LAYER_STROKE_COLOR;
+    if (stroke.layer !== active_layer) return OTHER_LAYER_STROKE_COLOR;
     return STROKE_COLOR;
   }
   // Keyed on the grid object: invalidating the patch geometry cache makes new grids, so a
@@ -2004,7 +2012,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const difference_shading_budget = new_difference_shading_budget();
     // The difference colors of one side of a patch, or null when that side keeps today's
     // look: the shade button is off; the side is marked, or flat in its own fill color; the
-    // patch is on a locked layer or on the eyeball bone; its layer has no reference on the
+    // patch is not on the active layer, or is on the eyeball bone; its layer has no reference on the
     // page, or none loaded yet; every point of it is nearest to a reference with an untrusted
     // inside sign; it is not measured yet (search grids still building, or the frame's
     // measuring time spent). A null point keeps the side's own color
@@ -2048,12 +2056,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       // background color, or shaded while the "shade" button is on.
       let fill_color = patch.fill_color;
       if (fill_color === undefined && !patches_shaded) fill_color = BACKGROUND_COLOR;
-      const own_shaded_color = locked_layers.has(layer) ? LOCKED_LAYER_SURFACE_COLOR : SURFACE_COLOR;
+      const own_shaded_color = layer === active_layer ? SURFACE_COLOR : OTHER_LAYER_SURFACE_COLOR;
       // The patch's own shaded look is its difference colors where it has them (a shaded
-      // patch without a fill color, on an unlocked layer, not on the eyeball bone; a marked
+      // patch without a fill color, on the active layer, not on the eyeball bone; a marked
       // side keeps its marked color).
       const has_difference_shading = fill_color === undefined
-        && !locked_layers.has(layer)
+        && layer === active_layer
         && !patch_is_on_bone(patch, tablet_document, EYEBALL_BONE_ID);
       const difference_shading_meshes = difference_shading_meshes_by_layer.get(layer)!;
       // A side with its own fill color is drawn flat in it, unless it is marked.
@@ -2181,7 +2189,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
 
   // The grids of every fill rebuild_surface_mesh draws while "surf" is on: patches
-  // on drawn layers (layer_is_drawn: locked ones too) and their mirrored
+  // on drawn layers (layer_is_drawn) and their mirrored
   // halves (plan-tablet-pick-ignores-hidden-vertices Q5), and the spheres. The fills hide
   // vertices from picking.
   function drawn_surface_grids(): SurfaceGrid[] {
@@ -2742,19 +2750,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       set_armed_tool(null); // tap off the curve = cancel, selection kept
       return;
     }
-    const target = pick_tap_target(position);
-    if (multi && target.kind === "nothing") {
-      // Nothing of the active layer under the pen: a line of another layer is picked or dropped.
-      const picked = pick_line_to_borrow(position);
-      if (picked !== null) {
-        if (stroke_mirrored_picture_is_drawn(stroke_by_id(tablet_document, picked.stroke_id))) selection_is_on_mirrored_side = picked.is_mirrored_side;
-        const borrowed = edit_state.borrowed_lines;
-        if (borrowed.includes(picked.stroke_id)) edit_state.borrowed_lines = borrowed.filter((id) => id !== picked.stroke_id);
-        else borrowed.push(picked.stroke_id);
-        return;
-      }
-    }
-    select_tap_target(target, multi);
+    select_tap_target(pick_tap_target(position), multi);
   }
 
   const line_button = document.getElementById("line_button") as HTMLButtonElement;
@@ -3203,15 +3199,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     merge_selected_lines();
   }
   merge_button.addEventListener("click", merge_selected);
-  // The lines the patch button fills: the selected ones, then the borrowed ones.
-  function lines_for_patch(): StrokeId[] {
-    return edit_state === null ? [] : [...selected_strokes(), ...edit_state.borrowed_lines];
-  }
-  // Patch: fill the lines of lines_for_patch (2 or more). Which fill
-  // they get is derived per frame from their corners (patch.ts). A patch with a borrowed
-  // line stores the active layer as its own.
+  // Patch: fill the selected lines (2 or more). Which fill
+  // they get is derived per frame from their corners (patch.ts). Lines all on one layer put
+  // it on that layer; with lines on more than one, it stores the active layer as its own.
   patch_button.addEventListener("click", () => {
-    const lines = lines_for_patch();
+    const lines = selected_strokes();
     if (edit_state === null || lines.length < 2) return;
     // Strokes that give no fill (the loop doesn't close, or it has more than 4 corners)
     // make no patch: the selection stays, so the missing stroke can be added to it.
@@ -3222,7 +3214,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     begin_history_step(history, tablet_document);
     const patch_id = add_patch(tablet_document, lines);
-    if (edit_state.borrowed_lines.length > 0) patch_by_id(tablet_document, patch_id)!.layer = active_layer;
+    const layers_of_lines = new Set(lines.map((stroke_id) => stroke_by_id(tablet_document, stroke_id).layer));
+    if (layers_of_lines.size > 1) patch_by_id(tablet_document, patch_id)!.layer = active_layer;
     end_edit_step(`make patch [${lines.join(" ")}]`);
     edit_state = null;
     extra_selection = [];
@@ -4217,10 +4210,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (selected_vertex === null) return false;
     const mirrored_positions = drawn_mirrored_vertex_positions();
     if (selected_vertex_is_shown_mirrored(selected_vertex, mirrored_positions)) {
-      const picked = pick_vertex(tablet_document, camera, screen, canvas, pickable_layers(), mirrored_positions);
+      const picked = pick_active_layer_first((layers) => pick_vertex(tablet_document, camera, screen, canvas, layers, mirrored_positions));
       return picked !== null && picked.vertex === selected_vertex && picked.is_mirrored_side;
     }
-    const picked = pick_vertex(tablet_document, camera, screen, canvas, pickable_layers(), /* mirrored_positions */ null);
+    const picked = pick_active_layer_first((layers) => pick_vertex(tablet_document, camera, screen, canvas, layers, /* mirrored_positions */ null));
     return picked !== null && picked.vertex === selected_vertex;
   }
   function nudge_selected_vertex(right_steps: number, up_steps: number, forward_steps: number, shift: boolean): void {
@@ -4387,7 +4380,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         const line_visibility_filter = surface_drawn ? point_visibility_test_for_one_pick() : undefined;
         if (!edit_pen_down(
           edit_state, tablet_document, camera, position, canvas, is_mirrored_side,
-          selected_strokes(), pickable_layers(), line_visibility_filter, /* tests_mirrored_side */ mirrored_side_is_drawn_now(),
+          selected_strokes(), pick_active_layer_first, line_visibility_filter, /* tests_mirrored_side */ mirrored_side_is_drawn_now(),
         )) {
           pen_orbit_last_screen = position;
         }
@@ -4689,7 +4682,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_button_availability(split_button, line_selected, null);
     set_button_availability(smooth_button, two_lines_selected, null);
     set_button_availability(straighten_button, line_selected, null);
-    set_button_availability(patch_button, lines_for_patch().length >= 2, null);
+    set_button_availability(patch_button, selected_strokes().length >= 2, null);
     set_button_availability(midline_button, line_or_vertex_selected, null);
     set_button_availability(on_surface_button, edit_state !== null, null);
     set_button_availability(one_handle_button, edit_state !== null, null);
@@ -5160,7 +5153,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // With one vertex and one line, or one vertex and one patch, selected and the pin
     // allowed, the pin button too: it pins the vertex to that line / surface. With one
     // vertex alone, the pin button: the next tap says what to pin it to.
-    const only_one_line_selected = lines_for_patch().length === 1 && selected_vertex === null && extra_vertex === null;
+    const only_one_line_selected = selected_strokes().length === 1 && selected_vertex === null && extra_vertex === null;
     const pins_selected_pair = selected_pin_to_line_pair() !== null || selected_pin_to_surface_pair() !== null;
     if (only_one_line_selected || pins_selected_pair || vertex_waiting_to_be_pinned() !== null) {
       pin_button.click();
@@ -5434,12 +5427,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // Layer panel (plan-skin-over-skull-study.md): the page's optional `#layer_panel`, a
   // list floating over the canvas under the toolbar. Its header "layers" folds the list
   // away and opens it again. One row per layer, in ALL_LAYERS order: the eye switch on the
-  // left (on = the layer is shown, locked; off = hidden; the active layer's eye off =
+  // left (on = the layer is shown and can be edited; off = hidden; the active layer's eye off =
   // hidden and nothing can be edited), the layer name on the right (a tap makes the layer
-  // the active one; the active row is highlighted). A tap that changes what is shown drops
-  // the selection and the armed tool, since the selected item may just have become
+  // the active one, which new lines go on; the active row is highlighted). A tap that changes what is
+  // shown drops the selection and the armed tool, since the selected item may just have become
   // unpickable or invisible, and goes through request_render, which rebuilds the meshes in
-  // the colours of the new locked layers.
+  // the colours of the new active layer.
   // The panel is a sibling of the canvas, not inside it, and the canvas listens on itself
   // (gestures.ts), so a press on the panel never reaches it: no stroke, no camera move.
   const layer_panel = document.getElementById("layer_panel");
@@ -5502,12 +5495,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       const eye_button = document.createElement("button");
       eye_button.className = "layer_panel_eye";
       eye_button.textContent = "\u{1F441}";
-      eye_button.title = `show or hide the ${layer} layer (only the active layer can be edited, and only while shown)`;
+      eye_button.title = `show or hide the ${layer} layer (a shown layer can be edited; with the active layer hidden, nothing can)`;
       eye_button.addEventListener("click", () => toggle_layer_eye(layer));
       const name_button = document.createElement("button");
       name_button.className = "layer_panel_name";
       name_button.textContent = layer;
-      name_button.title = `edit the ${layer} layer`;
+      name_button.title = `draw new lines on the ${layer} layer`;
       // A tap on the active layer's own name shows it again if it is hidden; else it changes
       // nothing and keeps the selection.
       name_button.addEventListener("click", () => {
