@@ -1181,14 +1181,16 @@ export function vertex_can_pin_to_selected_surface(tablet_document: TabletDocume
 
 // Drag of a surface-pinned vertex: (patch, u, v) follows the surface under the
 // pen on the pin's layer, switching patch at a seam; a miss, or a patch the
-// vertex may not sit on, leaves it where it was (Q5).
+// vertex may not sit on, leaves it where it was (Q5). What `cross_section` cuts away
+// is not landed on; like `camera` and `screen`, it is of the dragged side (cross_section_of_side).
 export function drag_surface_pin(
   tablet_document: TabletDocument, vertex: VertexId, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement,
+  cross_section: CrossSection | null,
 ): void {
   const pin = surface_pin_by_vertex(tablet_document, vertex);
   const patch = pin === null ? null : patch_by_id(tablet_document, pin.patch);
   if (pin === null || patch === null) return;
-  const hit = pick_surface_point(tablet_document, camera, screen, canvas, new Set([patch_layer(patch, tablet_document)]));
+  const hit = pick_surface_point(tablet_document, camera, screen, canvas, new Set([patch_layer(patch, tablet_document)]), cross_section);
   if (hit === null || !vertex_can_pin_to_surface(tablet_document, vertex, hit.patch)) return;
   pin.patch = hit.patch.id;
   pin.u = hit.u;
@@ -1673,12 +1675,14 @@ export function project_grid(grid: SurfaceGrid, project: (world: V3) => V2 | nul
 // placing or dragging a vertex on the surface), or null on a miss. (u, v) is
 // interpolated across the hit grid triangle in screen space, then the position
 // re-evaluated on the true surface, so the point is exactly patch_point(u, v).
+// What `cross_section` cuts away is not hit: the surface behind it is.
 export function pick_surface_point(
   tablet_document: TabletDocument, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement, layers: ReadonlySet<Layer>,
+  cross_section: CrossSection | null,
 ): { patch: Patch; u: number; v: number; position: V3 } | null {
   const eye = camera_eye(camera);
   const project = camera_screen_projector(camera, canvas.clientWidth, canvas.clientHeight);
-  return pick_surface_point_projected(tablet_document, project, eye, screen, layers);
+  return pick_surface_point_projected(tablet_document, project, eye, screen, layers, cross_section);
 }
 
 // pick_surface_point under any projection: `project` maps world to the 2D space
@@ -1688,12 +1692,17 @@ export function pick_surface_point(
 // land the pick elsewhere.
 export function pick_surface_point_projected(
   tablet_document: TabletDocument, project: (world: V3) => V2 | null, eye: V3, screen: V2, layers: ReadonlySet<Layer>,
+  cross_section: CrossSection | null,
 ): { patch: Patch; u: number; v: number; position: V3 } | null {
-  const hit = pick_patch_grid_triangle(tablet_document, project, eye, screen, layers, (patch) => patch_surface_grid(patch, tablet_document), null);
+  const hit = pick_patch_grid_triangle(
+    tablet_document, project, eye, screen, layers, (patch) => patch_surface_grid(patch, tablet_document), null, /* projected_grid_of */ null, cross_section,
+  );
   if (hit === null) return null;
   const patch = tablet_document.patches[hit.index];
   const position = patch_point(patch, tablet_document, hit.u, hit.v);
-  return position === null ? null : { patch, u: hit.u, v: hit.v, position };
+  // The flat triangle hit and the true surface may lie on two sides of a cut.
+  if (position === null || is_cut_away(cross_section, position)) return null;
+  return { patch, u: hit.u, v: hit.v, position };
 }
 
 // Shared by pick_patch / pick_surface_point: the patch index and (u, v) of the
@@ -1705,7 +1714,7 @@ function pick_patch_grid_triangle(
   mirrored_grid_of_patch: ((patch: Patch) => SurfaceGrid | null) | null,
   // pick_patch's: the caller's projections of the grids, made with `project`.
   projected_grid_of: ((grid: SurfaceGrid) => ProjectedGrid) | null = null,
-  // pick_patch's.
+  // What it cuts away is not hit.
   cross_section: CrossSection | null = null,
 ): { index: number; u: number; v: number; is_mirrored_side: boolean } | null {
   const side = (a: V2, b: V2): number => (b.x - a.x) * (screen.y - a.y) - (b.y - a.y) * (screen.x - a.x);

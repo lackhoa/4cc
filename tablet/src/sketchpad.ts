@@ -26,7 +26,7 @@ import { lines_between_patches, merge_patches_across_lines, merge_patches_refusa
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
 import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
-import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, drawn_part_of_segment, is_cut_away } from "./cross_section";
+import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
   BorderContours, BorderPieceLook, BorderSurface, OutlinePullBorders, append_border_contour_ribbons, border_contours_of, outline_pull_borders_of,
@@ -4469,16 +4469,21 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         const is_mirrored_side = selected_vertex_is_shown_mirrored(selected_vertex, drawn_mirrored_vertex_positions());
         const side_camera = camera_of_side(camera, is_mirrored_side);
         const side_position = screen_of_side(position, canvas, is_mirrored_side);
+        const side_cross_section = cross_section_of_side(cross_section, is_mirrored_side);
         const pin = pin_by_vertex(tablet_document, selected_vertex);
         if (surface_pin_by_vertex(tablet_document, selected_vertex) !== null) {
           // A surface-pinned vertex slides over its layer's surface (step 5).
-          drag_surface_pin(tablet_document, selected_vertex, side_camera, side_position, canvas);
+          drag_surface_pin(tablet_document, selected_vertex, side_camera, side_position, canvas, side_cross_section);
         } else if (pin !== null) {
           // A pinned vertex only slides along its host curve, same as a pin drag
           // in edit mode; a free move would be snapped back by the pin anyway.
-          pin.t = nearest_t_on_stroke_screen(tablet_document, pin.host_stroke, side_camera, side_position, canvas).t;
-          const host_points = stroke_control_points(stroke_by_id(tablet_document, pin.host_stroke), tablet_document);
-          move_vertex(tablet_document, selected_vertex, bezier_point(host_points, pin.t));
+          const nearest = nearest_t_on_stroke_screen(tablet_document, pin.host_stroke, side_camera, side_position, canvas, side_cross_section);
+          // Infinity: nothing of the curve is drawn, so the vertex stays.
+          if (nearest.distance !== Infinity) {
+            pin.t = nearest.t;
+            const host_points = stroke_control_points(stroke_by_id(tablet_document, pin.host_stroke), tablet_document);
+            move_vertex(tablet_document, selected_vertex, bezier_point(host_points, pin.t));
+          }
         } else {
           const side_last_screen = screen_of_side(selected_vertex_drag_last_screen, canvas, is_mirrored_side);
           const drag_delta = camera_plane_drag(side_camera, side_last_screen, side_position, canvas);
@@ -4495,7 +4500,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         if (edit_state.last_screen !== null) reset_blink_before_edit();
         const is_mirrored_side = selected_stroke_is_shown_mirrored(stroke_by_id(tablet_document, edit_state.stroke_id));
         const edit_drag_started_ms = performance.now();
-        edit_pen_move(edit_state, tablet_document, camera, position, canvas, drag_handle_mode, is_mirrored_side);
+        edit_pen_move(edit_state, tablet_document, camera, position, canvas, drag_handle_mode, is_mirrored_side, cross_section);
         add_frame_timing("pen_move.edit_drag", edit_drag_started_ms);
       }
       request_render();

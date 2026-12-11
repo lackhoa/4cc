@@ -15,7 +15,7 @@
 // instead (Q35).
 
 import { OrbitCamera, Ray, camera_basis, camera_pen_ray, camera_screen_projector, camera_world_to_screen, camera_world_units_per_pixel } from "./camera";
-import { CrossSection, drawn_part_of_segment, is_cut_away } from "./cross_section";
+import { CrossSection, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, mirrored_across_midline, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, translate_vertices, vertex_by_id, vertex_is_on_layers, vertex_is_on_layers_check, vertex_position, vertex_world_position } from "./document";
 import { V2, V3, v3_add, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { drag_surface_pin, stroke_drawn_point, stroke_drawn_polyline_of_side } from "./patch";
@@ -450,10 +450,11 @@ export function camera_plane_drag(
 
 // `is_mirrored_side`: the drag is on the stroke's mirrored picture (see camera_of_side).
 // A move of the selected lines (MovingLines) is on the picture its pen-down landed on instead.
-// state.last_screen stays in real screen pixels.
+// state.last_screen stays in real screen pixels. A pinned vertex does not go onto what
+// `cross_section` cuts away.
 export function edit_pen_move(
   state: EditState, tablet_document: TabletDocument, real_camera: OrbitCamera, real_screen: V2, canvas: HTMLCanvasElement,
-  handle_mode: HandleMode, is_mirrored_side: boolean,
+  handle_mode: HandleMode, is_mirrored_side: boolean, cross_section: CrossSection | null,
 ): void {
   if (state.last_screen === null) return;
   let drag_is_on_mirrored_side = is_mirrored_side;
@@ -477,14 +478,16 @@ export function edit_pen_move(
   const stroke = stroke_by_id(tablet_document, state.stroke_id);
   if (state.dragging_pin !== null && surface_pin_by_vertex(tablet_document, state.dragging_pin) !== null) {
     // A point on surface slides over its layer's surface.
-    drag_surface_pin(tablet_document, state.dragging_pin, camera, screen, canvas);
+    drag_surface_pin(tablet_document, state.dragging_pin, camera, screen, canvas, cross_section_of_side(cross_section, drag_is_on_mirrored_side));
     return;
   }
   if (state.dragging_pin !== null) {
     // A pinned vertex only slides along its host curve (Q8): move t to the
     // curve point nearest the pen on screen, and place the vertex there.
     const pin = pin_by_vertex(tablet_document, state.dragging_pin)!;
-    pin.t = nearest_t_on_stroke_screen(tablet_document, pin.host_stroke, camera, screen, canvas).t;
+    const nearest = nearest_t_on_stroke_screen(tablet_document, pin.host_stroke, camera, screen, canvas, cross_section_of_side(cross_section, drag_is_on_mirrored_side));
+    if (nearest.distance === Infinity) return; // nothing of the curve is drawn: the vertex stays
+    pin.t = nearest.t;
     const points = stroke_control_points(stroke_by_id(tablet_document, pin.host_stroke), tablet_document);
     move_vertex(tablet_document, pin.vertex, bezier_point(points, pin.t));
     return;
@@ -550,7 +553,7 @@ export function edit_nudge_handle(
     state.last_screen = handle_screen;
     edit_pen_move(
       state, tablet_document, real_camera, { x: handle_screen.x + screen_step.x, y: handle_screen.y + screen_step.y }, canvas, handle_mode,
-      is_mirrored_side,
+      is_mirrored_side, /* cross_section */ null,
     );
   }
   if (forward_distance !== 0) {

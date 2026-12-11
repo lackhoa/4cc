@@ -39,6 +39,14 @@ export function cross_section_of_cuts(cuts: CrossSectionCuts): CrossSection | nu
   };
 }
 
+// `cross_section` as seen through camera_of_side (edit_mode.ts): on the mirrored side what is
+// stored stands for its mirrored picture, so the box is mirrored instead.
+export function cross_section_of_side(cross_section: CrossSection | null, is_mirrored_side: boolean): CrossSection | null {
+  if (cross_section === null || !is_mirrored_side) return cross_section;
+  const { lowest, highest } = cross_section;
+  return { lowest: { ...lowest, x: -highest.x }, highest: { ...highest, x: -lowest.x } };
+}
+
 export function is_cut_away(cross_section: CrossSection | null, point: V3): boolean {
   if (cross_section === null) return false;
   const { lowest, highest } = cross_section;
