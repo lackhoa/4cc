@@ -1168,8 +1168,7 @@ export function nearest_point_on_patch(tablet_document: TabletDocument, patch: P
 // (plan-sketchpad-pin-vertex-to-selected-surface.md Q5). Refused: the vertex
 // bounds the patch (vertex_can_pin_to_surface), it already rides this patch, a
 // midline stroke holds it on the midline, or the patch has no fill to land on.
-// A vertex or patch on a locked layer cannot be selected, so that refusal needs
-// no check here.
+// The patch may be on any layer, also one that is not active.
 export function vertex_can_pin_to_selected_surface(tablet_document: TabletDocument, vertex: VertexId, patch: Patch): boolean {
   if (!vertex_can_pin_to_surface(tablet_document, vertex, patch)) return false;
   if (surface_pin_by_vertex(tablet_document, vertex)?.patch === patch.id) return false;

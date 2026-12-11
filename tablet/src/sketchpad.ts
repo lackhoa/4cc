@@ -16,7 +16,7 @@
 
 import { HotkeyAction, hotkey_action_of_key_press, is_nudge_action, text_with_hotkey } from "./keymap";
 import { CameraSnapState, OrbitCamera, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
-import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, vertex_ends_midline_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
@@ -25,7 +25,7 @@ import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_me
 import { lines_between_patches, merge_patches_across_lines, merge_patches_refusal_reason, merge_two_patches_refusal_reason } from "./patch_merge";
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
-import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
+import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
   BorderContours, BorderPieceLook, BorderSurface, OutlinePullBorders, append_border_contour_ribbons, border_contours_of, outline_pull_borders_of,
@@ -706,8 +706,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // Armed tools: "line" creates strokes. "pin" waits for a tap on the selected
   // stroke's curve and creates a vertex pinned there. "split" waits for a tap on
   // the selected curve and splits it there into two strokes joined at a plain
-  // junction.
-  type ArmedTool = "line" | "pin" | "split";
+  // junction. "pin_selected_vertex" waits for a tap on a line or a surface of any
+  // visible layer and pins the selected vertex there (pick_pin_host).
+  type ArmedTool = "line" | "pin" | "split" | "pin_selected_vertex";
   let armed_tool: ArmedTool | null = null;
   // Swing is a sticky mode, not a tap tool: a handle drag tilts the plane by
   // swinging the other handle (edit_pen_move).
@@ -796,6 +797,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     | { kind: "handle"; key: "p1" | "p2"; is_mirrored_side: boolean } // handle of the selected stroke, on the side it is shown
     | { kind: "vertex"; vertex: VertexId; is_mirrored_side: boolean } // any document vertex (endpoints, landmarks, pins)
     | { kind: "patch"; patch: number; is_mirrored_side: boolean }; // index into tablet_document.patches, drawn in PATCH_HOT_COLOR
+  // What the armed pin_selected_vertex tool's tap pins the vertex to (pick_pin_host).
+  type PinHost = Extract<HotItem, { kind: "stroke" | "patch" }>;
   let hover_screen: V2 | null = null; // null while the pen is down or off the canvas
   let hot_item: HotItem | null = null;
   // The running width drag (stroke_width_drag_begin), and the line and number the tint
@@ -887,6 +890,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (vertex !== null) return { kind: "vertex", vertex: vertex.vertex, is_mirrored_side: vertex.is_mirrored_side };
     const stroke = timed("pick.stroke", () => pick_stroke(tablet_document, camera, screen, canvas, pickable_layers(), /* tests_mirrored_side */ mirrored_side_is_drawn, visibility_filter));
     if (stroke !== null) return { kind: "stroke", stroke_id: stroke.stroke_id, is_mirrored_side: stroke.is_mirrored_side };
+    const patch = timed("pick.patch", () => pick_drawn_patch(screen, pickable_layers())); // fill = last resort (Q10)
+    if (patch === null) return { kind: "nothing" };
+    return { kind: "patch", patch: patch.patch, is_mirrored_side: patch.is_mirrored_side };
+  }
+
+  // The fill of a patch on `layers` under the pen, on the sides that are drawn, or null.
+  function pick_drawn_patch(screen: V2, layers: ReadonlySet<Layer>): PatchPick | null {
     const grid_of_patch = (patch: Patch): SurfaceGrid | null => cached_patch_geometry(patch_geometry_cache, patch, tablet_document)?.grid ?? null;
     const mirrored_grid_of_patch = (patch: Patch): SurfaceGrid | null => {
       const geometry = cached_patch_geometry(patch_geometry_cache, patch, tablet_document);
@@ -894,10 +904,25 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       return cached_mirrored_grid(geometry);
     };
     let drawn_mirrored_grid_of_patch: ((patch: Patch) => SurfaceGrid | null) | null = null; // null = the mirrored side is not tested
-    if (mirrored_side_is_drawn) drawn_mirrored_grid_of_patch = mirrored_grid_of_patch;
+    if (mirrored_side_is_drawn_now()) drawn_mirrored_grid_of_patch = mirrored_grid_of_patch;
     const projected_grid_of = debug_pick_projects_every_grid ? null : kept_projected_grid_lookup();
-    const patch = timed("pick.patch", () => pick_patch(tablet_document, camera, screen, canvas, pickable_layers(), grid_of_patch, drawn_mirrored_grid_of_patch, projected_grid_of)); // fill = last resort (Q10)
-    if (patch === null) return { kind: "nothing" };
+    return pick_patch(tablet_document, camera, screen, canvas, layers, grid_of_patch, drawn_mirrored_grid_of_patch, projected_grid_of);
+  }
+
+  // What a tap at `screen` would pin the selected vertex to: the line under the pen, else
+  // the surface, on any visible layer; null when there is neither or the vertex can't be
+  // pinned to it. A mirrored picture counts too, the pin goes to the stored item.
+  function pick_pin_host(screen: V2): PinHost | null {
+    const vertex = sole_selected_vertex();
+    if (vertex === null) return null;
+    const visibility_filter = surface_drawn ? point_visibility_test_for_one_pick() : undefined;
+    const mirrored_side_is_drawn = mirrored_side_is_drawn_now();
+    const stroke_can_hold_vertex = (stroke: Stroke): boolean => vertex_can_pin_to_stroke(tablet_document, vertex, stroke.id);
+    const stroke = pick_stroke(tablet_document, camera, screen, canvas, visible_layers(), mirrored_side_is_drawn, visibility_filter, stroke_can_hold_vertex);
+    if (stroke !== null) return { kind: "stroke", stroke_id: stroke.stroke_id, is_mirrored_side: stroke.is_mirrored_side };
+    const patch = pick_drawn_patch(screen, visible_layers());
+    if (patch === null) return null;
+    if (!vertex_can_pin_to_selected_surface(tablet_document, vertex, tablet_document.patches[patch.patch])) return null;
     return { kind: "patch", patch: patch.patch, is_mirrored_side: patch.is_mirrored_side };
   }
 
@@ -956,6 +981,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
 
   function resolve_hot_item(): HotItem | null {
     if (hover_screen === null || armed_tool === "line") return null;
+    if (armed_tool === "pin_selected_vertex") return pick_pin_host(hover_screen);
     if (armed_tool !== null) {
       // Pin / split armed: the tap feeds the tool, which only reads curves, on the stored side.
       const picked = pick_stroke(tablet_document, camera, hover_screen, canvas, pickable_layers(), /* tests_mirrored_side */ false);
@@ -1057,6 +1083,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const selection_is_empty = edit_state === null && extra_selection.length === 0 && selected_vertex === null && extra_vertex === null && selected_patch === null;
     if (selection_is_empty) selection_is_on_mirrored_side = false;
     // Each refresh timed on its own too (step 7g): which button's question costs the time.
+    // The vertex waiting to be pinned is no longer the selection (deleted, for one).
+    if (armed_tool === "pin_selected_vertex" && vertex_waiting_to_be_pinned() === null) set_armed_tool(null);
     timed("buttons.pin_armed", refresh_pin_button_armed);
     timed("buttons.split_here", refresh_split_here_button);
     timed("buttons.lock", refresh_lock_buttons);
@@ -3032,6 +3060,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const vertex = sole_selected_vertex();
     return vertex !== null && vertex_is_pinned(tablet_document, vertex) ? vertex : null;
   }
+  // The vertex the pin button can wait for a pin host for: the only thing selected,
+  // unpinned, and not held on the midline by a line.
+  function vertex_waiting_to_be_pinned(): VertexId | null {
+    if (edit_state !== null || selected_patch !== null || extra_vertex !== null || selected_vertex === null) return null;
+    if (vertex_is_pinned(tablet_document, selected_vertex)) return null;
+    if (vertex_ends_midline_stroke(tablet_document, selected_vertex)) return null;
+    return selected_vertex;
+  }
   // The pin button also lights up while a pinned vertex is selected — in that
   // state tapping it unpins (Q11). Re-checked every frame since the selection
   // changes on pen gestures, not just button presses.
@@ -3040,7 +3076,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const pin_button_text = text_with_hotkey("pin", "patch_or_pin");
   function refresh_pin_button_armed(): void {
     const pins_selected_pair = selected_pin_to_line_pair() !== null || selected_pin_to_surface_pair() !== null;
-    pin_button.classList.toggle("armed", armed_tool === "pin" || (!pins_selected_pair && selected_pinned_vertex() !== null));
+    pin_button.classList.toggle("armed", armed_tool === "pin" || armed_tool === "pin_selected_vertex" || (!pins_selected_pair && selected_pinned_vertex() !== null));
     const label = selected_pin_to_line_pair() !== null ? "pin to line" : selected_pin_to_surface_pair() !== null ? "pin to surface" : pin_button_text;
     if (pin_button.textContent !== label) pin_button.textContent = label;
   }
@@ -3348,6 +3384,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       request_render();
       return;
     }
+    if (vertex_waiting_to_be_pinned() !== null) {
+      // The next tap says where to pin it (pin_selected_vertex_to_host); a second press cancels.
+      if (armed_tool === "pin_selected_vertex") set_armed_tool(null);
+      else set_armed_tool("pin_selected_vertex");
+      request_render();
+      return;
+    }
     if (edit_state === null) return; // arming needs a selected host stroke
     set_armed_tool(armed_tool === "pin" ? null : "pin");
   });
@@ -3419,6 +3462,26 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     pin_vertex_to_surface(tablet_document, pair.vertex, patch, nearest.u, nearest.v);
     end_edit_step(`pin vertex ${pair.vertex} to surface ${patch.id}`);
     request_render();
+  }
+
+  // The tap the armed pin_selected_vertex tool waits for, inside the pen gesture's history
+  // step: pins the selected vertex to the nearest point of the line or surface under the
+  // pen. Off both it cancels. The vertex stays selected either way.
+  function pin_selected_vertex_to_host(screen: V2): void {
+    const vertex = vertex_waiting_to_be_pinned();
+    const host = pick_pin_host(screen);
+    set_armed_tool(null);
+    if (vertex === null || host === null) return;
+    if (host.kind === "stroke") {
+      pin_vertex_to_stroke(tablet_document, vertex, host.stroke_id);
+      pen_history_label = `pin vertex ${vertex} to line ${host.stroke_id}`;
+      return;
+    }
+    const patch = tablet_document.patches[host.patch];
+    const nearest = nearest_point_on_patch(tablet_document, patch, vertex_position(tablet_document, vertex));
+    if (nearest === null) return;
+    pin_vertex_to_surface(tablet_document, vertex, patch, nearest.u, nearest.v);
+    pen_history_label = `pin vertex ${vertex} to surface ${patch.id}`;
   }
 
   // Midline (plan-sketchpad-midline.md Q72): toggles the midline flag on the
@@ -4420,6 +4483,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         pen_history_label = stroke_width_drag_end();
       } else if (edit_state !== null) {
         edit_mode_pen_up(position, multi);
+      } else if (armed_tool === "pin_selected_vertex") {
+        // A drag only orbits, and the tool keeps waiting.
+        if (pen_max_displacement_pixels < pen_tap_max_movement_pixels) pin_selected_vertex_to_host(position);
       } else if (pen_max_displacement_pixels < pen_tap_max_movement_pixels) {
         select_tap_target(pick_tap_target(position), multi);
       } else if (selected_vertex_drag_last_screen !== null) {
@@ -4588,7 +4654,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const pin_started_ms = performance.now();
     const pins_selected_pair = selected_pin_to_line_pair() !== null || selected_pin_to_surface_pair() !== null;
     set_button_availability(
-      pin_button, pins_selected_pair || line_selected || selected_pinned_vertex() !== null,
+      pin_button, pins_selected_pair || line_selected || selected_pinned_vertex() !== null || vertex_waiting_to_be_pinned() !== null,
       !pins_selected_pair && unpin_is_locked() ? `this vertex bounds a patch, ${DELETE_PATCH_FIRST}` : null,
     );
     add_frame_timing("buttons.lock.pin", pin_started_ms);
@@ -5051,14 +5117,24 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
 
   // Hotkeys: a key press runs the action keymap.ts binds it to. Not here: the keys a text
   // field reads itself, and modifiers held during a drag.
+  function unselect_all(): void {
+    if (armed_tool === "pin_selected_vertex") {
+      // Only gives the pin up: the vertex stays selected.
+      set_armed_tool(null);
+      request_render();
+      return;
+    }
+    clear_selection_after_history_jump();
+  }
   function patch_or_pin(): void {
     // With exactly one line and no vertex selected, where the patch button does nothing,
     // the pin button instead: the next tap on the line drops a pinned vertex.
     // With one vertex and one line, or one vertex and one patch, selected and the pin
-    // allowed, the pin button too: it pins the vertex to that line / surface.
+    // allowed, the pin button too: it pins the vertex to that line / surface. With one
+    // vertex alone, the pin button: the next tap says what to pin it to.
     const only_one_line_selected = edit_state !== null && extra_selection.length === 0 && selected_vertex === null && extra_vertex === null;
     const pins_selected_pair = selected_pin_to_line_pair() !== null || selected_pin_to_surface_pair() !== null;
-    if (only_one_line_selected || pins_selected_pair) {
+    if (only_one_line_selected || pins_selected_pair || vertex_waiting_to_be_pinned() !== null) {
       pin_button.click();
     } else {
       patch_button.click();
@@ -5081,7 +5157,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // The del button, lock included (plan-patch-subcurve-boundary.md Q12).
     delete: () => delete_button.click(),
     // Lines, handle, vertices, patch; disarms any armed tool too.
-    unselect_all: clear_selection_after_history_jump,
+    unselect_all,
     undo: perform_undo,
     redo: perform_redo,
     snap_camera: snap_camera,

@@ -15,7 +15,7 @@
 // instead (Q35).
 
 import { OrbitCamera, Ray, camera_basis, camera_pen_ray, camera_screen_projector, camera_world_to_screen, camera_world_units_per_pixel } from "./camera";
-import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, mirrored_across_midline, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, translate_vertices, vertex_by_id, vertex_is_on_layers_check, vertex_position, vertex_world_position } from "./document";
+import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, mirrored_across_midline, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, translate_vertices, vertex_by_id, vertex_is_on_layers, vertex_is_on_layers_check, vertex_position, vertex_world_position } from "./document";
 import { V2, V3, v3_add, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { drag_surface_pin, stroke_drawn_point, stroke_drawn_polyline_of_side } from "./patch";
 
@@ -125,9 +125,11 @@ export type StrokePick = { stroke_id: StrokeId; is_mirrored_side: boolean };
 // With `is_point_visible`, a candidate whose point nearest the pen it rejects is
 // skipped and the next nearest wins; it is asked only for candidates within range
 // and nearer than the best so far, once per candidate.
+// With `stroke_is_candidate`, only the strokes it accepts count.
 export function pick_stroke(
   tablet_document: TabletDocument, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement, layers: ReadonlySet<Layer>,
   tests_mirrored_side: boolean, is_point_visible?: (world_position: V3) => boolean,
+  stroke_is_candidate?: (stroke: Stroke) => boolean,
 ): StrokePick | null {
   let best: StrokePick | null = null;
   let best_distance = STROKE_PICK_RADIUS_PIXELS;
@@ -143,6 +145,7 @@ export function pick_stroke(
   for (const stroke of tablet_document.strokes) {
     if (!layers.has(stroke.layer)) continue;
     if (stroke.is_hidden === true) continue;
+    if (stroke_is_candidate !== undefined && !stroke_is_candidate(stroke)) continue;
     test_side(stroke, false);
     if (tests_mirrored_side && stroke_has_mirrored_picture(stroke, tablet_document)) test_side(stroke, true);
   }
@@ -210,9 +213,11 @@ export function nearest_t_on_stroke_screen(
 }
 
 // Nearest pinned vertex riding the edited stroke within pick range (its
-// vertex id), or null.
+// vertex id), or null. A vertex with lines on none of `layers` is skipped: a line's
+// own layer does not move what another layer pinned to it.
 function pick_pin_on_stroke(
   tablet_document: TabletDocument, stroke_id: StrokeId, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement,
+  layers: ReadonlySet<Layer>,
 ): VertexId | null {
   let best: VertexId | null = null;
   let best_distance = CONTROL_POINT_PICK_RADIUS_PIXELS;
@@ -223,7 +228,7 @@ function pick_pin_on_stroke(
     );
     if (projected === null) continue;
     const distance = Math.hypot(projected.x - screen.x, projected.y - screen.y);
-    if (distance < best_distance) {
+    if (distance < best_distance && vertex_is_on_layers(tablet_document, pin.vertex, layers)) {
       best_distance = distance;
       best = pin.vertex;
     }
@@ -278,7 +283,7 @@ export function edit_pen_down(
   // mirrored picture already, so the stored side is asked for.
   state.dragging = pick_stroke_point(stroke, tablet_document, camera, screen, canvas, false);
   if (state.dragging !== "p1" && state.dragging !== "p2") {
-    const pinned_vertex = pick_pin_on_stroke(tablet_document, state.stroke_id, camera, screen, canvas);
+    const pinned_vertex = pick_pin_on_stroke(tablet_document, state.stroke_id, camera, screen, canvas, layers);
     if (pinned_vertex !== null) {
       state.dragging = null;
       state.dragging_pin = pinned_vertex;

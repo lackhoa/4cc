@@ -1540,7 +1540,13 @@ export function vertex_can_pin_to_stroke(tablet_document: TabletDocument, vertex
   const host = stroke_by_id(tablet_document, stroke_id);
   if (host.p0_vertex === vertex_id || host.p3_vertex === vertex_id) return false;
   if (pin_by_vertex(tablet_document, vertex_id)?.host_stroke === stroke_id) return false;
-  return !tablet_document.strokes.some(
+  return !vertex_ends_midline_stroke(tablet_document, vertex_id);
+}
+
+// Whether a midline stroke ends on the vertex and so holds it on the midline: such a
+// vertex can be pinned to nothing.
+export function vertex_ends_midline_stroke(tablet_document: TabletDocument, vertex_id: VertexId): boolean {
+  return tablet_document.strokes.some(
     (stroke) => stroke.midline === true && (stroke.p0_vertex === vertex_id || stroke.p3_vertex === vertex_id),
   );
 }
