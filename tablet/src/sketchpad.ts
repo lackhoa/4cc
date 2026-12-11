@@ -45,7 +45,7 @@ import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_
 import { add_card_ribbon, begin_card_ribbon_frame, create_card_stroke_ribbons, finish_card_ribbon_frame } from "./card_stroke_ribbons";
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, push_vertex_floats, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
-import { DifferenceShadingMeshes, FULL_COLOR_DIFFERENCE_MM, GridPointDifferenceColors, cached_surface_grid_difference_colors, difference_shading_meshes_of_layer, new_difference_shading_budget, on_search_grid_ready, surface_difference_legend_gradient } from "./difference_shading";
+import { DifferenceShadingMeshes, GridPointDifferenceColors, cached_surface_grid_difference_colors, difference_shading_meshes_of_layer, new_difference_shading_budget, on_search_grid_ready } from "./difference_shading";
 import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main_model_bone_part";
 import { SET_BONE_NAMES } from "./limb_bone_names";
 import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
@@ -1220,39 +1220,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // fit-hairline-to-loomis-girl), absolute.
   (canvas.offsetParent ?? document.body).append(selection_readout);
 
-  // Difference shading legend (plan-difference-shading.md, above the selection readout): the
-  // colour bar from inside to outside, shown while some drawn patch has difference colors
-  // (rebuild_surface_mesh, show_difference_shading_legend).
-  const difference_shading_legend_style = document.createElement("style");
-  difference_shading_legend_style.textContent = `
-    #difference_shading_legend {
-      position: absolute; left: max(12px, env(safe-area-inset-left)); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 44px);
-      z-index: 20; padding: 6px 10px; border-radius: 6px; border: 1px solid #444; background: #222228cc;
-      font: 12px monospace; color: #ccc; pointer-events: none;
-    }
-    #difference_shading_legend .bar { width: 180px; height: 10px; border-radius: 3px; margin: 3px 0; }
-    #difference_shading_legend .labels { display: flex; justify-content: space-between; }`;
-  document.head.appendChild(difference_shading_legend_style);
-  const difference_shading_legend = document.createElement("div");
-  difference_shading_legend.id = "difference_shading_legend";
-  difference_shading_legend.hidden = true;
-  const difference_shading_legend_title = document.createElement("div");
-  difference_shading_legend_title.textContent = `surface difference, full at ${FULL_COLOR_DIFFERENCE_MM} mm`;
-  const difference_shading_legend_bar = document.createElement("div");
-  difference_shading_legend_bar.className = "bar";
-  difference_shading_legend_bar.style.background = surface_difference_legend_gradient();
-  const difference_shading_legend_labels = document.createElement("div");
-  difference_shading_legend_labels.className = "labels";
-  for (const text of [`inside -${FULL_COLOR_DIFFERENCE_MM}`, "0", `outside +${FULL_COLOR_DIFFERENCE_MM}`]) {
-    const label = document.createElement("span");
-    label.textContent = text;
-    difference_shading_legend_labels.append(label);
-  }
-  difference_shading_legend.append(difference_shading_legend_title, difference_shading_legend_bar, difference_shading_legend_labels);
-  (canvas.offsetParent ?? document.body).append(difference_shading_legend);
-  function show_difference_shading_legend(is_shown: boolean): void {
-    if (difference_shading_legend.hidden !== !is_shown) difference_shading_legend.hidden = !is_shown;
-  }
   function selection_readout_text(): string {
     return describe_selection(tablet_document, {
       stroke: edit_state === null ? null : edit_state.stroke_id,
@@ -1997,7 +1964,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       }
       difference_shading_meshes_by_layer.set(layer, difference_shading_meshes_of_layer(difference_shading_references, layer));
     }
-    let some_patch_has_difference_colors = false;
     // The measuring is spread over frames (difference_shading.ts DifferenceShadingBudget): a
     // patch not measured yet keeps its plain look this frame, and another frame follows.
     const difference_shading_budget = new_difference_shading_budget();
@@ -2011,9 +1977,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const difference_colors_of_side = (grid: SurfaceGrid, meshes: ReferenceMesh[], has_difference_shading: boolean): GridPointDifferenceColors | null => {
       if (!has_difference_shading) return null;
       if (meshes.length === 0) return null;
-      const point_colors = timed("frame.difference_shading", () => cached_surface_grid_difference_colors(grid, meshes, difference_shading_budget)) ?? null;
-      if (point_colors !== null) some_patch_has_difference_colors = true;
-      return point_colors;
+      return timed("frame.difference_shading", () => cached_surface_grid_difference_colors(grid, meshes, difference_shading_budget)) ?? null;
     };
     tablet_document.patches.forEach((patch, index) => {
       const layer = patch_layer(patch, tablet_document);
@@ -2090,7 +2054,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         });
       }
     });
-    show_difference_shading_legend(some_patch_has_difference_colors);
     // Patches left for lack of time this frame are measured in the next one.
     if (difference_shading_budget.work_was_left) request_hover_render();
     // The spheres are rebuilt from the document each frame: always written.

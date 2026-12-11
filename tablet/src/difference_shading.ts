@@ -23,9 +23,8 @@ import type { Layer } from "./document";
 import type { SurfaceGrid } from "./patch";
 import type { Rgb } from "./vertex_sink";
 
-// The surface difference at which the colour is full red or full blue (plan Q4); the
-// legend shows it.
-export const FULL_COLOR_DIFFERENCE_MM = 5;
+// The surface difference at which the colour is full red or full blue (plan Q4).
+const FULL_COLOR_DIFFERENCE_MM = 5;
 
 const ON_REFERENCE_COLOR: Rgb = { r: 0.62, g: 0.62, b: 0.62 };
 const OUTSIDE_COLOR: Rgb = { r: 0.9, g: 0.22, b: 0.16 };
@@ -42,12 +41,6 @@ export function surface_difference_color(difference_mm: number): Rgb {
     g: ON_REFERENCE_COLOR.g + (full_color.g - ON_REFERENCE_COLOR.g) * t,
     b: ON_REFERENCE_COLOR.b + (full_color.b - ON_REFERENCE_COLOR.b) * t,
   };
-}
-
-// The CSS gradient of the legend's colour bar, inside (left) to outside (right).
-export function surface_difference_legend_gradient(): string {
-  const css_of = (color: Rgb): string => `rgb(${Math.round(color.r * 255)}, ${Math.round(color.g * 255)}, ${Math.round(color.b * 255)})`;
-  return `linear-gradient(to right, ${css_of(INSIDE_COLOR)}, ${css_of(ON_REFERENCE_COLOR)}, ${css_of(OUTSIDE_COLOR)})`;
 }
 
 // The reference meshes a page has, as the sketchpad holds them.
