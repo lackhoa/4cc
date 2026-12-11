@@ -13,8 +13,8 @@
   {
    "name": "pit_of_neck",
    "front_half_width_pixels": 0,
-   "row_pixels": 435,
-   "side_column_pixels": 2150,
+   "row_pixels": 421,
+   "side_column_pixels": 2135,
    "read_from_front": false,
    "read_from_side": true,
    "note": "the drawing's dashed line at the neck's front; the side neck contour turns near row 405 and the front collarbone bars sit at 465-500, so the row is doubtful"
@@ -32,7 +32,7 @@
    "name": "navel_height",
    "front_half_width_pixels": 0,
    "row_pixels": 732,
-   "side_column_pixels": 2125,
+   "side_column_pixels": 2098,
    "read_from_front": true,
    "read_from_side": false,
    "note": "row from the dot on the front midline; the side column is a guess inside the belly contour"
@@ -66,12 +66,13 @@
   },
   {
    "name": "shoulder_joint",
-   "front_half_width_pixels": 135,
-   "row_pixels": 500,
-   "side_column_pixels": 2210,
+   "front_half_width_pixels": 127,
+   "row_pixels": 436,
+   "side_column_pixels": 2196,
    "read_from_front": true,
    "read_from_side": true,
-   "note": "the centre of the shoulder ball; the front view gives row 515, the side view 465, the mark is between"
+   "note": "the centre of the shoulder ball; the front view gives row 515, the side view 465, the mark is between",
+   "is_removed": true
   },
   {
    "name": "elbow",
@@ -102,9 +103,9 @@
   },
   {
    "name": "collarbone_outer_end",
-   "front_half_width_pixels": 152,
-   "row_pixels": 472,
-   "side_column_pixels": 2222,
+   "front_half_width_pixels": 118,
+   "row_pixels": 406,
+   "side_column_pixels": 2164,
    "read_from_front": true,
    "read_from_side": false,
    "note": "the outer end of the front view's collarbone bar; the side column is a guess"
@@ -116,12 +117,13 @@
    "side_column_pixels": 2160,
    "read_from_front": true,
    "read_from_side": true,
-   "note": "the bottom of the rib cage's side; weak in both views"
+   "note": "the bottom of the rib cage's side; weak in both views",
+   "is_removed": true
   },
   {
    "name": "iliac_crest_top",
-   "front_half_width_pixels": 90,
-   "row_pixels": 748,
+   "front_half_width_pixels": 114,
+   "row_pixels": 738,
    "side_column_pixels": 2155,
    "read_from_front": true,
    "read_from_side": true,
@@ -147,11 +149,11 @@
   },
   {
    "name": "ankle",
-   "front_half_width_pixels": 45,
-   "row_pixels": 1525,
+   "front_half_width_pixels": 71,
+   "row_pixels": 1515,
    "side_column_pixels": 2215,
    "read_from_front": true,
-   "read_from_side": true,
+   "read_from_side": false,
    "note": "the ankle bumps: front view row 1515, side view 1533"
   },
   {
