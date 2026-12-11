@@ -26,6 +26,7 @@ import { lines_between_patches, merge_patches_across_lines, merge_patches_refusa
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
 import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
+import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
   BorderContours, BorderPieceLook, BorderSurface, OutlinePullBorders, append_border_contour_ribbons, border_contours_of, outline_pull_borders_of,
@@ -51,7 +52,7 @@ import { SET_BONE_NAMES } from "./limb_bone_names";
 import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
-import { BACKGROUND_COLOR, ClipPlane, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
+import { BACKGROUND_COLOR, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
 // The camera as the contour ribbons read it (the eye the chains are found from, the screen
 // plane they are widened in, the view rays they are pulled along), by value: the camera
@@ -239,6 +240,10 @@ const EDIT_VIEW_LOWEST_DRAWN_WIDTH = DEFAULT_JUNCTION_WIDTH;
 // a little wider, a farther one a little thinner.
 const STYLE_MODE_HAIRLINE_PIXELS = 1;
 
+// The cross-section's sliders go this far past everything the page can show, at each end, as
+// a fraction of its size in that direction.
+const CROSS_SECTION_SLIDER_MARGIN = 0.02;
+
 // True while the focus is in a field the keyboard writes into (a name, a width number):
 // the page's shortcut keys then belong to that field. A slider or a checkbox that still
 // has the focus from the last click does not count.
@@ -389,10 +394,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // (upload_edit_overlay), for debug_frame_vertex_hash.
   let uploaded_overlay_line_vertices: Float32Array = new Float32Array(0);
   let uploaded_overlay_triangle_vertices: Float32Array = new Float32Array(0);
-  // Clipping plane (Q5): one plane cutting both the reference and the drawing,
-  // sagittal (x > offset cut away). Driven by the page's optional `#clip_offset`
-  // slider; parked at its max it cuts nothing.
-  const clip_plane: ClipPlane = { normal: v3(1, 0, 0), offset: 0, enabled: false };
+  // The cross-section (cross_section.ts): the six cuts of the page's optional "cut" panel,
+  // and the panel's switch, which keeps them. `cross_section` is the box the two make, null
+  // while nothing is cut away: what is drawn, and all that the pen finds.
+  let cross_section_is_on = opening_page_view_settings.cross_section_is_on;
+  const cross_section_cuts: CrossSectionCuts = { ...opening_page_view_settings.cross_section_cuts };
+  let cross_section: CrossSection | null = cross_section_is_on ? cross_section_of_cuts(cross_section_cuts) : null;
   let surface_drawn = opening_page_view_settings.surface_drawn; // "surf" button: off = no fill, the reference shows through everywhere
   let patches_shaded = opening_page_view_settings.patches_shaded; // "shade" button: off = a patch without its own fill color is filled flat in the background color
   // "picture" button (plan-head-picture-from-contours-and-chosen-lines Q1): on = draw
@@ -468,6 +475,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The page's optional `#mirror_button`: the mirrored side on/off (toggle_mirrored_side_shown),
   // shown while the document is mirrored (refresh_mirror_button).
   const mirror_button = document.getElementById("mirror_button") as HTMLButtonElement | null;
+  // The page's optional "cut" button and the panel it opens (refresh_cross_section_panel).
+  const cross_section_button = document.getElementById("cross_section_button") as HTMLButtonElement | null;
+  const cross_section_panel = document.getElementById("cross_section_panel") as HTMLDivElement | null;
+  const cross_section_switch = document.createElement("input");
+  const cross_section_sliders = new Map<CutName, HTMLInputElement>();
   // Layers (plan-skin-over-skull-study.md): new strokes and their vertices go to
   // active_layer; hidden layers are not drawn, and not picked either. A vertex is on
   // the layers of its strokes (vertex_is_on_layers), a patch on its own (patch_layer).
@@ -619,9 +631,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     load_body_mesh_with_imported_meshes_of_document();
   }
   set_layers_from_active_layer_and_eyes();
-  // Two view settings without a state of their own elsewhere: the clip slider's value as
-  // saved (null = the slider's start value, off), and the layer panel folded.
-  let clip_plane_offset_setting = opening_page_view_settings.clip_plane_offset;
+  // A view setting without a state of its own elsewhere: the layer panel folded.
   let layer_panel_is_folded = opening_page_view_settings.layer_panel_is_folded;
   // Writes the view settings (setup.saved_page_view_settings); null = the page saves none.
   let page_view_settings_writer: PageViewSettingsWriter | null = null;
@@ -637,7 +647,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       reference_visible,
       eyeball_visible,
       reference_alpha,
-      clip_plane_offset: clip_plane_offset_setting,
+      cross_section_is_on,
+      cross_section_cuts: { ...cross_section_cuts },
       surface_drawn,
       patches_shaded,
       layer_panel_is_folded,
@@ -874,11 +885,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // A vertex behind a drawn fill can't be seen, so it isn't picked
     // (plan-tablet-pick-ignores-hidden-vertices Q1); with "surf" off nothing hides (Q4).
     // The same holds for a line, judged at its point nearest the pen.
+    // What the cross-section cuts away isn't picked, with "surf" on or off.
     // The fills' grids are built on the first vertex or line in range, once per pick.
     const is_point_visible = point_visibility_test_for_one_pick();
     const visibility_filter = surface_drawn ? is_point_visible : undefined;
     // The p0 and p3 ends of the active line are drawn on top like its handles, so
-    // they stay pickable behind a fill, on the side the line's markers are drawn on;
+    // they stay pickable behind a fill and where the view is cut away, on the side the line's markers are drawn on;
     // they still compete on distance.
     const active_line_end_vertices: VertexId[] = [];
     if (edit_state !== null) {
@@ -888,9 +900,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     const is_vertex_pickable = (world_position: V3, vertex_id: VertexId, is_mirrored_side: boolean): boolean => {
       if (active_line_end_vertices.includes(vertex_id) && is_mirrored_side === active_line_is_shown_mirrored) return true;
-      return is_point_visible(world_position);
+      if (is_cut_away(cross_section, world_position)) return false;
+      return !surface_drawn || is_point_visible(world_position);
     };
-    const vertex_visibility_filter = surface_drawn ? is_vertex_pickable : undefined;
+    const vertex_visibility_filter = surface_drawn || cross_section !== null ? is_vertex_pickable : undefined;
     // A mirrored side that is not drawn is not picked either (mirrored_side_is_drawn_now).
     const mirrored_side_is_drawn = mirrored_side_is_drawn_now();
     const vertex_mirrored_positions = timed("pick.mirrored_positions", drawn_mirrored_vertex_positions);
@@ -899,7 +912,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     ));
     if (vertex !== null) return { kind: "vertex", vertex: vertex.vertex, is_mirrored_side: vertex.is_mirrored_side };
     const stroke = timed("pick.stroke", () => pick_active_layer_first(
-      (layers) => pick_stroke(tablet_document, camera, screen, canvas, layers, /* tests_mirrored_side */ mirrored_side_is_drawn, visibility_filter),
+      (layers) => pick_stroke(tablet_document, camera, screen, canvas, layers, /* tests_mirrored_side */ mirrored_side_is_drawn, cross_section, visibility_filter),
     ));
     if (stroke !== null) return { kind: "stroke", stroke_id: stroke.stroke_id, is_mirrored_side: stroke.is_mirrored_side };
     const patch = timed("pick.patch", () => pick_active_layer_first((layers) => pick_drawn_patch(screen, layers))); // fill = last resort (Q10)
@@ -918,7 +931,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     let drawn_mirrored_grid_of_patch: ((patch: Patch) => SurfaceGrid | null) | null = null; // null = the mirrored side is not tested
     if (mirrored_side_is_drawn_now()) drawn_mirrored_grid_of_patch = mirrored_grid_of_patch;
     const projected_grid_of = debug_pick_projects_every_grid ? null : kept_projected_grid_lookup();
-    return pick_patch(tablet_document, camera, screen, canvas, layers, grid_of_patch, drawn_mirrored_grid_of_patch, projected_grid_of);
+    return pick_patch(tablet_document, camera, screen, canvas, layers, grid_of_patch, drawn_mirrored_grid_of_patch, projected_grid_of, cross_section);
   }
 
   // What a tap at `screen` would pin the selected vertex to: the line under the pen, else
@@ -930,7 +943,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const visibility_filter = surface_drawn ? point_visibility_test_for_one_pick() : undefined;
     const mirrored_side_is_drawn = mirrored_side_is_drawn_now();
     const stroke_can_hold_vertex = (stroke: Stroke): boolean => vertex_can_pin_to_stroke(tablet_document, vertex, stroke.id);
-    const stroke = pick_stroke(tablet_document, camera, screen, canvas, visible_layers(), mirrored_side_is_drawn, visibility_filter, stroke_can_hold_vertex);
+    const stroke = pick_stroke(tablet_document, camera, screen, canvas, visible_layers(), mirrored_side_is_drawn, cross_section, visibility_filter, stroke_can_hold_vertex);
     if (stroke !== null) return { kind: "stroke", stroke_id: stroke.stroke_id, is_mirrored_side: stroke.is_mirrored_side };
     const patch = pick_drawn_patch(screen, visible_layers());
     if (patch === null) return null;
@@ -951,7 +964,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     return selection_is_on_mirrored_side && mirrored_positions.has(vertex_id);
   }
 
-  // Whether a world point is in front of every drawn fill, for the picks of one pen
+  // Whether a world point is in front of every drawn fill (its part that is not cut away), for the picks of one pen
   // position: the fills' grids are built on the first call and kept for the later ones.
   function point_visibility_test_for_one_pick(): (world_position: V3) => boolean {
     const eye = camera_eye(camera);
@@ -962,7 +975,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (occluding_inside_only_grids === null) occluding_inside_only_grids = drawn_socket_bowl_grids();
       const grids = occluding_grids;
       const inside_only_grids = occluding_inside_only_grids;
-      return timed("pick.occlusion_tests", () => point_is_visible_past_surfaces(grids, eye, world_position, inside_only_grids));
+      return timed("pick.occlusion_tests", () => point_is_visible_past_surfaces(grids, eye, world_position, inside_only_grids, cross_section));
     };
   }
 
@@ -973,7 +986,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function pick_style_mode_stroke(screen: V2): StrokeId | null {
     const visibility_filter = surface_drawn ? point_visibility_test_for_one_pick() : undefined;
     const picked = timed("pick.stroke", () => pick_active_layer_first(
-      (layers) => pick_stroke(tablet_document, camera, screen, canvas, layers, /* tests_mirrored_side */ false, visibility_filter),
+      (layers) => pick_stroke(tablet_document, camera, screen, canvas, layers, /* tests_mirrored_side */ false, cross_section, visibility_filter),
     ));
     return picked?.stroke_id ?? null;
   }
@@ -1000,7 +1013,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       // Pin / split armed: the tap feeds the tool, which only reads curves, on the stored side.
       const screen = hover_screen;
       const picked = pick_active_layer_first(
-        (layers) => pick_stroke(tablet_document, camera, screen, canvas, layers, /* tests_mirrored_side */ false),
+        (layers) => pick_stroke(tablet_document, camera, screen, canvas, layers, /* tests_mirrored_side */ false, cross_section),
       );
       if (picked === null) return null;
       return { kind: "stroke", stroke_id: picked.stroke_id, is_mirrored_side: false };
@@ -1197,11 +1210,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     timed("frame.imported_mesh", rebuild_imported_mesh);
     timed("frame.edit_overlay", rebuild_edit_overlay);
     const view_projection = camera_view_projection(camera, canvas.width / canvas.height);
-    const clip = clip_plane.enabled ? clip_plane : null;
     const eye = camera_eye(camera);
-    last_frame_drawn = { view_projection, clip, eye };
-    timed("frame.draw", () => render_frame(renderer, view_projection, clip, () => {
-      draw_reference_model_translucent(renderer, view_projection, eye, clip);
+    last_frame_drawn = { view_projection, cross_section, eye };
+    timed("frame.draw", () => render_frame(renderer, view_projection, cross_section, () => {
+      draw_reference_model_translucent(renderer, view_projection, eye, cross_section);
     }));
     timed("frame.stroke_labels", rebuild_stroke_labels);
     timed("frame.selection_readout", refresh_selection_readout);
@@ -1459,7 +1471,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // stroke side the card can draw, kept across frames; the stroke sink gets the rest.
   const card_stroke_ribbons = create_card_stroke_ribbons();
   // What render_now last drew with, for debug_draw_without_lines.
-  let last_frame_drawn: { view_projection: Mat4; clip: ClipPlane | null; eye: V3 } | null = null;
+  let last_frame_drawn: { view_projection: Mat4; cross_section: CrossSection | null; eye: V3 } | null = null;
   // The run of vertices each drawn thing puts in the sinks, kept only while
   // debug_what_is_drawn_at builds its frame (what_is_drawn.ts); null on every other frame.
   let drawn_thing_tags: DrawnThingTag[] | null = null;
@@ -2267,6 +2279,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       uploaded_reference_vertices = reference_vertices_from_meshes(meshes);
       set_reference_model_vertices(renderer, uploaded_reference_vertices);
       uploaded_reference_meshes = meshes;
+      refresh_open_cross_section_slider_ends();
     }
     set_reference_model_shading(renderer, camera_basis(camera).forward, reference_alpha);
   }
@@ -2293,6 +2306,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (meshes_changed) {
       set_imported_model_vertices(renderer, reference_vertices_from_meshes(meshes));
       uploaded_imported_meshes = meshes;
+      refresh_open_cross_section_slider_ends();
     }
     set_imported_model_camera_forward(renderer, camera_basis(camera).forward);
   }
@@ -2519,13 +2533,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
 
   // The pin riding `host_stroke` under the pen (within control-point pick
-  // range), or null.
+  // range), or null. A pin that is cut away is skipped.
   function pick_pin_on_stroke(host_stroke: StrokeId, screen: V2): VertexPin | null {
     let best: VertexPin | null = null;
     let best_distance = CONTROL_POINT_PICK_RADIUS_PIXELS;
     for (const pin of tablet_document.vertex_pins) {
       if (pin.host_stroke !== host_stroke) continue;
-      const projected = camera_world_to_screen(camera, vertex_position(tablet_document, pin.vertex), canvas.clientWidth, canvas.clientHeight);
+      const position = vertex_position(tablet_document, pin.vertex);
+      if (is_cut_away(cross_section, position)) continue;
+      const projected = camera_world_to_screen(camera, position, canvas.clientWidth, canvas.clientHeight);
       if (projected === null) continue;
       const distance = Math.hypot(projected.x - screen.x, projected.y - screen.y);
       if (distance < best_distance) {
@@ -2712,7 +2728,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (armed_tool === "pin") {
       // Pin creation (Q2): a tap on the selected stroke's curve drops a new
       // vertex at the nearest curve point, constrained there permanently.
-      const nearest = nearest_t_on_stroke_screen(tablet_document, edit_state.stroke_id, camera, position, canvas);
+      const nearest = nearest_t_on_stroke_screen(tablet_document, edit_state.stroke_id, camera, position, canvas, cross_section);
       if (nearest.distance < STROKE_PICK_RADIUS_PIXELS) {
         const host_stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
         const points = stroke_control_points(host_stroke, tablet_document);
@@ -2740,7 +2756,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         const cut_length_fraction = stroke_length_fraction_at(selected_stroke, tablet_document, pinned.t);
         split_stroke(tablet_document, selected_id, pinned.t, pinned.vertex, cut_length_fraction);
       } else {
-        const nearest = nearest_t_on_stroke_screen(tablet_document, selected_id, camera, position, canvas);
+        const nearest = nearest_t_on_stroke_screen(tablet_document, selected_id, camera, position, canvas, cross_section);
         if (nearest.distance < STROKE_PICK_RADIUS_PIXELS) {
           const cut_length_fraction = stroke_length_fraction_at(selected_stroke, tablet_document, nearest.t);
           split_stroke(tablet_document, selected_id, nearest.t, null, cut_length_fraction);
@@ -4039,7 +4055,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
 
   // The spot of a line nearest a screen position, on the line as its ribbon draws it
-  // (drawn_stroke_points), in CSS pixels.
+  // (drawn_stroke_points), where it is not cut away, in CSS pixels.
   type StrokeWidthGrabbedSpot = {
     length_fraction: number; // along the drawn line, 0 at p0, 1 at p3
     center_world: V3;
@@ -4061,8 +4077,18 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       const segment_end = project(world_point(index));
       previous_screen = segment_end;
       if (segment_start === null || segment_end === null) continue;
-      const on_segment = nearest_point_on_segment(screen, segment_start, segment_end);
+      let on_segment = nearest_point_on_segment(screen, segment_start, segment_end);
       if (on_segment.distance >= nearest_distance) continue;
+      if (cross_section !== null) {
+        const drawn_part = drawn_part_of_segment(cross_section, world_point(index - 1), world_point(index));
+        if (drawn_part === null) continue;
+        // `t` stays along the whole segment, held to its drawn part.
+        const t = Math.max(drawn_part.from, Math.min(drawn_part.to, on_segment.t));
+        const spot_x = segment_start.x + (segment_end.x - segment_start.x) * t;
+        const spot_y = segment_start.y + (segment_end.y - segment_start.y) * t;
+        on_segment = { t, distance: Math.hypot(screen.x - spot_x, screen.y - spot_y) };
+        if (on_segment.distance >= nearest_distance) continue;
+      }
       nearest_distance = on_segment.distance;
       const t = on_segment.t;
       const segment_x = segment_end.x - segment_start.x;
@@ -4205,15 +4231,17 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const NUDGE_SHIFT_MULTIPLIER = 5;
 
   // Whether a pen-down at `screen` lands on the selected vertex where it is shown: on its
-  // mirrored picture while the selection is shown there, else on its stored side.
+  // mirrored picture while the selection is shown there, else on its stored side. Not where
+  // it is cut away.
   function pen_lands_on_draggable_selected_vertex(screen: V2): boolean {
     if (selected_vertex === null) return false;
+    const is_drawn = (world_position: V3): boolean => !is_cut_away(cross_section, world_position);
     const mirrored_positions = drawn_mirrored_vertex_positions();
     if (selected_vertex_is_shown_mirrored(selected_vertex, mirrored_positions)) {
-      const picked = pick_active_layer_first((layers) => pick_vertex(tablet_document, camera, screen, canvas, layers, mirrored_positions));
+      const picked = pick_active_layer_first((layers) => pick_vertex(tablet_document, camera, screen, canvas, layers, mirrored_positions, is_drawn));
       return picked !== null && picked.vertex === selected_vertex && picked.is_mirrored_side;
     }
-    const picked = pick_active_layer_first((layers) => pick_vertex(tablet_document, camera, screen, canvas, layers, /* mirrored_positions */ null));
+    const picked = pick_active_layer_first((layers) => pick_vertex(tablet_document, camera, screen, canvas, layers, /* mirrored_positions */ null, is_drawn));
     return picked !== null && picked.vertex === selected_vertex;
   }
   function nudge_selected_vertex(right_steps: number, up_steps: number, forward_steps: number, shift: boolean): void {
@@ -4374,13 +4402,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         // Consumed only when the pen lands on a control point or pin of the selection, or on
         // the body of a selected line (that drag moves the selected lines); otherwise orbit.
         // A line shown on its mirrored side is grabbed and dragged on that picture.
-        // The body is picked as a tap picks a line: behind a drawn fill it is not hit.
+        // The body is picked as a tap picks a line: behind a drawn fill, or where it is cut
+        // away, it is not hit.
         const selected_stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
         const is_mirrored_side = selected_stroke_is_shown_mirrored(selected_stroke);
         const line_visibility_filter = surface_drawn ? point_visibility_test_for_one_pick() : undefined;
         if (!edit_pen_down(
           edit_state, tablet_document, camera, position, canvas, is_mirrored_side,
           selected_strokes(), pick_active_layer_first, line_visibility_filter, /* tests_mirrored_side */ mirrored_side_is_drawn_now(),
+          cross_section,
         )) {
           pen_orbit_last_screen = position;
         }
@@ -4882,30 +4912,134 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       request_render();
     });
   }
-  // Clip plane (Q5), optional per page: the slider value is the plane offset in
-  // meters (so +-0.1 spans the whole head); at its max the
-  // plane is off. A slider rather than a pen drag, so it never competes with the
-  // orbit.
-  const clip_offset_slider = document.getElementById("clip_offset") as HTMLInputElement | null;
-  if (clip_offset_slider !== null) {
-    function set_clip_plane_from_slider(slider: HTMLInputElement): void {
-      clip_plane.offset = Number(slider.value);
-      clip_plane.enabled = clip_plane.offset < Number(slider.max);
+  // The lowest and highest point of everything the page can show: the meshes loaded so far
+  // and the drawing, hidden layers too.
+  function everything_shown_extent(): CrossSection {
+    const lowest = v3(Infinity, Infinity, Infinity);
+    const highest = v3(-Infinity, -Infinity, -Infinity);
+    function take_in(point: V3, radius = 0): void {
+      for (const axis of ["x", "y", "z"] as const) {
+        if (point[axis] - radius < lowest[axis]) lowest[axis] = point[axis] - radius;
+        if (point[axis] + radius > highest[axis]) highest[axis] = point[axis] + radius;
+      }
     }
-    clip_offset_slider.addEventListener("input", () => {
-      set_clip_plane_from_slider(clip_offset_slider);
-      clip_plane_offset_setting = clip_plane.offset;
-      schedule_page_view_settings_save();
-      request_render();
+    const meshes = [
+      reference_mesh, body_mesh, eyeball_mesh, ...layer_body_mesh_parts.values(),
+      ...layer_reference_meshes_of_stored_side.values(), ...layer_reference_meshes_of_mirrored_side.values(),
+      ...layer_imported_meshes_of_stored_side.values(), ...layer_imported_meshes_of_mirrored_side.values(),
+    ];
+    for (const mesh of meshes) {
+      if (mesh === null) continue;
+      for (const position of mesh.triangle_positions) take_in(position);
+    }
+    for (const vertex of tablet_document.vertices) take_in(vertex_world_position(tablet_document, vertex));
+    for (const stroke of tablet_document.strokes) {
+      const { p1, p2 } = stroke_control_points(stroke, tablet_document);
+      take_in(p1);
+      take_in(p2);
+    }
+    for (const sphere of tablet_document.spheres) {
+      take_in(vertex_world_position(tablet_document, vertex_by_id(tablet_document, sphere.center_vertex)), sphere.radius);
+    }
+    if (tablet_document.is_mirrored_across_midline === true) {
+      highest.x = Math.max(highest.x, -lowest.x);
+      lowest.x = -highest.x;
+    }
+    return { lowest, highest };
+  }
+  // Each slider's two ends: a little outside everything the page can show. Run when the panel
+  // opens, and when a mesh comes in while it is open.
+  function refresh_cross_section_slider_ends(): void {
+    const { lowest, highest } = everything_shown_extent();
+    for (const { axis, low_cut, high_cut } of CROSS_SECTION_DIRECTIONS) {
+      if (lowest[axis] > highest[axis]) continue; // an empty page
+      const margin = (highest[axis] - lowest[axis]) * CROSS_SECTION_SLIDER_MARGIN;
+      for (const cut_name of [low_cut, high_cut]) {
+        const slider = cross_section_sliders.get(cut_name)!;
+        slider.min = (lowest[axis] - margin).toFixed(4);
+        slider.max = (highest[axis] + margin).toFixed(4);
+      }
+    }
+    refresh_cross_section_panel();
+  }
+  function refresh_open_cross_section_slider_ends(): void {
+    if (cross_section_panel !== null && cross_section_panel.classList.contains("open")) refresh_cross_section_slider_ends();
+  }
+  // Shows the switch and the six cuts as they are now.
+  function refresh_cross_section_panel(): void {
+    if (cross_section_button !== null) cross_section_button.classList.toggle("armed", cross_section !== null);
+    cross_section_switch.checked = cross_section_is_on;
+    for (const { low_cut, high_cut } of CROSS_SECTION_DIRECTIONS) {
+      const low_slider = cross_section_sliders.get(low_cut);
+      const high_slider = cross_section_sliders.get(high_cut);
+      if (low_slider !== undefined) low_slider.value = String(cross_section_cuts[low_cut] ?? low_slider.min);
+      if (high_slider !== undefined) high_slider.value = String(cross_section_cuts[high_cut] ?? high_slider.max);
+    }
+  }
+  function apply_cross_section_change(): void {
+    cross_section = cross_section_is_on ? cross_section_of_cuts(cross_section_cuts) : null;
+    refresh_cross_section_panel();
+    schedule_page_view_settings_save();
+    request_render();
+  }
+  // Where a cut is after its slider was moved; null = at its end of the range, off.
+  function cut_at_slider_value(value: number, slider: HTMLInputElement, is_low_cut: boolean): number | null {
+    if (is_low_cut) return value > Number(slider.min) ? value : null;
+    return value < Number(slider.max) ? value : null;
+  }
+  // A moved slider moves its cut, pushes the opposite cut along, and turns the cross-section on.
+  function move_cut_to_slider(direction: CrossSectionDirection, is_low_cut: boolean): void {
+    const moved_cut = is_low_cut ? direction.low_cut : direction.high_cut;
+    const opposite_cut = is_low_cut ? direction.high_cut : direction.low_cut;
+    const slider = cross_section_sliders.get(moved_cut)!;
+    const value = Number(slider.value);
+    cross_section_cuts[moved_cut] = cut_at_slider_value(value, slider, is_low_cut);
+    const opposite_value = cross_section_cuts[opposite_cut];
+    const is_pushed = opposite_value !== null && (is_low_cut ? value > opposite_value : value < opposite_value);
+    if (is_pushed) cross_section_cuts[opposite_cut] = cut_at_slider_value(value, cross_section_sliders.get(opposite_cut)!, !is_low_cut);
+    cross_section_is_on = true;
+    apply_cross_section_change();
+  }
+  function add_cut_slider(row: HTMLElement, direction: CrossSectionDirection, is_low_cut: boolean): void {
+    const cut_name = is_low_cut ? direction.low_cut : direction.high_cut;
+    const slider = document.createElement("input");
+    slider.type = "range";
+    slider.step = "0.0001";
+    slider.title = `hides the body's ${cut_name}, from the outside in; all the way ${is_low_cut ? "left" : "right"} = off`;
+    slider.addEventListener("input", () => move_cut_to_slider(direction, is_low_cut));
+    cross_section_sliders.set(cut_name, slider);
+    row.append(`hide ${cut_name}`, slider);
+  }
+  // The cross-section's panel, optional per page: the switch, then a row per direction with
+  // a slider for each of its two cuts. A slider's value is where its cut is, in world meters;
+  // at the end it starts from, the cut is off. Sliders rather than a pen drag, so they never
+  // compete with the orbit.
+  if (cross_section_button !== null && cross_section_panel !== null) {
+    cross_section_switch.type = "checkbox";
+    cross_section_switch.addEventListener("change", () => {
+      cross_section_is_on = cross_section_switch.checked;
+      cross_section_switch.blur();
+      apply_cross_section_change();
     });
-    // The saved value (the view settings); null = the slider at its start, its max: off.
-    if (clip_plane_offset_setting === null) {
-      clip_offset_slider.value = clip_offset_slider.max;
-    } else {
-      clip_plane_offset_setting = clamped_to_slider_range(clip_plane_offset_setting, clip_offset_slider);
-      clip_offset_slider.value = String(clip_plane_offset_setting);
+    const switch_label = document.createElement("label");
+    switch_label.title = "cross-section on or off; off = the whole body, the sliders keep their places";
+    switch_label.append(cross_section_switch, " cross-section");
+    cross_section_panel.appendChild(switch_label);
+    for (const direction of CROSS_SECTION_DIRECTIONS) {
+      const row = document.createElement("div");
+      row.className = "direction";
+      const direction_label = document.createElement("span");
+      direction_label.textContent = direction.label;
+      row.appendChild(direction_label);
+      add_cut_slider(row, direction, /* is_low_cut */ true);
+      add_cut_slider(row, direction, /* is_low_cut */ false);
+      cross_section_panel.appendChild(row);
     }
-    set_clip_plane_from_slider(clip_offset_slider);
+    cross_section_button.addEventListener("click", () => {
+      cross_section_panel.classList.toggle("open");
+      refresh_open_cross_section_slider_ends();
+    });
+    refresh_cross_section_panel();
   }
 
   // Eye direction sliders (Q4), optional per page: the slider value is the pose number in
@@ -5980,10 +6114,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // canvas until the next frame: where a picture differs from it, a line is drawn.
     debug_draw_without_lines: () => {
       if (last_frame_drawn === null) return;
-      const { view_projection, clip, eye } = last_frame_drawn;
+      const { view_projection, cross_section, eye } = last_frame_drawn;
       set_lines_hidden(renderer, true);
-      render_frame(renderer, view_projection, clip, () => {
-        draw_reference_model_translucent(renderer, view_projection, eye, clip);
+      render_frame(renderer, view_projection, cross_section, () => {
+        draw_reference_model_translucent(renderer, view_projection, eye, cross_section);
       });
       set_lines_hidden(renderer, false);
     },

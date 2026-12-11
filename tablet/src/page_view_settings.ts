@@ -8,6 +8,7 @@
 // Adding a setting: one field in PageViewSettings, its default in default_page_view_settings,
 // its check in page_view_settings_over_defaults, and the place in sketchpad.ts that uses it. A
 // file written before the field existed gets the default; no format version, no migration.
+import { CUT_NAMES, CrossSectionCuts, no_cuts } from "./cross_section";
 import { ALL_LAYERS, Layer } from "./document";
 
 export type PageViewSettings = {
@@ -19,7 +20,8 @@ export type PageViewSettings = {
   reference_visible: boolean; // the "ref" button
   eyeball_visible: boolean; // the "eyes" button
   reference_alpha: number; // the reference opacity slider
-  clip_plane_offset: number | null; // the clip plane slider; null = the slider's start value (off)
+  cross_section_is_on: boolean; // the "cut" panel's switch
+  cross_section_cuts: CrossSectionCuts; // the "cut" panel's six sliders
   surface_drawn: boolean; // the "surf" button
   patches_shaded: boolean; // the "shade" button
   layer_panel_is_folded: boolean; // the layer panel's "layers" header
@@ -60,7 +62,8 @@ export function default_page_view_settings(first_opening: PageViewSettingsFirstO
     reference_visible: true,
     eyeball_visible: false,
     reference_alpha: 1,
-    clip_plane_offset: null,
+    cross_section_is_on: false,
+    cross_section_cuts: no_cuts(),
     surface_drawn: true,
     patches_shaded: first_opening.patches_shaded_at_start,
     layer_panel_is_folded: false,
@@ -85,7 +88,7 @@ export function page_view_settings_over_defaults(name: string, saved: unknown, d
   }
   const fields = saved as Record<string, unknown>;
   const ignored_field_names: string[] = [];
-  function take_boolean(field_name: "mirrored_side_is_shown" | "reference_visible" | "eyeball_visible" | "surface_drawn" | "patches_shaded" | "layer_panel_is_folded"): void {
+  function take_boolean(field_name: "mirrored_side_is_shown" | "reference_visible" | "eyeball_visible" | "cross_section_is_on" | "surface_drawn" | "patches_shaded" | "layer_panel_is_folded"): void {
     const value = fields[field_name];
     if (value === undefined) return;
     if (typeof value === "boolean") settings[field_name] = value;
@@ -114,9 +117,18 @@ export function page_view_settings_over_defaults(name: string, saved: unknown, d
     if (is_finite_number(fields.reference_alpha)) settings.reference_alpha = fields.reference_alpha;
     else ignored_field_names.push("reference_alpha");
   }
-  if (fields.clip_plane_offset !== undefined) {
-    if (fields.clip_plane_offset === null || is_finite_number(fields.clip_plane_offset)) settings.clip_plane_offset = fields.clip_plane_offset;
-    else ignored_field_names.push("clip_plane_offset");
+  take_boolean("cross_section_is_on");
+  if (fields.cross_section_cuts !== undefined) {
+    if (typeof fields.cross_section_cuts === "object" && fields.cross_section_cuts !== null) {
+      settings.cross_section_cuts = no_cuts();
+      for (const cut_name of CUT_NAMES) {
+        const saved_cut: unknown = (fields.cross_section_cuts as Record<string, unknown>)[cut_name];
+        if (is_finite_number(saved_cut)) settings.cross_section_cuts[cut_name] = saved_cut;
+        else if (saved_cut !== undefined && saved_cut !== null) ignored_field_names.push(`cross_section_cuts.${cut_name}`);
+      }
+    } else {
+      ignored_field_names.push("cross_section_cuts");
+    }
   }
   if (ignored_field_names.length > 0) console.error(`view settings ${name}: ignored the saved ${ignored_field_names.join(", ")} (not a valid value), the defaults are used there`, saved);
   return settings;

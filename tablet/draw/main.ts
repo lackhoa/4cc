@@ -100,10 +100,7 @@ async function start_drawing_page(page: DrawingPage, view_pose: ViewPose, view_s
   // Without a mesh the "ref" button has nothing to toggle; sketchpad.ts still wires it, so it stays, hidden.
   if (page.load_reference_mesh === null) hide_element("reference_button");
   if (page.load_eyeball_mesh !== null) show_element("eyeball_button");
-  if (page.shows_opacity_and_clip_sliders) {
-    show_element("reference_alpha");
-    show_element("clip_offset");
-  }
+  if (page.shows_opacity_slider) show_element("reference_alpha");
   const load_reference_mesh = page.load_reference_mesh;
   const load_body_mesh = page.load_body_mesh;
   const load_eyeball_mesh = page.load_eyeball_mesh;

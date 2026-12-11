@@ -15,6 +15,7 @@
 // (append_patch_mesh, append_grid_mesh, ...) compute the same colors.
 
 import { OrbitCamera, camera_basis, camera_eye, camera_screen_projector } from "./camera";
+import { CrossSection, is_cut_away } from "./cross_section";
 import { Layer, Patch, PatchId, SmoothKnot, Stroke, StrokeControlPoints, StrokeId, TabletDocument, VertexId, bezier_point, bezier_tangent, blink_moves_strokes, enforce_smooth_knot, fallback_perpendicular, forget_blinked_vertex_positions, mirrored_across_midline, move_vertex, patch_has_mirrored_picture, patch_layer, pins_on_stroke, set_blinked_vertex_world_position, set_stroke_single_handle_point, set_stroke_world_handle_offsets, smooth_knots_at_vertex, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, surface_pin_by_vertex, unpin_vertices, vertex_by_id, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
 import { V2, V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { ray_triangle_distance } from "./reference_skull_view";
@@ -1607,14 +1608,16 @@ export type PatchPick = { patch: number; is_mirrored_side: boolean }; // patch: 
 // With `projected_grid_of`, each grid's projected points come from it (the sketchpad keeps
 // them while the camera and the canvas size stay, step 7g) and a grid whose screen box the
 // tap is outside of is skipped (see ProjectedGrid); the pick is the same.
+// What `cross_section` cuts away is not hit: the surface behind it is.
 export function pick_patch(
   tablet_document: TabletDocument, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement, layers: ReadonlySet<Layer>,
   grid_of_patch: (patch: Patch) => SurfaceGrid | null = (patch) => patch_surface_grid(patch, tablet_document),
   mirrored_grid_of_patch: ((patch: Patch) => SurfaceGrid | null) | null = null,
   projected_grid_of: ((grid: SurfaceGrid) => ProjectedGrid) | null = null,
+  cross_section: CrossSection | null = null,
 ): PatchPick | null {
   const project = camera_screen_projector(camera, canvas.clientWidth, canvas.clientHeight);
-  const hit = pick_patch_grid_triangle(tablet_document, project, camera_eye(camera), screen, layers, grid_of_patch, mirrored_grid_of_patch, projected_grid_of);
+  const hit = pick_patch_grid_triangle(tablet_document, project, camera_eye(camera), screen, layers, grid_of_patch, mirrored_grid_of_patch, projected_grid_of, cross_section);
   if (hit === null) return null;
   return { patch: hit.index, is_mirrored_side: hit.is_mirrored_side };
 }
@@ -1702,6 +1705,8 @@ function pick_patch_grid_triangle(
   mirrored_grid_of_patch: ((patch: Patch) => SurfaceGrid | null) | null,
   // pick_patch's: the caller's projections of the grids, made with `project`.
   projected_grid_of: ((grid: SurfaceGrid) => ProjectedGrid) | null = null,
+  // pick_patch's.
+  cross_section: CrossSection | null = null,
 ): { index: number; u: number; v: number; is_mirrored_side: boolean } | null {
   const side = (a: V2, b: V2): number => (b.x - a.x) * (screen.y - a.y) - (b.y - a.y) * (screen.x - a.x);
   let best: { index: number; u: number; v: number; is_mirrored_side: boolean } | null = null;
@@ -1730,10 +1735,16 @@ function pick_patch_grid_triangle(
       if (!inside) return;
       const distance = v3_length(v3_sub(v3_scale(v3_add(v3_add(p, q), r), 1 / 3), eye));
       if (distance >= best_distance) return;
-      best_distance = distance;
       const total = ab + bc + ca;
       // Degenerate (zero-area) triangle: take its first corner.
       const [wa, wb, wc] = Math.abs(total) < 1e-12 ? [1, 0, 0] : [bc / total, ca / total, ab / total];
+      if (cross_section !== null) {
+        // The weights are the screen's, so the point is a little off under perspective;
+        // the triangles are small.
+        const hit_point = v3_add(v3_add(v3_scale(p, wa), v3_scale(q, wb)), v3_scale(r, wc));
+        if (is_cut_away(cross_section, hit_point)) return;
+      }
+      best_distance = distance;
       best = {
         index,
         u: (wa * i0 + wb * i1 + wc * i2) / grid.columns,
@@ -1774,15 +1785,20 @@ export const HIDDEN_BEHIND_SURFACE_DEPTH_MARGIN = 0.002;
 // caller passes the fills that are drawn (both mirror halves), built once per
 // pick, so the grids are not rebuilt for every point tested. A triangle of
 // `inside_only_grids` hides only when it faces the eye ((b - a) x (c - a) toward it), as
-// render.ts draws them (set_inside_only_surface_ranges).
-export function point_is_visible_past_surfaces(surface_grids: readonly SurfaceGrid[], eye: V3, point: V3, inside_only_grids: readonly SurfaceGrid[] = []): boolean {
+// render.ts draws them (set_inside_only_surface_ranges). What `cross_section` cuts away
+// hides nothing.
+export function point_is_visible_past_surfaces(
+  surface_grids: readonly SurfaceGrid[], eye: V3, point: V3, inside_only_grids: readonly SurfaceGrid[] = [],
+  cross_section: CrossSection | null = null,
+): boolean {
   const eye_to_point = v3_sub(point, eye);
   const point_distance = v3_length(eye_to_point);
   // ray_triangle_distance measures t in lengths of `eye_to_point`: t = 1 is the point.
   const hiding_t_limit = 1 - HIDDEN_BEHIND_SURFACE_DEPTH_MARGIN / point_distance;
   const hides = (a: V3, b: V3, c: V3): boolean => {
     const t = ray_triangle_distance(eye, eye_to_point, a, b, c);
-    return t !== null && t < hiding_t_limit;
+    if (t === null || t >= hiding_t_limit) return false;
+    return cross_section === null || !is_cut_away(cross_section, v3_add(eye, v3_scale(eye_to_point, t)));
   };
   const hides_facing_eye = (a: V3, b: V3, c: V3): boolean => {
     if (v3_dot(v3_cross(v3_sub(b, a), v3_sub(c, a)), eye_to_point) >= 0) return false;

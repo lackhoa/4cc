@@ -1,21 +1,21 @@
 // Raw-WebGL renderer: reference model, stroke ribbons, fills and the edit overlay.
 
+import { CrossSection } from "./cross_section";
 import { DEFAULT_LINE_HALF_WIDTH, LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES, OUTLINE_LINE_DEPTH_PULL, SURFACE_DEPTH_PUSH_FIXED } from "./line_depth";
 import { Mat4, V3 } from "./math";
 import { FLOATS_PER_REFERENCE_VERTEX, REFERENCE_AMBIENT } from "./reference";
 import { FLOATS_PER_SHADED_VERTEX, UNLIT_NORMAL_WITH_DIRECTION_LENGTH } from "./vertex_sink";
 
-// One clipping plane (plan-skin-over-skull-study.md Q5): fragments with
-// dot(world, normal) > offset are discarded, in every program that draws geometry
-// (not the edit overlay). WebGL 1 has no gl_ClipDistance, hence the
-// fragment-shader discard.
-export type ClipPlane = { normal: V3; offset: number; enabled: boolean };
-
-const CLIP_SHADER_UNIFORMS = `
-uniform vec4 u_clip_plane; // xyz = normal, w = offset
-uniform float u_clip_enabled;`;
-const CLIP_SHADER_DISCARD = `
-  if (u_clip_enabled > 0.5 && dot(v_world_position, u_clip_plane.xyz) > u_clip_plane.w) discard;`;
+// The cross-section (cross_section.ts): fragments outside its box are discarded, in every
+// program that draws geometry (not the edit overlay). WebGL 1 has no gl_ClipDistance, hence
+// the fragment-shader discard.
+const CROSS_SECTION_SHADER_UNIFORMS = `
+uniform float u_cross_section_is_on;
+uniform vec3 u_cross_section_lowest;
+uniform vec3 u_cross_section_highest;`;
+const CROSS_SECTION_SHADER_DISCARD = `
+  if (u_cross_section_is_on > 0.5
+    && (any(lessThan(v_world_position, u_cross_section_lowest)) || any(greaterThan(v_world_position, u_cross_section_highest)))) discard;`;
 
 const VERTEX_SHADER = `
 attribute vec3 a_position;
@@ -33,8 +33,8 @@ const FRAGMENT_SHADER = `
 precision mediump float;
 varying vec3 v_color;
 varying vec3 v_world_position;
-${CLIP_SHADER_UNIFORMS}
-void main() {${CLIP_SHADER_DISCARD}
+${CROSS_SECTION_SHADER_UNIFORMS}
+void main() {${CROSS_SECTION_SHADER_DISCARD}
   gl_FragColor = vec4(v_color, 1.0);
 }`;
 
@@ -210,21 +210,33 @@ void main() {
   v_world_position = a_position;
 }`;
 
-function set_clip_plane_uniforms(gl: WebGLRenderingContext, u_clip_plane: WebGLUniformLocation, u_clip_enabled: WebGLUniformLocation, clip: ClipPlane | null): void {
-  if (clip === null || !clip.enabled) {
-    gl.uniform1f(u_clip_enabled, 0);
+// Where a program keeps its cross-section (CROSS_SECTION_SHADER_UNIFORMS).
+type CrossSectionUniforms = { is_on: WebGLUniformLocation; lowest: WebGLUniformLocation; highest: WebGLUniformLocation };
+
+function cross_section_uniforms_of(gl: WebGLRenderingContext, program: WebGLProgram): CrossSectionUniforms {
+  return {
+    is_on: gl.getUniformLocation(program, "u_cross_section_is_on")!,
+    lowest: gl.getUniformLocation(program, "u_cross_section_lowest")!,
+    highest: gl.getUniformLocation(program, "u_cross_section_highest")!,
+  };
+}
+
+function set_cross_section_uniforms(gl: WebGLRenderingContext, uniforms: CrossSectionUniforms, cross_section: CrossSection | null): void {
+  if (cross_section === null) {
+    gl.uniform1f(uniforms.is_on, 0);
     return;
   }
-  gl.uniform4f(u_clip_plane, clip.normal.x, clip.normal.y, clip.normal.z, clip.offset);
-  gl.uniform1f(u_clip_enabled, 1);
+  const { lowest, highest } = cross_section;
+  gl.uniform3f(uniforms.lowest, lowest.x, lowest.y, lowest.z);
+  gl.uniform3f(uniforms.highest, highest.x, highest.y, highest.z);
+  gl.uniform1f(uniforms.is_on, 1);
 }
 
 export type LineRenderer = {
   gl: WebGLRenderingContext;
   program: WebGLProgram;
   u_view_projection: WebGLUniformLocation;
-  u_clip_plane: WebGLUniformLocation;
-  u_clip_enabled: WebGLUniformLocation;
+  cross_section_uniforms: CrossSectionUniforms;
   // The reference model: drawn first (depth writes on) when opaque, by
   // draw_reference_model_translucent in the caller's blended pass when not.
   reference: ReferenceModel;
@@ -237,8 +249,7 @@ export type LineRenderer = {
   // surface_program and lit from surface_camera_forward.
   surface_program: WebGLProgram;
   surface_u_view_projection: WebGLUniformLocation;
-  surface_u_clip_plane: WebGLUniformLocation;
-  surface_u_clip_enabled: WebGLUniformLocation;
+  surface_cross_section_uniforms: CrossSectionUniforms;
   surface_u_camera_forward: WebGLUniformLocation;
   surface_u_depth_push_scale: WebGLUniformLocation;
   surface_a_position: number;
@@ -288,8 +299,7 @@ export type CardRibbonCamera = { right: V3; up: V3; forward: V3; eye: V3; is_ort
 type CardRibbons = {
   program: WebGLProgram;
   u_view_projection: WebGLUniformLocation;
-  u_clip_plane: WebGLUniformLocation;
-  u_clip_enabled: WebGLUniformLocation;
+  cross_section_uniforms: CrossSectionUniforms;
   u_right: WebGLUniformLocation;
   u_up: WebGLUniformLocation;
   u_forward: WebGLUniformLocation;
@@ -339,8 +349,7 @@ export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
     gl,
     program,
     u_view_projection: gl.getUniformLocation(program, "u_view_projection")!,
-    u_clip_plane: gl.getUniformLocation(program, "u_clip_plane")!,
-    u_clip_enabled: gl.getUniformLocation(program, "u_clip_enabled")!,
+    cross_section_uniforms: cross_section_uniforms_of(gl, program),
     reference: create_reference_model(gl),
     imported_model: create_reference_model(gl),
     stroke_buffer: gl.createBuffer()!,
@@ -348,8 +357,7 @@ export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
     stroke_vertex_count: 0,
     surface_program,
     surface_u_view_projection: gl.getUniformLocation(surface_program, "u_view_projection")!,
-    surface_u_clip_plane: gl.getUniformLocation(surface_program, "u_clip_plane")!,
-    surface_u_clip_enabled: gl.getUniformLocation(surface_program, "u_clip_enabled")!,
+    surface_cross_section_uniforms: cross_section_uniforms_of(gl, surface_program),
     surface_u_camera_forward: gl.getUniformLocation(surface_program, "u_camera_forward")!,
     surface_u_depth_push_scale: gl.getUniformLocation(surface_program, "u_depth_push_scale")!,
     surface_a_position: gl.getAttribLocation(surface_program, "a_position"),
@@ -386,8 +394,7 @@ function create_card_ribbons(gl: WebGLRenderingContext): CardRibbons {
   return {
     program,
     u_view_projection: uniform("u_view_projection"),
-    u_clip_plane: uniform("u_clip_plane"),
-    u_clip_enabled: uniform("u_clip_enabled"),
+    cross_section_uniforms: cross_section_uniforms_of(gl, program),
     u_right: uniform("u_right"),
     u_up: uniform("u_up"),
     u_forward: uniform("u_forward"),
@@ -433,8 +440,8 @@ precision mediump float;
 varying vec3 v_color;
 varying vec3 v_world_position;
 uniform float u_alpha;
-${CLIP_SHADER_UNIFORMS}
-void main() {${CLIP_SHADER_DISCARD}
+${CROSS_SECTION_SHADER_UNIFORMS}
+void main() {${CROSS_SECTION_SHADER_DISCARD}
   gl_FragColor = vec4(v_color * u_alpha, u_alpha);
 }`;
 
@@ -451,8 +458,7 @@ export type ReferenceModel = {
   u_view_projection: WebGLUniformLocation;
   u_camera_forward: WebGLUniformLocation;
   u_alpha: WebGLUniformLocation;
-  u_clip_plane: WebGLUniformLocation;
-  u_clip_enabled: WebGLUniformLocation;
+  cross_section_uniforms: CrossSectionUniforms;
   a_position: number;
   a_normal: number;
   a_color: number;
@@ -477,8 +483,7 @@ export function create_reference_model(gl: WebGLRenderingContext): ReferenceMode
     u_view_projection: gl.getUniformLocation(program, "u_view_projection")!,
     u_camera_forward: gl.getUniformLocation(program, "u_camera_forward")!,
     u_alpha: gl.getUniformLocation(program, "u_alpha")!,
-    u_clip_plane: gl.getUniformLocation(program, "u_clip_plane")!,
-    u_clip_enabled: gl.getUniformLocation(program, "u_clip_enabled")!,
+    cross_section_uniforms: cross_section_uniforms_of(gl, program),
     a_position: gl.getAttribLocation(program, "a_position"),
     a_normal: gl.getAttribLocation(program, "a_normal"),
     a_color: gl.getAttribLocation(program, "a_color"),
@@ -573,14 +578,14 @@ function sort_reference_model(model: ReferenceModel, eye: V3): void {
 
 // Puts the reference program in use on the vertex buffer, uniforms set. The caller draws,
 // then calls finish_reference_model_draw.
-function use_reference_program(model: ReferenceModel, view_projection: Mat4, clip: ClipPlane | null): void {
+function use_reference_program(model: ReferenceModel, view_projection: Mat4, cross_section: CrossSection | null): void {
   const gl = model.gl;
   const forward = model.camera_forward;
   gl.useProgram(model.program);
   gl.uniformMatrix4fv(model.u_view_projection, false, view_projection);
   gl.uniform3f(model.u_camera_forward, forward.x, forward.y, forward.z);
   gl.uniform1f(model.u_alpha, model.alpha);
-  set_clip_plane_uniforms(gl, model.u_clip_plane, model.u_clip_enabled, clip);
+  set_cross_section_uniforms(gl, model.cross_section_uniforms, cross_section);
   const stride = FLOATS_PER_REFERENCE_VERTEX * 4;
   gl.bindBuffer(gl.ARRAY_BUFFER, model.vertex_buffer);
   gl.enableVertexAttribArray(model.a_position);
@@ -600,8 +605,8 @@ function finish_reference_model_draw(model: ReferenceModel): void {
 }
 
 // The opaque draw, from render_frame (depth writes on).
-function draw_reference_model_opaque(model: ReferenceModel, view_projection: Mat4, clip: ClipPlane | null): void {
-  use_reference_program(model, view_projection, clip);
+function draw_reference_model_opaque(model: ReferenceModel, view_projection: Mat4, cross_section: CrossSection | null): void {
+  use_reference_program(model, view_projection, cross_section);
   model.gl.drawArrays(model.gl.TRIANGLES, 0, model.vertex_count);
   finish_reference_model_draw(model);
 }
@@ -609,14 +614,14 @@ function draw_reference_model_opaque(model: ReferenceModel, view_projection: Mat
 // The translucent draw, for render_frame's `draw_translucent` pass: over what was drawn
 // before, depth test on, depth writes off, back to front. Does nothing while the reference
 // is opaque or empty.
-export function draw_reference_model_translucent(renderer: LineRenderer, view_projection: Mat4, eye: V3, clip: ClipPlane | null): void {
+export function draw_reference_model_translucent(renderer: LineRenderer, view_projection: Mat4, eye: V3, cross_section: CrossSection | null): void {
   const model = renderer.reference;
   if (model.vertex_count === 0 || model.alpha >= 1) return;
   const eye_moved = model.sorted_eye === null
     || model.sorted_eye.x !== eye.x || model.sorted_eye.y !== eye.y || model.sorted_eye.z !== eye.z;
   if (eye_moved) sort_reference_model(model, eye);
   const gl = model.gl;
-  use_reference_program(model, view_projection, clip);
+  use_reference_program(model, view_projection, cross_section);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, model.index_buffer);
   gl.enable(gl.DEPTH_TEST);
   gl.depthMask(false);
@@ -790,13 +795,13 @@ export function set_lines_hidden(renderer: LineRenderer, lines_are_hidden: boole
 
 // The card ribbons, with their program; leaves `program` in use and none of the card's
 // attribute arrays enabled.
-function draw_card_ribbons(renderer: LineRenderer, view_projection: Mat4, clip: ClipPlane | null): void {
+function draw_card_ribbons(renderer: LineRenderer, view_projection: Mat4, cross_section: CrossSection | null): void {
   const gl = renderer.gl;
   const card = renderer.card;
   const { right, up, forward, eye } = card.camera;
   gl.useProgram(card.program);
   gl.uniformMatrix4fv(card.u_view_projection, false, view_projection);
-  set_clip_plane_uniforms(gl, card.u_clip_plane, card.u_clip_enabled, clip);
+  set_cross_section_uniforms(gl, card.cross_section_uniforms, cross_section);
   gl.uniform3f(card.u_right, right.x, right.y, right.z);
   gl.uniform3f(card.u_up, up.x, up.y, up.z);
   gl.uniform3f(card.u_forward, forward.x, forward.y, forward.z);
@@ -862,14 +867,14 @@ function bind_interleaved_buffer(renderer: LineRenderer, buffer: WebGLBuffer): v
 // Puts surface_program in use on surface_buffer, its depth push scaled by `depth_push_scale`
 // (SHADED_SURFACE_VERTEX_SHADER). Leaves the a_normal array enabled: the caller disables it
 // after its draws.
-function use_shaded_surface_program(renderer: LineRenderer, view_projection: Mat4, clip: ClipPlane | null, depth_push_scale: number): void {
+function use_shaded_surface_program(renderer: LineRenderer, view_projection: Mat4, cross_section: CrossSection | null, depth_push_scale: number): void {
   const gl = renderer.gl;
   const forward = renderer.surface_camera_forward;
   gl.useProgram(renderer.surface_program);
   gl.uniformMatrix4fv(renderer.surface_u_view_projection, false, view_projection);
   gl.uniform3f(renderer.surface_u_camera_forward, forward.x, forward.y, forward.z);
   gl.uniform1f(renderer.surface_u_depth_push_scale, depth_push_scale);
-  set_clip_plane_uniforms(gl, renderer.surface_u_clip_plane, renderer.surface_u_clip_enabled, clip);
+  set_cross_section_uniforms(gl, renderer.surface_cross_section_uniforms, cross_section);
   const stride = FLOATS_PER_SHADED_VERTEX * 4;
   gl.bindBuffer(gl.ARRAY_BUFFER, renderer.surface_buffer);
   gl.enableVertexAttribArray(renderer.surface_a_position);
@@ -880,9 +885,9 @@ function use_shaded_surface_program(renderer: LineRenderer, view_projection: Mat
   gl.vertexAttribPointer(renderer.surface_a_normal, 3, gl.FLOAT, false, stride, 6 * 4);
 }
 
-function draw_shaded_surfaces(renderer: LineRenderer, view_projection: Mat4, clip: ClipPlane | null): void {
+function draw_shaded_surfaces(renderer: LineRenderer, view_projection: Mat4, cross_section: CrossSection | null): void {
   const gl = renderer.gl;
-  use_shaded_surface_program(renderer, view_projection, clip, 1);
+  use_shaded_surface_program(renderer, view_projection, cross_section, 1);
   draw_surface_triangles(renderer, 0, renderer.surface_vertex_count);
   // The other programs read two attributes: leave no third array enabled behind them.
   gl.disableVertexAttribArray(renderer.surface_a_normal);
@@ -913,7 +918,7 @@ function has_eyeball_line_pass(renderer: LineRenderer): boolean {
 //    own depth.
 // Called with `program` in use; leaves it in use, the stencil test off, the color and depth
 // writes on and the depth test LESS.
-function draw_eyeball_lines(renderer: LineRenderer, view_projection: Mat4, clip: ClipPlane | null): void {
+function draw_eyeball_lines(renderer: LineRenderer, view_projection: Mat4, cross_section: CrossSection | null): void {
   const gl = renderer.gl;
   gl.enable(gl.STENCIL_TEST);
 
@@ -934,7 +939,7 @@ function draw_eyeball_lines(renderer: LineRenderer, view_projection: Mat4, clip:
 
   // 3. Unmark behind the skin.
   gl.stencilOp(gl.KEEP, gl.KEEP, gl.ZERO);
-  use_shaded_surface_program(renderer, view_projection, clip, 0);
+  use_shaded_surface_program(renderer, view_projection, cross_section, 0);
   for (const range of renderer.skin_surface_vertex_ranges) {
     gl.drawArrays(gl.TRIANGLES, range.first, range.count);
   }
@@ -956,7 +961,7 @@ function draw_eyeball_lines(renderer: LineRenderer, view_projection: Mat4, clip:
   gl.disable(gl.STENCIL_TEST);
 }
 
-// `clip`: the clipping plane for the geometry (null = none). `draw_translucent`: the
+// `cross_section`: the box the geometry is drawn in (null = all of it). `draw_translucent`: the
 // caller's blended pass (the translucent reference), run after the opaque geometry and
 // before the overlay so handles stay on top of it.
 // TOUR pen-stroke-to-ribbon/upload-and-draw
@@ -966,7 +971,7 @@ function draw_eyeball_lines(renderer: LineRenderer, view_projection: Mat4, clip:
 // (draw_eyeball_lines). The line tool's preview is drawn right after
 // them, with the same depth test, so it can be hidden behind a fill. The edit
 // overlay comes last with the depth test off, so handles are never hidden.
-export function render_frame(renderer: LineRenderer, view_projection: Mat4, clip: ClipPlane | null = null, draw_translucent: (() => void) | null = null): void {
+export function render_frame(renderer: LineRenderer, view_projection: Mat4, cross_section: CrossSection | null = null, draw_translucent: (() => void) | null = null): void {
   const gl = renderer.gl;
   gl.clearColor(BACKGROUND_COLOR.r, BACKGROUND_COLOR.g, BACKGROUND_COLOR.b, 1.0);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
@@ -975,26 +980,26 @@ export function render_frame(renderer: LineRenderer, view_projection: Mat4, clip
   gl.useProgram(renderer.program);
   gl.uniformMatrix4fv(renderer.u_view_projection, false, view_projection);
 
-  set_clip_plane_uniforms(gl, renderer.u_clip_plane, renderer.u_clip_enabled, clip);
+  set_cross_section_uniforms(gl, renderer.cross_section_uniforms, cross_section);
 
   if (renderer.reference.vertex_count > 0 && renderer.reference.alpha >= 1) {
-    draw_reference_model_opaque(renderer.reference, view_projection, clip);
+    draw_reference_model_opaque(renderer.reference, view_projection, cross_section);
     gl.useProgram(renderer.program);
   }
   if (renderer.imported_model.vertex_count > 0) {
-    draw_reference_model_opaque(renderer.imported_model, view_projection, clip);
+    draw_reference_model_opaque(renderer.imported_model, view_projection, cross_section);
     gl.useProgram(renderer.program);
   }
 
   if (renderer.surface_vertex_count > 0) {
-    draw_shaded_surfaces(renderer, view_projection, clip);
+    draw_shaded_surfaces(renderer, view_projection, cross_section);
     gl.useProgram(renderer.program);
   }
   const lines_are_drawn = !renderer.lines_are_hidden;
   // The card ribbons are the drawn strokes the stroke mesh leaves out, in their order before
   // the rest of it (the strokes the card cannot draw, the sphere outlines, the contours).
   if (lines_are_drawn && renderer.card.is_drawn && renderer.card.index_count > 0) {
-    draw_card_ribbons(renderer, view_projection, clip);
+    draw_card_ribbons(renderer, view_projection, cross_section);
   }
   if (lines_are_drawn && renderer.stroke_vertex_count > 0) {
     bind_interleaved_buffer(renderer, renderer.stroke_buffer);
@@ -1002,7 +1007,7 @@ export function render_frame(renderer: LineRenderer, view_projection: Mat4, clip
   }
   if (lines_are_drawn && renderer.eyeball_stroke_vertex_count > 0) {
     if (has_eyeball_line_pass(renderer)) {
-      draw_eyeball_lines(renderer, view_projection, clip);
+      draw_eyeball_lines(renderer, view_projection, cross_section);
     } else {
       bind_interleaved_buffer(renderer, renderer.eyeball_stroke_buffer);
       gl.drawArrays(gl.TRIANGLES, 0, renderer.eyeball_stroke_vertex_count);
@@ -1018,9 +1023,9 @@ export function render_frame(renderer: LineRenderer, view_projection: Mat4, clip
     gl.useProgram(renderer.program);
   }
 
-  // Edit-mode overlay: always on top of the geometry, never clipped.
+  // Edit-mode overlay: always on top of the geometry, never cut away.
   if (renderer.overlay_line_vertex_count > 0 || renderer.overlay_triangle_vertex_count > 0) {
-    set_clip_plane_uniforms(gl, renderer.u_clip_plane, renderer.u_clip_enabled, null);
+    set_cross_section_uniforms(gl, renderer.cross_section_uniforms, null);
     gl.disable(gl.DEPTH_TEST);
     if (renderer.overlay_line_vertex_count > 0) {
       bind_interleaved_buffer(renderer, renderer.overlay_line_buffer);
@@ -1054,8 +1059,8 @@ const TRANSLUCENT_FRAGMENT_SHADER = `
 precision mediump float;
 varying vec4 v_color;
 varying vec3 v_world_position;
-${CLIP_SHADER_UNIFORMS}
-void main() {${CLIP_SHADER_DISCARD}
+${CROSS_SECTION_SHADER_UNIFORMS}
+void main() {${CROSS_SECTION_SHADER_DISCARD}
   gl_FragColor = vec4(v_color.rgb * v_color.a, v_color.a);
 }`;
 
@@ -1065,8 +1070,7 @@ export type TranslucentMesh = {
   gl: WebGLRenderingContext;
   program: WebGLProgram;
   u_view_projection: WebGLUniformLocation;
-  u_clip_plane: WebGLUniformLocation;
-  u_clip_enabled: WebGLUniformLocation;
+  cross_section_uniforms: CrossSectionUniforms;
   buffer: WebGLBuffer;
   vertices: Float32Array; // unsorted, FLOATS_PER_TRANSLUCENT_VERTEX per vertex, triangle list
   sorted_vertices: Float32Array; // same triangles, back to front for sorted_eye
@@ -1086,8 +1090,7 @@ export function create_translucent_mesh(gl: WebGLRenderingContext): TranslucentM
     gl,
     program,
     u_view_projection: gl.getUniformLocation(program, "u_view_projection")!,
-    u_clip_plane: gl.getUniformLocation(program, "u_clip_plane")!,
-    u_clip_enabled: gl.getUniformLocation(program, "u_clip_enabled")!,
+    cross_section_uniforms: cross_section_uniforms_of(gl, program),
     buffer: gl.createBuffer()!,
     vertices: new Float32Array(0),
     sorted_vertices: new Float32Array(0),
@@ -1137,9 +1140,9 @@ function sort_translucent_mesh_if_eye_moved(mesh: TranslucentMesh, eye: V3): voi
 
 // Draws over the current framebuffer contents (call after the opaque geometry); depth
 // test on so opaque things in front still hide it, depth writes off.
-export function draw_mesh_translucent(mesh: TranslucentMesh, view_projection: Mat4, eye: V3, clip: ClipPlane | null = null): void {
+export function draw_mesh_translucent(mesh: TranslucentMesh, view_projection: Mat4, eye: V3, cross_section: CrossSection | null = null): void {
   sort_translucent_mesh_if_eye_moved(mesh, eye);
-  draw_translucent_mesh_triangles(mesh, view_projection, clip, false, 0);
+  draw_translucent_mesh_triangles(mesh, view_projection, cross_section, false, 0);
 }
 
 // The same draw with depth writes on, so what is drawn later and lies behind this mesh is
@@ -1171,13 +1174,13 @@ export function draw_mesh_solid(mesh: TranslucentMesh, view_projection: Mat4): v
   draw_translucent_mesh_triangles(mesh, view_projection, null, true, 0);
 }
 
-function draw_translucent_mesh_triangles(mesh: TranslucentMesh, view_projection: Mat4, clip: ClipPlane | null, writes_depth: boolean, depth_offset: number, depth_tested = true): void {
+function draw_translucent_mesh_triangles(mesh: TranslucentMesh, view_projection: Mat4, cross_section: CrossSection | null, writes_depth: boolean, depth_offset: number, depth_tested = true): void {
   const vertex_count = mesh.vertices.length / FLOATS_PER_TRANSLUCENT_VERTEX;
   if (vertex_count === 0) return;
   const gl = mesh.gl;
   gl.useProgram(mesh.program);
   gl.uniformMatrix4fv(mesh.u_view_projection, false, view_projection);
-  set_clip_plane_uniforms(gl, mesh.u_clip_plane, mesh.u_clip_enabled, clip);
+  set_cross_section_uniforms(gl, mesh.cross_section_uniforms, cross_section);
   const stride = FLOATS_PER_TRANSLUCENT_VERTEX * 4;
   gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
   const a_position = gl.getAttribLocation(mesh.program, "a_position");

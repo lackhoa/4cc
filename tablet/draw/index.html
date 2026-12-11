@@ -85,6 +85,13 @@
                                background: transparent; color: inherit; font-size: inherit; }
     #style_panel .raw_number.picked { color: #ffff66; border-color: #ffff66; }
     #style_panel .empty { color: #666; }
+    #cross_section_panel { position: fixed; bottom: max(12px, env(safe-area-inset-bottom));
+                           left: 50%; transform: translateX(-50%); display: none;
+                           flex-direction: column; gap: 8px; padding: 10px; color: #ccc; font: 14px system-ui, sans-serif;
+                           background: #222228; border: 1px solid #444; border-radius: 8px; }
+    #cross_section_panel.open { display: flex; }
+    #cross_section_panel .direction { display: grid; grid-template-columns: 96px 84px 200px 72px 180px; align-items: center; }
+    #cross_section_panel input[type=range] { width: 180px; }
     #stroke_labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
     #stroke_labels div { position: absolute; transform: translate(-50%, -50%);
                          padding: 2px 6px; font-size: 13px; color: #eee; white-space: nowrap;
@@ -122,7 +129,7 @@
     <!-- Shown by main.ts only for a drawing page that has them (src/drawing_pages.ts: skin-draw). -->
     <button id="eyeball_button" hidden title="show the eyeballs with the reference">eyes</button>
     <input type="range" id="reference_alpha" hidden min="0.05" max="1" step="0.05" value="1" title="reference opacity">
-    <input type="range" id="clip_offset" hidden min="-0.1" max="0.1" step="0.001" value="0.1" title="sagittal clip: cuts away the far side of the plane; all the way right = off">
+    <button id="cross_section_button" title="cut the view from any side: what is cut away is neither drawn nor picked">cut</button>
     <!-- Shown by the sketchpad only while the document has the eyeball bone. Turns, not saved. -->
     <!-- The label is what sketchpad.ts shows and hides (refresh_eye_sliders). -->
     <!-- The eye button shows and hides the three sliders after it; hiding them keeps the pose. -->
@@ -152,6 +159,8 @@
   <div id="docs_panel"></div>
   <div id="history_panel"></div>
   <div id="style_panel"></div>
+  <!-- Filled by sketchpad.ts: the cross-section's switch, then one row per direction. -->
+  <div id="cross_section_panel"></div>
   <script type="module" src="./main.ts"></script>
 </body>
 </html>

@@ -15,6 +15,7 @@
 // instead (Q35).
 
 import { OrbitCamera, Ray, camera_basis, camera_pen_ray, camera_screen_projector, camera_world_to_screen, camera_world_units_per_pixel } from "./camera";
+import { CrossSection, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, mirrored_across_midline, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, translate_vertices, vertex_by_id, vertex_is_on_layers, vertex_is_on_layers_check, vertex_position, vertex_world_position } from "./document";
 import { V2, V3, v3_add, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { drag_surface_pin, stroke_drawn_point, stroke_drawn_polyline_of_side } from "./patch";
@@ -112,6 +113,23 @@ function polyline_point_nearest_screen(
   return best;
 }
 
+// polyline_point_nearest_screen over the drawn part of the polyline only.
+function drawn_polyline_point_nearest_screen(
+  polyline: V3[], project: (world: V3) => V2 | null, screen: V2, cross_section: CrossSection,
+): { distance: number; world: V3 } | null {
+  let best: { distance: number; world: V3 } | null = null;
+  for (let index = 1; index < polyline.length; index++) {
+    const start = polyline[index - 1];
+    const end = polyline[index];
+    const drawn_part = drawn_part_of_segment(cross_section, start, end);
+    if (drawn_part === null) continue;
+    const drawn_segment = [v3_lerp(start, end, drawn_part.from), v3_lerp(start, end, drawn_part.to)];
+    const nearest = polyline_point_nearest_screen(drawn_segment, project, screen);
+    if (nearest !== null && (best === null || nearest.distance < best.distance)) best = nearest;
+  }
+  return best;
+}
+
 // What pick_stroke hit: the stored stroke, and whether the tap was on its mirrored picture.
 export type StrokePick = { stroke_id: StrokeId; is_mirrored_side: boolean };
 
@@ -126,9 +144,10 @@ export type StrokePick = { stroke_id: StrokeId; is_mirrored_side: boolean };
 // skipped and the next nearest wins; it is asked only for candidates within range
 // and nearer than the best so far, once per candidate.
 // With `stroke_is_candidate`, only the strokes it accepts count.
+// Of a line that a cut of `cross_section` crosses, only the drawn part counts.
 export function pick_stroke(
   tablet_document: TabletDocument, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement, layers: ReadonlySet<Layer>,
-  tests_mirrored_side: boolean, is_point_visible?: (world_position: V3) => boolean,
+  tests_mirrored_side: boolean, cross_section: CrossSection | null, is_point_visible?: (world_position: V3) => boolean,
   stroke_is_candidate?: (stroke: Stroke) => boolean,
 ): StrokePick | null {
   let best: StrokePick | null = null;
@@ -136,8 +155,12 @@ export function pick_stroke(
   const project = camera_screen_projector(camera, canvas.clientWidth, canvas.clientHeight);
   const test_side = (stroke: Stroke, is_mirrored_side: boolean): void => {
     const polyline = stroke_drawn_polyline_of_side(stroke, tablet_document, PICK_SAMPLES_PER_STROKE, is_mirrored_side);
-    const nearest = polyline_point_nearest_screen(polyline, project, screen);
+    let nearest = polyline_point_nearest_screen(polyline, project, screen);
     if (nearest === null || nearest.distance >= best_distance) return;
+    if (cross_section !== null && is_cut_away(cross_section, nearest.world)) {
+      nearest = drawn_polyline_point_nearest_screen(polyline, project, screen, cross_section);
+      if (nearest === null || nearest.distance >= best_distance) return;
+    }
     if (is_point_visible !== undefined && !is_point_visible(nearest.world)) return;
     best_distance = nearest.distance;
     best = { stroke_id: stroke.id, is_mirrored_side };
@@ -192,16 +215,20 @@ export function pick_stroke_point(
 // The t on a stroke's curve whose point projects nearest to a screen position,
 // with that nearest screen distance in pixels. Used to place a new pin (caller
 // checks the distance against the stroke pick radius) and to slide an existing
-// one (distance ignored — the nearest point wins wherever the pen is).
+// one (distance ignored — the nearest point wins wherever the pen is). With `cross_section`
+// the points it cuts away do not count; the distance is Infinity when none is left.
 export function nearest_t_on_stroke_screen(
   tablet_document: TabletDocument, stroke_id: StrokeId, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement,
+  cross_section: CrossSection | null = null,
 ): { t: number; distance: number } {
   const stroke = stroke_by_id(tablet_document, stroke_id);
   let best_t = 0;
   let best_distance = Infinity;
   for (let i = 0; i <= PIN_SLIDE_SAMPLES; i++) {
     const t = i / PIN_SLIDE_SAMPLES;
-    const projected = camera_world_to_screen(camera, stroke_drawn_point(stroke, tablet_document, t), canvas.clientWidth, canvas.clientHeight);
+    const point = stroke_drawn_point(stroke, tablet_document, t);
+    if (is_cut_away(cross_section, point)) continue;
+    const projected = camera_world_to_screen(camera, point, canvas.clientWidth, canvas.clientHeight);
     if (projected === null) continue;
     const distance = Math.hypot(projected.x - screen.x, projected.y - screen.y);
     if (distance < best_distance) {
@@ -213,18 +240,19 @@ export function nearest_t_on_stroke_screen(
 }
 
 // Nearest pinned vertex riding the edited stroke within pick range (its
-// vertex id), or null. A vertex with lines on none of `layers` is skipped.
+// vertex id), or null. A vertex with lines on none of `layers` is skipped, and so is one
+// that `cross_section` cuts away on the side of `is_mirrored_side` (`camera` is that side's).
 function pick_pin_on_stroke(
   tablet_document: TabletDocument, stroke_id: StrokeId, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement,
-  layers: ReadonlySet<Layer>,
+  layers: ReadonlySet<Layer>, is_mirrored_side: boolean, cross_section: CrossSection | null,
 ): VertexId | null {
   let best: VertexId | null = null;
   let best_distance = CONTROL_POINT_PICK_RADIUS_PIXELS;
   for (const pin of tablet_document.vertex_pins) {
     if (pin.host_stroke !== stroke_id) continue;
-    const projected = camera_world_to_screen(
-      camera, vertex_position(tablet_document, pin.vertex), canvas.clientWidth, canvas.clientHeight,
-    );
+    const position = vertex_position(tablet_document, pin.vertex);
+    if (is_cut_away(cross_section, is_mirrored_side ? mirrored_across_midline(position) : position)) continue;
+    const projected = camera_world_to_screen(camera, position, canvas.clientWidth, canvas.clientHeight);
     if (projected === null) continue;
     const distance = Math.hypot(projected.x - screen.x, projected.y - screen.y);
     if (distance < best_distance && vertex_is_on_layers(tablet_document, pin.vertex, layers)) {
@@ -265,13 +293,14 @@ type PickOnLayers = <Picked>(pick: (layers: ReadonlySet<Layer>) => Picked | null
 // `is_mirrored_side`: the pen is on the stroke's mirrored picture (see camera_of_side).
 // The body is picked last, with pick_stroke through `pick_on_layers` (and `is_point_visible`), on
 // either picture of a mirrored line (the mirrored one only when `tests_mirrored_side`: the
-// view draws it); the nearest line must be one of `selected_stroke_ids`
+// view draws it), where `cross_section` leaves it drawn; the nearest line must be one of `selected_stroke_ids`
 // (the edited stroke and the other selected lines). That drag moves them all (MovingLines),
 // on the picture the pen landed on.
 export function edit_pen_down(
   state: EditState, tablet_document: TabletDocument, real_camera: OrbitCamera, real_screen: V2, canvas: HTMLCanvasElement,
   is_mirrored_side: boolean, selected_stroke_ids: readonly StrokeId[], pick_on_layers: PickOnLayers,
   is_point_visible: ((world_position: V3) => boolean) | undefined, tests_mirrored_side: boolean,
+  cross_section: CrossSection | null,
 ): boolean {
   const camera = camera_of_side(real_camera, is_mirrored_side);
   const screen = screen_of_side(real_screen, canvas, is_mirrored_side);
@@ -285,7 +314,7 @@ export function edit_pen_down(
   // mirrored picture already, so the stored side is asked for.
   state.dragging = pick_stroke_point(stroke, tablet_document, camera, screen, canvas, false);
   if (state.dragging !== "p1" && state.dragging !== "p2") {
-    const pinned_vertex = pick_on_layers((layers) => pick_pin_on_stroke(tablet_document, state.stroke_id, camera, screen, canvas, layers));
+    const pinned_vertex = pick_on_layers((layers) => pick_pin_on_stroke(tablet_document, state.stroke_id, camera, screen, canvas, layers, is_mirrored_side, cross_section));
     if (pinned_vertex !== null) {
       state.dragging = null;
       state.dragging_pin = pinned_vertex;
@@ -302,7 +331,7 @@ export function edit_pen_down(
   }
   state.moving_lines = null;
   if (state.dragging === null && state.dragging_pin === null) {
-    const picked = pick_on_layers((layers) => pick_stroke(tablet_document, real_camera, real_screen, canvas, layers, tests_mirrored_side, is_point_visible));
+    const picked = pick_on_layers((layers) => pick_stroke(tablet_document, real_camera, real_screen, canvas, layers, tests_mirrored_side, cross_section, is_point_visible));
     if (picked !== null && selected_stroke_ids.includes(picked.stroke_id)) {
       state.moving_lines = {
         vertices: unpinned_end_vertices_of_strokes(tablet_document, selected_stroke_ids),
