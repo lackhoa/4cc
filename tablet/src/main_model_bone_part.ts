@@ -307,7 +307,7 @@ function list_with_part_replaced<T>(items: T[], is_old: (item: T) => boolean, ne
 }
 
 // Every reference in `tablet_document` that names something it does not hold, one line each.
-function broken_references(tablet_document: TabletDocument): Set<string> {
+export function broken_references(tablet_document: TabletDocument): Set<string> {
   const vertex_ids = new Set(tablet_document.vertices.map((vertex) => vertex.id));
   const stroke_ids = new Set(tablet_document.strokes.map((stroke) => stroke.id));
   const patch_ids = new Set(tablet_document.patches.map((patch) => patch.id));
