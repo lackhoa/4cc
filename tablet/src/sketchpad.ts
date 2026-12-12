@@ -2406,7 +2406,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     };
     const has_one_handle = selected_stroke.has_one_handle === true;
     const single_handle_point = stroke_drawn_single_handle_point_of_side(selected_stroke, tablet_document, selected_stroke_side_is_mirrored);
-    if (has_one_handle) {
+    // While the pin tool is armed the handles are hidden (they read as the new vertex) and
+    // a dot shows where a tap would drop the pinned vertex instead (Khoa, 2026-12-12).
+    const handles_are_shown = armed_tool !== "pin";
+    if (!handles_are_shown) {
+      // nothing: no handle lines
+    } else if (has_one_handle) {
       push_line(points.p0, single_handle_point);
       push_line(points.p3, single_handle_point);
     } else {
@@ -2430,7 +2435,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     };
     // The selected handle (the nudge keys' target) draws anchor-sized.
     const selected_handle = edit_state.selected_handle;
-    if (has_one_handle) {
+    if (!handles_are_shown) {
+      const preview = pin_drop_preview_position();
+      if (preview !== null) push_marker(preview, anchor_half, HOT_COLOR, false);
+    } else if (has_one_handle) {
       // The single handle answers to "p1" when picked; any selected handle is this one.
       push_marker(single_handle_point, selected_handle !== null ? anchor_half : handle_half, HANDLE_COLOR, is_hot_handle("p1"));
     } else {
@@ -2855,13 +2863,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (armed_tool === "pin") {
       // Pin creation (Q2): a tap on the selected stroke's curve drops a new
       // vertex at the nearest curve point, constrained there permanently.
-      const nearest = nearest_t_on_stroke_screen(tablet_document, edit_state.stroke_id, camera, position, canvas, cross_section);
-      if (nearest.distance < STROKE_PICK_RADIUS_PIXELS) {
+      const drop = pin_drop_at(position);
+      if (drop !== null) {
         const host_stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
-        const points = stroke_control_points(host_stroke, tablet_document);
         // The pin rides its host stroke, so it lives on the host's bone.
-        const vertex = add_vertex(tablet_document, bezier_point(points, nearest.t), vertex_by_id(tablet_document, host_stroke.p0_vertex).bone_id);
-        tablet_document.vertex_pins.push({ vertex, host_stroke: edit_state.stroke_id, t: nearest.t });
+        const vertex = add_vertex(tablet_document, drop.position, vertex_by_id(tablet_document, host_stroke.p0_vertex).bone_id);
+        tablet_document.vertex_pins.push({ vertex, host_stroke: edit_state.stroke_id, t: drop.t });
         pen_history_label = `pin vertex ${vertex}`;
         // The new pinned vertex becomes the selection, ready for unpin, split
         // here, or a line starting from it.
@@ -2896,7 +2903,22 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     select_tap_target(pick_tap_target(position), multi);
   }
 
-  const line_button = document.getElementById("line_button") as HTMLButtonElement;
+  // Where a tap at `screen` would drop the pin tool's new vertex: the selected line's
+  // nearest curve point, on the stored side, when the tap is close enough to the line.
+  function pin_drop_at(screen: V2): { t: number; position: V3 } | null {
+    if (edit_state === null) return null;
+    const nearest = nearest_t_on_stroke_screen(tablet_document, edit_state.stroke_id, camera, screen, canvas, cross_section);
+    if (nearest.distance >= STROKE_PICK_RADIUS_PIXELS) return null;
+    const points = stroke_control_points(stroke_by_id(tablet_document, edit_state.stroke_id), tablet_document);
+    return { t: nearest.t, position: bezier_point(points, nearest.t) };
+  }
+  // The pin tool's preview dot under the hovering pen; null when nothing would drop there.
+  function pin_drop_preview_position(): V3 | null {
+    if (armed_tool !== "pin" || hover_screen === null) return null;
+    return pin_drop_at(hover_screen)?.position ?? null;
+  }
+
+  const line_button =document.getElementById("line_button") as HTMLButtonElement;
   const patch_button = document.getElementById("patch_button") as HTMLButtonElement;
   const merge_patches_button = document.getElementById("merge_patches_button") as HTMLButtonElement;
   const split_button = document.getElementById("split_button") as HTMLButtonElement;
@@ -3623,6 +3645,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     if (edit_state === null) return; // arming needs a selected host stroke
     set_armed_tool(armed_tool === "pin" ? null : "pin");
+    request_render(); // the handles hide while it is armed (rebuild_edit_overlay)
   });
 
   // Detach end: with exactly one stroke and one vertex selected, the vertex being
