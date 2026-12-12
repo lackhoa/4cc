@@ -52,7 +52,7 @@ type Key = Letter | Digit | NamedKey | Punctuation;
 export type Hotkey = `${"" | "ctrl+"}${"" | "shift+"}${Key}`;
 
 export const selection_keymap: Record<SelectionHotkeyAction, Hotkey[]> = {
-  split: ["s"], // "split here" with a pinned vertex selected; nothing when no split fits
+  split: ["s"], // "split here" with a pinned vertex selected, else "split patches" with an on-surface line selected; nothing when no split fits
 };
 
 export const global_keymap: Record<GlobalHotkeyAction, Hotkey[]> = {

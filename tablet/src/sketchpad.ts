@@ -5680,9 +5680,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (merge_fits_selection()) merge_selected();
   }
   // A selection key's press (plan-selection-keys.md Q2 A): the split that fits the selection,
-  // else nothing.
+  // else nothing. "split here" with a pinned vertex selected; "split patches" with an
+  // on-surface line selected (plan-selection-keys.md step 7).
   function split_if_it_fits_selection(): void {
     if (!split_here_button.hidden) split_here_button.click();
+    else if (!split_patches_button.hidden) split_patches_button.click();
   }
   const hotkey_actions: Record<HotkeyAction, (event: KeyboardEvent) => void> = {
     split: split_if_it_fits_selection,
@@ -5742,6 +5744,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   show_hotkey_on_button(reference_button, "toggle_reference");
   show_hotkey_on_button(picture_button, "toggle_picture_view");
   show_hotkey_on_button(split_here_button, "split");
+  show_hotkey_on_button(split_patches_button, "split");
 
   // The view the page shows (src/view_link.ts): camera, eye sliders, picture or edit view,
   // the one selected stroke. window.debug_view_link() writes it as a link to this page, and
