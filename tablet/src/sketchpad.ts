@@ -3301,6 +3301,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       } catch { /* storage unavailable */ }
     });
     const label = document.createElement("label");
+    label.className = "slider_label"; // the toolbar's label look
     label.title = "prototype: a line's ends land on the point or line under the pen, and a line drawn across a patch, end on its border to end on its border, divides it in two";
     label.append(lines_divide_patches_switch, " lines divide patches");
     line_button.after(label);
