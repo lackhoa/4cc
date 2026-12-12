@@ -140,6 +140,21 @@ export function patch_divided_by_line(tablet_document: TabletDocument, line_id: 
   return best?.divide ?? refusal;
 }
 
+// The "split patches" button for one line (plan-five-sided-patch-surface.md step 5a, Q23 A):
+// the patch with both of the line's ends on its border is replaced by its two pieces, and
+// the line is bent onto the surface the patch had (Q24 A). The line is a border now, so it
+// is no longer on surface. Changes nothing when refused.
+export function apply_split_patch(
+  tablet_document: TabletDocument, line_id: StrokeId,
+): { patch: PatchId; pieces: [PatchId, PatchId] } | PatchDivideRefusal {
+  const divide = patch_divided_by_line(tablet_document, line_id);
+  if (divide === null) return { reason: "the line's ends are not on one patch's border" };
+  if ("reason" in divide) return divide;
+  delete stroke_by_id(tablet_document, line_id).on_surface;
+  const pieces = apply_patch_divide(tablet_document, divide);
+  return { patch: divide.patch.id, pieces };
+}
+
 function distance_to_surface(tablet_document: TabletDocument, patch: Patch, point: V3): number {
   const grid = patch_surface_grid(patch, tablet_document);
   if (grid === null) return Infinity;

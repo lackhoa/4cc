@@ -21,8 +21,7 @@ import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RA
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
 import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
-import { patch_divided_by_line } from "./patch_divide";
-import { BorderPlace, apply_split_patches, on_surface_line_crossings, split_part_refusal, split_parts } from "./patch_split";
+import { apply_split_patch, patch_divided_by_line } from "./patch_divide";
 import { apply_patch_close, patch_closed_by_line } from "./patch_close";
 import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_merge";
 import { lines_between_patches, merge_patches_across_lines, merge_patches_refusal_reason, merge_two_patches_refusal_reason } from "./patch_merge";
@@ -2940,28 +2939,35 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     request_render();
   });
   const split_patches_button = document.getElementById("split_patches_button") as HTMLButtonElement;
-  // The selected on-surface lines divide the patches they lie on, in one undo step
-  // (plan-five-sided-patch-surface.md step 5, patch_split.ts apply_split_patches). A
-  // refused part divides nothing; the others still divide, and the first refusal is shown.
-  function selected_on_surface_lines(): StrokeId[] {
-    return selected_strokes().filter((id) => stroke_by_id(tablet_document, id).on_surface === true);
+  // Each selected line with both ends on one patch's border divides that patch, all in one
+  // undo step (plan-five-sided-patch-surface.md step 5a, Q23 A; patch_divide.ts
+  // apply_split_patch). A refused line divides nothing; the others still divide, and the
+  // first refusal is shown.
+  // Shown for a selected line whose two ends each sit on another line: pinned on one, or a
+  // point another line also ends at. Cheap; whether a patch has both ends on its border is
+  // only looked for on the press (Q23: that search over every patch at each refresh of the
+  // buttons is too slow on the skull).
+  function selected_lines_with_ends_on_lines(): StrokeId[] {
+    const end_is_on_a_line = (line_id: StrokeId, vertex_id: VertexId): boolean =>
+      pin_by_vertex(tablet_document, vertex_id) !== null ||
+      tablet_document.strokes.some((stroke) => stroke.id !== line_id && (stroke.p0_vertex === vertex_id || stroke.p3_vertex === vertex_id));
+    return selected_strokes().filter((id) => {
+      const line = stroke_by_id(tablet_document, id);
+      return end_is_on_a_line(id, line.p0_vertex) && end_is_on_a_line(id, line.p3_vertex);
+    });
   }
   function split_patches_of_selected_lines(): void {
-    const lines = selected_on_surface_lines().filter((id) => split_parts(on_surface_line_crossings(tablet_document, id)).length > 0);
-    if (lines.length === 0) {
-      show_change_notice("no split: the line lies on no patch");
-      return;
-    }
+    const lines = selected_lines_with_ends_on_lines();
+    if (lines.length === 0) return;
     reset_blink_before_edit();
     begin_history_step(history, tablet_document);
     const divided: Patch["id"][] = [];
     let first_refusal: string | null = null;
     for (const line_id of lines) {
       if (!tablet_document.strokes.some((stroke) => stroke.id === line_id)) continue;
-      const result = apply_split_patches(tablet_document, line_id);
-      if (result === null) continue;
-      for (const { patch } of result.divided) divided.push(patch);
-      if (result.refused.length > 0) first_refusal ??= result.refused[0].reason;
+      const result = apply_split_patch(tablet_document, line_id);
+      if ("reason" in result) first_refusal ??= result.reason;
+      else divided.push(result.patch);
     }
     end_edit_step(`split patches ${divided.join(", ")} by lines ${lines.join(" ")}`);
     if (first_refusal !== null) show_change_notice(`no split: ${first_refusal}`);
@@ -4946,7 +4952,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_button_availability(patch_button, selected_strokes().length >= 2, null);
     set_button_availability(midline_button, line_or_vertex_selected, null);
     set_button_availability(on_surface_button, edit_state !== null, null);
-    set_button_availability(split_patches_button, selected_on_surface_lines().length > 0, null);
+    set_button_availability(split_patches_button, selected_lines_with_ends_on_lines().length > 0, null);
     set_button_availability(one_handle_button, edit_state !== null, null);
     set_button_availability(duplicate_button, edit_state !== null, null);
     set_button_availability(always_drawn_button, edit_state !== null, null);
@@ -5680,8 +5686,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (merge_fits_selection()) merge_selected();
   }
   // A selection key's press (plan-selection-keys.md Q2 A): the split that fits the selection,
-  // else nothing. "split here" with a pinned vertex selected; "split patches" with an
-  // on-surface line selected (plan-selection-keys.md step 7).
+  // else nothing. "split here" with a pinned vertex selected; "split patches" with a
+  // line selected whose ends sit on other lines (plan-selection-keys.md step 7,
+  // plan-five-sided-patch-surface.md Q23 A).
   function split_if_it_fits_selection(): void {
     if (!split_here_button.hidden) split_here_button.click();
     else if (!split_patches_button.hidden) split_patches_button.click();
@@ -6530,13 +6537,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     extra_selection = stroke_ids.slice(1);
     request_render();
   };
-  // Where an on-surface line crosses patch borders and what "split patches" would do with
-  // each part, as text; changes nothing (plan-five-sided-patch-surface.md step 4a).
-  (window as unknown as { debug_split_parts: unknown }).debug_split_parts = (line_id: StrokeId): string[] =>
-    split_parts(on_surface_line_crossings(tablet_document, line_id)).map((part) => {
-      const place = (border: BorderPlace) => (border.kind === "vertex" ? `v${border.vertex}` : `line ${border.stroke} t ${border.t.toFixed(3)}`);
-      return `patch ${part.patch}: ${place(part.from.border)} to ${place(part.to.border)}: ${split_part_refusal(tablet_document, part) ?? "divides"}`;
-    });
   // The bone panel's rows as text ("" = hidden), as refresh_bone_name_panel shows them.
   (window as unknown as { debug_bone_name_panel_text: unknown }).debug_bone_name_panel_text = bone_name_panel_text;
   // A link to this page that opens on the view it shows now (src/view_link.ts).
