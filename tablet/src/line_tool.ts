@@ -17,7 +17,7 @@ import { V2, V3, v3_add, v3_dot, v3_scale, v3_sub } from "./math";
 
 // Both endpoints while the pen is down. `start_vertex`: the existing vertex the
 // start is (null = a new vertex will be created on pen-up).
-// With "lines divide patches" on (plan-shape-over-patches.md Q8), each end may land on
+// Lines divide patches (plan-shape-over-patches.md Q8): each end may land on
 // what is under the pen: `end_vertex` is the existing vertex the end is, and
 // `start_host` / `end_host` the line a new end is pinned on at pen up.
 export type LineToolState = {

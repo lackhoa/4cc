@@ -2622,7 +2622,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (!was_tap && line_state !== null) {
       const start_is_new_vertex = line_state.start_vertex === null;
       const end_is_new_vertex = line_state.end_vertex === null;
-      // An end that landed on a point or a line ("lines divide patches"): it stays where
+      // An end that landed on a point or a line (lines divide patches): it stays where
       // it landed, so the mirrored document does not move it to the midline.
       const has_snapped_end = line_state.start_host !== null || line_state.end_vertex !== null || line_state.end_host !== null
         || (start_is_new_vertex === false && line_start_vertex === null);
@@ -2643,7 +2643,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       // The new line is selected on its stored side, wherever it was drawn.
       selection_is_on_mirrored_side = false;
       pen_history_label = `add line ${stroke_id}`;
-      if (lines_divide_patches) line_to_divide_after_pen_up = stroke_id;
+      line_to_divide_after_pen_up = stroke_id;
     }
     set_armed_tool(null); // also clears line_state
     update_preview_line();
@@ -3277,40 +3277,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     line_start_vertex = selected_vertex;
   });
 
-  // "Lines divide patches" (plan-shape-over-patches.md, a prototype behind a switch, off
-  // by default, remembered in the browser). On: each end of a dragged line lands on the
-  // point under the pen, else on the line under it (pinned there), within the pick radius
-  // (Q8); and a line just drawn with both ends on one patch's border divides that patch,
-  // as an undo step of its own after the line's (Q9). Only the stored side is picked: in a
-  // mirrored document the mirrored picture is not snapped to.
-  const lines_divide_patches_storage_key = `${setup.storage_key_prefix}_lines_divide_patches`;
-  let lines_divide_patches = false;
-  try {
-    lines_divide_patches = localStorage.getItem(lines_divide_patches_storage_key) === "on";
-  } catch { /* storage unavailable: off */ }
+  // Lines divide patches (plan-shape-over-patches.md): each end of a dragged line lands on
+  // the point under the pen, else on the line under it (pinned there), within the pick
+  // radius (Q8); and a line just drawn with both ends on one patch's border divides that
+  // patch, as an undo step of its own after the line's (Q9). Only the stored side is
+  // picked: in a mirrored document the mirrored picture is not snapped to.
   let line_to_divide_after_pen_up: StrokeId | null = null;
-  {
-    const lines_divide_patches_switch = document.createElement("input");
-    lines_divide_patches_switch.type = "checkbox";
-    lines_divide_patches_switch.checked = lines_divide_patches;
-    lines_divide_patches_switch.addEventListener("change", () => {
-      lines_divide_patches = lines_divide_patches_switch.checked;
-      lines_divide_patches_switch.blur();
-      try {
-        localStorage.setItem(lines_divide_patches_storage_key, lines_divide_patches ? "on" : "off");
-      } catch { /* storage unavailable */ }
-    });
-    const label = document.createElement("label");
-    label.className = "slider_label"; // the toolbar's label look
-    label.title = "prototype: a line's ends land on the point or line under the pen, and a line drawn across a patch, end on its border to end on its border, divides it in two";
-    label.append(lines_divide_patches_switch, " lines divide patches");
-    line_button.after(label);
-  }
 
-  // Where an end of a dragged line lands with the switch on (Q8): the point under the pen
-  // wins over a line; null = nothing in reach (or the switch off), the end is free.
+  // Where an end of a dragged line lands (Q8): the point under the pen wins over a line;
+  // null = nothing in reach, the end is free.
   function line_end_snap_at(screen: V2): LineEndSnap | null {
-    if (!lines_divide_patches) return null;
     const layers = visible_layers();
     const visibility_filter = surface_drawn ? point_visibility_test_for_one_pick() : undefined;
     const vertex = pick_vertex(tablet_document, camera, screen, canvas, layers, null, visibility_filter);
