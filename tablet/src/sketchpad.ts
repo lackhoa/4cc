@@ -22,6 +22,7 @@ import { begin_history_step, cancel_history_step, clear_history, create_history_
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
 import { LineEndSnap, LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
 import { apply_patch_divide, patch_divided_by_line } from "./patch_divide";
+import { apply_patch_close, patch_closed_by_line } from "./patch_close";
 import { LineJoint, line_joints_across_patches } from "./line_across_patches";
 import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_merge";
 import { lines_between_patches, merge_patches_across_lines, merge_patches_refusal_reason, merge_two_patches_refusal_reason } from "./patch_merge";
@@ -3332,10 +3333,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     let has_begun_step = false;
     const divided_patch_ids: Patch["id"][] = [];
     let first_refusal: string | null = null;
+    // Lines with no patch border at both ends: they may close a loop instead (Q17).
+    const lines_to_close: StrokeId[] = [];
     for (const line_id of line_ids) {
       if (!tablet_document.strokes.some((stroke) => stroke.id === line_id)) continue;
       const divide = patch_divided_by_line(tablet_document, line_id);
-      if (divide === null) continue;
+      if (divide === null) {
+        lines_to_close.push(line_id);
+        continue;
+      }
       if ("reason" in divide) {
         if (first_refusal === null) first_refusal = divide.reason;
         continue;
@@ -3349,6 +3355,30 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     if (has_begun_step) end_edit_step(`divide patch ${divided_patch_ids.join(", ")}`);
     if (first_refusal !== null) show_change_notice(`no divide: ${first_refusal}`);
+    close_patch_by_new_lines(lines_to_close);
+  }
+  // A drawn line that closes a loop with an open border line makes a patch there (Q17), in
+  // a step of its own: one undo takes the patch away and keeps the line.
+  function close_patch_by_new_lines(line_ids: StrokeId[]): void {
+    let has_begun_step = false;
+    const made_patch_ids: Patch["id"][] = [];
+    let first_refusal: string | null = null;
+    for (const line_id of line_ids) {
+      if (!tablet_document.strokes.some((stroke) => stroke.id === line_id)) continue;
+      const close = patch_closed_by_line(tablet_document, line_id);
+      if (close === null) continue;
+      if ("reason" in close) {
+        first_refusal ??= close.reason;
+        continue;
+      }
+      if (!has_begun_step) {
+        begin_history_step(history, tablet_document);
+        has_begun_step = true;
+      }
+      made_patch_ids.push(apply_patch_close(tablet_document, close));
+    }
+    if (has_begun_step) end_edit_step(`close patch ${made_patch_ids.join(", ")}`);
+    if (first_refusal !== null && made_patch_ids.length === 0) show_change_notice(`no patch: ${first_refusal}`);
   }
   // Merge (plan-merge-patches-and-one-word-merge.md): one button for the three merges,
   // whichever the selection is: two points, two lines, or two patches

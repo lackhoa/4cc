@@ -158,17 +158,23 @@ export function apply_patch_divide(tablet_document: TabletDocument, divide: Patc
   for (const stroke_ids of divide.pieces) {
     ids.push(add_patch(tablet_document, stroke_ids));
     const piece = tablet_document.patches.pop()!; // add_patch appends: moved into the old patch's place below
-    store_patch_layer_unless_all_lines_are_on_it(piece, layer, tablet_document);
-    if (old.fill_color !== undefined) piece.fill_color = { ...old.fill_color };
-    if (old.is_one_sided === true) piece.is_one_sided = true;
-    if (old.converted_from_reference_bone !== undefined) piece.converted_from_reference_bone = old.converted_from_reference_bone;
-    if (old.is_set_to_no_bone === true) piece.is_set_to_no_bone = true;
+    copy_patch_properties(old, piece, layer, tablet_document);
     made.push(piece);
   }
   const position = tablet_document.patches.indexOf(old);
   tablet_document.patches.splice(position, 1, ...made);
   drop_surface_pins_of_missing_patches(tablet_document);
   return [ids[0], ids[1]];
+}
+
+// A new patch made from `from` (a divide piece, or a patch a drawn line closes beside it)
+// takes its layer, flat colour, one-sided flag and bone flags.
+export function copy_patch_properties(from: Patch, to: Patch, layer: ReturnType<typeof patch_layer>, tablet_document: TabletDocument): void {
+  store_patch_layer_unless_all_lines_are_on_it(to, layer, tablet_document);
+  if (from.fill_color !== undefined) to.fill_color = { ...from.fill_color };
+  if (from.is_one_sided === true) to.is_one_sided = true;
+  if (from.converted_from_reference_bone !== undefined) to.converted_from_reference_bone = from.converted_from_reference_bone;
+  if (from.is_set_to_no_bone === true) to.is_set_to_no_bone = true;
 }
 
 // The dividing line, drawn straight, bent to run over the patch's surface as it was before
