@@ -556,6 +556,46 @@ export function patch_point(patch: Patch, tablet_document: TabletDocument, u: nu
   return fill === null ? null : fill_surface_function(fill, tablet_document)(u, v);
 }
 
+// Points of the straight segment from `from` to `to` (both on the patch's border), at each
+// of `fractions`, lifted onto the patch's surface (plan-shape-over-patches.md, a dividing
+// line curves like the patch it divides). Each point is matched to the surface point at
+// the same fraction of the way across in (u, v) between the two ends, and moved only
+// along that point's surface normal: on a flat patch the segment stays straight where
+// it was drawn, on a bulging one it rises onto the bulge. Rough on purpose: only the
+// feel matters. Null when the patch has no fill.
+export function segment_lifted_onto_patch(patch: Patch, tablet_document: TabletDocument, from: V3, to: V3, fractions: number[]): V3[] | null {
+  const fill = resolve_patch_fill(patch, tablet_document);
+  if (fill === null) return null;
+  const surface = fill_surface_function(fill, tablet_document);
+  const grid = surface_sample_grid(surface, 16);
+  const start = nearest_on_surface(surface, grid, from);
+  const end = nearest_on_surface(surface, grid, to);
+  const h = 1e-3;
+  const clamp = (x: number) => Math.max(0, Math.min(1, x));
+  return fractions.map((fraction) => {
+    const chord_point = v3_lerp(from, to, fraction);
+    const u = start.u + (end.u - start.u) * fraction, v = start.v + (end.v - start.v) * fraction;
+    const on_surface = surface(u, v);
+    const du = v3_sub(surface(clamp(u + h), v), surface(clamp(u - h), v));
+    const dv = v3_sub(surface(u, clamp(v + h)), surface(u, clamp(v - h)));
+    const normal = v3_cross(du, dv);
+    if (v3_length(normal) < 1e-12) return on_surface; // a degenerate corner: take the surface point
+    const unit = v3_normalize(normal);
+    return v3_add(chord_point, v3_scale(unit, v3_dot(v3_sub(on_surface, chord_point), unit)));
+  });
+}
+
+// The surface sampled on a (cells + 1)² grid, the start nearest_on_surface needs.
+function surface_sample_grid(surface: (u: number, v: number) => V3, cells: number): SurfaceGrid {
+  const positions: V3[][] = [];
+  for (let i = 0; i <= cells; i++) {
+    const column: V3[] = [];
+    for (let j = 0; j <= cells; j++) column.push(surface(i / cells, j / cells));
+    positions.push(column);
+  }
+  return { columns: cells, rows: cells, positions };
+}
+
 // Nearest point to `target` on one surface: start at the nearest grid node,
 // then Gauss-Newton on (u, v) with central-difference partials, clamped to
 // the unit square (so off the patch it lands on the rim).

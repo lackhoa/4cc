@@ -14,9 +14,9 @@
 // so it gets a surface. Five sides or more is refused until there is a surface for them
 // (Q10); two sides would be a lens along one side of the patch, refused too.
 
-import { Patch, PatchId, StrokeId, TabletDocument, VertexId, add_patch, drop_surface_pins_of_missing_patches, patch_layer, pin_by_vertex, store_patch_layer_unless_all_lines_are_on_it, stroke_by_id, vertex_position } from "./document";
-import { OrientedStroke, chain_into_loop, cut_loop_into_sides, patch_surface_grid, resolve_patch_fill } from "./patch";
-import { V3, v3_length, v3_lerp, v3_sub } from "./math";
+import { Patch, PatchId, StrokeId, TabletDocument, VertexId, add_patch, drop_surface_pins_of_missing_patches, enforce_smooth_knots_of_stroke, set_stroke_world_handle_offsets, patch_layer, pin_by_vertex, store_patch_layer_unless_all_lines_are_on_it, stroke_by_id, vertex_position } from "./document";
+import { OrientedStroke, chain_into_loop, cut_loop_into_sides, patch_surface_grid, resolve_patch_fill, segment_lifted_onto_patch } from "./patch";
+import { V3, v3_add, v3_length, v3_lerp, v3_scale, v3_sub } from "./math";
 
 // Where an end of the line sits on the patch's loop: at the start of loop[index] (pin_t
 // null), or on loop[index]'s line at the pin's parameter, strictly inside its piece.
@@ -74,7 +74,7 @@ function loop_key(loop: readonly OrientedStroke[]): string {
     .join(" ");
 }
 
-export type PatchDivide = { patch: Patch; pieces: [StrokeId[], StrokeId[]] };
+export type PatchDivide = { patch: Patch; line: StrokeId; pieces: [StrokeId[], StrokeId[]] };
 export type PatchDivideRefusal = { reason: string };
 
 // How `line_id` would divide `patch`, or why it does not, in words for the status line.
@@ -112,7 +112,7 @@ export function patch_divide(tablet_document: TabletDocument, patch: Patch, line
     if (resolve_patch_fill({ id: -1, strokes: stroke_ids }, tablet_document) === null) return { reason: "a piece would get no surface" };
     pieces.push(stroke_ids);
   }
-  return { patch, pieces: [pieces[0], pieces[1]] };
+  return { patch, line: line_id, pieces: [pieces[0], pieces[1]] };
 }
 
 // The patch a newly drawn line divides: the one whose border both its ends are on. When
@@ -151,6 +151,7 @@ function distance_to_surface(tablet_document: TabletDocument, patch: Patch, poin
 // let go where it is, as when a patch is deleted. Returns the pieces' ids.
 export function apply_patch_divide(tablet_document: TabletDocument, divide: PatchDivide): [PatchId, PatchId] {
   const old = divide.patch;
+  bend_line_onto_patch(tablet_document, old, divide.line);
   const layer = patch_layer(old, tablet_document);
   const ids: PatchId[] = [];
   const made: Patch[] = [];
@@ -168,4 +169,54 @@ export function apply_patch_divide(tablet_document: TabletDocument, divide: Patc
   tablet_document.patches.splice(position, 1, ...made);
   drop_surface_pins_of_missing_patches(tablet_document);
   return [ids[0], ids[1]];
+}
+
+// The dividing line, drawn straight, bent to run over the patch's surface as it was before
+// the divide (Khoa, 2026-12-12: "make it curve like the patch before"): the cubic is fitted
+// nearest five of its points lifted onto the surface (segment_lifted_onto_patch).
+// A smooth knot at either end is re-aimed with this line leading; one drawn line across
+// several patches is bent piece by piece, so the last piece bent sets each knot's tangent.
+function bend_line_onto_patch(tablet_document: TabletDocument, patch: Patch, line_id: StrokeId): void {
+  const line = stroke_by_id(tablet_document, line_id);
+  const p0 = vertex_position(tablet_document, line.p0_vertex);
+  const p3 = vertex_position(tablet_document, line.p3_vertex);
+  const fractions = [1, 2, 3, 4, 5].map((i) => i / 6);
+  const lifted = segment_lifted_onto_patch(patch, tablet_document, p0, p3, fractions);
+  if (lifted === null) return;
+  // Each lifted point gets its t by its distance along the lifted path (the surface is laid
+  // out by length along its sides, so equal steps across it are not equal steps in t).
+  const path = [p0, ...lifted, p3];
+  const run: number[] = [0];
+  for (let i = 1; i < path.length; i++) run.push(run[i - 1] + v3_length(v3_sub(path[i], path[i - 1])));
+  const total = run[run.length - 1];
+  if (total < 1e-9) return;
+  // With handle offsets d0, d3 the cubic is the chord at t plus b1(t) d0 + b2(t) d3; the
+  // offsets that put it nearest the lifted points, least squares.
+  let s11 = 0, s12 = 0, s22 = 0;
+  let r1 = { x: 0, y: 0, z: 0 }, r2 = { x: 0, y: 0, z: 0 };
+  lifted.forEach((point, i) => {
+    const t = run[i + 1] / total;
+    const b1 = 3 * (1 - t) * (1 - t) * t, b2 = 3 * (1 - t) * t * t;
+    const residual = v3_sub(point, v3_lerp(p0, p3, t));
+    s11 += b1 * b1; s12 += b1 * b2; s22 += b2 * b2;
+    r1 = v3_add(r1, v3_scale(residual, b1));
+    r2 = v3_add(r2, v3_scale(residual, b2));
+  });
+  // A one-handle line (what the line tool draws) keeps one handle: d0 = d3 = d, so the
+  // cubic is the chord plus (b1 + b2) d, and d is fitted alone.
+  if (line.has_one_handle === true) {
+    const weight = s11 + 2 * s12 + s22;
+    if (weight < 1e-12) return;
+    const offset = v3_scale(v3_add(r1, r2), 1 / weight);
+    set_stroke_world_handle_offsets(line, tablet_document, { d0: offset, d3: { ...offset } });
+    enforce_smooth_knots_of_stroke(tablet_document, line_id);
+    return;
+  }
+  const det = s11 * s22 - s12 * s12;
+  if (Math.abs(det) < 1e-12) return;
+  set_stroke_world_handle_offsets(line, tablet_document, {
+    d0: v3_scale(v3_sub(v3_scale(r1, s22), v3_scale(r2, s12)), 1 / det),
+    d3: v3_scale(v3_sub(v3_scale(r2, s11), v3_scale(r1, s12)), 1 / det),
+  });
+  enforce_smooth_knots_of_stroke(tablet_document, line_id);
 }
