@@ -129,7 +129,9 @@ export function patch_divided_by_line(tablet_document: TabletDocument, line_id: 
     const result = patch_divide(tablet_document, patch, line_id);
     if ("reason" in result) {
       // Only a patch with both ends on its border is worth a word on the status line.
-      if (!result.reason.startsWith("an end of the line")) refusal ??= result;
+      // A patch whose border is broken says nothing about this line either (it showed
+      // "not one loop" after every free line drawn anywhere, 2026-12-12).
+      if (!result.reason.startsWith("an end of the line") && result.reason !== "the patch's border is not one loop") refusal ??= result;
       continue;
     }
     const distance = distance_to_surface(tablet_document, patch, middle);

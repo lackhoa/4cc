@@ -20,10 +20,9 @@ import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, bone_by_id, Patch, extrude_loop, se
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
-import { LineEndSnap, LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
+import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
 import { apply_patch_divide, patch_divided_by_line } from "./patch_divide";
 import { apply_patch_close, patch_closed_by_line } from "./patch_close";
-import { LineJoint, line_joints_across_patches } from "./line_across_patches";
 import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_merge";
 import { lines_between_patches, merge_patches_across_lines, merge_patches_refusal_reason, merge_two_patches_refusal_reason } from "./patch_merge";
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
@@ -2630,10 +2629,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         || (start_is_new_vertex === false && line_start_vertex === null);
       const start_is_pinned = line_state.start_host !== null;
       const end_is_pinned = line_state.end_host !== null;
-      // A drag across several patches gets a joint on each border line it crosses (Q12).
-      const joints = line_joints_of_drag(line_state);
+      // No joints on crossed borders any more (see lines_to_divide_after_pen_up).
       // Every layer's vertices live on the skull bone until a mandible exists (Q15).
-      const pieces = line_pen_up(line_state, tablet_document, active_layer, SKULL_BONE_ID, joints);
+      const pieces = line_pen_up(line_state, tablet_document, active_layer, SKULL_BONE_ID, []);
       const stroke_id = pieces[0];
       // The vertices this line created get the remembered width; an existing vertex
       // keeps its own, which the other lines ending there share. A pinned end takes its
@@ -3284,44 +3282,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     line_start_vertex = selected_vertex;
   });
 
-  // Lines divide patches (plan-shape-over-patches.md): each end of a dragged line lands on
-  // the point under the pen, else on the line under it (pinned there), within the pick
-  // radius (Q8); and a line just drawn with both ends on one patch's border divides that
-  // patch, as an undo step of its own after the line's (Q9). Only the stored side is
-  // picked: in a mirrored document the mirrored picture is not snapped to.
-  // A line drawn across several patches is one piece per patch (Q12): each piece divides
-  // its own patch, all in that one step.
+  // A line just drawn with both ends on one patch's border divides that patch, as an undo
+  // step of its own after the line's (plan-shape-over-patches.md Q9). Since 2026-12-12 a
+  // dragged line's ends no longer snap onto points or lines under the pen (Khoa: it
+  // snapped onto lines he could not see), and a drag across patches is no longer cut at
+  // the borders it crosses; only a line started from a selected point begins on one.
   let lines_to_divide_after_pen_up: StrokeId[] = [];
-
-  // The joints of a drag across several patches (Q12): where it passes over a border line
-  // of the patch it is over, walking from the start; none for a drag within one patch.
-  // Only patches drawn on the stored side count.
-  function line_joints_of_drag(state: LineToolState): LineJoint[] {
-    const project = camera_screen_projector(camera, canvas.clientWidth, canvas.clientHeight);
-    const from = project(state.start_world);
-    const to = project(state.end_world);
-    if (from === null || to === null) return [];
-    const layers = visible_layers();
-    const patch_under = (screen: V2): Patch | null => {
-      const pick = pick_drawn_patch(screen, layers);
-      if (pick === null || pick.is_mirrored_side) return null;
-      return tablet_document.patches[pick.patch];
-    };
-    return line_joints_across_patches(tablet_document, project, from, to, patch_under, CONTROL_POINT_PICK_RADIUS_PIXELS);
-  }
-
-  // Where an end of a dragged line lands (Q8): the point under the pen wins over a line;
-  // null = nothing in reach, the end is free.
-  function line_end_snap_at(screen: V2): LineEndSnap | null {
-    const layers = visible_layers();
-    const visibility_filter = surface_drawn ? point_visibility_test_for_one_pick() : undefined;
-    const vertex = pick_vertex(tablet_document, camera, screen, canvas, layers, null, visibility_filter);
-    if (vertex !== null) return { kind: "vertex", vertex: vertex.vertex };
-    const stroke = pick_stroke(tablet_document, camera, screen, canvas, layers, /* tests_mirrored_side */ false, cross_section, visibility_filter);
-    if (stroke === null) return null;
-    const nearest = nearest_t_on_stroke_screen(tablet_document, stroke.stroke_id, camera, screen, canvas, cross_section);
-    return { kind: "stroke", stroke: stroke.stroke_id, t: nearest.t };
-  }
 
   // After the step that drew the line (Q9): the divide is its own step, so one undo takes
   // back the divide and keeps the line. A refusal leaves the line and says why. With
@@ -4615,7 +4581,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       pen_orbit_last_screen = null;
       hover_screen = null; // nothing is hot while the pen is down
       if (armed_tool === "line") {
-        line_state = line_pen_down(tablet_document, camera, position, canvas, line_start_vertex, line_start_vertex === null ? line_end_snap_at(position) : null);
+        line_state = line_pen_down(tablet_document, camera, position, canvas, line_start_vertex, null);
         update_preview_line();
       } else if (style_mode_is_on() && armed_tool === null) {
         // Style mode: a line under the pen becomes the selected line (unless it already
@@ -4681,7 +4647,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       }
       if (armed_tool === "line") {
         if (line_state !== null) {
-          line_pen_move(line_state, camera, position, canvas, tablet_document, line_end_snap_at(position));
+          line_pen_move(line_state, camera, position, canvas, tablet_document, null);
           update_preview_line();
         }
       } else if (pen_orbit_last_screen !== null) {
