@@ -188,7 +188,7 @@ function strokes_are_smooth_at(tablet_document: TabletDocument, vertex: VertexId
 // Cut the loop into sides at its corners. The first side starts at the first
 // corner found so no side straddles the array seam. Null if the loop has no
 // corner at all (a closed smooth ring has no sides to blend between).
-function cut_loop_into_sides(loop: OrientedStroke[], tablet_document: TabletDocument): Side[] | null {
+export function cut_loop_into_sides(loop: OrientedStroke[], tablet_document: TabletDocument): Side[] | null {
   const count = loop.length;
   const is_corner_after = (i: number): boolean => {
     const next = loop[(i + 1) % count];

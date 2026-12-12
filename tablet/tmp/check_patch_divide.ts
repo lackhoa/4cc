@@ -1,0 +1,141 @@
+// Checks for the "a drawn line divides a patch" prototype (plan-shape-over-patches.md, steps
+// 2 and 3): patch_divide on small made-up drawings in the z = 0 plane.
+// Run from tablet/: npx tsx tmp/check_patch_divide.ts
+import { StrokeId, TabletDocument, VertexId, pin_vertex_to_stroke } from "../src/document";
+import { chain_into_loop, cut_loop_into_sides, patch_surface_grid, resolve_patch_fill } from "../src/patch";
+import { apply_patch_divide, patch_divide, patch_divided_by_line } from "../src/patch_divide";
+import { build_document, expect, expect_true, finish } from "./merge_patches_test_documents";
+import { stroke_by_id } from "../src/document";
+
+// A 4 by 4 square a b c d, counter-clockwise from the origin, one patch on it.
+function square() {
+  const built = build_document();
+  const a = built.point(0, 0), b = built.point(4, 0), c = built.point(4, 4), d = built.point(0, 4);
+  const ab = built.line(a, b), bc = built.line(b, c), cd = built.line(c, d), da = built.line(d, a);
+  built.patch([ab, bc, cd, da]);
+  // A point pinned on a line, near (x, y).
+  const pinned = (x: number, y: number, host: StrokeId): VertexId => {
+    const vertex = built.point(x, y);
+    pin_vertex_to_stroke(built.doc, vertex, host);
+    return vertex;
+  };
+  return { built, doc: built.doc, a, b, c, d, ab, bc, cd, da, pinned };
+}
+
+function side_count(doc: TabletDocument, strokes: StrokeId[]): number {
+  const loop = chain_into_loop(strokes.map((id) => stroke_by_id(doc, id)), doc);
+  if (loop === null) return -1;
+  return cut_loop_into_sides(loop, doc)?.length ?? -1;
+}
+
+function sorted(ids: number[]): number[] {
+  return [...ids].sort((x, y) => x - y);
+}
+
+// 1. Pin to pin across to the opposite side: two pieces of 4 sides.
+{
+  const s = square();
+  const e = s.pinned(2, 0, s.ab), f = s.pinned(2, 4, s.cd);
+  const ef = s.built.line(e, f);
+  const result = patch_divide(s.doc, s.doc.patches[0], ef);
+  expect("opposite: divides", "reason" in result ? result.reason : "ok", "ok");
+  if (!("reason" in result)) {
+    expect("opposite: pieces' lines", result.pieces.map(sorted).sort(), [sorted([s.ab, s.bc, s.cd, ef]), sorted([s.ab, s.cd, s.da, ef])].sort());
+    expect("opposite: sides", result.pieces.map((p) => side_count(s.doc, p)), [4, 4]);
+    expect_true("opposite: both pieces fill", result.pieces.every((p) => resolve_patch_fill({ id: -1, strokes: p }, s.doc) !== null));
+  }
+}
+
+// 2. From a corner to a pin on the far side: pieces of 4 and 3 sides.
+{
+  const s = square();
+  const f = s.pinned(2, 4, s.cd);
+  const af = s.built.line(s.a, f);
+  const result = patch_divide(s.doc, s.doc.patches[0], af);
+  expect("corner: divides", "reason" in result ? result.reason : "ok", "ok");
+  if (!("reason" in result)) expect("corner: sides", result.pieces.map((p) => side_count(s.doc, p)).sort(), [3, 4]);
+}
+
+// 3. Corner to corner (the diagonal): two triangles.
+{
+  const s = square();
+  const ac = s.built.line(s.a, s.c);
+  const result = patch_divide(s.doc, s.doc.patches[0], ac);
+  expect("diagonal: divides", "reason" in result ? result.reason : "ok", "ok");
+  if (!("reason" in result)) expect("diagonal: sides", result.pieces.map((p) => side_count(s.doc, p)), [3, 3]);
+}
+
+// 4. To the side next to it: one piece of 3, the other of 5 sides: refused.
+{
+  const s = square();
+  const e = s.pinned(2, 0, s.ab), g = s.pinned(4, 2, s.bc);
+  const eg = s.built.line(e, g);
+  const result = patch_divide(s.doc, s.doc.patches[0], eg);
+  expect("adjacent: refused", "reason" in result ? result.reason : "ok", "a piece would have 5 sides; patches with five or more sides have no surface yet");
+}
+
+// 5. Both ends on one line: refused.
+{
+  const s = square();
+  const e = s.pinned(1, 0, s.ab), e2 = s.pinned(3, 0, s.ab);
+  const line = s.built.line(e, e2);
+  const result = patch_divide(s.doc, s.doc.patches[0], line);
+  expect("one line: refused", "reason" in result ? result.reason : "ok", "both ends of the line are on one border line");
+}
+
+// 6. One end on another patch: a second square b x y c beside the first, sharing bc. A line
+// from a pin on ab to a pin on xy (the far side of the second square) divides neither.
+{
+  const s = square();
+  const x = s.built.point(8, 0), y = s.built.point(8, 4);
+  const bx = s.built.line(s.b, x), xy = s.built.line(x, y), yc = s.built.line(y, s.c);
+  s.built.patch([bx, xy, yc, s.bc]);
+  const e = s.pinned(2, 0, s.ab), h = s.pinned(8, 2, xy);
+  const line = s.built.line(e, h);
+  expect("other patch: no divide", patch_divided_by_line(s.doc, line), null);
+}
+
+// 7. Divide applied: two patches in the old one's place, with its properties; the neighbour
+// across bc keeps its surface exactly (the pins on ab and cd are not on its lines, but the
+// neighbour's loop is re-found every frame, so check it).
+{
+  const s = square();
+  const x = s.built.point(8, 0), y = s.built.point(8, 4);
+  const bx = s.built.line(s.b, x), xy = s.built.line(x, y), yc = s.built.line(y, s.c);
+  s.built.patch([bx, xy, yc, s.bc]);
+  const old = s.doc.patches[0];
+  old.layer = "leg";
+  old.fill_color = { r: 0.5, g: 0.25, b: 0 } as never;
+  old.is_one_sided = true;
+  old.converted_from_reference_bone = "Femur.l";
+  const neighbour = s.doc.patches[1];
+  const before = JSON.stringify(patch_surface_grid(neighbour, s.doc));
+  // Pins on bc too: a vertex pinned on the shared line must not change the neighbour.
+  const e = s.pinned(2, 0, s.ab), f = s.pinned(2, 4, s.cd);
+  const ef = s.built.line(e, f);
+  s.pinned(4, 1, s.bc);
+  const divide = patch_divided_by_line(s.doc, ef);
+  expect_true("apply: found", divide !== null && !("reason" in divide));
+  if (divide !== null && !("reason" in divide)) {
+    const ids = apply_patch_divide(s.doc, divide);
+    expect("apply: patch count", s.doc.patches.length, 3);
+    expect("apply: pieces in the old place", s.doc.patches.slice(0, 2).map((p) => p.id), ids);
+    expect_true("apply: old patch gone", !s.doc.patches.includes(old));
+    for (const piece of s.doc.patches.slice(0, 2)) {
+      expect(`apply: piece ${piece.id} properties`, [piece.layer, piece.fill_color, piece.is_one_sided, piece.converted_from_reference_bone], ["leg", { r: 0.5, g: 0.25, b: 0 }, true, "Femur.l"]);
+      expect_true(`apply: piece ${piece.id} fills`, resolve_patch_fill(piece, s.doc) !== null);
+    }
+    expect_true("apply: neighbour surface unchanged", JSON.stringify(patch_surface_grid(neighbour, s.doc)) === before);
+  }
+}
+
+// 8. A line already crossing the patch (both ends on its corners, but listed in it) is the
+// patch's own line: no divide.
+{
+  const s = square();
+  const ac = s.built.line(s.a, s.c);
+  s.doc.patches[0].strokes.push(ac);
+  expect("own line: refused", (() => { const r = patch_divide(s.doc, s.doc.patches[0], ac); return "reason" in r ? r.reason : "ok"; })(), "the line is already on the patch's border");
+}
+
+finish();
