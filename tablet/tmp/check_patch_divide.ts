@@ -67,13 +67,38 @@ function sorted(ids: number[]): number[] {
   if (!("reason" in result)) expect("diagonal: sides", result.pieces.map((p) => side_count(s.doc, p)), [3, 3]);
 }
 
-// 4. To the side next to it: one piece of 3, the other of 5 sides: refused.
+// 4. To the side next to it: one piece of 3, the other of 5 sides, both filled (no refusal
+// for the number of sides since plan-five-sided-patch-surface.md step 8; the button adds a
+// line for this case first, see check_split_patch.ts).
 {
   const s = square();
   const e = s.pinned(2, 0, s.ab), g = s.pinned(4, 2, s.bc);
   const eg = s.built.line(e, g);
   const result = patch_divide(s.doc, s.doc.patches[0], eg);
-  expect("adjacent: refused", "reason" in result ? result.reason : "ok", "a piece would have 5 sides; patches with five or more sides have no surface yet");
+  expect("adjacent: divides", "reason" in result ? result.reason : "ok", "ok");
+  if (!("reason" in result)) expect("adjacent: sides", result.pieces.map((p) => side_count(s.doc, p)).sort(), [3, 5]);
+}
+
+// 4b. A five-sided patch (a house: square with a roof point) divided by a line from the
+// bottom side to the roof's left slope: two pieces, both filled.
+{
+  const built = build_document();
+  const a = built.point(0, 0), b = built.point(4, 0), c = built.point(4, 4), r = built.point(2, 6), d = built.point(0, 4);
+  const ab = built.line(a, b), bc = built.line(b, c), cr = built.line(c, r), rd = built.line(r, d), da = built.line(d, a);
+  built.patch([ab, bc, cr, rd, da]);
+  const e = built.point(2, 0);
+  pin_vertex_to_stroke(built.doc, e, ab);
+  const f = built.point(1, 5);
+  pin_vertex_to_stroke(built.doc, f, rd);
+  const ef = built.line(e, f);
+  const result = patch_divide(built.doc, built.doc.patches[0], ef);
+  expect("five-sided: divides", "reason" in result ? result.reason : "ok", "ok");
+  if (!("reason" in result)) {
+    apply_patch_divide(built.doc, result);
+    expect("five-sided: two patches", built.doc.patches.length, 2);
+    expect_true("five-sided: both filled", built.doc.patches.every((p) => resolve_patch_fill(p, built.doc) !== null));
+    expect("five-sided: sides", built.doc.patches.map((p) => side_count(built.doc, p.strokes)).sort(), [4, 5]);
+  }
 }
 
 // 5. Both ends on one line: refused.

@@ -103,7 +103,8 @@ export function patch_divide(tablet_document: TabletDocument, patch: Patch, line
   for (const piece_loop of piece_loops) {
     const sides = cut_loop_into_sides(piece_loop, tablet_document);
     if (sides === null) return { reason: "a piece would have no corner" };
-    if (sides.length >= 5) return { reason: `a piece would have ${sides.length} sides; patches with five or more sides have no surface yet` };
+    // A piece with five or more sides is one patch with bends (step 8, Q4 B): no refusal
+    // for the number of sides, only for no fill (below).
     if (sides.length < 3) return { reason: "the line runs along one side of the patch" };
     const stroke_ids = [...new Set(piece_loop.map((piece) => piece.stroke.id))];
     // The app finds a patch's loop again from its lines alone: it must find this one.
@@ -145,16 +146,13 @@ export function patch_divided_by_line(tablet_document: TabletDocument, line_id: 
 // the line is bent onto the surface the patch had (Q24 A). The line is a border now, so it
 // is no longer on surface. Changes nothing when refused.
 // A line from one side of a four-sided patch to the next side is divided with the added
-// line (step 7, Q5 B): three pieces, the three-sided one first.
+// line (step 7, Q5 B): three pieces, the three-sided one first. That is tried first: the
+// plain divide also takes such a line (step 8), as a three-sided and a five-sided piece.
+// When the added line is refused, the plain divide is still tried (a corner case; the
+// simplest thing).
 export function apply_split_patch(
   tablet_document: TabletDocument, line_id: StrokeId,
 ): { patch: PatchId; pieces: PatchId[] } | PatchDivideRefusal {
-  const divide = patch_divided_by_line(tablet_document, line_id);
-  if (divide !== null && !("reason" in divide)) {
-    delete stroke_by_id(tablet_document, line_id).on_surface;
-    const pieces = apply_patch_divide(tablet_document, divide);
-    return { patch: divide.patch.id, pieces };
-  }
   const with_added = divide_with_added_line_by_line(tablet_document, line_id);
   if (with_added !== null && !("reason" in with_added)) {
     const made = make_divide_with_added_line(tablet_document, with_added.patch.id, line_id, with_added.added);
@@ -162,7 +160,13 @@ export function apply_split_patch(
     if ("reason" in made) throw new Error(`divide with an added line: ${made.reason}`);
     return { patch: with_added.patch.id, pieces: made.pieces };
   }
-  return with_added ?? divide ?? { reason: "the line's ends are not on one patch's border" };
+  const divide = patch_divided_by_line(tablet_document, line_id);
+  if (divide !== null && !("reason" in divide)) {
+    delete stroke_by_id(tablet_document, line_id).on_surface;
+    const pieces = apply_patch_divide(tablet_document, divide);
+    return { patch: divide.patch.id, pieces };
+  }
+  return divide ?? with_added ?? { reason: "the line's ends are not on one patch's border" };
 }
 
 // The patch a line divides with an added line, as patch_divided_by_line finds one for a
