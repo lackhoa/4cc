@@ -492,7 +492,7 @@ export function append_flat_grid_mesh_with_normals(grid: SurfaceGrid, color: Col
 }
 
 // The fill a patch resolves to right now; null = nothing drawable (loop
-// doesn't close, side count unsupported). Exported for the node check.
+// doesn't close, a ring with fewer than two corners). Exported for the node check.
 export type PatchFill = { kind: "loft"; side_a: Side; side_b: Side } | { kind: "coons"; sides: Side[] };
 
 export function resolve_patch_fill(patch: Patch, tablet_document: TabletDocument): PatchFill | null {
@@ -506,11 +506,49 @@ export function resolve_patch_fill(patch: Patch, tablet_document: TabletDocument
     return { kind: "loft", side_a: [whole_stroke(strokes[0], false)], side_b: [whole_stroke(strokes[1], crossed)] };
   }
   const sides = cut_loop_into_sides(loop, tablet_document);
-  if (sides === null) return null;
+  if (sides === null || sides.length < 2) return null;
   // A lens: both sides run corner A → corner B once the second is reversed.
   if (sides.length === 2) return { kind: "loft", side_a: sides[0], side_b: reversed_side(sides[1]) };
   if (sides.length === 3 || sides.length === 4) return { kind: "coons", sides };
-  return null;
+  return { kind: "coons", sides: sides_with_bends(sides, tablet_document) };
+}
+
+// Five or more sides (plan-five-sided-patch-surface Q1 A, Q2 A): the corner where the border
+// turns least becomes a bend, and the two sides that meet there are read as one side, until
+// four sides are left. Worked out on every resolve, nothing stored. Two corners that turn the
+// same: the first in the loop's order, so the result does not depend on chance.
+export function sides_with_bends(sides: Side[], tablet_document: TabletDocument): Side[] {
+  const result = sides.slice();
+  while (result.length > 4) {
+    let least_index = 0;
+    let least_turn = Infinity;
+    for (let i = 0; i < result.length; i++) {
+      const turn = turn_between_sides(result[i], result[(i + 1) % result.length], tablet_document);
+      if (turn < least_turn) {
+        least_turn = turn;
+        least_index = i;
+      }
+    }
+    if (least_index === result.length - 1) {
+      // The bend is between the last side and the first: the joined side takes the first's place.
+      result[0] = result[result.length - 1].concat(result[0]);
+      result.pop();
+    } else {
+      result.splice(least_index, 2, result[least_index].concat(result[least_index + 1]));
+    }
+  }
+  return result;
+}
+
+// The turn, in radians, at the corner where `arriving` ends and `leaving` starts: the angle
+// between the direction the border arrives with and the one it leaves with (0 = straight on).
+export function turn_between_sides(arriving: Side, leaving: Side, tablet_document: TabletDocument): number {
+  const arrive = side_point(arriving, tablet_document, 1).tangent;
+  const leave = side_point(leaving, tablet_document, 0).tangent;
+  const lengths = Math.hypot(arrive.x, arrive.y, arrive.z) * Math.hypot(leave.x, leave.y, leave.z);
+  if (lengths < 1e-12) return Math.PI;
+  const cosine = (arrive.x * leave.x + arrive.y * leave.y + arrive.z * leave.z) / lengths;
+  return Math.acos(Math.max(-1, Math.min(1, cosine)));
 }
 
 // The fill's surface as a function of (u, v) in [0, 1]²: the same blends the

@@ -78,14 +78,16 @@ console.log("-- refusals (and nothing changes)");
 }
 {
   // Two quads side by side, no smooth knots, the outline bent by 45 degrees at both ends of
-  // the middle line (a corner, so step 2 leaves it): the merged patch has 6 corners, no fill.
+  // the middle line (a corner, so step 2 leaves it): the merged patch has 6 corners. Refused
+  // until plan-five-sided-patch-surface step 1; now two corners become bends and it fills.
   const built = build_document();
   const p = [built.point(0, 0), built.point(1, 0), built.point(2, 1), built.point(2, 2), built.point(1, 1), built.point(0, 1)];
   const bottom_a = built.line(p[0], p[1]), bottom_b = built.line(p[1], p[2]), right = built.line(p[2], p[3]);
   const top_b = built.line(p[3], p[4]), top_a = built.line(p[4], p[5]), left = built.line(p[5], p[0]), middle = built.line(p[1], p[4]);
   const a = built.patch([bottom_a, middle, top_a, left]);
   const b = built.patch([bottom_b, right, top_b, middle]);
-  expect("merged patch would have no fill", merge_patches_refusal_reason(built.doc, [middle]), `the patch made from patches ${a}, ${b} would have no fill (a patch fills only with 2, 3 or 4 sides)`);
+  void a; void b;
+  expect("six-cornered merged patch is not refused", merge_patches_refusal_reason(built.doc, [middle]), null);
 }
 {
   // Midline line of a mirrored document: one stored patch, its mirror across.

@@ -403,7 +403,7 @@ function trial_merge(tablet_document: TabletDocument, line_ids: readonly StrokeI
   for (let i = 0; i < merged.merged_patch_ids.length; i++) {
     const patch = trial_document.patches.find((candidate) => candidate.id === merged.merged_patch_ids[i])!;
     if (resolve_patch_fill(patch, trial_document) === null) {
-      return refused(`the patch made from patches ${merged.merged_from[i].join(", ")} would have no fill (a patch fills only with 2, 3 or 4 sides)`);
+      return refused(`the patch made from patches ${merged.merged_from[i].join(", ")} would have no fill (its border does not close into a loop with corners)`);
     }
   }
   for (let i = 0; i < trial_patches.length; i++) {

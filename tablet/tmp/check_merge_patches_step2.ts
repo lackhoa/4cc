@@ -82,10 +82,11 @@ console.log("-- a point with a third line is left alone");
   const merged = merge_patches_across_lines_unchecked(f.doc, [f.PQ]);
   expect("no join at P (three lines end there)", merge_lines_through_removed_line_ends(f.doc, merged.removed_line_end_vertices), []);
   expect_true("spur still there", f.doc.strokes.some((stroke) => stroke.id === spur));
-  // With P a corner, the merged patch has 5 corners (A, P, E, Q, D): refused as a whole.
+  // With P a corner, the merged patch has 5 corners (A, P, E, Q, D). Refused until
+  // plan-five-sided-patch-surface step 1; now the corner that turns least is a bend.
   const g = panel_one();
   g.line(g.P, g.point(1, -1));
-  expect("refused as a whole", merge_patches_refusal_reason(g.doc, [g.PQ]), `the patch made from patches ${g.left}, ${g.right} would have no fill (a patch fills only with 2, 3 or 4 sides)`);
+  expect("five corners are not refused", merge_patches_refusal_reason(g.doc, [g.PQ]), null);
 }
 
 console.log("-- a join that would cost another patch its fill is skipped");
