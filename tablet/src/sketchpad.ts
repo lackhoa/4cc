@@ -435,6 +435,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (tablet_document.is_mirrored_across_midline !== true) return false;
     return is_picture_view || mirrored_side_is_shown;
   }
+  // Whether this frame shades the patches and spheres: the "shade" button, except that the
+  // picture view never shades (Khoa, 2026-12-12), so picture view can be switched on and off
+  // without switching shading off and back on. The button keeps (and saves) its own setting.
+  function patches_are_shaded_now(): boolean {
+    return patches_shaded && !is_picture_view;
+  }
   function stroke_mirrored_picture_is_drawn(stroke: Stroke): boolean {
     return mirrored_side_is_drawn_now() && stroke_has_mirrored_picture(stroke, tablet_document);
   }
@@ -2095,9 +2101,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       // against the selected or hot patch, as every line does.
       const is_skin = surface_drawn && !patch_is_on_bone(patch, tablet_document, EYEBALL_BONE_ID);
       // The patch's own look: flat in its fill color when it has one; else flat in the
-      // background color, or shaded while the "shade" button is on.
+      // background color, or shaded while the "shade" button is on (never in the picture view).
       let fill_color = patch.fill_color;
-      if (fill_color === undefined && !patches_shaded) fill_color = BACKGROUND_COLOR;
+      if (fill_color === undefined && !patches_are_shaded_now()) fill_color = BACKGROUND_COLOR;
       const own_shaded_color = layer === active_layer ? SURFACE_COLOR : OTHER_LAYER_SURFACE_COLOR;
       // The patch's own shaded look is its difference colors where it has them (a shaded
       // patch without a fill color, on the active layer, not on the eyeball bone; a marked
@@ -2153,7 +2159,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         let is_mirrored_grid = false;
         for (const grid of sphere_drawn_grids(sphere, tablet_document, mirrored_side_is_drawn_now())) {
           const grid_start = vertices.length;
-          if (patches_shaded) append_grid_mesh_with_normals(grid, SPHERE_COLOR, vertices);
+          if (patches_are_shaded_now()) append_grid_mesh_with_normals(grid, SPHERE_COLOR, vertices);
           else append_flat_grid_mesh_with_normals(grid, BACKGROUND_COLOR, vertices);
           if (drawn_thing_tags !== null) drawn_thing_tags.push(drawn_fill_tag("sphere_fill", sphere.id, is_mirrored_grid, sphere_is_skin, grid_start));
           is_mirrored_grid = true;
@@ -2167,7 +2173,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         let is_mirrored_bowl = false;
         for (const grid of socket_bowl_drawn_grids(sphere, tablet_document, mirrored_side_is_drawn_now())) {
           const grid_start = vertices.length;
-          if (patches_shaded) append_grid_mesh_with_normals(grid, SPHERE_COLOR, vertices);
+          if (patches_are_shaded_now()) append_grid_mesh_with_normals(grid, SPHERE_COLOR, vertices);
           else append_flat_grid_mesh_with_normals(grid, BACKGROUND_COLOR, vertices);
           if (drawn_thing_tags !== null) drawn_thing_tags.push(drawn_fill_tag("socket_bowl_fill", sphere.id, is_mirrored_bowl, /* is_skin */ true, grid_start));
           is_mirrored_bowl = true;
