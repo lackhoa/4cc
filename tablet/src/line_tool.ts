@@ -12,7 +12,8 @@
 // surface afterwards.
 
 import { OrbitCamera, camera_basis, camera_pen_ray } from "./camera";
-import { BoneId, Layer, StrokeId, TabletDocument, VertexId, add_straight_stroke, add_vertex, bezier_point, pin_vertex_to_stroke, stroke_by_id, stroke_control_points, vertex_position } from "./document";
+import { BoneId, Layer, StrokeId, TabletDocument, VertexId, add_straight_stroke, add_vertex, bezier_point, pin_vertex_to_stroke, smooth_strokes, stroke_by_id, stroke_control_points, vertex_position } from "./document";
+import { LineJoint } from "./line_across_patches";
 import { V2, V3, v3_add, v3_dot, v3_scale, v3_sub } from "./math";
 
 // Both endpoints while the pen is down. `start_vertex`: the existing vertex the
@@ -117,10 +118,32 @@ export function line_pen_move(
 // across the midline, the caller may still move the new ends afterwards. The
 // caller also gives the new ends their width (sketchpad.ts line_mode_pen_up).
 // A new end on a line (start_host / end_host) is pinned there, so it rides the line.
-export function line_pen_up(state: LineToolState, tablet_document: TabletDocument, layer: Layer, bone_id: BoneId): StrokeId {
+// With `joints` (a drag across several patches, Q12) the line is one piece per stretch
+// between them, in order from the start, each joint a point on the border line it
+// crosses; the pieces are joined smoothly, each leading the next. Returns the pieces.
+export function line_pen_up(
+  state: LineToolState, tablet_document: TabletDocument, layer: Layer, bone_id: BoneId, joints: readonly LineJoint[] = [],
+): StrokeId[] {
   const p0_vertex = state.start_vertex !== null ? state.start_vertex : add_vertex(tablet_document, state.start_world, bone_id);
   const p3_vertex = state.end_vertex !== null ? state.end_vertex : add_vertex(tablet_document, state.end_world, bone_id);
   if (state.start_vertex === null && state.start_host !== null) pin_vertex_to_stroke(tablet_document, p0_vertex, state.start_host);
   if (state.end_vertex === null && state.end_host !== null) pin_vertex_to_stroke(tablet_document, p3_vertex, state.end_host);
-  return add_straight_stroke(tablet_document, p0_vertex, p3_vertex, layer);
+  const chain: VertexId[] = [p0_vertex];
+  for (const joint of joints) {
+    let vertex: VertexId;
+    if (joint.kind === "vertex") {
+      vertex = joint.vertex;
+    } else {
+      const host = stroke_by_id(tablet_document, joint.stroke);
+      vertex = add_vertex(tablet_document, bezier_point(stroke_control_points(host, tablet_document), joint.t), bone_id);
+      pin_vertex_to_stroke(tablet_document, vertex, joint.stroke);
+    }
+    if (vertex === p3_vertex) break;
+    if (!chain.includes(vertex)) chain.push(vertex); // a point twice would close a loop in the line
+  }
+  chain.push(p3_vertex);
+  const pieces: StrokeId[] = [];
+  for (let index = 0; index + 1 < chain.length; index++) pieces.push(add_straight_stroke(tablet_document, chain[index], chain[index + 1], layer));
+  for (let index = 0; index + 1 < pieces.length; index++) smooth_strokes(tablet_document, pieces[index], pieces[index + 1]);
+  return pieces;
 }
