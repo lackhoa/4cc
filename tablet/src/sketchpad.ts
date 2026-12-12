@@ -3305,9 +3305,36 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       request_render();
       return;
     }
+    const foot = selected_vertex_and_line_for_foot();
+    if (foot !== null) {
+      // A vertex and a line: a straight line from the vertex to its foot on the line (the
+      // line's nearest point), a new vertex pinned there, as pin to line places it
+      // (Khoa, 2026-12-12).
+      reset_blink_before_edit(); // the foot is found on the line as it is stored
+      begin_history_step(history, tablet_document);
+      const host_stroke = stroke_by_id(tablet_document, foot.stroke_id);
+      // The pin rides its host stroke, so it lives on the host's bone.
+      const foot_vertex = add_vertex(tablet_document, vertex_position(tablet_document, foot.vertex), vertex_by_id(tablet_document, host_stroke.p0_vertex).bone_id);
+      pin_vertex_to_stroke(tablet_document, foot_vertex, foot.stroke_id);
+      const stroke_id = add_straight_stroke(tablet_document, foot.vertex, foot_vertex, active_layer);
+      end_edit_step(`add line ${stroke_id} from vertex ${foot.vertex} to line ${foot.stroke_id}`);
+      selected_vertex = null;
+      edit_state = begin_edit_state(stroke_id);
+      request_render();
+      return;
+    }
     set_armed_tool("line");
     line_start_vertex = selected_vertex;
   });
+  // One vertex and one line selected, the vertex not an end of the line nor pinned to it:
+  // the line key draws from the vertex to its foot on the line.
+  function selected_vertex_and_line_for_foot(): { vertex: VertexId; stroke_id: StrokeId } | null {
+    if (edit_state === null || extra_selection.length > 0 || selected_vertex === null || extra_vertex !== null) return null;
+    const stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
+    if (stroke.p0_vertex === selected_vertex || stroke.p3_vertex === selected_vertex) return null;
+    if (pin_by_vertex(tablet_document, selected_vertex)?.host_stroke === stroke.id) return null;
+    return { vertex: selected_vertex, stroke_id: stroke.id };
+  }
 
   // A line just drawn with both ends on one patch's border divides that patch, as an undo
   // step of its own after the line's (plan-shape-over-patches.md Q9). Since 2026-12-12 a
