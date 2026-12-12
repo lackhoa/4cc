@@ -4,8 +4,18 @@
 //
 // An action can have several keys; the first one is shown on its button. No keys = no hotkey.
 // "ctrl+" is cmd too on a Mac. Letters are written in lower case, whatever Caps Lock says.
+//
+// Two groups (plan-selection-keys.md Q3): a selection key runs only while something is
+// selected (a line, a vertex, a handle or a patch; an armed tool does not count), and then
+// it wins over a global key on the same key. With nothing selected the global key runs. A
+// key may be in both groups once; twice inside one group is an error at load.
 
-export type HotkeyAction =
+export type HotkeyAction = GlobalHotkeyAction | SelectionHotkeyAction;
+
+export type SelectionHotkeyAction =
+  | "split";
+
+export type GlobalHotkeyAction =
   | "draw_line"
   | "merge"
   | "patch_or_pin"
@@ -41,7 +51,11 @@ type Punctuation = "`" | "-" | "=" | "[" | "]" | "\\" | ";" | "'" | "," | "." | 
 type Key = Letter | Digit | NamedKey | Punctuation;
 export type Hotkey = `${"" | "ctrl+"}${"" | "shift+"}${Key}`;
 
-export const keymap: Record<HotkeyAction, Hotkey[]> = {
+export const selection_keymap: Record<SelectionHotkeyAction, Hotkey[]> = {
+  split: ["s"], // "split here" with a pinned vertex selected; nothing when no split fits
+};
+
+export const global_keymap: Record<GlobalHotkeyAction, Hotkey[]> = {
   draw_line: ["l"],
   merge: ["m"],
   patch_or_pin: ["p"], // whichever of the two buttons fits the selection
@@ -67,14 +81,14 @@ export const keymap: Record<HotkeyAction, Hotkey[]> = {
   nudge_closer: ["o"],
 };
 
-function action_of_each_hotkey(): Map<string, HotkeyAction> {
-  const action_by_hotkey = new Map<string, HotkeyAction>();
-  for (const action of Object.keys(keymap) as HotkeyAction[]) {
-    for (const hotkey of keymap[action]) {
+function action_of_each_hotkey<Action extends HotkeyAction>(group: Record<Action, Hotkey[]>): Map<string, Action> {
+  const action_by_hotkey = new Map<string, Action>();
+  for (const action of Object.keys(group) as Action[]) {
+    for (const hotkey of group[action]) {
       const other_action = action_by_hotkey.get(hotkey);
       if (other_action !== undefined) {
         const message = `keymap.ts: "${hotkey}" is bound to both ${other_action} and ${action}`;
-        document.body.textContent = message; // else the page is just blank
+        if (typeof document !== "undefined") document.body.textContent = message; // else the page is just blank
         throw new Error(message);
       }
       action_by_hotkey.set(hotkey, action);
@@ -82,29 +96,46 @@ function action_of_each_hotkey(): Map<string, HotkeyAction> {
   }
   return action_by_hotkey;
 }
-const action_by_hotkey = action_of_each_hotkey();
+const global_action_by_hotkey = action_of_each_hotkey(global_keymap);
+const selection_action_by_hotkey = action_of_each_hotkey(selection_keymap);
 
 export function is_nudge_action(action: HotkeyAction): action is NudgeAction {
   return action.startsWith("nudge_");
 }
 
-// The action a key press runs, or null.
-export function hotkey_action_of_key_press(event: KeyboardEvent): HotkeyAction | null {
+export function is_selection_action(action: HotkeyAction): action is SelectionHotkeyAction {
+  return action in selection_keymap;
+}
+
+// The action a key press runs, or null. While something is selected a selection key wins
+// over a global key on the same key.
+export function hotkey_action_of_key_press(event: KeyboardEvent, something_is_selected: boolean): HotkeyAction | null {
   if (event.altKey) return null;
   const key = event.key.toLowerCase();
   let hotkey = key;
   if (event.shiftKey) hotkey = `shift+${hotkey}`;
   if (event.ctrlKey || event.metaKey) hotkey = `ctrl+${hotkey}`;
-  const action = action_by_hotkey.get(hotkey);
+  if (something_is_selected) {
+    const selection_action = selection_action_by_hotkey.get(hotkey);
+    if (selection_action !== undefined) return selection_action;
+  }
+  const action = global_action_by_hotkey.get(hotkey);
   if (action !== undefined) return action;
 
-  const action_of_bare_key = action_by_hotkey.get(key);
+  const action_of_bare_key = global_action_by_hotkey.get(key);
   if (action_of_bare_key !== undefined && is_nudge_action(action_of_bare_key)) return action_of_bare_key;
   return null;
 }
 
+// The keys of an action, whichever group it is in.
+function hotkeys_of(action: HotkeyAction): Hotkey[] {
+  if (is_selection_action(action)) return selection_keymap[action];
+  return global_keymap[action];
+}
+
 // A button's text with the action's first key after it: "merge (M)".
 export function text_with_hotkey(text: string, action: HotkeyAction): string {
-  if (keymap[action].length === 0) return text;
-  return `${text} (${keymap[action][0].toUpperCase()})`;
+  const hotkeys = hotkeys_of(action);
+  if (hotkeys.length === 0) return text;
+  return `${text} (${hotkeys[0].toUpperCase()})`;
 }

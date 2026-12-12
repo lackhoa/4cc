@@ -725,6 +725,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // Second patch: ctrl-tap on another fill while one is selected. Never set without
   // selected_patch, and cleared wherever that is. Index too.
   let extra_patch: number | null = null;
+  // A line (its handle included), a vertex or a patch is selected; an armed tool does not
+  // count. The extras are never set without their primary, but are read anyway. Decides
+  // whether a selection key wins over a global key (keymap.ts).
+  function something_is_selected(): boolean {
+    return edit_state !== null || extra_selection.length > 0 || selected_vertex !== null || extra_vertex !== null || selected_patch !== null || extra_patch !== null;
+  }
   // The side the selection is shown on (plan-tablet-select-mirrored-side Q2): true when the
   // last tap that selected something hit a mirrored picture. The selection itself is the
   // stored items either way. Set by select_tap_target; a tap on an item with no mirrored
@@ -1128,8 +1134,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     // An empty selection is on the stored side, so the next selection made by a button
     // (not a tap) is too.
-    const selection_is_empty = edit_state === null && extra_selection.length === 0 && selected_vertex === null && extra_vertex === null && selected_patch === null;
-    if (selection_is_empty) selection_is_on_mirrored_side = false;
+    if (!something_is_selected()) selection_is_on_mirrored_side = false;
     // Each refresh timed on its own too (step 7g): which button's question costs the time.
     // The vertex waiting to be pinned is no longer the selection (deleted, for one).
     if (armed_tool === "pin_selected_vertex" && vertex_waiting_to_be_pinned() === null) set_armed_tool(null);
@@ -5665,7 +5670,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // patches are selected, in style mode too; a refused merge says why).
     if (merge_fits_selection()) merge_selected();
   }
+  // A selection key's press (plan-selection-keys.md Q2 A): the split that fits the selection,
+  // else nothing.
+  function split_if_it_fits_selection(): void {
+    if (!split_here_button.hidden) split_here_button.click();
+  }
   const hotkey_actions: Record<HotkeyAction, (event: KeyboardEvent) => void> = {
+    split: split_if_it_fits_selection,
     draw_line: () => line_button.click(),
     merge: merge_if_it_fits_selection,
     patch_or_pin: patch_or_pin,
@@ -5695,7 +5706,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   window.addEventListener("keydown", (event) => {
     if (!owns_keyboard()) return;
     if (keyboard_is_typing_into_a_field()) return;
-    const action = hotkey_action_of_key_press(event);
+    const action = hotkey_action_of_key_press(event, something_is_selected());
     if (action === null) return;
     if (is_nudge_action(action)) {
       // Ctrl/cmd + a nudge key is a nudge only while a handle is selected; else it is the browser's.
@@ -5721,6 +5732,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   show_hotkey_on_button(style_button, "toggle_style");
   show_hotkey_on_button(reference_button, "toggle_reference");
   show_hotkey_on_button(picture_button, "toggle_picture_view");
+  show_hotkey_on_button(split_here_button, "split");
 
   // The view the page shows (src/view_link.ts): camera, eye sliders, picture or edit view,
   // the one selected stroke. window.debug_view_link() writes it as a link to this page, and
