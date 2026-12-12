@@ -22,6 +22,7 @@ import { begin_history_step, cancel_history_step, clear_history, create_history_
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
 import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
 import { apply_patch_divide, patch_divided_by_line } from "./patch_divide";
+import { BorderPlace, on_surface_line_crossings, split_part_refusal, split_parts } from "./patch_split";
 import { apply_patch_close, patch_closed_by_line } from "./patch_close";
 import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_merge";
 import { lines_between_patches, merge_patches_across_lines, merge_patches_refusal_reason, merge_two_patches_refusal_reason } from "./patch_merge";
@@ -6507,6 +6508,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     extra_selection = stroke_ids.slice(1);
     request_render();
   };
+  // Where an on-surface line crosses patch borders and what "split patches" would do with
+  // each part, as text; changes nothing (plan-five-sided-patch-surface.md step 4a).
+  (window as unknown as { debug_split_parts: unknown }).debug_split_parts = (line_id: StrokeId): string[] =>
+    split_parts(on_surface_line_crossings(tablet_document, line_id)).map((part) => {
+      const place = (border: BorderPlace) => (border.kind === "vertex" ? `v${border.vertex}` : `line ${border.stroke} t ${border.t.toFixed(3)}`);
+      return `patch ${part.patch}: ${place(part.from.border)} to ${place(part.to.border)}: ${split_part_refusal(tablet_document, part) ?? "divides"}`;
+    });
   // The bone panel's rows as text ("" = hidden), as refresh_bone_name_panel shows them.
   (window as unknown as { debug_bone_name_panel_text: unknown }).debug_bone_name_panel_text = bone_name_panel_text;
   // A link to this page that opens on the view it shows now (src/view_link.ts).

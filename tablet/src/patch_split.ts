@@ -172,6 +172,47 @@ function border_place_near(tablet_document: TabletDocument, strokes: StrokeId[],
   return { kind: "line", stroke: best.stroke, t: best.t };
 }
 
+// Where a border place is: the vertex, or the place on the border line.
+export function border_place_position(tablet_document: TabletDocument, place: BorderPlace): V3 {
+  if (place.kind === "vertex") return vertex_position(tablet_document, place.vertex);
+  return bezier_point(stroke_control_points(stroke_by_id(tablet_document, place.stroke), tablet_document), place.t);
+}
+
+// Whether a border place is on the patch's own border. A crossing between two patches
+// that share no border line there is on one patch's border only (Q21 A).
+export function border_place_is_on_patch_border(tablet_document: TabletDocument, place: BorderPlace, patch: Patch): boolean {
+  if (place.kind === "vertex") return vertex_is_on_border(tablet_document, place.vertex, patch);
+  return patch.strokes.includes(place.stroke);
+}
+
+// One part of the line between two crossings next to each other, and the patch it is on.
+export type SplitPart = { patch: PatchId; from: SplitCrossing; to: SplitCrossing };
+
+// The parts of the line, one per patch it lies on between two crossings (Q22 A: every
+// crossing cuts, also where the line dips into a neighbour and back).
+export function split_parts(crossings: SplitCrossing[]): SplitPart[] {
+  const parts: SplitPart[] = [];
+  for (let i = 0; i + 1 < crossings.length; i++) {
+    const patch = crossings[i].after;
+    if (patch !== null) parts.push({ patch, from: crossings[i], to: crossings[i + 1] });
+  }
+  return parts;
+}
+
+// Why the divide would refuse a part before looking at its pieces, with patch_divide's
+// own words; null when its two ends are on two places of its patch's border. Only these
+// two rules can be read before the points are pinned and the line is cut (step 5).
+export function split_part_refusal(tablet_document: TabletDocument, part: SplitPart): string | null {
+  const patch = tablet_document.patches.find((p) => p.id === part.patch);
+  if (patch === undefined) return "no such patch";
+  const from = part.from.border, to = part.to.border;
+  if (!border_place_is_on_patch_border(tablet_document, from, patch) || !border_place_is_on_patch_border(tablet_document, to, patch)) {
+    return "an end of the line is not on the patch's border";
+  }
+  if (from.kind === "line" && to.kind === "line" && from.stroke === to.stroke) return "both ends of the line are on one border line";
+  return null;
+}
+
 // For the step 4 report: how far the line's curve between two places on it is from a
 // patch's surface, the largest of `count` samples.
 export function line_part_distance_from_patch(

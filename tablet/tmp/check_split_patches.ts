@@ -3,7 +3,7 @@
 // Run from tablet/: npx tsx tmp/check_split_patches.ts
 import { StrokeId, add_straight_stroke, set_stroke_world_handle_offsets, stroke_by_id } from "../src/document";
 import { v3 } from "../src/math";
-import { SplitCrossing, on_surface_line_crossings } from "../src/patch_split";
+import { SplitCrossing, on_surface_line_crossings, split_part_refusal, split_parts } from "../src/patch_split";
 import { build_document, expect, finish } from "./merge_patches_test_documents";
 
 // Squares side by side along x, each 4 wide: square k is [4k, 4k + 4] x [0, 4].
@@ -106,6 +106,44 @@ function crossings_of(s: Squares, line: StrokeId): string[] {
   const crossings = on_surface_line_crossings(s.doc, id);
   expect("an end on a corner: the line's own vertex", crossings[0].border, { kind: "vertex", vertex: corner });
   expect("an end on a corner: all", crossings.map((c) => describe(s, c)), ["corner (0,0) ->0", "x=4 @ (4,2.4) 0>-"]);
+}
+
+{
+  // Q22 A: the U above dips into square 1 and back. Every crossing cuts; the dip's part has
+  // both ends on one border line and is refused, the two parts on square 0 are not.
+  const s = squares(2);
+  const line = on_surface_line(s, [2, 1], [2, 3]);
+  set_stroke_world_handle_offsets(stroke_by_id(s.doc, line), s.doc, { d0: v3(5, -2 / 3, 0), d3: v3(5, 2 / 3, 0) });
+  const parts = split_parts(on_surface_line_crossings(s.doc, line));
+  expect("a dip into the neighbour: the parts", parts.map((part) => `${s.doc.patches.findIndex((p) => p.id === part.patch)}: ${split_part_refusal(s.doc, part) ?? "ok"}`), [
+    "0: ok", "1: both ends of the line are on one border line", "0: ok",
+  ]);
+}
+
+{
+  // Q21 A: two patches that share no border line and lie over each other in a strip
+  // (square 1 starts at x = 3.5, a hair above square 0, as on the skull). The crossing is
+  // on square 0's own border only, so the part on square 1 is refused.
+  const built = build_document();
+  const names = new Map<StrokeId, string>();
+  const square = (x0: number, z: number, name: string) => {
+    const [a, b, c, d] = [built.point(x0, 0, z), built.point(x0 + 4, 0, z), built.point(x0 + 4, 4, z), built.point(x0, 4, z)];
+    const lines = [built.line(a, b), built.line(b, c), built.line(c, d), built.line(d, a)];
+    names.set(lines[1], `${name} right`);
+    names.set(lines[3], `${name} left`);
+    built.patch(lines);
+  };
+  square(0, 0, "square 0");
+  square(3.5, 0.001, "square 1");
+  const line = add_straight_stroke(built.doc, built.point(-1, 2), built.point(9, 2), "skull");
+  stroke_by_id(built.doc, line).on_surface = true;
+  const crossings = on_surface_line_crossings(built.doc, line);
+  expect("patches over each other: the crossings", crossings.map((c) => (c.border.kind === "line" ? `${names.get(c.border.stroke)} @ ${round(c.position.x)}` : "a corner")), [
+    "square 0 left @ 0", "square 0 right @ 4", "square 1 right @ 7.5",
+  ]);
+  expect("patches over each other: the parts", split_parts(crossings).map((part) => `${built.doc.patches.findIndex((p) => p.id === part.patch)}: ${split_part_refusal(built.doc, part) ?? "ok"}`), [
+    "0: ok", "1: an end of the line is not on the patch's border",
+  ]);
 }
 
 {

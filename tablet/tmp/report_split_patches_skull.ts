@@ -14,7 +14,9 @@ import {
 import { V3, v3, v3_length, v3_lerp, v3_scale, v3_sub, v3_add } from "../src/math";
 import { nearest_point_on_patch, patch_point, refit_on_surface_stroke_control_points, resolve_patch_fill } from "../src/patch";
 import { bend_line_onto_patch } from "../src/patch_divide";
-import { SplitCrossing, line_part_distance_from_patch, on_surface_line_crossings } from "../src/patch_split";
+import {
+  SplitCrossing, border_place_is_on_patch_border, border_place_position, line_part_distance_from_patch, on_surface_line_crossings, split_part_refusal, split_parts,
+} from "../src/patch_split";
 import { apply_document_state } from "../src/persistence";
 
 const path = `${homedir()}/4ed/code/tablet/documents/skull-zanatomy.json`;
@@ -70,6 +72,35 @@ function report(name: string, line: StrokeId): void {
     if (c.before === null || c.after === null) continue;
     const before = doc.patches.find((p) => p.id === c.before)!, after = doc.patches.find((p) => p.id === c.after)!;
     if (!before.strokes.some((s) => after.strokes.includes(s))) console.log(`  !! patches ${c.before} and ${c.after} share no line: stepped over?`);
+  }
+  // Step 4a: for each middle crossing, whether its border place is on both patches' own
+  // borders (Q21), and how far it is from each patch's surface (a space between two patches
+  // shows as both far, a strip on both as both near).
+  const patch_of = (id: number) => doc.patches.find((p) => p.id === id)!;
+  const off = (place: V3, patch: Patch): string => {
+    const nearest = nearest_point_on_patch(doc, patch, place);
+    return nearest === null ? "?" : `${((100 * v3_length(v3_sub(nearest.position, place))) / diagonal(patch)).toFixed(1)}%`;
+  };
+  for (const c of crossings) {
+    if (c.before === null || c.after === null) continue;
+    const place = border_place_position(doc, c.border);
+    const on = (id: number) => (border_place_is_on_patch_border(doc, c.border, patch_of(id)) ? "border" : "inside");
+    console.log(`  4a crossing ${c.before} > ${c.after}: on ${c.before}'s ${on(c.before)}, ${off(place, patch_of(c.before))} off it; on ${c.after}'s ${on(c.after)}, ${off(place, patch_of(c.after))} off it`);
+  }
+  // Step 4a: each part measured from the places where the points would be pinned (on the
+  // border lines), bent onto its patch (Q20 A), and whether the divide refuses it.
+  for (const part of split_parts(crossings)) {
+    const patch = patch_of(part.patch);
+    const size = diagonal(patch);
+    const from = border_place_position(doc, part.from.border), to = border_place_position(doc, part.to.border);
+    const refusal = split_part_refusal(doc, part);
+    const bent = add_straight_stroke(doc, add_vertex(doc, from, SKULL_BONE_ID), add_vertex(doc, to, SKULL_BONE_ID), patch_layer(patch, doc));
+    bend_line_onto_patch(doc, patch, bent);
+    const with_bend = line_part_distance_from_patch(doc, bent, patch, 0, 1, 32);
+    console.log(
+      `  4a part on patch ${patch.id} (diagonal ${size.toFixed(3)}): ends ${off(from, patch)} and ${off(to, patch)} off it; ` +
+      `bent part ${((100 * with_bend) / size).toFixed(1)}% off; ${refusal === null ? "divides" : `refused: ${refusal}`}`,
+    );
   }
   for (let i = 0; i + 1 < crossings.length; i++) {
     const from = crossings[i], to = crossings[i + 1];
