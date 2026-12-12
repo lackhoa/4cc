@@ -21,8 +21,7 @@ import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RA
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
 import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
-import { apply_split_patch, patch_divided_by_line } from "./patch_divide";
-import { apply_patch_close, patch_closed_by_line } from "./patch_close";
+import { apply_split_patch } from "./patch_divide";
 import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_merge";
 import { lines_between_patches, merge_patches_across_lines, merge_patches_refusal_reason, merge_two_patches_refusal_reason } from "./patch_merge";
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
@@ -2627,33 +2626,20 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const was_tap = pen_max_displacement_pixels < pen_tap_max_movement_pixels;
     if (!was_tap && line_state !== null) {
       const start_is_new_vertex = line_state.start_vertex === null;
-      const end_is_new_vertex = line_state.end_vertex === null;
-      // An end that landed on a point or a line (lines divide patches): it stays where
-      // it landed, so the mirrored document does not move it to the midline.
-      const has_snapped_end = line_state.start_host !== null || line_state.end_vertex !== null || line_state.end_host !== null
-        || (start_is_new_vertex === false && line_start_vertex === null);
-      const start_is_pinned = line_state.start_host !== null;
-      const end_is_pinned = line_state.end_host !== null;
-      // No joints on crossed borders any more (see lines_to_close_after_pen_up).
       // Every layer's vertices live on the skull bone until a mandible exists (Q15).
-      const pieces = line_pen_up(line_state, tablet_document, active_layer, SKULL_BONE_ID, []);
-      const stroke_id = pieces[0];
+      const stroke_id = line_pen_up(line_state, tablet_document, active_layer, SKULL_BONE_ID);
       // The vertices this line created get the remembered width; an existing vertex
-      // keeps its own, which the other lines ending there share. A pinned end takes its
-      // width from its host line, so it gets none of its own (the joints are all pinned
-      // or existing points).
-      const first_piece = stroke_by_id(tablet_document, stroke_id);
-      const last_piece = stroke_by_id(tablet_document, pieces[pieces.length - 1]);
-      if (start_is_new_vertex && !start_is_pinned) set_vertex_junction_value(tablet_document, first_piece.p0_vertex, "width", new_line_width);
-      if (end_is_new_vertex && !end_is_pinned) set_vertex_junction_value(tablet_document, last_piece.p3_vertex, "width", new_line_width);
-      if (tablet_document.is_mirrored_across_midline === true && !has_snapped_end && pieces.length === 1) {
+      // keeps its own, which the other lines ending there share.
+      const line = stroke_by_id(tablet_document, stroke_id);
+      if (start_is_new_vertex) set_vertex_junction_value(tablet_document, line.p0_vertex, "width", new_line_width);
+      set_vertex_junction_value(tablet_document, line.p3_vertex, "width", new_line_width);
+      if (tablet_document.is_mirrored_across_midline === true) {
         settle_new_line_in_mirrored_document(stroke_id, start_is_new_vertex);
       }
       select_stroke_by_tap(stroke_id, false);
       // The new line is selected on its stored side, wherever it was drawn.
       selection_is_on_mirrored_side = false;
-      pen_history_label = pieces.length === 1 ? `add line ${stroke_id}` : `add line ${pieces.join(", ")}`;
-      lines_to_close_after_pen_up = pieces;
+      pen_history_label = `add line ${stroke_id}`;
     }
     set_armed_tool(null); // also clears line_state
     update_preview_line();
@@ -3323,47 +3309,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     line_start_vertex = selected_vertex;
   });
 
-  // A line just drawn may close a patch (Q17, below). It no longer divides one: dividing
-  // is only the "split patches" button (plan-five-sided-patch-surface.md step 5; until then
-  // a line with both ends on one patch's border divided it, plan-shape-over-patches.md Q9).
+  // A line just drawn changes no patch: dividing is only the "split patches" button
+  // (plan-five-sided-patch-surface.md step 5). Until step 9 of that plan a drawn line could
+  // also close a patch (plan-shape-over-patches.md Q17, patch_close.ts, in git before it).
   // Since 2026-12-12 a dragged line's ends no longer snap onto points or lines under the
   // pen (Khoa: it snapped onto lines he could not see), and a drag across patches is no
   // longer cut at the borders it crosses; only a line started from a selected point begins on one.
-  let lines_to_close_after_pen_up: StrokeId[] = [];
-
-  // After the step that drew the line. A line with both ends on one patch's border is one
-  // the button would divide (patch_divided_by_line not null): it closes nothing.
-  function close_patch_after_new_line(): void {
-    const line_ids = lines_to_close_after_pen_up;
-    lines_to_close_after_pen_up = [];
-    const lines_to_close = line_ids.filter(
-      (line_id) => tablet_document.strokes.some((stroke) => stroke.id === line_id) && patch_divided_by_line(tablet_document, line_id) === null,
-    );
-    close_patch_by_new_lines(lines_to_close);
-  }
-  // A drawn line that closes a loop with an open border line makes a patch there (Q17), in
-  // a step of its own: one undo takes the patch away and keeps the line.
-  function close_patch_by_new_lines(line_ids: StrokeId[]): void {
-    let has_begun_step = false;
-    const made_patch_ids: Patch["id"][] = [];
-    let first_refusal: string | null = null;
-    for (const line_id of line_ids) {
-      if (!tablet_document.strokes.some((stroke) => stroke.id === line_id)) continue;
-      const close = patch_closed_by_line(tablet_document, line_id);
-      if (close === null) continue;
-      if ("reason" in close) {
-        first_refusal ??= close.reason;
-        continue;
-      }
-      if (!has_begun_step) {
-        begin_history_step(history, tablet_document);
-        has_begun_step = true;
-      }
-      made_patch_ids.push(apply_patch_close(tablet_document, close));
-    }
-    if (has_begun_step) end_edit_step(`close patch ${made_patch_ids.join(", ")}`);
-    if (first_refusal !== null && made_patch_ids.length === 0) show_change_notice(`no patch: ${first_refusal}`);
-  }
   // Merge (plan-merge-patches-and-one-word-merge.md): one button for the three merges,
   // whichever the selection is: two points, two lines, or two patches
   // (plan-select-and-merge-patches.md Q1).
@@ -4600,7 +4551,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       pen_orbit_last_screen = null;
       hover_screen = null; // nothing is hot while the pen is down
       if (armed_tool === "line") {
-        line_state = line_pen_down(tablet_document, camera, position, canvas, line_start_vertex, null);
+        line_state = line_pen_down(tablet_document, camera, position, canvas, line_start_vertex);
         update_preview_line();
       } else if (style_mode_is_on() && armed_tool === null) {
         // Style mode: a line under the pen becomes the selected line (unless it already
@@ -4666,7 +4617,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       }
       if (armed_tool === "line") {
         if (line_state !== null) {
-          line_pen_move(line_state, camera, position, canvas, tablet_document, null);
+          line_pen_move(line_state, camera, position, canvas);
           update_preview_line();
         }
       } else if (pen_orbit_last_screen !== null) {
@@ -4783,7 +4734,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       selected_vertex_drag_last_screen = null;
       hover_screen = position;
       end_edit_step(pen_history_label, pen_history_merge);
-      close_patch_after_new_line();
       // A loop paused by an edit plays again ANIMATION_RESUME_DELAY_MS after this.
       animation_playback_pen_or_slider_up(animation_playback, performance.now());
       request_render();
