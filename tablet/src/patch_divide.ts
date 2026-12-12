@@ -14,8 +14,8 @@
 // so it gets a surface. Five sides or more is refused until there is a surface for them
 // (Q10); two sides would be a lens along one side of the patch, refused too.
 
-import { Patch, PatchId, StrokeId, TabletDocument, VertexId, add_patch, drop_surface_pins_of_missing_patches, enforce_smooth_knots_of_stroke, set_stroke_world_handle_offsets, patch_layer, pin_by_vertex, store_patch_layer_unless_all_lines_are_on_it, stroke_by_id, vertex_position } from "./document";
-import { OrientedStroke, chain_into_loop, cut_loop_into_sides, patch_surface_grid, resolve_patch_fill, segment_lifted_onto_patch } from "./patch";
+import { Patch, PatchId, StrokeId, TabletDocument, VertexId, add_patch, add_straight_stroke, add_vertex, bezier_point, drop_surface_pins_of_missing_patches, enforce_smooth_knots_of_stroke, set_stroke_world_handle_offsets, patch_layer, pin_by_vertex, pin_vertex_to_stroke, store_patch_layer_unless_all_lines_are_on_it, stroke_by_id, stroke_control_points, vertex_by_id, vertex_position } from "./document";
+import { OrientedStroke, Side, chain_into_loop, cut_loop_into_sides, patch_surface_grid, resolve_patch_fill, segment_lifted_onto_patch, side_piece_at } from "./patch";
 import { V3, v3_add, v3_length, v3_lerp, v3_scale, v3_sub } from "./math";
 
 // Where an end of the line sits on the patch's loop: at the start of loop[index] (pin_t
@@ -144,15 +144,197 @@ export function patch_divided_by_line(tablet_document: TabletDocument, line_id: 
 // the patch with both of the line's ends on its border is replaced by its two pieces, and
 // the line is bent onto the surface the patch had (Q24 A). The line is a border now, so it
 // is no longer on surface. Changes nothing when refused.
+// A line from one side of a four-sided patch to the next side is divided with the added
+// line (step 7, Q5 B): three pieces, the three-sided one first.
 export function apply_split_patch(
   tablet_document: TabletDocument, line_id: StrokeId,
-): { patch: PatchId; pieces: [PatchId, PatchId] } | PatchDivideRefusal {
+): { patch: PatchId; pieces: PatchId[] } | PatchDivideRefusal {
   const divide = patch_divided_by_line(tablet_document, line_id);
-  if (divide === null) return { reason: "the line's ends are not on one patch's border" };
-  if ("reason" in divide) return divide;
-  delete stroke_by_id(tablet_document, line_id).on_surface;
-  const pieces = apply_patch_divide(tablet_document, divide);
-  return { patch: divide.patch.id, pieces };
+  if (divide !== null && !("reason" in divide)) {
+    delete stroke_by_id(tablet_document, line_id).on_surface;
+    const pieces = apply_patch_divide(tablet_document, divide);
+    return { patch: divide.patch.id, pieces };
+  }
+  const with_added = divide_with_added_line_by_line(tablet_document, line_id);
+  if (with_added !== null && !("reason" in with_added)) {
+    const made = make_divide_with_added_line(tablet_document, with_added.patch.id, line_id, with_added.added);
+    // The same steps on the copy succeeded (divide_with_added_line), so this one does too.
+    if ("reason" in made) throw new Error(`divide with an added line: ${made.reason}`);
+    return { patch: with_added.patch.id, pieces: made.pieces };
+  }
+  return with_added ?? divide ?? { reason: "the line's ends are not on one patch's border" };
+}
+
+// The patch a line divides with an added line, as patch_divided_by_line finds one for a
+// plain divide: the nearest to the line's middle when more than one would do.
+function divide_with_added_line_by_line(tablet_document: TabletDocument, line_id: StrokeId): DivideWithAddedLine | PatchDivideRefusal | null {
+  const line = stroke_by_id(tablet_document, line_id);
+  const middle = v3_lerp(vertex_position(tablet_document, line.p0_vertex), vertex_position(tablet_document, line.p3_vertex), 0.5);
+  let best: { divide: DivideWithAddedLine; distance: number } | null = null;
+  let refusal: PatchDivideRefusal | null = null;
+  for (const patch of tablet_document.patches) {
+    if (patch.strokes.includes(line_id)) continue;
+    const result = divide_with_added_line(tablet_document, patch, line_id);
+    if (result === null) continue;
+    if ("reason" in result) {
+      refusal ??= result;
+      continue;
+    }
+    const distance = distance_to_surface(tablet_document, patch, middle);
+    if (best === null || distance < best.distance) best = { divide: result, distance };
+  }
+  return best?.divide ?? refusal;
+}
+
+// The added line (plan-five-sided-patch-surface.md Q5 B, step 6). A line from one side of a
+// four-sided patch to the side next to it cuts off a corner and would leave a five-sided
+// piece. The app adds a second line instead: from the end of the drawn line that lies
+// farther from that corner, measured along the border, across to the opposite side, where
+// the old surface's grid line from that end arrives. Three pieces: three sides, four, four.
+// The far end is a point pinned on the border line there, or the knot already there.
+export type AddedLine = { start: VertexId; far: { stroke: StrokeId; t: number } | { vertex: VertexId } };
+
+// Where a vertex sits on a patch's sides: side `side`, side parameter u in [0, 1) as
+// side_point reads it (each piece of a side an equal share). u = 0 is the side's first
+// corner. Null when it is not on the border.
+function locate_on_sides(tablet_document: TabletDocument, sides: readonly Side[], vertex: VertexId): { side: number; u: number } | null {
+  for (let side = 0; side < sides.length; side++) {
+    const pieces = sides[side];
+    for (let index = 0; index < pieces.length; index++) {
+      if (pieces[index].start.vertex === vertex) return { side, u: index / pieces.length };
+    }
+  }
+  const pin = pin_by_vertex(tablet_document, vertex);
+  if (pin === null) return null;
+  for (let side = 0; side < sides.length; side++) {
+    const pieces = sides[side];
+    for (let index = 0; index < pieces.length; index++) {
+      const piece = pieces[index];
+      if (piece.stroke.id !== pin.host_stroke) continue;
+      const low = Math.min(piece.start.t, piece.end.t), high = Math.max(piece.start.t, piece.end.t);
+      if (!(pin.t > low && pin.t < high)) continue;
+      const local = (pin.t - piece.start.t) / (piece.end.t - piece.start.t);
+      return { side, u: (index + local) / pieces.length };
+    }
+  }
+  return null;
+}
+
+// Length along a side from side parameter u0 to u1, by sampling.
+function side_length_between(tablet_document: TabletDocument, side: Side, u0: number, u1: number): number {
+  const samples = 32;
+  let total = 0;
+  let previous: V3 | null = null;
+  for (let i = 0; i <= samples; i++) {
+    const { oriented, t } = side_piece_at(side, u0 + ((u1 - u0) * i) / samples);
+    const point = bezier_point(stroke_control_points(oriented.stroke, tablet_document), t);
+    if (previous !== null) total += v3_length(v3_sub(point, previous));
+    previous = point;
+  }
+  return total;
+}
+
+// The added line for `line_id` across `patch`, or null when the divide needs none: the
+// patch has not four sides, an end is at a corner, or the ends are not on sides next to
+// each other. Changes nothing.
+export function added_line_of_divide(tablet_document: TabletDocument, patch: Patch, line_id: StrokeId): AddedLine | null {
+  const loop = chain_into_loop(patch.strokes.map((id) => stroke_by_id(tablet_document, id)), tablet_document);
+  if (loop === null) return null;
+  const sides = cut_loop_into_sides(loop, tablet_document);
+  if (sides === null || sides.length !== 4) return null;
+  const line = stroke_by_id(tablet_document, line_id);
+  const ends = [line.p0_vertex, line.p3_vertex].map((vertex) => ({ vertex, at: locate_on_sides(tablet_document, sides, vertex) }));
+  if (ends.some((end) => end.at === null || end.at.u === 0)) return null;
+  const [a, b] = ends as { vertex: VertexId; at: { side: number; u: number } }[];
+  // The corner cut off is where the first side (in the loop's order) ends and the next begins.
+  let before: typeof a, after: typeof a;
+  if (b.at.side === (a.at.side + 1) % 4) [before, after] = [a, b];
+  else if (a.at.side === (b.at.side + 1) % 4) [before, after] = [b, a];
+  else return null;
+  const before_distance = side_length_between(tablet_document, sides[before.at.side], before.at.u, 1);
+  const after_distance = side_length_between(tablet_document, sides[after.at.side], 0, after.at.u);
+  // Equal: the line's first end, so the choice does not depend on the loop's start.
+  const start = before_distance > after_distance || (before_distance === after_distance && before === a) ? before : after;
+  // The grid line u = const (or v = const) of the four-sided fill runs from side k at u to
+  // the opposite side at 1 - u (fill_surface_function reads sides 2 and 3 backwards).
+  const opposite = sides[(start.at.side + 2) % 4];
+  const scaled = (1 - start.at.u) * opposite.length;
+  const index = Math.min(Math.floor(scaled), opposite.length - 1);
+  const local = scaled - index;
+  const piece = opposite[index];
+  if (local < 1e-9) return { start: start.vertex, far: { vertex: piece.start.vertex } };
+  return { start: start.vertex, far: { stroke: piece.stroke.id, t: piece.start.t + (piece.end.t - piece.start.t) * local } };
+}
+
+// The divide with the added line, made in `tablet_document`: the added line is made, both
+// lines are bent onto the patch's surface, the patch is divided by the added line, and the
+// piece the drawn line crosses by the drawn line. Pieces: the three-sided one, the
+// four-sided one beside it, the other four-sided one. Leaves the document half done when
+// refused: run it on a copy first (divide_with_added_line).
+function make_divide_with_added_line(
+  tablet_document: TabletDocument, patch_id: PatchId, line_id: StrokeId, added: AddedLine,
+): { pieces: [PatchId, PatchId, PatchId]; added_line: StrokeId } | PatchDivideRefusal {
+  const patch = tablet_document.patches.find((p) => p.id === patch_id)!;
+  const line = stroke_by_id(tablet_document, line_id);
+  let far: VertexId;
+  if ("vertex" in added.far) far = added.far.vertex;
+  else {
+    const host = stroke_by_id(tablet_document, added.far.stroke);
+    far = add_vertex(tablet_document, bezier_point(stroke_control_points(host, tablet_document), added.far.t), vertex_by_id(tablet_document, added.start).bone_id);
+    pin_vertex_to_stroke(tablet_document, far, host.id);
+  }
+  // The drawn line's layer and style.
+  const added_line = add_straight_stroke(tablet_document, added.start, far, line.layer);
+  const made = stroke_by_id(tablet_document, added_line);
+  made.has_one_handle = line.has_one_handle;
+  if (line.line_color !== undefined) made.line_color = { ...line.line_color };
+  if (line.is_one_sided === true) made.is_one_sided = true;
+  if (line.is_inhibited === true) made.is_inhibited = true;
+  if (line.width_middle_offsets !== undefined) made.width_middle_offsets = [...line.width_middle_offsets];
+  if (line.fade_middle_offsets !== undefined) made.fade_middle_offsets = [...line.fade_middle_offsets];
+  const first = patch_divide(tablet_document, patch, added_line);
+  if ("reason" in first) return { reason: `the added line: ${first.reason}` };
+  bend_line_onto_patch(tablet_document, patch, added_line);
+  bend_line_onto_patch(tablet_document, patch, line_id);
+  delete line.on_surface;
+  const halves = apply_patch_divide(tablet_document, first, false);
+  for (let i = 0; i < 2; i++) {
+    const half = tablet_document.patches.find((p) => p.id === halves[i])!;
+    const second = patch_divide(tablet_document, half, line_id);
+    if ("reason" in second) continue;
+    const [one, two] = apply_patch_divide(tablet_document, second, false);
+    const sides_of = (id: PatchId) => {
+      const loop = chain_into_loop(tablet_document.patches.find((p) => p.id === id)!.strokes.map((s) => stroke_by_id(tablet_document, s)), tablet_document);
+      return loop === null ? 0 : cut_loop_into_sides(loop, tablet_document)?.length ?? 0;
+    };
+    const [three_sided, beside] = sides_of(one) === 3 ? [one, two] : [two, one];
+    return { pieces: [three_sided, beside, halves[1 - i]], added_line };
+  }
+  return { reason: "the line divides neither half the added line makes" };
+}
+
+// `sides`: each piece's number of sides, read on the copy (the added line is not in the
+// document yet, so its pieces cannot be read there).
+export type DivideWithAddedLine = { patch: Patch; line: StrokeId; added: AddedLine; pieces: [StrokeId[], StrokeId[], StrokeId[]]; sides: number[] };
+
+// How the divide with the added line would come out, worked out on a copy of the
+// document: the pieces' lines (the added line's id is the next stroke id). Null when the
+// divide needs no added line. Changes nothing.
+export function divide_with_added_line(tablet_document: TabletDocument, patch: Patch, line_id: StrokeId): DivideWithAddedLine | PatchDivideRefusal | null {
+  const added = added_line_of_divide(tablet_document, patch, line_id);
+  if (added === null) return null;
+  const copy = JSON.parse(JSON.stringify(tablet_document)) as TabletDocument;
+  const made = make_divide_with_added_line(copy, patch.id, line_id, added);
+  if ("reason" in made) return made;
+  const strokes_of = (id: PatchId) => copy.patches.find((p) => p.id === id)!.strokes.slice();
+  const sides: number[] = [];
+  for (const id of made.pieces) {
+    const piece = copy.patches.find((p) => p.id === id)!;
+    if (resolve_patch_fill(piece, copy) === null) return { reason: "a piece would get no surface" };
+    const loop = chain_into_loop(piece.strokes.map((s) => stroke_by_id(copy, s)), copy);
+    sides.push(loop === null ? 0 : cut_loop_into_sides(loop, copy)?.length ?? 0);
+  }
+  return { patch, line: line_id, added, pieces: [strokes_of(made.pieces[0]), strokes_of(made.pieces[1]), strokes_of(made.pieces[2])], sides };
 }
 
 function distance_to_surface(tablet_document: TabletDocument, patch: Patch, point: V3): number {
@@ -166,9 +348,11 @@ function distance_to_surface(tablet_document: TabletDocument, patch: Patch, poin
 // Replace the patch by its two pieces, in its place in the document. Both pieces take its
 // layer, flat colour, one-sided flag and bone flags (Q9). A vertex held on its surface is
 // let go where it is, as when a patch is deleted. Returns the pieces' ids.
-export function apply_patch_divide(tablet_document: TabletDocument, divide: PatchDivide): [PatchId, PatchId] {
+// `bend` false: the line is already bent (the divide with an added line bends both lines
+// onto the patch the press found, before its two divides).
+export function apply_patch_divide(tablet_document: TabletDocument, divide: PatchDivide, bend = true): [PatchId, PatchId] {
   const old = divide.patch;
-  bend_line_onto_patch(tablet_document, old, divide.line);
+  if (bend) bend_line_onto_patch(tablet_document, old, divide.line);
   const layer = patch_layer(old, tablet_document);
   const ids: PatchId[] = [];
   const made: Patch[] = [];

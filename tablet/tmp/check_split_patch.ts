@@ -5,6 +5,7 @@ import { StrokeId, TabletDocument, VertexId, add_straight_stroke, pin_vertex_to_
 import { begin_history_step, create_history_state, end_history_step, redo, undo } from "../src/history";
 import { resolve_patch_fill } from "../src/patch";
 import { apply_split_patch } from "../src/patch_divide";
+import { merge_patches_across_lines } from "../src/patch_merge";
 import { build_document, expect, expect_true, finish } from "./merge_patches_test_documents";
 
 // The square [0, 4] x [0, 4], sides ab (bottom), bc (right), cd (top), da (left).
@@ -63,14 +64,41 @@ const all_filled = (doc: TabletDocument) => doc.patches.every((p) => resolve_pat
 }
 
 {
-  // Pinned on the bottom side and the right side: one piece would have five sides. Refused
-  // today, with the divide's own reason (steps 6 to 8 change this).
+  // Pinned on the bottom side and the right side: one piece would have five sides, so the
+  // press adds a line from the bottom end up to the top side (step 7, Q5 B): three
+  // patches in the old one's place, one undo step. A neighbour above the top side keeps
+  // its lines.
   const s = square();
-  const line = add_straight_stroke(s.doc, s.pinned(3, 0, s.ab), s.pinned(4, 1, s.bc), "skull");
+  const e = s.built.point(4, 8), f = s.built.point(0, 8);
+  const c = stroke_by_id(s.doc, s.cd).p0_vertex, d = stroke_by_id(s.doc, s.cd).p3_vertex;
+  const ce = s.built.line(c, e), ef = s.built.line(e, f), fd = s.built.line(f, d);
+  s.built.patch([s.cd, ce, ef, fd]);
+  const neighbour_json = JSON.stringify(s.doc.patches[1]);
+  const old_id = s.doc.patches[0].id;
+  const line = add_straight_stroke(s.doc, s.pinned(2, 0, s.ab), s.pinned(4, 1, s.bc), "skull");
+  const strokes_before = s.doc.strokes.length;
+  const history = create_history_state();
   const before_json = JSON.stringify(s.doc);
+  begin_history_step(history, s.doc);
   const result = apply_split_patch(s.doc, line);
-  expect_true("to the next side: refused with the divide's reason", "reason" in result && result.reason.includes("five or more sides"));
-  expect_true("to the next side: nothing changes", JSON.stringify(s.doc) === before_json);
+  end_history_step(history, s.doc, "split patches");
+  const after_json = JSON.stringify(s.doc);
+  expect_true("to the next side: divided", !("reason" in result));
+  expect("to the next side: three pieces", "reason" in result ? null : result.pieces.length, 3);
+  expect("to the next side: one more line", s.doc.strokes.length, strokes_before + 1);
+  expect("to the next side: patches", s.doc.patches.length, 4);
+  expect_true("to the next side: the old patch is gone", !s.doc.patches.some((p) => p.id === old_id));
+  expect_true("to the next side: all filled", all_filled(s.doc));
+  expect_true("to the next side: the neighbour is unchanged", s.doc.patches.some((p) => JSON.stringify(p) === neighbour_json));
+  undo(history, s.doc);
+  expect_true("to the next side: one undo gives back the document exactly", JSON.stringify(s.doc) === before_json);
+  redo(history, s.doc);
+  expect_true("to the next side: redo gives back the split", JSON.stringify(s.doc) === after_json);
+  // Deleting the added line as the app's delete does (merge_patches_across_lines when it
+  // is allowed): record what comes out.
+  const added = s.doc.strokes[s.doc.strokes.length - 1].id;
+  const merged = merge_patches_across_lines(s.doc, [added]);
+  console.log(`     delete the added line: ${merged === null ? "merge refused" : `merged; patches ${s.doc.patches.length}, sides ${s.doc.patches.map((p) => p.strokes.length).join(" ")}, all filled ${all_filled(s.doc)}`}`);
 }
 
 finish();
