@@ -3,9 +3,12 @@
 // "split patches" button (step 5) pins, cuts and divides at the places found here.
 // No camera is used: everything is worked out on the surfaces.
 
-import { Patch, PatchId, StrokeId, TabletDocument, VertexId, bezier_point, nearest_point_on_stroke_world, pin_by_vertex, pins_on_stroke, stroke_by_id, stroke_control_points, vertex_position } from "./document";
+import { Patch, PatchId, StrokeId, TabletDocument, VertexId, add_vertex, bezier_point, nearest_point_on_stroke_world, pin_by_vertex, pins_on_stroke, split_stroke, stroke_by_id, stroke_control_points, unpin_vertices, vertex_by_id, vertex_position } from "./document";
+import { merge_vertex_into, vertex_can_merge_into } from "./edit_mode";
 import { V3, v3_length, v3_sub } from "./math";
 import { layer_surfaces, nearest_layer_surface_point, nearest_point_on_patch, patch_point } from "./patch";
+import { apply_patch_divide, patch_divide } from "./patch_divide";
+import { stroke_length_fraction_at } from "./ribbon";
 
 // A place on a patch border: a vertex that is there already (a corner of a border, a point
 // pinned on a border line, or the line's own end when it is one of those), or a place on a
@@ -39,6 +42,9 @@ const SPLIT_SNAP_T = 0.02;
 const SPLIT_SNAP_PIN_T = 0.02;
 // (u, v) closer than this to 0 or 1 is on the rim (nearest_on_surface clamps to exactly 0 or 1).
 const RIM_EPSILON = 1e-9;
+// A crossing this close to an end of the line, in t, is at that end: split_stroke cuts no
+// closer (document.ts SPLIT_MIN_T_FROM_ENDS), so the end itself is moved there.
+const SPLIT_END_T = 0.02;
 
 type Sample = { t: number; patch: Patch | null; u: number; v: number; position: V3; on_rim: boolean };
 
@@ -226,4 +232,109 @@ export function line_part_distance_from_patch(
     if (nearest !== null) largest = Math.max(largest, v3_length(v3_sub(nearest.position, point)));
   }
   return largest;
+}
+
+// What a press of "split patches" did: the patches divided (each old id with its two new
+// ones) and, per refused part, its patch and why.
+export type SplitPatchesResult = {
+  divided: { patch: PatchId; into: [PatchId, PatchId] }[];
+  refused: { patch: PatchId; reason: string }[];
+};
+
+// The "split patches" button on an on-surface line (plan-five-sided-patch-surface.md step 5):
+// a point is pinned on the border at each crossing, the line is cut there, an end inside a
+// patch is moved straight on to the border (Q15 A), the pieces are no longer on surface, and
+// each part divides its patch (patch_divide.ts, which bends it first, Q20 A). A refused part
+// divides nothing; the others still divide. The caller makes this one undo step. Null when
+// the line lies on no patch: nothing is changed then.
+export function apply_split_patches(tablet_document: TabletDocument, line_id: StrokeId): SplitPatchesResult | null {
+  const crossings = on_surface_line_crossings(tablet_document, line_id);
+  const parts = split_parts(crossings);
+  if (parts.length === 0) return null;
+  const line = stroke_by_id(tablet_document, line_id);
+
+  // 1. A vertex on the border at each crossing: the one there already, or a new point
+  // pinned on the border line (one pin per point: two crossings at one place share it).
+  const made_pins = new Map<string, VertexId>();
+  const border_vertex = (place: BorderPlace, position: V3): VertexId => {
+    if (place.kind === "vertex") return place.vertex;
+    const key = `${place.stroke}:${place.t}`;
+    const made = made_pins.get(key);
+    if (made !== undefined) return made;
+    const host = stroke_by_id(tablet_document, place.stroke);
+    const vertex = add_vertex(tablet_document, position, vertex_by_id(tablet_document, host.p0_vertex).bone_id);
+    tablet_document.vertex_pins.push({ vertex, host_stroke: place.stroke, t: place.t });
+    made_pins.set(key, vertex);
+    return vertex;
+  };
+  const vertices = crossings.map((crossing) => border_vertex(crossing.border, border_place_position(tablet_document, crossing.border)));
+
+  // 2. Cut the line at each crossing, from the last one back, so the line keeps [0, t] and
+  // each cut's t is read on what is left. A crossing at an end of the line (closer than
+  // split_stroke cuts) is not cut: the line's end itself is moved there (step 3).
+  const piece_from = new Map<number, StrokeId>(); // crossing index -> the piece starting there
+  let left_until = 1; // the original line's t where what is left of `line_id` ends
+  for (let i = crossings.length - 1; i >= 0; i--) {
+    const t = crossings[i].line_t;
+    if (t < SPLIT_END_T || t > 1 - SPLIT_END_T) continue;
+    const local_t = t / left_until;
+    const cut_fraction = stroke_length_fraction_at(line, tablet_document, local_t);
+    const knot = split_stroke(tablet_document, line_id, local_t, null, cut_fraction);
+    if (knot === null) continue; // too near the last cut: the parts around it stay one piece
+    const new_piece = tablet_document.strokes.find((stroke) => stroke.p0_vertex === knot && stroke.id !== line_id)!.id;
+    piece_from.set(i, new_piece);
+    left_until = t;
+    // The cut's point is the border's point.
+    if (vertex_can_merge_into(tablet_document, knot, vertices[i])) merge_vertex_into(tablet_document, knot, vertices[i]);
+  }
+  // 3. An end of the line at a crossing: moved on to the border point (Q15 A for an end
+  // inside a patch; an end held on the rim is pinned on its border line instead).
+  const end_vertex_at = (i: number, end_vertex: VertexId): void => {
+    if (end_vertex === vertices[i]) return;
+    unpin_vertices(tablet_document, [end_vertex]);
+    if (vertex_can_merge_into(tablet_document, end_vertex, vertices[i])) merge_vertex_into(tablet_document, end_vertex, vertices[i]);
+  };
+  const first = crossings[0], last = crossings[crossings.length - 1];
+  if (first.line_t < SPLIT_END_T) end_vertex_at(0, line.p0_vertex);
+  // The piece at the end of the line, after all cuts: the last cut's piece, or the line.
+  let end_piece: StrokeId = line_id;
+  for (const [, piece] of [...piece_from.entries()].sort((a, b) => a[0] - b[0])) end_piece = piece;
+  if (last.line_t > 1 - SPLIT_END_T) end_vertex_at(crossings.length - 1, stroke_by_id(tablet_document, end_piece).p3_vertex);
+
+  // 4. The pieces are lines of their own now, off the surface.
+  delete line.on_surface;
+  for (const piece of piece_from.values()) delete stroke_by_id(tablet_document, piece).on_surface;
+
+  // 5. Each part divides its patch. A patch divided by an earlier part of this line (the
+  // line dips out and back in, Q22 A) is looked for among its two pieces.
+  const result: SplitPatchesResult = { divided: [], refused: [] };
+  const divided_into = new Map<PatchId, PatchId[]>();
+  const current_patches = (id: PatchId): PatchId[] => {
+    const into = divided_into.get(id);
+    return into === undefined ? [id] : into.flatMap(current_patches);
+  };
+  parts.forEach((part) => {
+    const index = crossings.indexOf(part.from);
+    const piece = index === 0 && !piece_from.has(0) ? line_id : piece_from.get(index);
+    if (piece === undefined) {
+      result.refused.push({ patch: part.patch, reason: "the line could not be cut there" });
+      return;
+    }
+    let first_reason: string | null = null;
+    for (const patch_id of current_patches(part.patch)) {
+      const patch = tablet_document.patches.find((p) => p.id === patch_id);
+      if (patch === undefined) continue;
+      const divide = patch_divide(tablet_document, patch, piece);
+      if ("reason" in divide) {
+        first_reason ??= divide.reason;
+        continue;
+      }
+      const into = apply_patch_divide(tablet_document, divide);
+      divided_into.set(patch_id, into);
+      result.divided.push({ patch: patch_id, into });
+      return;
+    }
+    result.refused.push({ patch: part.patch, reason: first_reason ?? "no such patch" });
+  });
+  return result;
 }

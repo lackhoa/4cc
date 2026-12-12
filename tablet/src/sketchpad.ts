@@ -21,8 +21,8 @@ import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RA
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
 import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
-import { apply_patch_divide, patch_divided_by_line } from "./patch_divide";
-import { BorderPlace, on_surface_line_crossings, split_part_refusal, split_parts } from "./patch_split";
+import { patch_divided_by_line } from "./patch_divide";
+import { BorderPlace, apply_split_patches, on_surface_line_crossings, split_part_refusal, split_parts } from "./patch_split";
 import { apply_patch_close, patch_closed_by_line } from "./patch_close";
 import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_merge";
 import { lines_between_patches, merge_patches_across_lines, merge_patches_refusal_reason, merge_two_patches_refusal_reason } from "./patch_merge";
@@ -2630,7 +2630,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         || (start_is_new_vertex === false && line_start_vertex === null);
       const start_is_pinned = line_state.start_host !== null;
       const end_is_pinned = line_state.end_host !== null;
-      // No joints on crossed borders any more (see lines_to_divide_after_pen_up).
+      // No joints on crossed borders any more (see lines_to_close_after_pen_up).
       // Every layer's vertices live on the skull bone until a mandible exists (Q15).
       const pieces = line_pen_up(line_state, tablet_document, active_layer, SKULL_BONE_ID, []);
       const stroke_id = pieces[0];
@@ -2649,7 +2649,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       // The new line is selected on its stored side, wherever it was drawn.
       selection_is_on_mirrored_side = false;
       pen_history_label = pieces.length === 1 ? `add line ${stroke_id}` : `add line ${pieces.join(", ")}`;
-      lines_to_divide_after_pen_up = pieces;
+      lines_to_close_after_pen_up = pieces;
     }
     set_armed_tool(null); // also clears line_state
     update_preview_line();
@@ -2934,6 +2934,35 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     end_edit_step(`${turn_on ? "set" : "clear"} on surface strokes ${strokes.join(" ")}`);
     request_render();
   });
+  const split_patches_button = document.getElementById("split_patches_button") as HTMLButtonElement;
+  // The selected on-surface lines divide the patches they lie on, in one undo step
+  // (plan-five-sided-patch-surface.md step 5, patch_split.ts apply_split_patches). A
+  // refused part divides nothing; the others still divide, and the first refusal is shown.
+  function selected_on_surface_lines(): StrokeId[] {
+    return selected_strokes().filter((id) => stroke_by_id(tablet_document, id).on_surface === true);
+  }
+  function split_patches_of_selected_lines(): void {
+    const lines = selected_on_surface_lines().filter((id) => split_parts(on_surface_line_crossings(tablet_document, id)).length > 0);
+    if (lines.length === 0) {
+      show_change_notice("no split: the line lies on no patch");
+      return;
+    }
+    reset_blink_before_edit();
+    begin_history_step(history, tablet_document);
+    const divided: Patch["id"][] = [];
+    let first_refusal: string | null = null;
+    for (const line_id of lines) {
+      if (!tablet_document.strokes.some((stroke) => stroke.id === line_id)) continue;
+      const result = apply_split_patches(tablet_document, line_id);
+      if (result === null) continue;
+      for (const { patch } of result.divided) divided.push(patch);
+      if (result.refused.length > 0) first_refusal ??= result.refused[0].reason;
+    }
+    end_edit_step(`split patches ${divided.join(", ")} by lines ${lines.join(" ")}`);
+    if (first_refusal !== null) show_change_notice(`no split: ${first_refusal}`);
+    request_render();
+  }
+  split_patches_button.addEventListener("click", split_patches_of_selected_lines);
   const one_handle_button = document.getElementById("one_handle_button") as HTMLButtonElement;
   // Like the on surface button: it switches the selected lines between one handle and
   // two (all to the opposite of the primary's) and is lit by the primary's flag.
@@ -3283,45 +3312,22 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     line_start_vertex = selected_vertex;
   });
 
-  // A line just drawn with both ends on one patch's border divides that patch, as an undo
-  // step of its own after the line's (plan-shape-over-patches.md Q9). Since 2026-12-12 a
-  // dragged line's ends no longer snap onto points or lines under the pen (Khoa: it
-  // snapped onto lines he could not see), and a drag across patches is no longer cut at
-  // the borders it crosses; only a line started from a selected point begins on one.
-  let lines_to_divide_after_pen_up: StrokeId[] = [];
+  // A line just drawn may close a patch (Q17, below). It no longer divides one: dividing
+  // is only the "split patches" button (plan-five-sided-patch-surface.md step 5; until then
+  // a line with both ends on one patch's border divided it, plan-shape-over-patches.md Q9).
+  // Since 2026-12-12 a dragged line's ends no longer snap onto points or lines under the
+  // pen (Khoa: it snapped onto lines he could not see), and a drag across patches is no
+  // longer cut at the borders it crosses; only a line started from a selected point begins on one.
+  let lines_to_close_after_pen_up: StrokeId[] = [];
 
-  // After the step that drew the line (Q9): the divide is its own step, so one undo takes
-  // back the divide and keeps the line. A refusal leaves the line and says why. With
-  // several pieces, each divides its patch in turn, in one step; a piece that is refused
-  // leaves its patch whole, and the notice names the first refusal.
-  function divide_patch_by_new_line(): void {
-    const line_ids = lines_to_divide_after_pen_up;
-    lines_to_divide_after_pen_up = [];
-    let has_begun_step = false;
-    const divided_patch_ids: Patch["id"][] = [];
-    let first_refusal: string | null = null;
-    // Lines with no patch border at both ends: they may close a loop instead (Q17).
-    const lines_to_close: StrokeId[] = [];
-    for (const line_id of line_ids) {
-      if (!tablet_document.strokes.some((stroke) => stroke.id === line_id)) continue;
-      const divide = patch_divided_by_line(tablet_document, line_id);
-      if (divide === null) {
-        lines_to_close.push(line_id);
-        continue;
-      }
-      if ("reason" in divide) {
-        if (first_refusal === null) first_refusal = divide.reason;
-        continue;
-      }
-      if (!has_begun_step) {
-        begin_history_step(history, tablet_document);
-        has_begun_step = true;
-      }
-      divided_patch_ids.push(divide.patch.id);
-      apply_patch_divide(tablet_document, divide);
-    }
-    if (has_begun_step) end_edit_step(`divide patch ${divided_patch_ids.join(", ")}`);
-    if (first_refusal !== null) show_change_notice(`no divide: ${first_refusal}`);
+  // After the step that drew the line. A line with both ends on one patch's border is one
+  // the button would divide (patch_divided_by_line not null): it closes nothing.
+  function close_patch_after_new_line(): void {
+    const line_ids = lines_to_close_after_pen_up;
+    lines_to_close_after_pen_up = [];
+    const lines_to_close = line_ids.filter(
+      (line_id) => tablet_document.strokes.some((stroke) => stroke.id === line_id) && patch_divided_by_line(tablet_document, line_id) === null,
+    );
     close_patch_by_new_lines(lines_to_close);
   }
   // A drawn line that closes a loop with an open border line makes a patch there (Q17), in
@@ -4766,7 +4772,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       selected_vertex_drag_last_screen = null;
       hover_screen = position;
       end_edit_step(pen_history_label, pen_history_merge);
-      divide_patch_by_new_line();
+      close_patch_after_new_line();
       // A loop paused by an edit plays again ANIMATION_RESUME_DELAY_MS after this.
       animation_playback_pen_or_slider_up(animation_playback, performance.now());
       request_render();
@@ -4935,6 +4941,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_button_availability(patch_button, selected_strokes().length >= 2, null);
     set_button_availability(midline_button, line_or_vertex_selected, null);
     set_button_availability(on_surface_button, edit_state !== null, null);
+    set_button_availability(split_patches_button, selected_on_surface_lines().length > 0, null);
     set_button_availability(one_handle_button, edit_state !== null, null);
     set_button_availability(duplicate_button, edit_state !== null, null);
     set_button_availability(always_drawn_button, edit_state !== null, null);
