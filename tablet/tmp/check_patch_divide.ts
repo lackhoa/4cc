@@ -6,6 +6,7 @@ import { chain_into_loop, cut_loop_into_sides, patch_surface_grid, resolve_patch
 import { apply_patch_divide, patch_divide, patch_divided_by_line } from "../src/patch_divide";
 import { build_document, expect, expect_true, finish } from "./merge_patches_test_documents";
 import { stroke_by_id } from "../src/document";
+import { begin_history_step, create_history_state, end_history_step, undo } from "../src/history";
 
 // A 4 by 4 square a b c d, counter-clockwise from the origin, one patch on it.
 function square() {
@@ -136,6 +137,28 @@ function sorted(ids: number[]): number[] {
   const ac = s.built.line(s.a, s.c);
   s.doc.patches[0].strokes.push(ac);
   expect("own line: refused", (() => { const r = patch_divide(s.doc, s.doc.patches[0], ac); return "reason" in r ? r.reason : "ok"; })(), "the line is already on the patch's border");
+}
+
+// 9. Undo (Q9): drawing the line is one step and the divide its own step after it, so one
+// undo gives back the one patch with the line still there, and a second undo takes the
+// line away.
+{
+  const s = square();
+  const history = create_history_state();
+  const e = s.pinned(2, 0, s.ab), f = s.pinned(2, 4, s.cd);
+  begin_history_step(history, s.doc);
+  const ef = s.built.line(e, f);
+  end_history_step(history, s.doc, "draw line");
+  begin_history_step(history, s.doc);
+  const divide = patch_divided_by_line(s.doc, ef);
+  if (divide !== null && !("reason" in divide)) apply_patch_divide(s.doc, divide);
+  end_history_step(history, s.doc, "divide patch");
+  expect("undo: after divide", s.doc.patches.length, 2);
+  undo(history, s.doc);
+  expect("undo: once, patches", s.doc.patches.map((p) => sorted(p.strokes)), [sorted([s.ab, s.bc, s.cd, s.da])]);
+  expect_true("undo: once, line kept", s.doc.strokes.some((stroke) => stroke.id === ef));
+  undo(history, s.doc);
+  expect_true("undo: twice, line gone", !s.doc.strokes.some((stroke) => stroke.id === ef));
 }
 
 finish();
