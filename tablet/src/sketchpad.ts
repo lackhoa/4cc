@@ -4889,7 +4889,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const two_lines_selected = single_extra_stroke() !== null;
 
     let delete_lock_reason: string | null = null;
-    if (selected_patch === null && selected_vertex === null && timed("buttons.lock.delete_is_locked", delete_is_locked)) {
+    // Lines whose delete joins their patches (Q16) are not locked: nothing is lost.
+    if (selected_patch === null && selected_vertex === null && timed("buttons.lock.delete_is_locked", delete_is_locked)
+      && edit_state !== null && selected_merge_patches_refusal_reason() !== null) {
       delete_lock_reason = `the selected line bounds ${patches_label(patch_ids_deleted_with_selected_strokes())}: del asks, then deletes that too`;
     }
     if (selected_patch === null && selected_vertex !== null) {
@@ -4977,6 +4979,26 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     if (edit_state === null) return;
     const deleted_strokes = selected_strokes();
+    // Lines between two patches (plan-shape-over-patches.md Q16): the two patches beside
+    // each become one again, as "merge patches" does, when the joined border gives a
+    // surface. Otherwise (a line with a patch on one side only, a refused merge) as before.
+    if (selected_merge_patches_refusal_reason() === null) {
+      reset_blink_before_edit();
+      begin_history_step(history, tablet_document);
+      const merged = merge_patches_across_lines(tablet_document, deleted_strokes);
+      end_edit_step(`delete strokes [${deleted_strokes.join(" ")}], joining patches`);
+      if (merged !== null) {
+        edit_state = null;
+        extra_selection = [];
+        selected_vertex = null;
+        extra_vertex = null;
+        selected_patch = null;
+        extra_patch = null;
+        set_armed_tool(null);
+        request_render();
+        return;
+      }
+    }
     if (delete_is_locked()) {
       const line_label = deleted_strokes.length === 1 ? `Line ${deleted_strokes[0]} bounds` : `Lines ${deleted_strokes.join(", ")} bound`;
       if (!window.confirm(`${line_label} ${patches_label(patch_ids_deleted_with_selected_strokes())}. Delete that too? (undo brings it back)`)) return;

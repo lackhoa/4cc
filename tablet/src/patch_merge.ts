@@ -207,6 +207,17 @@ export function merge_patches_across_lines_unchecked(tablet_document: TabletDocu
   // No patch lists these lines any more, so delete_stroke removes the line alone (its
   // knots go with it, and an end vertex no line uses any more).
   for (const line_id of lines) delete_stroke(tablet_document, line_id);
+  // An end of a removed line that was pinned on another line (where a drawn line divided a
+  // patch, plan-shape-over-patches.md Q16) and that no line ends at any more goes too: else
+  // it would ride its host line as a stray point. A named point (a landmark) stays.
+  const stray_pinned_ends = removed_line_end_vertices.filter((vertex) =>
+    pin_by_vertex(tablet_document, vertex) !== null
+    && !tablet_document.strokes.some((stroke) => stroke.p0_vertex === vertex || stroke.p3_vertex === vertex)
+    && tablet_document.vertices.find((candidate) => candidate.id === vertex)?.name === undefined);
+  if (stray_pinned_ends.length > 0) {
+    tablet_document.vertex_pins = tablet_document.vertex_pins.filter((pin) => !stray_pinned_ends.includes(pin.vertex));
+    garbage_collect_vertices(tablet_document);
+  }
   return { merged_patch_ids, merged_from, removed_line_end_vertices, merged_lines: [] };
 }
 

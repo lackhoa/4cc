@@ -4,6 +4,7 @@
 import { StrokeId, TabletDocument, VertexId, pin_vertex_to_stroke } from "../src/document";
 import { chain_into_loop, cut_loop_into_sides, patch_surface_grid, resolve_patch_fill } from "../src/patch";
 import { apply_patch_divide, patch_divide, patch_divided_by_line } from "../src/patch_divide";
+import { merge_patches_across_lines, merge_patches_refusal_reason } from "../src/patch_merge";
 import { build_document, expect, expect_true, finish } from "./merge_patches_test_documents";
 import { stroke_by_id } from "../src/document";
 import { begin_history_step, create_history_state, end_history_step, undo } from "../src/history";
@@ -159,6 +160,40 @@ function sorted(ids: number[]): number[] {
   expect_true("undo: once, line kept", s.doc.strokes.some((stroke) => stroke.id === ef));
   undo(history, s.doc);
   expect_true("undo: twice, line gone", !s.doc.strokes.some((stroke) => stroke.id === ef));
+}
+
+// Step 12 (Q16): deleting the dividing line joins the two pieces back into one patch, and
+// the line's ends, pinned on ab and cd, go with it.
+{
+  const s = square();
+  const e = s.pinned(2, 0, s.ab), f = s.pinned(2, 4, s.cd);
+  const ef = s.built.line(e, f);
+  const divide = patch_divided_by_line(s.doc, ef);
+  if (divide !== null && !("reason" in divide)) apply_patch_divide(s.doc, divide);
+  expect("join: divided first", s.doc.patches.length, 2);
+  expect("join: may join", merge_patches_refusal_reason(s.doc, [ef]), null);
+  const merged = merge_patches_across_lines(s.doc, [ef]);
+  expect_true("join: joined", merged !== null);
+  expect("join: one patch", s.doc.patches.length, 1);
+  expect("join: its lines", sorted(s.doc.patches[0].strokes), sorted([s.ab, s.bc, s.cd, s.da]));
+  expect_true("join: it fills", resolve_patch_fill(s.doc.patches[0], s.doc) !== null);
+  expect("join: no pins left", s.doc.vertex_pins.length, 0);
+  expect_true("join: the line's ends are gone", !s.doc.vertices.some((vertex) => vertex.id === e || vertex.id === f));
+}
+
+// A pinned end that another line still uses stays (only stray points go).
+{
+  const s = square();
+  const e = s.pinned(2, 0, s.ab), f = s.pinned(2, 4, s.cd);
+  const ef = s.built.line(e, f);
+  const outside = s.built.point(2, -2);
+  s.built.line(e, outside);
+  const divide = patch_divided_by_line(s.doc, ef);
+  if (divide !== null && !("reason" in divide)) apply_patch_divide(s.doc, divide);
+  merge_patches_across_lines(s.doc, [ef]);
+  expect("join, end in use: one patch", s.doc.patches.length, 1);
+  expect_true("join, end in use: e still pinned", s.doc.vertex_pins.some((pin) => pin.vertex === e));
+  expect_true("join, end in use: f gone", !s.doc.vertices.some((vertex) => vertex.id === f));
 }
 
 finish();
