@@ -12,16 +12,33 @@
 // surface afterwards.
 
 import { OrbitCamera, camera_basis, camera_pen_ray } from "./camera";
-import { BoneId, Layer, StrokeId, TabletDocument, VertexId, add_straight_stroke, add_vertex, vertex_position } from "./document";
+import { BoneId, Layer, StrokeId, TabletDocument, VertexId, add_straight_stroke, add_vertex, bezier_point, pin_vertex_to_stroke, stroke_by_id, stroke_control_points, vertex_position } from "./document";
 import { V2, V3, v3_add, v3_dot, v3_scale, v3_sub } from "./math";
 
 // Both endpoints while the pen is down. `start_vertex`: the existing vertex the
 // start is (null = a new vertex will be created on pen-up).
+// With "lines divide patches" on (plan-shape-over-patches.md Q8), each end may land on
+// what is under the pen: `end_vertex` is the existing vertex the end is, and
+// `start_host` / `end_host` the line a new end is pinned on at pen up.
 export type LineToolState = {
   start_world: V3;
   start_vertex: VertexId | null;
+  start_host: StrokeId | null;
   end_world: V3;
+  end_vertex: VertexId | null;
+  end_host: StrokeId | null;
 };
+
+// What an end of the line lands on (Q8): an existing point, or a spot on a line, or
+// nothing (null, the end is free, on the camera-facing plane as before).
+export type LineEndSnap =
+  | { kind: "vertex"; vertex: VertexId }
+  | { kind: "stroke"; stroke: StrokeId; t: number };
+
+function snap_world(tablet_document: TabletDocument, snap: LineEndSnap): V3 {
+  if (snap.kind === "vertex") return vertex_position(tablet_document, snap.vertex);
+  return bezier_point(stroke_control_points(stroke_by_id(tablet_document, snap.stroke), tablet_document), snap.t);
+}
 
 // Ray-cast a screen point onto the camera-facing plane through `plane_point`.
 export function pen_point_on_camera_plane(
@@ -46,11 +63,16 @@ export function pen_point_on_camera_plane(
 // If the pen ray misses, there is no line state and the drag makes no line.
 export function line_pen_down(
   tablet_document: TabletDocument, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement,
-  start_vertex: VertexId | null,
+  start_vertex: VertexId | null, start_snap: LineEndSnap | null = null,
 ): LineToolState | null {
   let start_world: V3;
+  let start_host: StrokeId | null = null;
   if (start_vertex !== null) {
     start_world = vertex_position(tablet_document, start_vertex);
+  } else if (start_snap !== null) {
+    start_world = snap_world(tablet_document, start_snap);
+    if (start_snap.kind === "vertex") start_vertex = start_snap.vertex;
+    else start_host = start_snap.stroke;
   } else {
     const start = pen_point_on_camera_plane(camera, screen, canvas, camera.pivot);
     if (start === null) return null;
@@ -58,7 +80,7 @@ export function line_pen_down(
   }
   const end_world = pen_point_on_camera_plane(camera, screen, canvas, start_world);
   if (end_world === null) return null;
-  return { start_world, start_vertex, end_world };
+  return { start_world, start_vertex, start_host, end_world, end_vertex: null, end_host: null };
 }
 
 // TOUR pen-stroke-to-ribbon/rubber-band-preview
@@ -66,9 +88,21 @@ export function line_pen_down(
 // through the start, so it stays at the start's depth. The document is not
 // touched until pen up: the line on screen is a preview drawn from `line_state` into its own buffer. A move where
 // the pen ray misses keeps the last end.
+// With `end_snap` (Q8), the end sits on that point or line instead.
 export function line_pen_move(
   state: LineToolState, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement,
+  tablet_document: TabletDocument | null = null, end_snap: LineEndSnap | null = null,
 ): void {
+  // A snap onto the start itself would make a closed line of no length: the end stays free.
+  const is_onto_start = end_snap !== null && end_snap.kind === "vertex" && end_snap.vertex === state.start_vertex;
+  if (tablet_document !== null && end_snap !== null && !is_onto_start) {
+    state.end_world = snap_world(tablet_document, end_snap);
+    state.end_vertex = end_snap.kind === "vertex" ? end_snap.vertex : null;
+    state.end_host = end_snap.kind === "stroke" ? end_snap.stroke : null;
+    return;
+  }
+  state.end_vertex = null;
+  state.end_host = null;
   const end_world = pen_point_on_camera_plane(camera, screen, canvas, state.start_world);
   if (end_world === null) return;
   state.end_world = end_world;
@@ -82,8 +116,11 @@ export function line_pen_move(
 // cubic a straight segment until someone bends it. In a document mirrored
 // across the midline, the caller may still move the new ends afterwards. The
 // caller also gives the new ends their width (sketchpad.ts line_mode_pen_up).
+// A new end on a line (start_host / end_host) is pinned there, so it rides the line.
 export function line_pen_up(state: LineToolState, tablet_document: TabletDocument, layer: Layer, bone_id: BoneId): StrokeId {
   const p0_vertex = state.start_vertex !== null ? state.start_vertex : add_vertex(tablet_document, state.start_world, bone_id);
-  const p3_vertex = add_vertex(tablet_document, state.end_world, bone_id);
+  const p3_vertex = state.end_vertex !== null ? state.end_vertex : add_vertex(tablet_document, state.end_world, bone_id);
+  if (state.start_vertex === null && state.start_host !== null) pin_vertex_to_stroke(tablet_document, p0_vertex, state.start_host);
+  if (state.end_vertex === null && state.end_host !== null) pin_vertex_to_stroke(tablet_document, p3_vertex, state.end_host);
   return add_straight_stroke(tablet_document, p0_vertex, p3_vertex, layer);
 }
