@@ -2438,17 +2438,20 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         hot ? HOT_COLOR : color, triangle_vertices,
       );
     };
-    // The selected handle (the nudge keys' target) draws anchor-sized.
+    // The selected handle (the nudge keys' target) draws anchor-sized and in the selection
+    // color, as a selected vertex does (Khoa, 2026-12-12: the size alone did not show it).
+    const handle_marker_half = (is_selected: boolean) => (is_selected ? anchor_half : handle_half);
+    const handle_marker_color = (is_selected: boolean) => (is_selected ? HIGHLIGHT_COLOR : HANDLE_COLOR);
     const selected_handle = edit_state.selected_handle;
     if (!handles_are_shown) {
       const preview = pin_drop_preview_position();
       if (preview !== null) push_marker(preview, anchor_half, HOT_COLOR, false);
     } else if (has_one_handle) {
       // The single handle answers to "p1" when picked; any selected handle is this one.
-      push_marker(single_handle_point, selected_handle !== null ? anchor_half : handle_half, HANDLE_COLOR, is_hot_handle("p1"));
+      push_marker(single_handle_point, handle_marker_half(selected_handle !== null), handle_marker_color(selected_handle !== null), is_hot_handle("p1"));
     } else {
-      push_marker(points.p1, selected_handle === "p1" ? anchor_half : handle_half, HANDLE_COLOR, is_hot_handle("p1"));
-      push_marker(points.p2, selected_handle === "p2" ? anchor_half : handle_half, HANDLE_COLOR, is_hot_handle("p2"));
+      push_marker(points.p1, handle_marker_half(selected_handle === "p1"), handle_marker_color(selected_handle === "p1"), is_hot_handle("p1"));
+      push_marker(points.p2, handle_marker_half(selected_handle === "p2"), handle_marker_color(selected_handle === "p2"), is_hot_handle("p2"));
     }
     // Endpoints that are smooth knots show in the knot color so it is clear the
     // neighbour handle will follow. Pinned vertices get no color of their own.
