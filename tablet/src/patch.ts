@@ -715,11 +715,11 @@ function squared_distance_to_bounds(bounds: GridBounds, point: V3): number {
 
 // One surface a point can be moved onto: the patch, its fill as a function of
 // (u, v), and its grid.
-type LayerSurface = { patch: Patch; surface: (u: number, v: number) => V3; grid: SurfaceGrid };
+export type LayerSurface = { patch: Patch; surface: (u: number, v: number) => V3; grid: SurfaceGrid };
 
 // The surfaces project_onto_surface moves points onto: the `layer` patches that
 // have a fill, except the patches `excluded_stroke` bounds.
-function layer_surfaces(tablet_document: TabletDocument, layer: Layer, excluded_stroke: StrokeId | null): LayerSurface[] {
+export function layer_surfaces(tablet_document: TabletDocument, layer: Layer, excluded_stroke: StrokeId | null): LayerSurface[] {
   const surfaces: LayerSurface[] = [];
   // Called while the pin pass moves vertices: every patch is compared with the document now.
   const geometry_cache = document_patch_geometry_cache(tablet_document);
@@ -741,8 +741,18 @@ function layer_surfaces(tablet_document: TabletDocument, layer: Layer, excluded_
 export function project_onto_surface(tablet_document: TabletDocument, points: V3[], layer: Layer, excluded_stroke: StrokeId | null): V3[] {
   const surfaces = layer_surfaces(tablet_document, layer, excluded_stroke);
   if (surfaces.length === 0) return points;
+  return points.map((point) => nearest_layer_surface_point(surfaces, point)?.position ?? point);
+}
+
+// The nearest point to `point` on any of `surfaces` (from layer_surfaces), with the
+// surface it is on and its (u, v) there; null when there is no surface. What
+// project_onto_surface moves a point to (plan-five-sided-patch-surface.md step 4 also
+// needs the patch).
+export function nearest_layer_surface_point(
+  surfaces: LayerSurface[], point: V3,
+): { entry: LayerSurface; u: number; v: number; position: V3; distance: number } | null {
   const bounds_of_surfaces = surfaces.map((entry) => cached_grid_bounds(entry.grid));
-  return points.map((point) => {
+  {
     // The distance to the grid's nearest node; the squares are compared and one root
     // taken, the same number as the least v3_length(v3_sub(node, point)).
     const node_distance = (grid: SurfaceGrid): number => {
@@ -778,17 +788,14 @@ export function project_onto_surface(tablet_document: TabletDocument, points: V3
     const candidates = scanned
       .sort((a, b) => a.distance - b.distance || a.index - b.index)
       .slice(0, PROJECTION_CANDIDATE_PATCHES);
-    let best = point, best_distance = Infinity;
+    let best: { entry: LayerSurface; u: number; v: number; position: V3; distance: number } | null = null;
     for (const { entry } of candidates) {
-      const nearest = nearest_on_surface(entry.surface, entry.grid, point).position;
-      const distance = v3_length(v3_sub(nearest, point));
-      if (distance < best_distance) {
-        best_distance = distance;
-        best = nearest;
-      }
+      const nearest = nearest_on_surface(entry.surface, entry.grid, point);
+      const distance = v3_length(v3_sub(nearest.position, point));
+      if (best === null || distance < best.distance) best = { entry, ...nearest, distance };
     }
     return best;
-  });
+  }
 }
 
 // Samples of an on-surface stroke (t = i / ON_SURFACE_STROKE_SAMPLES), same count as

@@ -184,7 +184,7 @@ export function copy_patch_properties(from: Patch, to: Patch, layer: ReturnType<
 // nearest five of its points lifted onto the surface (segment_lifted_onto_patch).
 // A smooth knot at either end is re-aimed with this line leading; one drawn line across
 // several patches is bent piece by piece, so the last piece bent sets each knot's tangent.
-function bend_line_onto_patch(tablet_document: TabletDocument, patch: Patch, line_id: StrokeId): void {
+export function bend_line_onto_patch(tablet_document: TabletDocument, patch: Patch, line_id: StrokeId): void {
   const line = stroke_by_id(tablet_document, line_id);
   const p0 = vertex_position(tablet_document, line.p0_vertex);
   const p3 = vertex_position(tablet_document, line.p3_vertex);
