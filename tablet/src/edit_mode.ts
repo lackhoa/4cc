@@ -16,7 +16,7 @@
 
 import { OrbitCamera, Ray, camera_basis, camera_pen_ray, camera_screen_projector, camera_world_to_screen, camera_world_units_per_pixel } from "./camera";
 import { CrossSection, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
-import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, mirrored_across_midline, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, translate_vertices, vertex_by_id, vertex_is_on_layers, vertex_is_on_layers_check, vertex_position, vertex_world_position } from "./document";
+import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, mirrored_across_midline, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, translate_vertices, unpin_vertices, vertex_by_id, vertex_is_on_layers,vertex_is_on_layers_check, vertex_position, vertex_world_position } from "./document";
 import { V2, V3, v3_add, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { drag_surface_pin, stroke_drawn_point, stroke_drawn_polyline_of_side } from "./patch";
 
@@ -636,14 +636,13 @@ function swing_dragged_handle(state: EditState, stroke: Stroke, tablet_document:
   set_stroke_world_handle_offsets(stroke, tablet_document, world_offsets);
 }
 
-// Whether `vertex` may be merged into `target_vertex`: not when it is pinned (the
-// merge removes it, and its pin with it: unpin first), not when a stroke would
+// Whether `vertex` may be merged into `target_vertex`: not when a stroke would
 // end up with both endpoints on the same vertex, and not when a pinned vertex
 // would become an endpoint of its own host stroke (the constraint would chase
-// its own curve).
+// its own curve). A pinned `vertex` may be merged: the merge drops its pin first
+// (Khoa, 2026-12-12), so it can go onto the end of the very line it was pinned to.
 export function vertex_can_merge_into(tablet_document: TabletDocument, vertex: VertexId, target_vertex: VertexId): boolean {
   if (vertex === target_vertex) return false;
-  if (vertex_is_pinned(tablet_document, vertex)) return false;
   const remap = (other: VertexId) => (other === vertex ? target_vertex : other);
   for (const stroke of tablet_document.strokes) {
     if (remap(stroke.p0_vertex) === remap(stroke.p3_vertex)) return false;
@@ -659,6 +658,9 @@ export function vertex_can_merge_into(tablet_document: TabletDocument, vertex: V
 // is rewired to the target, which does not move, and the vertex is removed.
 // Call only when vertex_can_merge_into.
 export function merge_vertex_into(tablet_document: TabletDocument, vertex: VertexId, target_vertex: VertexId): void {
+  // A pinned vertex is unpinned first, as the unpin button does: it keeps the width and
+  // fade it read from its host, and the pin goes with it instead of pointing at nothing.
+  unpin_vertices(tablet_document, [vertex]);
   // The survivor's width and fade are the larger of the two junctions'
   // (as a v5 file's disagreeing ends load, persistence.ts); a target pinned to a stroke keeps
   // reading its host's (set_vertex_junction_value). The rewired strokes keep their middle
