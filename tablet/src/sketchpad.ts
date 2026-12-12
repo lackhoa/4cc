@@ -3409,11 +3409,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   patch_button.addEventListener("click", () => {
     const lines = selected_strokes();
     if (edit_state === null || lines.length < 2) return;
-    // Strokes that give no fill (the loop doesn't close, or it has more than 4 corners)
-    // make no patch: the selection stays, so the missing stroke can be added to it.
+    // Strokes that give no fill (the loop doesn't close into one loop with corners) make no
+    // patch: the selection stays, so the missing stroke can be added to it. A loop of five or
+    // more sides fills since 2026-12-12: its slightest corners become bends (patch.ts).
     const fill = resolve_patch_fill({ id: -1, strokes: lines }, tablet_document);
     if (fill === null) {
-      show_change_notice("no patch: these strokes don't close into a loop of 2 to 4 sides");
+      show_change_notice("no patch: these strokes don't close into one loop");
       return;
     }
     begin_history_step(history, tablet_document);
@@ -6495,6 +6496,17 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     },
   });
   (window as unknown as { debug_selection_text: unknown }).debug_selection_text = selection_readout_text;
+  // Selects the lines with these ids (the first is the primary), as taps would; no patch, no
+  // vertex. For browser checks that press a button on a selection (plan-five-sided-patch-surface.md).
+  (window as unknown as { debug_select_strokes: unknown }).debug_select_strokes = (stroke_ids: StrokeId[]) => {
+    selected_patch = null;
+    extra_patch = null;
+    selected_vertex = null;
+    extra_vertex = null;
+    edit_state = stroke_ids.length === 0 ? null : begin_edit_state(stroke_ids[0]);
+    extra_selection = stroke_ids.slice(1);
+    request_render();
+  };
   // The bone panel's rows as text ("" = hidden), as refresh_bone_name_panel shows them.
   (window as unknown as { debug_bone_name_panel_text: unknown }).debug_bone_name_panel_text = bone_name_panel_text;
   // A link to this page that opens on the view it shows now (src/view_link.ts).
