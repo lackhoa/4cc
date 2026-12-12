@@ -2,6 +2,7 @@
 // patch_split.ts apply_split_patches) on made-up patches.
 // Run from tablet/: npx tsx tmp/check_split_patches_apply.ts
 import { StrokeId, TabletDocument, add_straight_stroke, bezier_point, pin_by_vertex, set_stroke_world_handle_offsets, stroke_by_id, stroke_control_points } from "../src/document";
+import { begin_history_step, create_history_state, end_history_step, redo, undo } from "../src/history";
 import { v3, v3_length, v3_sub } from "../src/math";
 import { nearest_point_on_patch, resolve_patch_fill } from "../src/patch";
 import { apply_split_patches } from "../src/patch_split";
@@ -42,16 +43,27 @@ const none_on_surface = (doc: TabletDocument) => doc.strokes.every((s) => s.on_s
   const old_id = s.doc.patches[0].id;
   s.doc.patches[0].fill_color = { r: 0.2, g: 0.4, b: 0.6 } as never;
   s.doc.patches[0].is_one_sided = true;
+  s.doc.patches[0].converted_from_reference_bone = "femur";
   const line = on_surface_line(s.doc, s.built, [-1, 2], [5, 2]);
+  // In one history step, as the button does: undo gives back the document exactly.
+  const history = create_history_state();
+  const before_json = JSON.stringify(s.doc);
+  begin_history_step(history, s.doc);
   const result = apply_split_patches(s.doc, line)!;
+  end_history_step(history, s.doc, "split patches");
+  const after_json = JSON.stringify(s.doc);
+  undo(history, s.doc);
+  expect_true("past both borders: undo gives back the document exactly", JSON.stringify(s.doc) === before_json);
+  redo(history, s.doc);
+  expect_true("past both borders: redo gives back the split", JSON.stringify(s.doc) === after_json);
   expect("past both borders: divided", result.divided.map((d) => d.patch), [old_id]);
   expect("past both borders: refused", result.refused, []);
   expect("past both borders: patches", s.doc.patches.length, 2);
   expect_true("past both borders: all filled", all_filled(s.doc));
   expect_true("past both borders: nothing on surface", none_on_surface(s.doc));
   expect("past both borders: the two overhangs are loose lines", loose_lines(s.doc).length, 2);
-  expect("past both borders: properties kept", s.doc.patches.map((p) => [p.fill_color, p.is_one_sided]), [
-    [{ r: 0.2, g: 0.4, b: 0.6 }, true], [{ r: 0.2, g: 0.4, b: 0.6 }, true],
+  expect("past both borders: properties kept", s.doc.patches.map((p) => [p.fill_color, p.is_one_sided, p.converted_from_reference_bone]), [
+    [{ r: 0.2, g: 0.4, b: 0.6 }, true, "femur"], [{ r: 0.2, g: 0.4, b: 0.6 }, true, "femur"],
   ]);
   // The cut points are pinned on x = 0 and x = 4.
   const middle = s.doc.strokes.find((st) => !s.uprights.includes(st.id) && s.doc.patches.every((p) => p.strokes.includes(st.id)))!;
