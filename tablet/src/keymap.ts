@@ -13,7 +13,8 @@
 export type HotkeyAction = GlobalHotkeyAction | SelectionHotkeyAction;
 
 export type SelectionHotkeyAction =
-  | "split";
+  | "split"
+  | "toggle_one_handle";
 
 export type GlobalHotkeyAction =
   | "draw_line"
@@ -21,7 +22,6 @@ export type GlobalHotkeyAction =
   | "patch_or_pin"
   | "extrude"
   | "toggle_always_drawn"
-  | "toggle_one_handle"
   | "toggle_style"
   | "delete"
   | "unselect_all"
@@ -54,6 +54,7 @@ export type Hotkey = `${"" | "ctrl+"}${"" | "shift+"}${Key}`;
 
 export const selection_keymap: Record<SelectionHotkeyAction, Hotkey[]> = {
   split: ["s"], // "split here" with a pinned vertex selected, else "split patches" with a line selected whose ends sit on other lines; nothing when no split fits
+  toggle_one_handle: ["1", "2"], // the "1 handle" button: one handle <-> two handles, either key (Khoa, 2026-12-13)
 };
 
 export const global_keymap: Record<GlobalHotkeyAction, Hotkey[]> = {
@@ -62,7 +63,6 @@ export const global_keymap: Record<GlobalHotkeyAction, Hotkey[]> = {
   patch_or_pin: ["p"], // whichever of the two buttons fits the selection
   extrude: ["e"],
   toggle_always_drawn: ["k"],
-  toggle_one_handle: ["1", "2"], // the "1 handle" button: one handle <-> two handles, either key (Khoa, 2026-12-13)
   toggle_style: ["w"],
   delete: ["d", "delete", "backspace"], // a Mac keyboard's "delete" is backspace
   unselect_all: ["escape"],
