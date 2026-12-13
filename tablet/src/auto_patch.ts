@@ -3,8 +3,13 @@
 // limits, the patch_close.ts of plan-shape-over-patches.md Q17 (git 2dd40f2b, removed
 // 2026-12-12): any free loop counts now, not only one beside a patch (Q1 A).
 //
+// Since Q5 A (2026-12-13) a merge of two points can make one too, when one of them is a loose
+// end (merge_closing_line).
+//
 // Names (accepted in the plan):
-// - closing line: the new line.
+// - closing line: the line that closed the loop: the new line of the line button, or the line
+//   that ended on the loose end of a merge.
+// - loose end: a point that is the end of exactly one line, and is not pinned to a line.
 // - part: the stretch of a line between two neighbouring points on it (its ends and the
 //   points pinned to it).
 // - free loop: a closed ring of parts through the closing line that no patch fills, and that
@@ -19,6 +24,22 @@
 import { Patch, Stroke, StrokeId, TabletDocument, VertexId, VertexPin, add_patch, stroke_by_id } from "./document";
 import { OrientedStroke, SurfaceGrid, chain_into_loop, loop_normal, patch_surface_grid, resolve_patch_fill, stroke_drawn_point } from "./patch";
 import { V3, v3, v3_add, v3_dot, v3_length, v3_scale, v3_sub } from "./math";
+
+// The line that ends on `vertex` when it is a loose end, else null.
+function loose_end_line(tablet_document: TabletDocument, vertex: VertexId): StrokeId | null {
+  if (tablet_document.vertex_pins.some((pin) => pin.vertex === vertex)) return null;
+  const lines = tablet_document.strokes.filter((stroke) => stroke.p0_vertex === vertex || stroke.p3_vertex === vertex);
+  return lines.length === 1 ? lines[0].id : null;
+}
+
+// The closing line of a merge of `vertex` into `target_vertex` (Q5 A), asked before the
+// merge: the line of whichever point is a loose end, the removed point's first when both are
+// (the loops through the two lines are then the same). Null when neither is: a merge of two
+// points with two or more lines each makes no auto patch. No loop went through a loose end's
+// line before the merge, so every loop the search finds through it is one the merge made.
+export function merge_closing_line(tablet_document: TabletDocument, vertex: VertexId, target_vertex: VertexId): StrokeId | null {
+  return loose_end_line(tablet_document, vertex) ?? loose_end_line(tablet_document, target_vertex);
+}
 
 // The longest loop searched, closing line included. No patch in skull-zanatomy has more than
 // 8 parts on its border (facts F6).

@@ -9,7 +9,8 @@
 import { readFileSync } from "node:fs";
 import { default_camera } from "../src/camera";
 import { SKULL_BONE_ID, StrokeId, TabletDocument, VertexPin, add_patch, add_straight_stroke, add_stroke, add_vertex, empty_document, pin_vertex_to_stroke, stroke_by_id } from "../src/document";
-import { add_auto_patches, auto_patch_sides } from "../src/auto_patch";
+import { add_auto_patches, auto_patch_sides, merge_closing_line } from "../src/auto_patch";
+import { merge_vertex_into, vertex_can_merge_into } from "../src/edit_mode";
 import { chain_into_loop } from "../src/patch";
 import { apply_document_state } from "../src/persistence";
 import { v3 } from "../src/math";
@@ -209,6 +210,79 @@ function same_set(a: readonly number[], b: readonly number[]): boolean {
   line(a, b);
   const bc = line(b, c);
   check("a line that closes nothing makes nothing", add_auto_patches(doc, bc).length === 0 && auto_patch_sides(doc, bc).length === 0);
+}
+
+// Merges (plan step 7, Q5 A): what merge_selected_points does, without the history.
+function merge_then_auto_patch(doc: TabletDocument, vertex: number, target_vertex: number): number[] {
+  if (!vertex_can_merge_into(doc, vertex, target_vertex)) throw new Error(`merge ${vertex} into ${target_vertex} refused`);
+  const closing_line = merge_closing_line(doc, vertex, target_vertex);
+  merge_vertex_into(doc, vertex, target_vertex);
+  return closing_line === null ? [] : add_auto_patches(doc, closing_line);
+}
+
+// A ring drawn as four single lines, its last corner merged: one patch, in either merge order.
+for (const order of ["loose end into corner", "corner into loose end"] as const) {
+  const { doc, point, line } = fixture();
+  const a = point(0, 0), b = point(4, 0), c = point(4, 4), d = point(0, 4), d2 = point(0.1, 4.1);
+  const ab = line(a, b), bc = line(b, c), cd = line(c, d), d2a = line(d2, a);
+  const made = order === "loose end into corner" ? merge_then_auto_patch(doc, d2, d) : merge_then_auto_patch(doc, d, d2);
+  check(`ring closed by merging its last corner (${order}) makes one patch`, made.length === 1 && same_set(doc.patches[0].strokes, [ab, bc, cd, d2a]), `made ${made.length}`);
+}
+
+// A line across a bare ring of four lines, its first end merged onto a corner (nothing yet,
+// the other end is loose), then its second end onto the far corner: two patches.
+{
+  const { doc, point, line } = fixture();
+  const a = point(0, 0), b = point(4, 0), c = point(4, 4), d = point(0, 4);
+  line(a, b); line(b, c); line(c, d); line(d, a);
+  const e = point(0.1, 0.1), f = point(3.9, 3.9);
+  line(e, f);
+  const first = merge_then_auto_patch(doc, e, a);
+  check("first end of a line across a bare ring merged: nothing yet", first.length === 0, `made ${first.length}`);
+  const second = merge_then_auto_patch(doc, f, c);
+  check("second end merged onto the far corner: two patches", second.length === 2, `made ${second.length}`);
+}
+
+// A loose end merged onto a point that closes no loop.
+{
+  const { doc, point, line } = fixture();
+  const a = point(0, 0), b = point(4, 0), c = point(4.1, 0.1), d = point(8, 0);
+  line(a, b); line(c, d);
+  check("a loose end merged where no loop closes makes nothing", merge_then_auto_patch(doc, c, b).length === 0);
+}
+
+// Two points with two lines each, merged so that a ring closes: no loose end, nothing (Q5 A).
+{
+  const { doc, point, line } = fixture();
+  const a = point(0, 0), b = point(4, 0), c = point(4.1, 0.1), d = point(4, 4), e = point(0, 4);
+  line(a, b); line(c, d); line(d, e); line(e, a);
+  line(b, point(6, -2)); line(c, point(6, 2));
+  check("two points with two lines each: no closing line", merge_closing_line(doc, b, c) === null);
+  check("  their merge closes a ring and makes nothing", merge_then_auto_patch(doc, b, c).length === 0 && doc.patches.length === 0);
+}
+
+// A point with one line end that is pinned to a line is not a loose end; the other point has
+// two lines. The merge closes a ring and makes nothing.
+{
+  const { doc, point, line, pinned } = fixture();
+  const a = point(0, 0), b = point(4, 0), c = point(4, 4), d = point(0, 4);
+  line(a, b); line(b, c); line(c, d);
+  line(a, point(-2, -2));
+  const host = line(point(10, 0), point(10, 4));
+  const p = pinned(10, 2, host);
+  line(d, p);
+  check("a pinned point with one line is not a loose end", merge_closing_line(doc, p, a) === null);
+  check("  its merge closes a ring and makes nothing", merge_then_auto_patch(doc, p, a).length === 0 && doc.patches.length === 0);
+}
+
+// The loose end's line on another layer than the ring: the search walks the closing line's
+// own layer, where there is no loop.
+{
+  const { doc, point, line } = fixture();
+  const a = point(0, 0), b = point(4, 0), c = point(4, 4), d = point(0, 4), d2 = point(0.1, 4.1);
+  line(a, b); line(b, c); line(c, d);
+  add_straight_stroke(doc, d2, a, "leg");
+  check("a loose end's line on another layer makes nothing", merge_then_auto_patch(doc, d2, d).length === 0 && doc.patches.length === 0);
 }
 
 // skull-zanatomy, read-only, in memory: for each patch, take the patch away, name one of its
