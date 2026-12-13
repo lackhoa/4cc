@@ -764,9 +764,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // visible layer and pins the selected vertex there (pick_pin_host).
   type ArmedTool = "line" | "pin" | "split" | "pin_selected_vertex";
   let armed_tool: ArmedTool | null = null;
-  // Swing is a sticky mode, not a tap tool: a handle drag tilts the plane by
-  // swinging the other handle (edit_pen_move).
-  let handle_mode: HandleMode = "plane";
   let line_state: LineToolState | null = null; // non-null while the line tool's pen is down
   let line_start_vertex: VertexId | null = null; // line tool armed from a selected vertex: the stroke starts there
   let pen_orbit_last_screen: V2 | null = null; // non-null while a bare pen drag orbits
@@ -2972,12 +2969,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const split_button = document.getElementById("split_button") as HTMLButtonElement;
   const smooth_button = document.getElementById("smooth_button") as HTMLButtonElement;
   const pin_button = document.getElementById("pin_button") as HTMLButtonElement;
-  const swing_button = document.getElementById("swing_button") as HTMLButtonElement;
-  function set_handle_mode(mode: HandleMode): void {
-    handle_mode = handle_mode === mode ? "plane" : mode;
-    swing_button.classList.toggle("armed", handle_mode === "swing");
-  }
-  swing_button.addEventListener("click", () => set_handle_mode("swing"));
   const on_surface_button = document.getElementById("on_surface_button") as HTMLButtonElement;
   // Acts on the selected lines only (Khoa, 2026-11-15; the sticky line-tool mode of
   // plan-hairline-drawn-on-surface Q8 was removed the same day): it flips the
@@ -4569,7 +4560,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // path of that handle (edit_nudge_handle), so the smooth neighbour follows.
   // A nudge swings (tilts the line's plane): a key step is an exact, known move,
   // so it needs no plane to hold it. `in_plane` (Ctrl held) keeps the handle in
-  // the line's plane instead. The sticky swing button is for pen drags only. A
+  // the line's plane instead. A
   // run of nudges on one handle is one history entry. A nudge that moved the handle
   // of an on-surface line refits that line (refit_on_surface_stroke_control_points).
   function nudge_selected_handle(right_steps: number, up_steps: number, forward_steps: number, shift: boolean, in_plane: boolean): void {
@@ -4814,9 +4805,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         selected_vertex_drag_last_screen = position;
         add_frame_timing("pen_move.vertex_drag", vertex_drag_started_ms);
       } else if (edit_state !== null) {
-        // Ctrl/cmd held during a handle drag = swing for that drag, without
-        // reaching for the swing button; the button stays the sticky mode.
-        const drag_handle_mode: HandleMode = event.ctrlKey || event.metaKey ? "swing" : handle_mode;
+        // Ctrl/cmd held during a handle drag = swing for that drag; otherwise the
+        // handle stays in the line's plane. (The sticky swing button was removed
+        // 2026-12-14, Khoa no longer used it.)
+        const drag_handle_mode: HandleMode = event.ctrlKey || event.metaKey ? "swing" : "plane";
         // A point or pin of the selection, or the selected lines, are being dragged: the same
         // as the vertex drag above.
         if (edit_state.last_screen !== null) reset_blink_before_edit();
