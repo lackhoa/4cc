@@ -566,7 +566,7 @@ function color_faded_toward_paper(color: Rgb, fade: number): Rgb {
 }
 
 // `color` moved toward `toward` by `amount` (0 = color, 1 = toward), per channel.
-function mixed_color(color: Rgb, toward: Rgb, amount: number): Rgb {
+export function mixed_color(color: Rgb, toward: Rgb, amount: number): Rgb {
   return {
     r: color.r + (toward.r - color.r) * amount,
     g: color.g + (toward.g - color.g) * amount,

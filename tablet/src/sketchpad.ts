@@ -44,7 +44,7 @@ import { ImportedMesh, LandmarkFit } from "./document";
 import { Mat4, V2, V3, mat4_transform_point, v3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
 import { WORLD_PER_MM } from "./reference_skull_view";
-import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, polyline_length_fractions, ribbon_camera_basis, ribbon_milliseconds, stroke_length_fraction_at } from "./ribbon";
+import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, mixed_color, polyline_length_fractions, ribbon_camera_basis, ribbon_milliseconds, stroke_length_fraction_at } from "./ribbon";
 import { add_card_ribbon, begin_card_ribbon_frame, create_card_stroke_ribbons, finish_card_ribbon_frame } from "./card_stroke_ribbons";
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, push_vertex_floats, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
@@ -210,7 +210,11 @@ const PATCH_HIGHLIGHT_COLOR = { r: 0.75, g: 0.5, b: 0.2 }; // the selected patch
 const PATCH_HOT_COLOR = { r: 0.72, g: 0.78, b: 0.55 };
 const HOT_COLOR = { r: 1.0, g: 1.0, b: 0.4 }; // what the hovering pen would hit
 // What the selected vertex is pinned to: its host stroke, or the fill of its host patch.
-const PIN_HOST_STROKE_COLOR = { r: 0.3, g: 0.85, b: 1.0 };
+// The host stroke keeps its own color and fade, moved part of the way toward a deep teal:
+// a hint, so it does not read as a selected line (Khoa, 2026-12-14: the old bright cyan
+// felt like selecting the line instead of the vertex).
+const PIN_HOST_STROKE_TINT = { r: 0.05, g: 0.45, b: 0.55 };
+const PIN_HOST_STROKE_TINT_AMOUNT = 0.35;
 const PIN_HOST_PATCH_COLOR = { r: 0.45, g: 0.72, b: 0.85 };
 const PREVIEW_COLOR = { r: 0.6, g: 0.75, b: 1.0 };
 const ANCHOR_COLOR = { r: 1.0, g: 1.0, b: 1.0 };
@@ -1702,8 +1706,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
           stored_side_color = HIGHLIGHT_COLOR;
           stored_side_fades = null;
         } else if (is_pin_host_on_stored_side) {
-          stored_side_color = PIN_HOST_STROKE_COLOR;
-          stored_side_fades = null;
+          stored_side_color = mixed_color(own_color, PIN_HOST_STROKE_TINT, PIN_HOST_STROKE_TINT_AMOUNT);
         }
         if (is_hot_on_mirrored_side) {
           mirrored_side_color = HOT_COLOR;
@@ -1712,8 +1715,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
           mirrored_side_color = HIGHLIGHT_COLOR;
           mirrored_side_fades = null;
         } else if (is_pin_host_on_mirrored_side) {
-          mirrored_side_color = PIN_HOST_STROKE_COLOR;
-          mirrored_side_fades = null;
+          mirrored_side_color = mixed_color(own_color, PIN_HOST_STROKE_TINT, PIN_HOST_STROKE_TINT_AMOUNT);
         }
       }
       // A line on the eyeball bone (both ends on it) goes into the eyeball sinks, on both
