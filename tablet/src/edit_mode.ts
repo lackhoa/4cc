@@ -1,13 +1,15 @@
 // Edit mode: pen-tap a stroke to select it. Dragging one of its four control
 // points reshapes it — vertices (p0/p3) move in the camera plane and carry
-// every attached stroke with them; the p1/p2 handles slide inside the
+// every attached stroke with them, each continued along its own curve from its
+// shape at pen-down (move_vertex_continuing_lines,
+// ~/notes/tasks/autodraw_keep_line_shape/plan-keep-line-shape.md); the p1/p2 handles slide inside the
 // stroke's plane (pen ray ∩ plane, plan-tablet-planar-handle-drags.html Q4),
 // so the other handle never moves. One experimental mode (HandleMode):
 // "swing" keeps picking, but a dragged handle follows the pen in the camera
 // plane and the other handle swings into the new plane
-// (plan-tablet-free-handles-coplanar.md Q2/Q3). Releasing a vertex drag near another vertex
-// merges the two into one shared junction; releasing it near another stroke's
-// curve instead pins it there (plan-tablet-vertex-to-line-snap.md). Pinned vertices (vertex_pins) only
+// (plan-tablet-free-handles-coplanar.md Q2/Q3). Releasing a vertex drag only lets go:
+// nothing merges or pins on release since 2026-10-04 (merging is the merge button,
+// pinning the pin button). Pinned vertices (vertex_pins) only
 // ever slide along their host curve, whichever way they're grabbed.
 // A drag starting on the body of a selected line moves every selected line in
 // the camera plane (MovingLines). A drag starting anywhere else (empty space,
@@ -16,7 +18,7 @@
 
 import { OrbitCamera, Ray, camera_basis, camera_pen_ray, camera_screen_projector, camera_world_to_screen, camera_world_units_per_pixel } from "./camera";
 import { CrossSection, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
-import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, mirrored_across_midline, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, translate_vertices, unpin_vertices, vertex_by_id, vertex_is_on_layers,vertex_is_on_layers_check, vertex_position, vertex_world_position } from "./document";
+import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, move_vertex_continuing_lines, StartLine, start_lines_at_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, mirrored_across_midline, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, translate_vertices, unpin_vertices, vertex_by_id, vertex_is_on_layers,vertex_is_on_layers_check, vertex_position, vertex_world_position } from "./document";
 import { V2, V3, v3_add, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { drag_surface_pin, stroke_drawn_point, stroke_drawn_polyline_of_side } from "./patch";
 
@@ -53,6 +55,9 @@ export type EditState = {
   selected_handle: "p1" | "p2" | null; // the handle the nudge keys move, set by a tap on it; survives pen-up
   last_screen: V2 | null; // previous pen position while a drag is active
   moving_lines: MovingLines | null; // pen is down on the body of a selected line
+  // While p0/p3 is dragged: the strokes ending on it as they were at pen-down, with the t of
+  // every point pinned on them (move_vertex_continuing_lines).
+  start_lines: StartLine[] | null;
 };
 
 // A drag that started on the body of a selected line: it moves every selected line.
@@ -66,7 +71,7 @@ export type MovingLines = {
 
 export function begin_edit_state(stroke_id: StrokeId): EditState {
   return {
-    stroke_id, dragging: null, dragging_pin: null, selected_handle: null, last_screen: null, moving_lines: null,
+    stroke_id, dragging: null, dragging_pin: null, selected_handle: null, last_screen: null, moving_lines: null, start_lines: null,
   };
 }
 
@@ -326,6 +331,11 @@ export function edit_pen_down(
       state.dragging_pin = vertex_id;
     }
   }
+  // An end drag measures every step on the lines as they are now.
+  state.start_lines = null;
+  if (state.dragging === "p0" || state.dragging === "p3") {
+    state.start_lines = start_lines_at_vertex(tablet_document, state.dragging === "p0" ? stroke.p0_vertex : stroke.p3_vertex);
+  }
   state.moving_lines = null;
   // Only the move handle moves the lines, not the body: a press on the body was too easy to
   // land by mistake (Khoa, 2026-12-13).
@@ -535,7 +545,11 @@ export function edit_pen_move(
   }
   if (state.dragging === "p0" || state.dragging === "p3") {
     const vertex_id = state.dragging === "p0" ? stroke.p0_vertex : stroke.p3_vertex;
-    move_vertex(tablet_document, vertex_id, v3_add(vertex_position(tablet_document, vertex_id), world_delta));
+    const new_position = v3_add(vertex_position(tablet_document, vertex_id), world_delta);
+    // Each line on the vertex keeps its shape: continued from its start line. The selected
+    // line leads its smooth knots (plan-keep-line-shape.md Q4).
+    if (state.start_lines === null) move_vertex(tablet_document, vertex_id, new_position);
+    else move_vertex_continuing_lines(tablet_document, vertex_id, new_position, state.start_lines, stroke.id);
     return;
   }
   if (state.dragging === "p1" || state.dragging === "p2") {
@@ -752,4 +766,5 @@ export function edit_pen_up(state: EditState): void {
   state.dragging_pin = null;
   state.last_screen = null;
   state.moving_lines = null;
+  state.start_lines = null;
 }

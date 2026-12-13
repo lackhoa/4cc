@@ -16,7 +16,7 @@
 
 import { HotkeyAction, hotkey_action_of_key_press, is_nudge_action, text_with_hotkey } from "./keymap";
 import { CameraSnapState, OrbitCamera, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
-import { ALL_LAYERS, EYEBALL_BONE_ID, nearest_point_on_stroke_world, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, vertex_ends_midline_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { ALL_LAYERS, EYEBALL_BONE_ID, nearest_point_on_stroke_world, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, vertex_ends_midline_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, move_vertex_continuing_lines, StartLine, start_lines_at_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, move_handle_position, pen_is_on_move_handle, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { add_auto_patches, auto_patch_sides, merge_closing_line } from "./auto_patch";
@@ -750,6 +750,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // (edit_mode.ts camera_of_side); the armed pin and split taps still read the stored side.
   let selection_is_on_mirrored_side = false;
   let selected_vertex_drag_last_screen: V2 | null = null; // non-null while the pen drags the selected vertex
+  // The strokes ending on the dragged selected vertex as they were at pen-down
+  // (move_vertex_continuing_lines); null when no such drag is on.
+  let selected_vertex_drag_start_lines: StartLine[] | null = null;
   // Armed tools: "line" creates strokes. "pin" waits for a tap on the selected
   // stroke's curve and creates a vertex pinned there. "split" waits for a tap on
   // the selected curve and splits it there into two strokes joined at a plain
@@ -4705,6 +4708,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       } else if (selected_vertex !== null && armed_tool === null && pen_lands_on_draggable_selected_vertex(position)) {
         // Landing on the selected vertex drags it on the camera plane.
         selected_vertex_drag_last_screen = position;
+        selected_vertex_drag_start_lines = start_lines_at_vertex(tablet_document, selected_vertex);
       } else {
         // No selection, or a pick tool armed (pure tap tool): bare drags orbit.
         pen_orbit_last_screen = position;
@@ -4780,7 +4784,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         } else {
           const side_last_screen = screen_of_side(selected_vertex_drag_last_screen, canvas, is_mirrored_side);
           const drag_delta = camera_plane_drag(side_camera, side_last_screen, side_position, canvas);
-          move_vertex(tablet_document, selected_vertex, v3_add(vertex_position(tablet_document, selected_vertex), drag_delta));
+          const new_position = v3_add(vertex_position(tablet_document, selected_vertex), drag_delta);
+          // Each line on the vertex keeps its shape, continued from its start line; no line
+          // is the dragged one, so stroke_a leads every smooth knot.
+          if (selected_vertex_drag_start_lines === null) move_vertex(tablet_document, selected_vertex, new_position);
+          else move_vertex_continuing_lines(tablet_document, selected_vertex, new_position, selected_vertex_drag_start_lines, null);
         }
         selected_vertex_drag_last_screen = position;
         add_frame_timing("pen_move.vertex_drag", vertex_drag_started_ms);
@@ -4853,6 +4861,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       pen_down_screen = null;
       pen_orbit_last_screen = null;
       selected_vertex_drag_last_screen = null;
+      selected_vertex_drag_start_lines = null;
       hover_screen = position;
       end_edit_step(pen_history_label, pen_history_merge);
       // A loop paused by an edit plays again ANIMATION_RESUME_DELAY_MS after this.

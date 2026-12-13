@@ -1661,6 +1661,222 @@ export function translate_vertices(tablet_document: TabletDocument, vertex_ids: 
   }
 }
 
+// Keep a line's shape when its end is dragged
+// (~/notes/tasks/autodraw_keep_line_shape/plan-keep-line-shape.md, "continue"): a line whose
+// end moves grows by more of its own curve, or is trimmed, then is turned onto the pen.
+// Every step of a drag is measured on the start line (the line as it was at pen-down), never
+// on the frame before, so dragging out and back gives the start line again exactly.
+
+// A line as it was at pen-down of an end drag, in world space, read from the end that stays:
+// `curve.p0` is the end that stays, `curve.p3` the dragged end. `pins`: the points pinned on
+// the line, each with its t measured from the end that stays (1 - t when the dragged end is
+// the stroke's p0).
+export type StartLine = {
+  stroke_id: StrokeId;
+  dragged_end: "p0" | "p3";
+  staying_vertex: VertexId;
+  curve: StrokeControlPoints;
+  pins: { vertex: VertexId; t_from_staying_end: number }[];
+};
+
+// The start lines of every stroke ending on `vertex_id`, read as stored (the blink left out:
+// the drag writes the stored numbers). Call at pen-down of the drag.
+export function start_lines_at_vertex(tablet_document: TabletDocument, vertex_id: VertexId): StartLine[] {
+  const start_lines: StartLine[] = [];
+  for (const stroke of tablet_document.strokes) {
+    if (stroke.p0_vertex !== vertex_id && stroke.p3_vertex !== vertex_id) continue;
+    const dragged_end = stroke.p3_vertex === vertex_id ? "p3" : "p0";
+    const { p0, p3, d0, d3 } = stored_stroke_world_ends_and_offsets(stroke, tablet_document, bone_turns_of_side(tablet_document, false));
+    const p1 = v3_add(v3_scale(v3_add(v3_scale(p0, 2), p3), 1 / 3), d0);
+    const p2 = v3_add(v3_scale(v3_add(p0, v3_scale(p3, 2)), 1 / 3), d3);
+    const curve = dragged_end === "p3" ? { p0, p1, p2, p3 } : { p0: p3, p1: p2, p2: p1, p3: p0 };
+    const pins = pins_on_stroke(tablet_document, stroke.id).map((pin) => ({
+      vertex: pin.vertex, t_from_staying_end: dragged_end === "p3" ? pin.t : 1 - pin.t,
+    }));
+    start_lines.push({ stroke_id: stroke.id, dragged_end, staying_vertex: dragged_end === "p3" ? stroke.p0_vertex : stroke.p3_vertex, curve, pins });
+  }
+  return start_lines;
+}
+
+// Move one vertex to `new_position`, each stroke ending on it continued from its start line
+// (start_lines_at_vertex, taken at pen-down of the same drag):
+// - T is where the start curve, continued past the dragged end, is as far from the end that
+//   stays as the pen is (continue_parameter). T above 1 grows the line, below 1 trims it;
+// - the piece [0, T] of the curve is turned by the minimal rotation from its chord to the new
+//   chord, about the end that stays; where T was held (at the limit, or at the outermost
+//   pinned point) it is also scaled to reach the pen (magnify);
+// - each point pinned on the stroke is re-placed at its start t / T (from the end that
+//   stays), so it keeps its spot on the curve; the pin pass (update_pinned_vertex_positions)
+//   moves it there on the next render.
+// A start line whose chord has no length is turned as move_vertex turns it.
+// Then the smooth knots at the vertex and at the far ends of its strokes are re-aimed, led by
+// `leading_stroke` (the dragged line) where it takes part in the knot, else by stroke_a.
+// move_vertex is not changed: the pin pass, the midline pass, the buttons and the blink keep
+// today's rule.
+export function move_vertex_continuing_lines(
+  tablet_document: TabletDocument, vertex_id: VertexId, new_position: V3, start_lines: readonly StartLine[], leading_stroke: StrokeId | null,
+): void {
+  const old_position = vertex_position(tablet_document, vertex_id);
+  const continued: StartLine[] = [];
+  for (const start_line of start_lines) {
+    if (v3_length(v3_sub(start_line.curve.p3, start_line.curve.p0)) < COLLINEAR_EPSILON) {
+      // No chord, no curve to continue: today's turn, before the vertex moves.
+      turn_stroke_offsets_with_moved_end(tablet_document, stroke_by_id(tablet_document, start_line.stroke_id), vertex_id, old_position, new_position);
+    } else {
+      continued.push(start_line);
+    }
+  }
+  set_vertex_world_position(tablet_document, vertex_id, new_position);
+  for (const start_line of continued) {
+    const stroke = stroke_by_id(tablet_document, start_line.stroke_id);
+    const staying_position = vertex_position(tablet_document, start_line.staying_vertex);
+    const new_chord = v3_sub(new_position, staying_position);
+    const pen_distance = v3_length(new_chord);
+    // Q7: not trimmed past the outermost pinned point; from there it is magnified.
+    const outermost_pin = Math.max(0, ...start_line.pins.map((pin) => pin.t_from_staying_end));
+    const { t: piece_end, is_held } = continue_parameter(start_line.curve, pen_distance, outermost_pin);
+    const piece = bezier_piece(start_line.curve, piece_end);
+    const piece_chord = v3_sub(piece.p3, piece.p0);
+    const piece_chord_length = v3_length(piece_chord);
+    // The piece's offsets in the stroke's own direction (p0 -> p3), then turned and scaled.
+    const stroke_points = start_line.dragged_end === "p3" ? piece : { p0: piece.p3, p1: piece.p2, p2: piece.p1, p3: piece.p0 };
+    let d0 = v3_sub(stroke_points.p1, v3_scale(v3_add(v3_scale(stroke_points.p0, 2), stroke_points.p3), 1 / 3));
+    let d3 = v3_sub(stroke_points.p2, v3_scale(v3_add(stroke_points.p0, v3_scale(stroke_points.p3, 2)), 1 / 3));
+    if (piece_chord_length >= COLLINEAR_EPSILON && pen_distance >= COLLINEAR_EPSILON) {
+      const from = v3_scale(piece_chord, 1 / piece_chord_length);
+      const to = v3_scale(new_chord, 1 / pen_distance);
+      const flip_axis = fallback_perpendicular(from);
+      const scale = is_held ? pen_distance / piece_chord_length : 1;
+      d0 = v3_scale(v3_rotate_between_directions(d0, from, to, flip_axis), scale);
+      d3 = v3_scale(v3_rotate_between_directions(d3, from, to, flip_axis), scale);
+    }
+    // A piece of a one-handle line is a one-handle line: equal offsets, exactly.
+    if (stroke.has_one_handle === true) {
+      d0 = v3_scale(v3_add(d0, d3), 0.5);
+      d3 = { ...d0 };
+    }
+    set_stroke_world_handle_offsets(stroke, tablet_document, { d0, d3 });
+    if (piece_end <= 0) continue;
+    for (const start_pin of start_line.pins) {
+      const pin = tablet_document.vertex_pins.find((candidate) => candidate.vertex === start_pin.vertex && candidate.host_stroke === stroke.id);
+      if (pin === undefined) continue;
+      const t_from_staying_end = Math.min(1, start_pin.t_from_staying_end / piece_end);
+      pin.t = start_line.dragged_end === "p3" ? t_from_staying_end : 1 - t_from_staying_end;
+    }
+  }
+  const touched_vertices = new Set<VertexId>([vertex_id]);
+  for (const stroke of tablet_document.strokes) {
+    if (stroke.p0_vertex === vertex_id) touched_vertices.add(stroke.p3_vertex);
+    if (stroke.p3_vertex === vertex_id) touched_vertices.add(stroke.p0_vertex);
+  }
+  const touched_knots = tablet_document.smooth_knots.filter((knot) => touched_vertices.has(knot.vertex));
+  const takes_part = (knot: SmoothKnot): boolean => knot.stroke_a === leading_stroke || knot.stroke_b === leading_stroke;
+  // The knots without the dragged line first, stroke_a leading. One of them can still reach
+  // the dragged line through a one-handle follower (enforce_smooth_knot chains along those),
+  // so its continued shape is kept aside and put back before it leads its own knots.
+  const leader = leading_stroke === null ? null : stroke_by_id(tablet_document, leading_stroke);
+  const leader_offsets = leader === null ? null : { d0: { ...leader.d0 }, d3: { ...leader.d3 } };
+  for (const knot of touched_knots) {
+    if (!takes_part(knot)) enforce_smooth_knot(tablet_document, knot, knot.stroke_a);
+  }
+  if (leader === null || leader_offsets === null) return;
+  leader.d0 = leader_offsets.d0;
+  leader.d3 = leader_offsets.d3;
+  for (const knot of touched_knots) {
+    if (takes_part(knot)) enforce_smooth_knot(tablet_document, knot, leader.id);
+  }
+}
+
+// The scan step of continue_parameter, and how far it goes before it gives up and holds.
+const CONTINUE_SCAN_STEP = 1 / 64;
+const CONTINUE_SCAN_MAX_T = 1e4;
+const CONTINUE_BISECTIONS = 60;
+
+// The T where `curve` (its p0 the end that stays), continued past t = 1 or trimmed below
+// it, is `distance` away from its p0. T stays inside [t_low, t_high] around t = 1, where the
+// distance from p0 only grows with t, so T moves with the pen and never jumps:
+// - t_high is the limit (Q6): the first t from 1 on where the curve stops getting further
+//   from p0;
+// - t_low is the first t going back from 1 where the curve stops getting closer to p0,
+//   raised to `t_floor` (the outermost pinned point, Q7).
+// Outside the interval T is held at the bound (`is_held`) and the caller magnifies the piece
+// by pen distance / distance at T, which is 1 at the bound. A curve already coming back
+// toward p0 at t = 1 has both bounds at 1: T = 1 for the whole drag (pure magnify).
+// (Plan: ~/notes/tasks/autodraw_keep_line_shape/plan-keep-line-shape.md, "Shape so far".)
+function continue_parameter(curve: StrokeControlPoints, distance: number, t_floor: number): { t: number; is_held: boolean } {
+  // Growing at t = 1 iff (P3 - P0).(P3 - P2) > 0: the sign of going_out(1), exactly.
+  if (v3_dot(v3_sub(curve.p3, curve.p0), v3_sub(curve.p3, curve.p2)) <= 0) return { t: 1, is_held: true };
+  const reach = (t: number): number => v3_length(v3_sub(bezier_point(curve, t), curve.p0));
+  // Half the derivative of reach squared: above 0 while the curve gets further from p0.
+  const going_out = (t: number): number => v3_dot(v3_sub(bezier_point(curve, t), curve.p0), bezier_tangent(curve, t));
+  // The t in [low, high] where `is_past` turns true (false at low, true at high).
+  const bisect = (low: number, high: number, is_past: (t: number) => boolean): number => {
+    for (let i = 0; i < CONTINUE_BISECTIONS; i++) {
+      const middle = (low + high) / 2;
+      if (is_past(middle)) high = middle;
+      else low = middle;
+    }
+    return high;
+  };
+  const reaches = (t: number): boolean => reach(t) >= distance;
+  // The largest t in [low, high] with reach(t) <= distance (true at low, false at high).
+  const bisect_down = (low: number, high: number): number => {
+    for (let i = 0; i < CONTINUE_BISECTIONS; i++) {
+      const middle = (low + high) / 2;
+      if (reach(middle) <= distance) low = middle;
+      else high = middle;
+    }
+    return low;
+  };
+  if (reach(1) > distance) {
+    // Trim: walk back from the dragged end, inside [t_low, 1], to the t at the distance.
+    // reach only shrinks along the walk, so the first step that gets there holds it.
+    let high = 1;
+    for (;;) {
+      let low = Math.max(0, high - CONTINUE_SCAN_STEP);
+      let at_bound = false;
+      if (going_out(low) <= 0) {
+        // The curve stops getting closer to p0 in this step: t_low.
+        low = bisect(low, high, (t) => going_out(t) > 0);
+        at_bound = true;
+      }
+      if (low <= t_floor) {
+        low = t_floor;
+        at_bound = true;
+      }
+      if (reach(low) <= distance) return { t: bisect_down(low, high), is_held: false };
+      if (at_bound || low <= 0) return { t: low, is_held: true };
+      high = low;
+    }
+  }
+  let low = 1;
+  for (;;) {
+    const step = low < 4 ? CONTINUE_SCAN_STEP : low * CONTINUE_SCAN_STEP;
+    const high = low + step;
+    if (going_out(high) <= 0) {
+      const limit = bisect(low, high, (t) => going_out(t) <= 0);
+      if (reaches(limit)) return { t: bisect(low, limit, reaches), is_held: false };
+      return { t: limit, is_held: true };
+    }
+    if (reaches(high)) return { t: bisect(low, high, reaches), is_held: false };
+    if (high > CONTINUE_SCAN_MAX_T) return { t: high, is_held: true };
+    low = high;
+  }
+}
+
+// The piece [0, t] of a cubic as a cubic, by blossoming: B(0,0,0), B(0,0,t), B(0,t,t),
+// B(t,t,t). t above 1 continues the curve past its end.
+function bezier_piece(curve: StrokeControlPoints, t: number): StrokeControlPoints {
+  return { p0: curve.p0, p1: bezier_blossom(curve, 0, 0, t), p2: bezier_blossom(curve, 0, t, t), p3: bezier_blossom(curve, t, t, t) };
+}
+
+// The blossom (polar form) of a cubic: de Casteljau with a different t at each level.
+function bezier_blossom(curve: StrokeControlPoints, a: number, b: number, c: number): V3 {
+  const q0 = v3_lerp(curve.p0, curve.p1, a), q1 = v3_lerp(curve.p1, curve.p2, a), q2 = v3_lerp(curve.p2, curve.p3, a);
+  const r0 = v3_lerp(q0, q1, b), r1 = v3_lerp(q1, q2, b);
+  return v3_lerp(r0, r1, c);
+}
+
 // The four world-space bezier control points of a stroke.
 export type StrokeControlPoints = { p0: V3; p1: V3; p2: V3; p3: V3 };
 
