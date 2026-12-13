@@ -289,17 +289,14 @@ export function screen_of_side(screen: V2, canvas: HTMLCanvasElement, is_mirrore
 type PickOnLayers = <Picked>(pick: (layers: ReadonlySet<Layer>) => Picked | null) => Picked | null;
 
 // Returns false when the pen landed on no control point or pin of the stroke, nor on
-// the body of a selected line — the caller should treat the drag as a camera orbit.
+// its move handle — the caller should treat the drag as a camera orbit.
 // `is_mirrored_side`: the pen is on the stroke's mirrored picture (see camera_of_side).
-// The body is picked last, with pick_stroke through `pick_on_layers` (and `is_point_visible`), on
-// either picture of a mirrored line (the mirrored one only when `tests_mirrored_side`: the
-// view draws it), where `cross_section` leaves it drawn; the nearest line must be one of `selected_stroke_ids`
-// (the edited stroke and the other selected lines). That drag moves them all (MovingLines),
-// on the picture the pen landed on.
+// The move handle (move_handle_position) is picked last, on the side the stroke is shown;
+// its drag moves all of `selected_stroke_ids` (the edited stroke and the other selected
+// lines, MovingLines), on that picture.
 export function edit_pen_down(
   state: EditState, tablet_document: TabletDocument, real_camera: OrbitCamera, real_screen: V2, canvas: HTMLCanvasElement,
   is_mirrored_side: boolean, selected_stroke_ids: readonly StrokeId[], pick_on_layers: PickOnLayers,
-  is_point_visible: ((world_position: V3) => boolean) | undefined, tests_mirrored_side: boolean,
   cross_section: CrossSection | null,
 ): boolean {
   const camera = camera_of_side(real_camera, is_mirrored_side);
@@ -330,18 +327,62 @@ export function edit_pen_down(
     }
   }
   state.moving_lines = null;
-  if (state.dragging === null && state.dragging_pin === null) {
-    const picked = pick_on_layers((layers) => pick_stroke(tablet_document, real_camera, real_screen, canvas, layers, tests_mirrored_side, cross_section, is_point_visible));
-    if (picked !== null && selected_stroke_ids.includes(picked.stroke_id)) {
-      state.moving_lines = {
-        vertices: unpinned_end_vertices_of_strokes(tablet_document, selected_stroke_ids),
-        is_mirrored_side: picked.is_mirrored_side,
-      };
-    }
+  // Only the move handle moves the lines, not the body: a press on the body was too easy to
+  // land by mistake (Khoa, 2026-12-13).
+  if (state.dragging === null && state.dragging_pin === null && pen_is_on_move_handle(stroke, tablet_document, real_camera, real_screen, canvas, is_mirrored_side)) {
+    state.moving_lines = {
+      vertices: unpinned_end_vertices_of_strokes(tablet_document, selected_stroke_ids),
+      is_mirrored_side,
+    };
   }
   const grabbed_something = state.dragging !== null || state.dragging_pin !== null || state.moving_lines !== null;
   state.last_screen = grabbed_something ? real_screen : null;
   return grabbed_something;
+}
+
+// The move handle of the selected line: a marker this many pixels off the middle of the
+// drawn line, across it on the screen (on its upper side), so a press on the line itself
+// never grabs it. Dragging it moves every selected line (MovingLines).
+export const MOVE_HANDLE_OFFSET_PIXELS = 28;
+
+// Where the move handle of `stroke` is drawn, on the picture of `is_mirrored_side`, through
+// the real camera; and the middle of the line it hangs off. Null when the middle does not
+// project. The offset is in world units at the pivot's depth, so it is MOVE_HANDLE_OFFSET_PIXELS
+// on screen only near that depth; the draw and the pick both use this point, so they agree.
+export function move_handle_position(
+  stroke: Stroke, tablet_document: TabletDocument, camera: OrbitCamera, canvas: HTMLCanvasElement, is_mirrored_side: boolean,
+): { handle: V3; line_middle: V3 } | null {
+  const polyline = stroke_drawn_polyline_of_side(stroke, tablet_document, PICK_SAMPLES_PER_STROKE, is_mirrored_side);
+  const middle_index = Math.floor(polyline.length / 2);
+  const line_middle = polyline[middle_index];
+  const project = camera_screen_projector(camera, canvas.clientWidth, canvas.clientHeight);
+  const before = project(polyline[Math.max(0, middle_index - 1)]);
+  const after = project(polyline[Math.min(polyline.length - 1, middle_index + 1)]);
+  if (project(line_middle) === null) return null;
+  // Across the line on the screen, pointing up; straight up when the line is seen end-on.
+  let across = { x: 0, y: -1 };
+  if (before !== null && after !== null) {
+    const length = Math.hypot(after.x - before.x, after.y - before.y);
+    if (length > 1e-6) {
+      across = { x: -(after.y - before.y) / length, y: (after.x - before.x) / length };
+      if (across.y > 0) across = { x: -across.x, y: -across.y };
+    }
+  }
+  const step = MOVE_HANDLE_OFFSET_PIXELS * camera_world_units_per_pixel(camera, canvas.clientHeight);
+  const basis = camera_basis(camera);
+  const handle = v3_add(line_middle, v3_add(v3_scale(basis.right, across.x * step), v3_scale(basis.up, -across.y * step)));
+  return { handle, line_middle };
+}
+
+// Whether the pen (real screen pixels) is on the move handle of `stroke` on the side it is shown.
+export function pen_is_on_move_handle(
+  stroke: Stroke, tablet_document: TabletDocument, camera: OrbitCamera, screen: V2, canvas: HTMLCanvasElement, is_mirrored_side: boolean,
+): boolean {
+  const position = move_handle_position(stroke, tablet_document, camera, canvas, is_mirrored_side);
+  if (position === null) return false;
+  const projected = camera_world_to_screen(camera, position.handle, canvas.clientWidth, canvas.clientHeight);
+  if (projected === null) return false;
+  return Math.hypot(projected.x - screen.x, projected.y - screen.y) < CONTROL_POINT_PICK_RADIUS_PIXELS;
 }
 
 // The end vertices of the strokes, each once (two lines can share one), without the

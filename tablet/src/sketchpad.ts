@@ -17,7 +17,7 @@
 import { HotkeyAction, hotkey_action_of_key_press, is_nudge_action, text_with_hotkey } from "./keymap";
 import { CameraSnapState, OrbitCamera, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
 import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, vertex_ends_midline_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
-import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
+import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, move_handle_position, pen_is_on_move_handle, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
 import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
@@ -216,6 +216,7 @@ const ANCHOR_COLOR = { r: 1.0, g: 1.0, b: 1.0 };
 const HANDLE_COLOR = { r: 0.45, g: 0.8, b: 1.0 };
 const HANDLE_LINE_COLOR = { r: 0.5, g: 0.5, b: 0.55 };
 const KNOT_COLOR = { r: 0.55, g: 1.0, b: 0.55 }; // smooth knots (smooth_knots)
+const MOVE_HANDLE_COLOR = { r: 0.85, g: 0.55, b: 1.0 }; // the selected line's move handle (move_handle_position)
 const SURFACE_COLOR = { r: 0.45, g: 0.55, b: 0.7 };
 // A layer other than the active one (e.g. the skull under the skin on the skin page) draws in
 // its own colours, so it reads as the thing drawn over, not the thing being drawn.
@@ -840,6 +841,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   type HotItem =
     | { kind: "stroke"; stroke_id: StrokeId; is_mirrored_side: boolean }
     | { kind: "handle"; key: "p1" | "p2"; is_mirrored_side: boolean } // handle of the selected stroke, on the side it is shown
+    | { kind: "move_handle"; is_mirrored_side: boolean } // the selected stroke's move handle, on the side it is shown
     | { kind: "vertex"; vertex: VertexId; is_mirrored_side: boolean } // any document vertex (endpoints, landmarks, pins)
     | { kind: "patch"; patch: number; is_mirrored_side: boolean }; // index into tablet_document.patches, drawn in PATCH_HOT_COLOR
   // What the armed pin_selected_vertex tool's tap pins the vertex to (pick_pin_host).
@@ -868,6 +870,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // hit; the target is the stored item either way.
   type TapTarget =
     | { kind: "handle"; key: "p1" | "p2"; is_mirrored_side: boolean }
+    | { kind: "move_handle"; is_mirrored_side: boolean } // of the selected line (move_handle_position); a tap on it changes nothing
     | { kind: "vertex"; vertex: VertexId; is_mirrored_side: boolean }
     | { kind: "stroke"; stroke_id: StrokeId; is_mirrored_side: boolean }
     | { kind: "patch"; patch: number; is_mirrored_side: boolean } // index into tablet_document.patches
@@ -910,6 +913,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       active_line_is_shown_mirrored = selected_stroke_is_shown_mirrored(stroke);
       const key = pick_stroke_point(stroke, tablet_document, camera, screen, canvas, active_line_is_shown_mirrored);
       if (key === "p1" || key === "p2") return { kind: "handle", key, is_mirrored_side: active_line_is_shown_mirrored };
+      if (key === null && pen_is_on_move_handle(stroke, tablet_document, camera, screen, canvas, active_line_is_shown_mirrored)) {
+        return { kind: "move_handle", is_mirrored_side: active_line_is_shown_mirrored };
+      }
     }
     // A vertex behind a drawn fill can't be seen, so it isn't picked
     // (plan-tablet-pick-ignores-hidden-vertices Q1); with "surf" off nothing hides (Q4).
@@ -2453,6 +2459,17 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       push_marker(points.p1, handle_marker_half(selected_handle === "p1"), handle_marker_color(selected_handle === "p1"), is_hot_handle("p1"));
       push_marker(points.p2, handle_marker_half(selected_handle === "p2"), handle_marker_color(selected_handle === "p2"), is_hot_handle("p2"));
     }
+    // The move handle: a purple dot on a short stem off the middle of the line. Its drag moves
+    // the selected lines (Khoa, 2026-12-13: the body no longer does).
+    const move_handle = handles_are_shown
+      ? move_handle_position(selected_stroke, tablet_document, camera, canvas, selected_stroke_side_is_mirrored)
+      : null;
+    if (move_handle !== null) {
+      push_line(move_handle.line_middle, move_handle.handle, MOVE_HANDLE_COLOR);
+      const move_handle_is_hot = hot_item !== null && hot_item.kind === "move_handle" && hot_item.is_mirrored_side === selected_stroke_side_is_mirrored;
+      const move_handle_is_dragged = edit_state.moving_lines !== null;
+      push_marker(move_handle.handle, anchor_half, move_handle_is_dragged ? HIGHLIGHT_COLOR : MOVE_HANDLE_COLOR, move_handle_is_hot);
+    }
     // Endpoints that are smooth knots show in the knot color so it is clear the
     // neighbour handle will follow. Pinned vertices get no color of their own.
     const anchor_color = (vertex: VertexId) => {
@@ -2723,6 +2740,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         // Sub-selection of the selected line: the line and its extras stay (Q4).
         if (edit_state !== null) edit_state.selected_handle = target.key;
         break;
+      case "move_handle":
+        // It only drags; a tap on it keeps the selection as it is.
+        break;
       case "vertex":
         if (multi) {
           if (selected_vertex === null) {
@@ -2805,6 +2825,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       case "patch":
         return patch_mirrored_picture_is_drawn(tablet_document.patches[target.patch]);
       case "handle":
+      case "move_handle":
       case "nothing":
         return false;
     }
@@ -4626,17 +4647,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         }
       } else if (edit_state !== null && armed_tool === null) {
         // Consumed only when the pen lands on a control point or pin of the selection, or on
-        // the body of a selected line (that drag moves the selected lines); otherwise orbit.
+        // the move handle (that drag moves the selected lines); otherwise orbit, also on the
+        // body of a selected line (Khoa, 2026-12-13: moving it from there was too easy by mistake).
         // A line shown on its mirrored side is grabbed and dragged on that picture.
-        // The body is picked as a tap picks a line: behind a drawn fill, or where it is cut
-        // away, it is not hit.
         const selected_stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
         const is_mirrored_side = selected_stroke_is_shown_mirrored(selected_stroke);
-        const line_visibility_filter = surface_drawn ? point_visibility_test_for_one_pick() : undefined;
         if (!edit_pen_down(
           edit_state, tablet_document, camera, position, canvas, is_mirrored_side,
-          selected_strokes(), pick_active_layer_first, line_visibility_filter, /* tests_mirrored_side */ mirrored_side_is_drawn_now(),
-          cross_section,
+          selected_strokes(), pick_active_layer_first, cross_section,
         )) {
           pen_orbit_last_screen = position;
         }
