@@ -2,7 +2,8 @@
 // stroke (down = p0, up = p3), always the straight segment between the two; it
 // is shown live while the pen is down. Each end the pen places is a new vertex
 // that snaps to no other vertex (merge it into another afterwards with the
-// merge button). A tap (no drag) exits the tool.
+// merge button). A tap (no drag) exits the tool, except with a start vertex (below):
+// there a tap ends the line where it lands (sketchpad.ts line_mode_pen_up).
 //
 // Where an end lands: a start lies on the camera-facing plane through the pivot,
 // and the end on the camera-facing plane through the start point. A fill under

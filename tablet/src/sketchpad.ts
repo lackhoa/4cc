@@ -2656,10 +2656,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // Line-tool pen-up: a drag commits a straight stroke and
   // auto-selects it; a tap exits the tool (Q27). Either way the tool disarms, so
   // the very next drag adjusts the fresh stroke instead of creating another.
+  // With a start vertex (the line button pressed with one vertex selected), a tap also
+  // commits: the line runs from that vertex to where the tap landed, no drag needed
+  // (Khoa, 2026-12-13). A tap on the start vertex itself still only exits.
   // TOUR pen-stroke-to-ribbon/pen-up-commits-line
   function line_mode_pen_up(): void {
     const was_tap = pen_max_displacement_pixels < pen_tap_max_movement_pixels;
-    if (!was_tap && line_state !== null) {
+    const tap_commits = was_tap && line_state !== null && line_state.start_vertex !== null
+      && pen_down_screen !== null && !tap_lands_on_line_start_vertex(line_state, pen_down_screen);
+    if ((!was_tap || tap_commits) && line_state !== null) {
       const start_is_new_vertex = line_state.start_vertex === null;
       // Every layer's vertices live on the skull bone until a mandible exists (Q15).
       const stroke_id = line_pen_up(line_state, tablet_document, active_layer, SKULL_BONE_ID);
@@ -2678,6 +2683,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     set_armed_tool(null); // also clears line_state
     update_preview_line();
+  }
+  // Whether a line-tool tap at `screen` lands on the line's start vertex as drawn, where
+  // a committed line would have no length.
+  function tap_lands_on_line_start_vertex(state: LineToolState, screen: V2): boolean {
+    const projected = camera_world_to_screen(camera, state.start_world, canvas.clientWidth, canvas.clientHeight);
+    if (projected === null) return false;
+    return Math.hypot(projected.x - screen.x, projected.y - screen.y) < CONTROL_POINT_PICK_RADIUS_PIXELS;
   }
 
   // The pin riding `host_stroke` under the pen (within control-point pick
@@ -3340,7 +3352,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // the separate add-line button of plan-sketchpad-vertex-nudge-link.md Q80):
   // two vertices (tap one, ctrl-tap the other) = a straight stroke between them
   // at once; one vertex = arm the tool with the stroke starting at that vertex
-  // wherever the pen lands; none = arm the tool to drag a line from anywhere. The new stroke becomes
+  // and ending where the pen taps or a drag lets go; none = arm the tool to drag a line from anywhere. The new stroke becomes
   // the selection with its handles up, ready to bend.
   line_button.addEventListener("click", () => {
     if (armed_tool === "line") {
