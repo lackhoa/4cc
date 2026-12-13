@@ -5724,6 +5724,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     toggle_reference: toggle_reference_visible,
     toggle_surfaces: toggle_surface_drawn,
     toggle_picture_view: toggle_picture_view,
+    toggle_history: () => history_button.click(),
     nudge_left: (event) => nudge_selection(event, -1, 0, 0),
     nudge_right: (event) => nudge_selection(event, 1, 0, 0),
     nudge_down: (event) => nudge_selection(event, 0, -1, 0),
@@ -5762,6 +5763,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   show_hotkey_on_button(style_button, "toggle_style");
   show_hotkey_on_button(reference_button, "toggle_reference");
   show_hotkey_on_button(picture_button, "toggle_picture_view");
+  show_hotkey_on_button(history_button, "toggle_history");
   show_hotkey_on_button(split_here_button, "split");
   show_hotkey_on_button(split_patches_button, "split");
 
