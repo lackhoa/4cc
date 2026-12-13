@@ -19,6 +19,7 @@ import { CameraSnapState, OrbitCamera, camera_basis, camera_eye, camera_orbit, c
 import { ALL_LAYERS, EYEBALL_BONE_ID, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, vertex_ends_midline_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, move_handle_position, pen_is_on_move_handle, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
+import { add_auto_patches, auto_patch_sides } from "./auto_patch";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
 import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
 import { apply_split_patch } from "./patch_divide";
@@ -3351,6 +3352,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       begin_history_step(history, tablet_document);
       const stroke_id = add_straight_stroke(tablet_document, selected_vertex, extra_vertex, active_layer);
       end_edit_step(`add line ${stroke_id}`);
+      auto_patch_step(stroke_id);
       selected_vertex = null;
       extra_vertex = null;
       edit_state = begin_edit_state(stroke_id);
@@ -3370,6 +3372,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       pin_vertex_to_stroke(tablet_document, foot_vertex, foot.stroke_id);
       const stroke_id = add_straight_stroke(tablet_document, foot.vertex, foot_vertex, active_layer);
       end_edit_step(`add line ${stroke_id} from vertex ${foot.vertex} to line ${foot.stroke_id}`);
+      auto_patch_step(stroke_id);
       selected_vertex = null;
       edit_state = begin_edit_state(stroke_id);
       request_render();
@@ -3378,6 +3381,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_armed_tool("line");
     line_start_vertex = selected_vertex;
   });
+  // Auto patch (plan-auto-patch.md): a line the line button just drew that closes a free
+  // loop gets a patch on each side that has one, at most two, as an undo step of its own
+  // after the line's, so one undo takes the patches away and keeps the line. No step when
+  // there is no patch to make.
+  function auto_patch_step(line_id: StrokeId): void {
+    if (!auto_patch_sides(tablet_document, line_id).some((side) => "strokes" in side)) return;
+    begin_history_step(history, tablet_document);
+    const patch_ids = add_auto_patches(tablet_document, line_id);
+    end_edit_step(`auto patch ${patch_ids.join(", ")}`);
+  }
   // One vertex and one line selected, the vertex not an end of the line nor pinned to it:
   // the line key draws from the vertex to its foot on the line.
   function selected_vertex_and_line_for_foot(): { vertex: VertexId; stroke_id: StrokeId } | null {
@@ -3388,9 +3401,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     return { vertex: selected_vertex, stroke_id: stroke.id };
   }
 
-  // A line just drawn changes no patch: dividing is only the "split patches" button
+  // A line just drawn divides no patch: dividing is only the "split patches" button
   // (plan-five-sided-patch-surface.md step 5). Until step 9 of that plan a drawn line could
   // also close a patch (plan-shape-over-patches.md Q17, patch_close.ts, in git before it).
+  // Since 2026-12-13 a line from the line button (two points, or a point and a line) that
+  // closes a free loop adds a patch there again (auto_patch_step above, plan-auto-patch.md);
+  // a line dragged with the armed tool does not.
   // Since 2026-12-12 a dragged line's ends no longer snap onto points or lines under the
   // pen (Khoa: it snapped onto lines he could not see), and a drag across patches is no
   // longer cut at the borders it crosses; only a line started from a selected point begins on one.
