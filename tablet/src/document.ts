@@ -1681,6 +1681,15 @@ export type StartLine = {
 
 // The start lines of every stroke ending on `vertex_id`, read as stored (the blink left out:
 // the drag writes the stored numbers). Call at pen-down of the drag.
+// TOUR keep-line-shape/start-lines
+// The start lines are the memory of the drag. Every later frame cuts its piece out of them,
+// never out of the frame before, so a pen that comes back to where it started gives back the
+// line it started with, exactly, and nothing drifts over many frames.
+//
+// Each curve is turned round so its p0 is the end that stays: from here on there is one case,
+// "the dragged end is p3", and only the write-back looks at which end of the stroke it was.
+// The pins are read here too, with their t from the end that stays, because the drag moves
+// them and must know where they were at pen-down.
 export function start_lines_at_vertex(tablet_document: TabletDocument, vertex_id: VertexId): StartLine[] {
   const start_lines: StartLine[] = [];
   for (const stroke of tablet_document.strokes) {
@@ -1733,15 +1742,36 @@ export function move_vertex_continuing_lines(
     const new_chord = v3_sub(new_position, staying_position);
     const pen_distance = v3_length(new_chord);
     // Q7: not trimmed past the outermost pinned point; from there it is magnified.
+    // TOUR keep-line-shape/choosing-t
+    // The first choice of each frame: how much of the start curve the line is now. T is where
+    // the start curve, read from the end that stays and continued past t = 1 if it must, is as
+    // far from that end as the pen is. Above 1 the line grows by more of its own curve, below
+    // 1 it is trimmed.
+    //
+    // First the floor for a trim (Q7): the outermost pin, as a t on the start curve. Cutting
+    // below it would leave a pinned point off the end of its line.
     const outermost_pin = Math.max(0, ...start_line.pins.map((pin) => pin.t_from_staying_end));
+    // TOUR keep-line-shape/choosing-t
+    // Then T itself. When T is held at a bound, is_held says so, and the line is magnified
+    // instead of cut further.
     const { t: piece_end, is_held } = continue_parameter(start_line.curve, pen_distance, outermost_pin);
     const piece = bezier_piece(start_line.curve, piece_end);
     const piece_chord = v3_sub(piece.p3, piece.p0);
     const piece_chord_length = v3_length(piece_chord);
     // The piece's offsets in the stroke's own direction (p0 -> p3), then turned and scaled.
+    // TOUR keep-line-shape/turn-and-magnify
+    // The piece is read from the end that stays; the stroke may run the other way. It is
+    // turned back to the stroke's own direction, and its handles become offsets d0 and d3
+    // from the chord's 1/3 and 2/3 points, the form a stroke stores.
     const stroke_points = start_line.dragged_end === "p3" ? piece : { p0: piece.p3, p1: piece.p2, p2: piece.p1, p3: piece.p0 };
     let d0 = v3_sub(stroke_points.p1, v3_scale(v3_add(v3_scale(stroke_points.p0, 2), stroke_points.p3), 1 / 3));
     let d3 = v3_sub(stroke_points.p2, v3_scale(v3_add(stroke_points.p0, v3_scale(stroke_points.p3, 2)), 1 / 3));
+    // TOUR keep-line-shape/turn-and-magnify
+    // The piece still points where the start line pointed; the pen is somewhere else. Its
+    // offsets are turned by the smallest rotation that takes its chord onto the new chord, so
+    // the line does not twist about its own chord. Where T is held the piece's chord is shorter
+    // or longer than the pen distance, so the offsets are also scaled by pen / reach(T): this
+    // is magnify. Where T is not held the chord already matches the pen, and the scale is 1.
     if (piece_chord_length >= COLLINEAR_EPSILON && pen_distance >= COLLINEAR_EPSILON) {
       const from = v3_scale(piece_chord, 1 / piece_chord_length);
       const to = v3_scale(new_chord, 1 / pen_distance);
@@ -1751,12 +1781,26 @@ export function move_vertex_continuing_lines(
       d3 = v3_scale(v3_rotate_between_directions(d3, from, to, flip_axis), scale);
     }
     // A piece of a one-handle line is a one-handle line: equal offsets, exactly.
+    // TOUR keep-line-shape/turn-and-magnify
+    // A one-handle line is a quadratic, and a piece of a quadratic is a quadratic, so its two
+    // offsets should come out equal on their own. They are averaged anyway, because rounding
+    // would leave them a hair apart and the one-handle rule needs them equal exactly.
     if (stroke.has_one_handle === true) {
       d0 = v3_scale(v3_add(d0, d3), 0.5);
       d3 = { ...d0 };
     }
+    // TOUR keep-line-shape/turn-and-magnify
+    // Only the handle offsets are written: the stroke's ends are its vertices, and the dragged
+    // one was already moved. The offsets were turned in world space and are stored back in
+    // bone space here.
     set_stroke_world_handle_offsets(stroke, tablet_document, { d0, d3 });
     if (piece_end <= 0) continue;
+    // TOUR keep-line-shape/pins-at-t-over-t
+    // A pinned point keeps its spot on the curve. It sat at start t on the start curve; the
+    // new line is the piece [0, T] stretched over t in [0, 1], so the same spot is now at
+    // start t / T. Only pin.t is written here; the pin pass moves the point there on the next
+    // render. The min(1, ...) only guards rounding: T never goes below the outermost pin.
+    // T is 0 only for a line with no pins trimmed all the way, and then there is nothing to do.
     for (const start_pin of start_line.pins) {
       const pin = tablet_document.vertex_pins.find((candidate) => candidate.vertex === start_pin.vertex && candidate.host_stroke === stroke.id);
       if (pin === undefined) continue;
@@ -1764,6 +1808,10 @@ export function move_vertex_continuing_lines(
       pin.t = start_line.dragged_end === "p3" ? t_from_staying_end : 1 - t_from_staying_end;
     }
   }
+  // TOUR keep-line-shape/knot-order
+  // The lines now have their shapes, but a smooth knot needs its two lines to leave it in one
+  // direction. Moving one end turns the line at both ends, so the knots at the vertex and at
+  // the far ends of its lines are re-aimed.
   const touched_vertices = new Set<VertexId>([vertex_id]);
   for (const stroke of tablet_document.strokes) {
     if (stroke.p0_vertex === vertex_id) touched_vertices.add(stroke.p3_vertex);
@@ -1775,13 +1823,27 @@ export function move_vertex_continuing_lines(
   // the dragged line through a one-handle follower (enforce_smooth_knot chains along those),
   // so its continued shape is kept aside and put back before it leads its own knots.
   const leader = leading_stroke === null ? null : stroke_by_id(tablet_document, leading_stroke);
+  // TOUR keep-line-shape/knot-order
+  // Order matters: each knot re-aims its follower, and the last write wins. The leading line
+  // must win at its own knots, but a knot it is not part of can still reach it through a
+  // chain of one-handle followers (both offsets of a one-handle line move together) and bend
+  // it. So its continued offsets are kept aside first.
   const leader_offsets = leader === null ? null : { d0: { ...leader.d0 }, d3: { ...leader.d3 } };
+  // TOUR keep-line-shape/knot-order
+  // The knots without the leading line go first, stroke_a leading. With no leading line (a
+  // point selected alone) that is every knot, and the move ends here.
   for (const knot of touched_knots) {
     if (!takes_part(knot)) enforce_smooth_knot(tablet_document, knot, knot.stroke_a);
   }
   if (leader === null || leader_offsets === null) return;
+  // TOUR keep-line-shape/knot-order
+  // The leading line gets both continued offsets back, whatever the knots before did to it...
   leader.d0 = leader_offsets.d0;
   leader.d3 = leader_offsets.d3;
+  // TOUR keep-line-shape/knot-order
+  // ...and only then leads its own knots, so it ends the frame with exactly the shape this
+  // move gave it, and its neighbours follow it. (Found at vertex 1386 of skull-zanatomy,
+  // a chain through lines 2216, 2223 and 2240.)
   for (const knot of touched_knots) {
     if (takes_part(knot)) enforce_smooth_knot(tablet_document, knot, leader.id);
   }
@@ -1803,6 +1865,22 @@ const CONTINUE_BISECTIONS = 60;
 // by pen distance / distance at T, which is 1 at the bound. A curve already coming back
 // toward p0 at t = 1 has both bounds at 1: T = 1 for the whole drag (pure magnify).
 // (Plan: ~/notes/tasks/autodraw_keep_line_shape/plan-keep-line-shape.md, "Shape so far".)
+// TOUR keep-line-shape/choosing-t
+// Why bounds at all: between t_low and t_high the distance from the end that stays only grows
+// with t, so there is one T for each pen distance and it moves smoothly with the pen. Past
+// t_high the curve turns back (a curl), and below t_low it moves away again, so a plain
+// search could land on another branch and the line would jump. Holding T at the bound and
+// magnifying keeps the line whole; at the bound the magnify factor is exactly 1, so going
+// from cut to magnify has no step.
+//
+// The early return is the one case with no room at all: at t = 1 the curve already comes
+// back toward the end that stays, so both bounds are 1 and the line only magnifies for the
+// whole drag. It is tested exactly on the control points, not on a scan, so a line right
+// at the edge does not flicker between the two rules.
+//
+// The trim walks back from 1 and the grow walks out from 1, in small steps, and bisects
+// only inside the step where the answer is. reach is the distance from the end that stays,
+// going_out has the sign of its slope.
 function continue_parameter(curve: StrokeControlPoints, distance: number, t_floor: number): { t: number; is_held: boolean } {
   // Growing at t = 1 iff (P3 - P0).(P3 - P2) > 0: the sign of going_out(1), exactly.
   if (v3_dot(v3_sub(curve.p3, curve.p0), v3_sub(curve.p3, curve.p2)) <= 0) return { t: 1, is_held: true };
@@ -1866,6 +1944,12 @@ function continue_parameter(curve: StrokeControlPoints, distance: number, t_floo
 
 // The piece [0, t] of a cubic as a cubic, by blossoming: B(0,0,0), B(0,0,t), B(0,t,t),
 // B(t,t,t). t above 1 continues the curve past its end.
+// TOUR keep-line-shape/cutting-the-piece
+// Once T is chosen, the line becomes the piece [0, T] of its start curve. The piece of a
+// cubic is again a cubic, and its control points come straight from the blossom, for T
+// below 1 (a trim) and above 1 (the same polynomial, carried on) alike. So the new line is
+// exactly part of the old one, not a fit, and the old part keeps its shape to rounding.
+// p0 is the end that stays, so the piece starts where the line still starts.
 function bezier_piece(curve: StrokeControlPoints, t: number): StrokeControlPoints {
   return { p0: curve.p0, p1: bezier_blossom(curve, 0, 0, t), p2: bezier_blossom(curve, 0, t, t), p3: bezier_blossom(curve, t, t, t) };
 }

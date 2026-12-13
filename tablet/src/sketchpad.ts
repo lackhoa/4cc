@@ -4708,6 +4708,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       } else if (selected_vertex !== null && armed_tool === null && pen_lands_on_draggable_selected_vertex(position)) {
         // Landing on the selected vertex drags it on the camera plane.
         selected_vertex_drag_last_screen = position;
+        // TOUR keep-line-shape/pen-down
+        // The same snapshot for a point selected alone. Taken for a pinned point too (on a line
+        // or on a surface), which never uses it: its pen moves slide it on its host instead.
         selected_vertex_drag_start_lines = start_lines_at_vertex(tablet_document, selected_vertex);
       } else {
         // No selection, or a pick tool armed (pure tap tool): bare drags orbit.
@@ -4787,6 +4790,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
           const new_position = v3_add(vertex_position(tablet_document, selected_vertex), drag_delta);
           // Each line on the vertex keeps its shape, continued from its start line; no line
           // is the dragged one, so stroke_a leads every smooth knot.
+          // TOUR keep-line-shape/each-pen-move
+          // The point selected alone: the same move, with no leading line.
           if (selected_vertex_drag_start_lines === null) move_vertex(tablet_document, selected_vertex, new_position);
           else move_vertex_continuing_lines(tablet_document, selected_vertex, new_position, selected_vertex_drag_start_lines, null);
         }
@@ -4861,6 +4866,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       pen_down_screen = null;
       pen_orbit_last_screen = null;
       selected_vertex_drag_last_screen = null;
+      // TOUR keep-line-shape/pen-up
+      // The same for a point selected alone.
       selected_vertex_drag_start_lines = null;
       hover_screen = position;
       end_edit_step(pen_history_label, pen_history_merge);

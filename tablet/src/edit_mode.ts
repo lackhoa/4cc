@@ -333,6 +333,10 @@ export function edit_pen_down(
   }
   // An end drag measures every step on the lines as they are now.
   state.start_lines = null;
+  // TOUR keep-line-shape/pen-down
+  // Pen-down of an end drag of the selected line. Taken after the pick: a grabbed end that is
+  // pinned has just turned into a pin drag (it slides on its host), and that one keeps no
+  // start lines. Every line on the vertex gets them, not only the selected one (Q2).
   if (state.dragging === "p0" || state.dragging === "p3") {
     state.start_lines = start_lines_at_vertex(tablet_document, state.dragging === "p0" ? stroke.p0_vertex : stroke.p3_vertex);
   }
@@ -548,6 +552,14 @@ export function edit_pen_move(
     const new_position = v3_add(vertex_position(tablet_document, vertex_id), world_delta);
     // Each line on the vertex keeps its shape: continued from its start line. The selected
     // line leads its smooth knots (plan-keep-line-shape.md Q4).
+    // TOUR keep-line-shape/each-pen-move
+    // Each pen move hands the whole new position to the move, not the step: the move works
+    // from the start lines, so it needs where the pen is, not how it got there. The selected
+    // line is passed as the leading line. A point selected alone (sketchpad.ts) passes none.
+    //
+    // After this the page's render runs its passes, as for any move: the midline pass, then
+    // the pin pass (update_pinned_vertex_positions), which carries the points pinned on these
+    // lines to the t the move gave them.
     if (state.start_lines === null) move_vertex(tablet_document, vertex_id, new_position);
     else move_vertex_continuing_lines(tablet_document, vertex_id, new_position, state.start_lines, stroke.id);
     return;
@@ -766,5 +778,8 @@ export function edit_pen_up(state: EditState): void {
   state.dragging_pin = null;
   state.last_screen = null;
   state.moving_lines = null;
+  // TOUR keep-line-shape/pen-up
+  // Pen-up forgets the start lines. The next drag must measure from the lines as they are
+  // then, which include this drag and anything done in between (undo, the buttons).
   state.start_lines = null;
 }
