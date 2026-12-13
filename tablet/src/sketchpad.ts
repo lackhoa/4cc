@@ -213,8 +213,8 @@ const HOT_COLOR = { r: 1.0, g: 1.0, b: 0.4 }; // what the hovering pen would hit
 // The host stroke keeps its own color and fade, moved part of the way toward a deep teal:
 // a hint, so it does not read as a selected line (Khoa, 2026-12-14: the old bright cyan
 // felt like selecting the line instead of the vertex).
-const PIN_HOST_STROKE_TINT = { r: 0.05, g: 0.45, b: 0.55 };
-const PIN_HOST_STROKE_TINT_AMOUNT = 0.35;
+const PIN_HOST_STROKE_TINT = { r: 0.1, g: 0.6, b: 0.75 };
+const PIN_HOST_STROKE_TINT_AMOUNT = 0.7;
 const PIN_HOST_PATCH_COLOR = { r: 0.45, g: 0.72, b: 0.85 };
 const PREVIEW_COLOR = { r: 0.6, g: 0.75, b: 1.0 };
 const ANCHOR_COLOR = { r: 1.0, g: 1.0, b: 1.0 };
