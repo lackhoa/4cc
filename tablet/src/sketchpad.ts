@@ -1358,7 +1358,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // patch (converted_from_reference_bone), one row per name with how the bone was last made
   // (bone_making_text), and on each a button that selects every line of that bone. A selection
   // with unnamed pieces has a "no bone name" row. Lines only: the sketchpad selects one patch at
-  // most. Hidden when nothing is selected. Refreshed per frame like the selection readout; the
+  // most. Hidden when nothing is selected, and while closed (bone_button). Refreshed per frame like the selection readout; the
   // rows are built again only when their text changes.
   const bone_name_panel_style = document.createElement("style");
   bone_name_panel_style.textContent = `
@@ -1420,12 +1420,26 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (!editing_main_model_file()) return "";
     return selected_bone_names().map((name) => name === null ? "no bone name" : `bone name: ${name} (${bone_making_text(tablet_document, name)})`).join("\n");
   }
+  // The bone button opens and closes the panel (Khoa, 2026-12-14: always showing it on every
+  // selection was in the way). Closed at first, not saved; the button shows only while the
+  // panel has rows to show. A page without the button (an embed) keeps the panel always open.
+  const bone_button = document.getElementById("bone_button") as HTMLButtonElement | null;
+  let bone_name_panel_is_open = bone_button === null;
+  bone_button?.addEventListener("click", () => {
+    bone_name_panel_is_open = !bone_name_panel_is_open;
+    bone_button.blur();
+    refresh_bone_name_panel();
+  });
   let bone_name_panel_shown_text = "";
   function refresh_bone_name_panel(): void {
     const text = bone_name_panel_text();
+    if (bone_button !== null) {
+      bone_button.hidden = text === "";
+      bone_button.classList.toggle("armed", bone_name_panel_is_open);
+    }
+    bone_name_panel.hidden = text === "" || !bone_name_panel_is_open;
     if (text === bone_name_panel_shown_text) return;
     bone_name_panel_shown_text = text;
-    bone_name_panel.hidden = text === "";
     if (text === "") return;
     const rows = selected_bone_names().map((name) => {
       const row = document.createElement("div");
