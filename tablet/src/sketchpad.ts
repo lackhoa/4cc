@@ -5711,6 +5711,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // never gets here: it gives the extrude up first.
     extrude: begin_extrude,
     toggle_always_drawn: document_toggle_always_drawn,
+    // The "1 handle" button (does nothing while it is disabled: no line selected).
+    toggle_one_handle: () => one_handle_button.click(),
     toggle_style: () => style_button.click(),
     // The del button, lock included (plan-patch-subcurve-boundary.md Q12).
     delete: () => delete_button.click(),
@@ -5756,6 +5758,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   show_hotkey_on_button(patch_button, "patch_or_pin");
   show_hotkey_on_button(extrude_button, "extrude");
   show_hotkey_on_button(always_drawn_button, "toggle_always_drawn");
+  show_hotkey_on_button(one_handle_button, "toggle_one_handle");
   show_hotkey_on_button(style_button, "toggle_style");
   show_hotkey_on_button(reference_button, "toggle_reference");
   show_hotkey_on_button(picture_button, "toggle_picture_view");
