@@ -30,6 +30,7 @@ export type GlobalHotkeyAction =
   | "redo"
   | "snap_camera"
   | "toggle_reference"
+  | "toggle_reference_only"
   | "toggle_surfaces"
   | "toggle_picture_view"
   | "toggle_history"
@@ -75,6 +76,7 @@ export const global_keymap: Record<GlobalHotkeyAction, Hotkey[]> = {
 
   snap_camera: ["a"],
   toggle_reference: ["r", "q"],
+  toggle_reference_only: ["shift+r"], // only the reference, to flip between it and the model (Khoa, 2026-12-14)
   toggle_surfaces: ["s"],
   toggle_picture_view: ["v"],
   toggle_history: ["h"], // the history panel (Khoa, 2026-12-13)

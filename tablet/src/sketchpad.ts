@@ -54,7 +54,7 @@ import { SET_BONE_NAMES } from "./limb_bone_names";
 import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
-import { BACKGROUND_COLOR, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
+import { BACKGROUND_COLOR, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
 // The camera as the contour ribbons read it (the eye the chains are found from, the screen
 // plane they are widened in, the view rays they are pulled along), by value: the camera
@@ -333,6 +333,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   if (setup.saved_page_view_settings !== undefined) opening_page_view_settings = setup.saved_page_view_settings.settings;
   let reference_mesh: ReferenceMesh | null = null;
   let reference_visible = opening_page_view_settings.reference_visible;
+  // Shift+R: the reference alone, whatever the "ref" button says, to flip between it and the
+  // model (Khoa, 2026-12-14). Not saved with the view.
+  let reference_only = false;
   let body_mesh: ReferenceMesh | null = null; // setup.load_body_mesh, shown with reference_mesh
   const layer_body_mesh_parts = new Map<Layer, ReferenceMesh>(); // setup.load_layer_body_mesh_parts, those loaded so far
   let eyeball_mesh: ReferenceMesh | null = null; // loaded on the first arm of `#eyeball_button`
@@ -1263,6 +1266,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const view_projection = camera_view_projection(camera, canvas.width / canvas.height);
     const eye = camera_eye(camera);
     last_frame_drawn = { view_projection, cross_section, eye };
+    set_only_reference_drawn(renderer, reference_only);
     timed("frame.draw", () => render_frame(renderer, view_projection, cross_section, () => {
       draw_reference_model_translucent(renderer, view_projection, eye, cross_section);
     }));
@@ -1304,7 +1308,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       const hot_is_on_selected_label = hot_item.vertex === selected_vertex && hot_item.is_mirrored_side === selected_vertex_is_shown_mirrored(hot_item.vertex, mirrored_positions);
       if (!hot_is_on_selected_label) push_vertex_label(hot_item.vertex, hot_item.is_mirrored_side);
     }
-    stroke_labels.replaceChildren(...labels);
+    stroke_labels.replaceChildren(...(reference_only ? [] : labels));
   }
 
   // Selection readout (bottom left): the document ids of what is selected and
@@ -2306,7 +2310,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
 
   // The meshes the reference shows now, in draw order.
   function visible_reference_meshes(): ReferenceMesh[] {
-    if (!reference_visible) return [];
+    if (!reference_visible && !reference_only) return [];
     const meshes: ReferenceMesh[] = [];
     // The page's reference and body meshes (and the eyeballs) go with their layer
     // (setup.reference_mesh_layer) when they have one; hiding it leaves the other layers' bones.
@@ -5830,6 +5834,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     redo: perform_redo,
     snap_camera: snap_camera,
     toggle_reference: toggle_reference_visible,
+    toggle_reference_only: () => {
+      reference_only = !reference_only;
+      request_render();
+    },
     toggle_surfaces: toggle_surface_drawn,
     toggle_picture_view: toggle_picture_view,
     toggle_history: () => history_button.click(),

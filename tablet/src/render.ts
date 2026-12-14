@@ -290,6 +290,9 @@ export type LineRenderer = {
   // eyeball lines and the preview): the debug picture without lines (sketchpad
   // debug_draw_without_lines).
   lines_are_hidden: boolean;
+  // Whether render_frame draws the reference model and nothing else (no lines, surfaces,
+  // imported meshes or overlay): Shift+R, to flip between the reference and the model.
+  only_reference_is_drawn: boolean;
 };
 
 // The card ribbons (CARD_RIBBON_VERTEX_SHADER): their program, the geometry and color
@@ -384,6 +387,7 @@ export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
     overlay_triangle_vertex_count: 0,
     card: create_card_ribbons(gl),
     lines_are_hidden: false,
+    only_reference_is_drawn: false,
   };
 }
 
@@ -793,6 +797,11 @@ export function set_lines_hidden(renderer: LineRenderer, lines_are_hidden: boole
   renderer.lines_are_hidden = lines_are_hidden;
 }
 
+// Whether render_frame draws only the reference model (LineRenderer only_reference_is_drawn).
+export function set_only_reference_drawn(renderer: LineRenderer, only_reference_is_drawn: boolean): void {
+  renderer.only_reference_is_drawn = only_reference_is_drawn;
+}
+
 // The card ribbons, with their program; leaves `program` in use and none of the card's
 // attribute arrays enabled.
 function draw_card_ribbons(renderer: LineRenderer, view_projection: Mat4, cross_section: CrossSection | null): void {
@@ -986,16 +995,17 @@ export function render_frame(renderer: LineRenderer, view_projection: Mat4, cros
     draw_reference_model_opaque(renderer.reference, view_projection, cross_section);
     gl.useProgram(renderer.program);
   }
-  if (renderer.imported_model.vertex_count > 0) {
+  const model_is_drawn = !renderer.only_reference_is_drawn;
+  if (model_is_drawn && renderer.imported_model.vertex_count > 0) {
     draw_reference_model_opaque(renderer.imported_model, view_projection, cross_section);
     gl.useProgram(renderer.program);
   }
 
-  if (renderer.surface_vertex_count > 0) {
+  if (model_is_drawn && renderer.surface_vertex_count > 0) {
     draw_shaded_surfaces(renderer, view_projection, cross_section);
     gl.useProgram(renderer.program);
   }
-  const lines_are_drawn = !renderer.lines_are_hidden;
+  const lines_are_drawn = !renderer.lines_are_hidden && !renderer.only_reference_is_drawn;
   // The card ribbons are the drawn strokes the stroke mesh leaves out, in their order before
   // the rest of it (the strokes the card cannot draw, the sphere outlines, the contours).
   if (lines_are_drawn && renderer.card.is_drawn && renderer.card.index_count > 0) {
@@ -1024,7 +1034,7 @@ export function render_frame(renderer: LineRenderer, view_projection: Mat4, cros
   }
 
   // Edit-mode overlay: always on top of the geometry, never cut away.
-  if (renderer.overlay_line_vertex_count > 0 || renderer.overlay_triangle_vertex_count > 0) {
+  if (model_is_drawn && (renderer.overlay_line_vertex_count > 0 || renderer.overlay_triangle_vertex_count > 0)) {
     set_cross_section_uniforms(gl, renderer.cross_section_uniforms, null);
     gl.disable(gl.DEPTH_TEST);
     if (renderer.overlay_line_vertex_count > 0) {
