@@ -5887,7 +5887,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     fit_strokes(tablet_document, strokes_to_fit);
     end_edit_step(`fit lines ${strokes_off_patches.map((stroke) => stroke.id).join(", ")}`);
     request_render();
-    if (riding_count > 0) show_change_notice(`fit ${strokes_off_patches.length} lines; ${riding_count} riding a patch (on surface) left alone`);
+    if (riding_count > 0) {
+      const fitted_lines_text = strokes_off_patches.length === 1 ? "1 line" : `${strokes_off_patches.length} lines`;
+      show_change_notice(`fit ${fitted_lines_text}; ${riding_count} riding a patch (on surface) left alone`);
+    }
   }
   // Q10: a vertex alone is fitted to the active layer's surface. Q7: a pinned one stays.
   function fit_selected_vertex(vertex_id: VertexId): void {
