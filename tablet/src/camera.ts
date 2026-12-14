@@ -1,7 +1,7 @@
 // Orbit camera: eye position derived from (pivot, yaw, pitch, distance).
 // yaw 0 / pitch 0 looks down -z toward the pivot; pitch > 0 looks from above.
 
-import { Mat4, V3, mat4_look_at, mat4_multiply, mat4_orthographic, mat4_perspective, v3, v3_add, v3_cross, v3_normalize, v3_scale, v3_sub } from "./math";
+import { Mat4, V3, mat4_look_at, mat4_multiply, mat4_orthographic, mat4_perspective, v3, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub } from "./math";
 
 export type OrbitCamera = {
   pivot: V3;
@@ -73,9 +73,19 @@ export function camera_basis(camera: OrbitCamera): { right: V3; up: V3; forward:
 // the camera's look_at uses world up and would flip at the pole.
 export type CameraSnapView = { yaw: number; pitch: number };
 
-// Snap-to-axis-view state (desktop `snap_camera`): the last two snap
-// views, so snapping while already snapped toggles back to the previous view.
-export type CameraSnapState = { previous_snap_view: CameraSnapView; current_snap_view: CameraSnapView };
+// Snap-to-axis-view state (desktop `snap_camera`). `earlier_snap_views`: the snap views
+// before the current one, most recent last, each once, at most SNAP_HISTORY_LENGTH; A on a
+// snap view goes back to the most recent of them within a quarter turn (Khoa, 2026-12-14:
+// the single "previous view" it had could be half a turn away). `free_view_before_snap`:
+// where the camera was before it last snapped from a free angle, the way A steps when no
+// earlier view is near enough; null before the first such snap.
+export type CameraSnapState = {
+  earlier_snap_views: CameraSnapView[];
+  current_snap_view: CameraSnapView;
+  free_view_before_snap: CameraSnapView | null;
+};
+
+const SNAP_HISTORY_LENGTH = 8;
 
 const QUARTER_TURN = Math.PI / 2;
 // Past this pitch (up or down) the nearest snap view is top-down / bottom-up.
@@ -92,39 +102,68 @@ function yaw_difference(yaw: number, from_yaw: number): number {
   return wrap_yaw_to_full_turn(yaw - from_yaw + Math.PI) - Math.PI;
 }
 
-// Snap yaw to the nearest quarter turn (frontal/profile/back) and pitch to the
-// nearest of level, top-down and bottom-up. Already at a snap view -> jump to the
-// previous snap view; nearest snap view is the one we're on (drifted but still
-// rounds home) -> step one view in the direction of the larger drift: a quarter
-// turn of yaw, or for pitch from top / bottom back to level (from level a larger
-// pitch drift just re-levels). Ported from the desktop app's `snap_camera` (which snapped yaw only).
-export function camera_snap_to_axis_view(camera: OrbitCamera, snap_state: CameraSnapState): void {
-  const yaw = wrap_yaw_to_full_turn(camera.yaw);
-  const current = snap_state.current_snap_view;
-  const target_pitch = camera.pitch > TOP_OR_BOTTOM_SNAP_PITCH ? PITCH_LIMIT
-    : camera.pitch < -TOP_OR_BOTTOM_SNAP_PITCH ? -PITCH_LIMIT : 0;
-  let new_view: CameraSnapView = {
-    yaw: wrap_yaw_to_full_turn(Math.round(yaw / QUARTER_TURN) * QUARTER_TURN),
-    pitch: target_pitch,
-  };
-  if (yaw === current.yaw && camera.pitch === current.pitch) {
-    new_view = { ...snap_state.previous_snap_view };
-  } else if (new_view.yaw === current.yaw && new_view.pitch === current.pitch) {
-    const yaw_drift = yaw_difference(yaw, current.yaw);
-    const pitch_drift = camera.pitch - current.pitch;
-    if (Math.abs(yaw_drift) >= Math.abs(pitch_drift)) {
-      new_view = { yaw: wrap_yaw_to_full_turn(current.yaw + QUARTER_TURN * Math.sign(yaw_drift)), pitch: current.pitch };
-    } else if (current.pitch === 0) {
-      // From level a pitch drift only re-levels (new_view is the target): top and bottom
-      // are reached from level only by pitching past TOP_OR_BOTTOM_SNAP_PITCH, so A from a
-      // camera tilted a little (the default camera) gives the level view, as before.
-    } else {
-      // At top the pitch can only drift down (it is clamped at PITCH_LIMIT), at bottom
-      // only up: either way the next view is level.
-      new_view = { yaw: current.yaw, pitch: 0 };
-    }
+// The way the camera looks from (yaw, pitch), as a unit vector.
+function view_direction(view: CameraSnapView): V3 {
+  const cp = Math.cos(view.pitch);
+  return v3(Math.sin(view.yaw) * cp, Math.sin(view.pitch), Math.cos(view.yaw) * cp);
+}
+
+// The angle between two views' directions, in radians (yaw and pitch together).
+export function angle_between_views(a: CameraSnapView, b: CameraSnapView): number {
+  return Math.acos(Math.max(-1, Math.min(1, v3_dot(view_direction(a), view_direction(b)))));
+}
+
+function same_view(a: CameraSnapView, b: CameraSnapView): boolean {
+  return a.yaw === b.yaw && a.pitch === b.pitch;
+}
+
+// The snap view one step from `current` the way of `toward` (a free camera angle): a quarter
+// turn of yaw, or for pitch from top / bottom back to level, whichever drift is larger. From
+// level a larger pitch drift only re-levels: top and bottom are reached from level only by
+// pitching past TOP_OR_BOTTOM_SNAP_PITCH, so A from a camera tilted a little (the default
+// camera) gives the level view, as before. Never more than a quarter turn from `current`.
+function snap_view_step(current: CameraSnapView, toward: CameraSnapView): CameraSnapView {
+  const yaw_drift = yaw_difference(wrap_yaw_to_full_turn(toward.yaw), current.yaw);
+  const pitch_drift = toward.pitch - current.pitch;
+  if (Math.abs(yaw_drift) >= Math.abs(pitch_drift)) {
+    // No drift at all (A on a snap view with nothing to go by): a quarter turn of yaw.
+    const sign = yaw_drift === 0 ? 1 : Math.sign(yaw_drift);
+    return { yaw: wrap_yaw_to_full_turn(current.yaw + QUARTER_TURN * sign), pitch: current.pitch };
   }
-  snap_state.previous_snap_view = current;
+  // At top the pitch can only drift down (it is clamped at PITCH_LIMIT), at bottom only up:
+  // either way the next view is level. From level it stays level.
+  return { yaw: current.yaw, pitch: 0 };
+}
+
+// Snap yaw to the nearest quarter turn (frontal/profile/back) and pitch to the nearest of
+// level, top-down and bottom-up. One press never turns the view more than a quarter turn
+// (Khoa, 2026-12-14):
+// - camera away from the current snap view: to the nearest snap view (under an eighth of a
+//   turn of yaw away); if that is the current one (drifted but still rounds home), one step
+//   the way of the drift (snap_view_step).
+// - camera exactly on the current snap view: back to the most recent earlier snap view
+//   within a quarter turn of it; none -> one step the way the camera was before it snapped.
+// Ported from the desktop app's `snap_camera` (which snapped yaw only).
+export function camera_snap_to_axis_view(camera: OrbitCamera, snap_state: CameraSnapState): void {
+  const camera_view: CameraSnapView = { yaw: wrap_yaw_to_full_turn(camera.yaw), pitch: camera.pitch };
+  const current = snap_state.current_snap_view;
+  let new_view: CameraSnapView;
+  if (same_view(camera_view, current)) {
+    const earlier = [...snap_state.earlier_snap_views].reverse()
+      .find((view) => angle_between_views(view, current) <= QUARTER_TURN + 1e-9);
+    new_view = earlier ?? snap_view_step(current, snap_state.free_view_before_snap ?? current);
+  } else {
+    snap_state.free_view_before_snap = camera_view;
+    const target_pitch = camera.pitch > TOP_OR_BOTTOM_SNAP_PITCH ? PITCH_LIMIT
+      : camera.pitch < -TOP_OR_BOTTOM_SNAP_PITCH ? -PITCH_LIMIT : 0;
+    new_view = { yaw: wrap_yaw_to_full_turn(Math.round(camera_view.yaw / QUARTER_TURN) * QUARTER_TURN), pitch: target_pitch };
+    if (same_view(new_view, current)) new_view = snap_view_step(current, camera_view);
+  }
+  if (!same_view(new_view, current)) {
+    const earlier = snap_state.earlier_snap_views.filter((view) => !same_view(view, current) && !same_view(view, new_view));
+    earlier.push(current);
+    snap_state.earlier_snap_views = earlier.slice(-SNAP_HISTORY_LENGTH);
+  }
   snap_state.current_snap_view = new_view;
   camera.yaw = new_view.yaw;
   camera.pitch = new_view.pitch;

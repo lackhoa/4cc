@@ -5129,12 +5129,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // ref/surf must not be able to erase a document); delete strokes one by one, or undo.
 
   // Snap the camera to the nearest frontal/profile/back view, level, top-down or
-  // bottom-up; snapping again toggles back to the previous view.
-  // previous starts at profile so the very first snap from frontal has somewhere
-  // to toggle to.
+  // bottom-up; snapping again goes back to a recent view at most a quarter turn away.
+  // The earlier views start with profile so the very first snap from frontal has
+  // somewhere to go back to.
   const camera_snap_state: CameraSnapState = {
-    previous_snap_view: { yaw: Math.PI / 2, pitch: 0 },
+    earlier_snap_views: [{ yaw: Math.PI / 2, pitch: 0 }],
     current_snap_view: { yaw: 0, pitch: 0 },
+    free_view_before_snap: null,
   };
 
   const view_button = document.getElementById("view_button") as HTMLButtonElement;
