@@ -52,7 +52,7 @@ export type DrawingPage = {
   // (plan-body-reference-model.md Q2). Kept apart from `load_reference_mesh`, which the
   // skin wrap projects onto (sketchpad.ts wrap_skull_onto_skin). null = the head alone.
   load_body_mesh: ReferenceMeshWithoutImportedMeshesLoader | null;
-  load_eyeball_mesh: ReferenceMeshLoader | null; // non-null = the "eyes" button shows it with the reference
+  load_eyeball_mesh: ReferenceMeshLoader | null; // non-null = the "eyes" command (command palette) shows it with the reference
   // The reference bones of a layer: drawn with the reference while that layer's lines are
   // shown (the active layer, or a layer whose eye switch is on). {} = none.
   layer_reference_meshes: Partial<Record<Layer, LayerReferenceMeshLoaders>>;

@@ -5237,9 +5237,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const changed = event.target;
     if (changed instanceof HTMLInputElement && changed.type === "range") changed.blur();
   });
-  // Eyeballs with the reference (Q9): the mesh is fetched on the first arm only.
+  // Eyeballs with the reference (Q9): the mesh is fetched on the first arm only. On the draw
+  // page a command palette entry only (Khoa, 2026-12-15); other pages have the button.
   const eyeball_button = document.getElementById("eyeball_button") as HTMLButtonElement | null;
-  if (eyeball_button !== null && setup.load_eyeball_mesh !== undefined) {
+  let toggle_eyeballs: (() => void) | null = null; // null: the page has no eyeballs
+  if (setup.load_eyeball_mesh !== undefined) {
     const load_eyeball_mesh = setup.load_eyeball_mesh;
     let eyeball_mesh_load_started = false;
     function load_eyeball_mesh_once(): void {
@@ -5251,16 +5253,17 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         request_render();
       });
     }
-    eyeball_button.addEventListener("click", () => {
+    toggle_eyeballs = () => {
       eyeball_visible = !eyeball_visible;
-      eyeball_button.classList.toggle("armed", eyeball_visible);
+      eyeball_button?.classList.toggle("armed", eyeball_visible);
       if (eyeball_visible) load_eyeball_mesh_once();
       schedule_page_view_settings_save();
       request_render();
-    });
+    };
+    eyeball_button?.addEventListener("click", toggle_eyeballs);
     // Saved as shown (the view settings): armed, and the mesh fetched now.
     eyeball_visible = opening_page_view_settings.eyeball_visible;
-    eyeball_button.classList.toggle("armed", eyeball_visible);
+    eyeball_button?.classList.toggle("armed", eyeball_visible);
     if (eyeball_visible) load_eyeball_mesh_once();
   }
   // Reference opacity slider (Q6), optional per page.
@@ -5842,10 +5845,21 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     toggle_surfaces: toggle_surface_drawn,
     toggle_picture_view: toggle_picture_view,
     toggle_history: () => history_button.click(),
-    // The toolbar's buttons, searched by name (a page without the toolbar: nothing).
+    // The toolbar's buttons and the commands without one, searched by name (a page without
+    // the toolbar: nothing).
     command_palette: () => {
       const toolbar = document.getElementById("toolbar");
-      if (toolbar !== null) open_command_palette(toolbar_button_commands(toolbar));
+      if (toolbar === null) return;
+      const commands = toolbar_button_commands(toolbar);
+      // Not when the page has its own eyes button (then it is in the list already).
+      if (toggle_eyeballs !== null && eyeball_button === null) {
+        const now = eyeball_visible ? "on" : "off";
+        commands.push({ name: "eyes", detail: `show the eyeballs with the reference (now ${now})`, run: toggle_eyeballs });
+      }
+      if (docs_button === null) {
+        commands.push({ name: "docs", detail: "switch to another document, make a new one, or rename this one", run: toggle_docs_panel });
+      }
+      open_command_palette(commands);
     },
     nudge_left: (event) => nudge_selection(event, -1, 0, 0),
     nudge_right: (event) => nudge_selection(event, 1, 0, 0),
@@ -6206,7 +6220,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     return name;
   }
-  const docs_button = document.getElementById("docs_button") as HTMLButtonElement;
+  // On the draw page a command palette entry only (Khoa, 2026-12-15: he never switches the
+  // document on a page); other pages have the button.
+  const docs_button = document.getElementById("docs_button") as HTMLButtonElement | null;
   const docs_panel = document.getElementById("docs_panel") as HTMLDivElement;
 
   async function switch_to_document_and_rerender(name: string): Promise<void> {
@@ -6419,13 +6435,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     });
   });
 
-  docs_button.addEventListener("click", () => {
+  function toggle_docs_panel(): void {
     if (docs_panel.classList.contains("open")) {
       docs_panel.classList.remove("open");
     } else {
       void open_docs_panel();
     }
-  });
+  }
+  docs_button?.addEventListener("click", toggle_docs_panel);
 
   resize_canvas_to_display();
   // Asked for beside the document; null when the page has no saved view.
