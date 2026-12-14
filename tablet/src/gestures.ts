@@ -5,7 +5,8 @@
 // Mouse events are forwarded to the caller's handlers (named "pen" for history:
 // "pen" here now means the mouse). Mouse wheel = zoom, eased toward a target
 // distance over about 80 ms so notched wheels feel smooth; alt+drag or
-// middle- or right-button drag = pan (none reaches the pen handlers).
+// right-button drag = pan (neither reaches the pen handlers). The middle button
+// does nothing.
 
 import { OrbitCamera, camera_orbit, camera_pan, camera_world_units_per_pixel, camera_zoom } from "./camera";
 import { V2 } from "./math";
@@ -56,7 +57,7 @@ export function attach_gestures(
     return { centroid, spread };
   }
 
-  // Alt+drag / middle- or right-button pan: last position of the panning mouse,
+  // Alt+drag / right-button pan: last position of the panning mouse,
   // null when idle. Decided at button-down, so releasing alt mid-drag keeps panning,
   // and kept here, so it never reaches a tool (also not one waiting for its drag,
   // like extrude).
@@ -77,8 +78,8 @@ export function attach_gestures(
   // TOUR pen-stroke-to-ribbon/pen-or-finger
   // Every stroke starts here, as a browser pointer event on the canvas. Only the
   // mouse draws; pen and fingers only move the camera, so the sketchpad never
-  // gets them as pen events. A mouse down with alt or the middle or right button
-  // is a pan, and stops here too. What reaches
+  // gets them as pen events. A mouse down with alt or the right button is a
+  // pan, and stops here too, as does the middle button. What reaches
   // `on_pen_down` is a position in CSS pixels from the canvas corner, the space
   // the camera projects into.
   canvas.addEventListener("pointerdown", (e) => {
@@ -88,11 +89,13 @@ export function attach_gestures(
     try { canvas.setPointerCapture(e.pointerId); } catch {}
     const position = canvas_local_position(e);
     if (is_mouse_pointer(e)) {
-      // Right button pans too: the middle button is hard to hold (Khoa, 2026-12-15).
-      if (e.altKey || e.button === 1 || e.button === 2) {
+      // Right button pans: the middle button is hard to hold, and it no longer pans,
+      // so the right-button habit forms (Khoa, 2026-12-15).
+      if (e.altKey || e.button === 2) {
         alt_pan_last_position = position;
         return;
       }
+      if (e.button === 1) return; // middle button: does nothing
       pen.on_pen_down(position, e);
     } else {
       touch_positions.set(e.pointerId, position);
@@ -125,7 +128,7 @@ export function attach_gestures(
         on_camera_change();
         return;
       }
-      if (e.buttons !== 0) pen.on_pen_move(position, e);
+      if ((e.buttons & ~4) !== 0) pen.on_pen_move(position, e); // 4 = middle button, ignored
       else pen.on_pen_hover(position);
       return;
     }
@@ -205,6 +208,7 @@ export function attach_gestures(
           alt_pan_last_position = null;
           return;
         }
+        if (e.button === 1) return; // middle button: does nothing
         pen.on_pen_up(position, e);
       } else {
         touch_positions.delete(e.pointerId);
