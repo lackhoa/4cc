@@ -49,7 +49,7 @@ import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, mixed_color, pol
 import { add_card_ribbon, begin_card_ribbon_frame, create_card_stroke_ribbons, finish_card_ribbon_frame } from "./card_stroke_ribbons";
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, push_vertex_floats, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
-import { DifferenceShadingMeshes, GridPointDifferenceColors, cached_surface_grid_difference_colors, difference_shading_meshes_of_layer, new_difference_shading_budget, on_search_grid_ready } from "./difference_shading";
+import { DifferenceShadingMeshes, DifferenceShadingReferences, GridPointDifferenceColors, cached_surface_grid_difference_colors, difference_shading_meshes_of_layer, new_difference_shading_budget, on_search_grid_ready } from "./difference_shading";
 import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main_model_bone_part";
 import { SET_BONE_NAMES } from "./limb_bone_names";
 import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
@@ -402,6 +402,29 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The meshes' search grids are built in a worker (difference_shading.ts): a grid that
   // arrives lets the waiting patches be measured, in a frame that redraws the surfaces.
   on_search_grid_ready(() => request_hover_render());
+  // The reference meshes the page holds now, as difference_shading_meshes_of_layer reads them.
+  function difference_shading_references_of_page(): DifferenceShadingReferences {
+    return {
+      page_meshes_layer: setup.difference_shading_reference_layer ?? null,
+      layers_measured_against_page_meshes_only: setup.layers_measured_against_page_meshes_only ?? [],
+      reference_mesh,
+      body_mesh,
+      layer_meshes_of_stored_side: layer_reference_meshes_of_stored_side,
+      layer_meshes_of_mirrored_side: layer_reference_meshes_of_mirrored_side,
+      layer_imported_meshes_of_stored_side,
+      layer_imported_meshes_of_mirrored_side,
+      layer_measuring_only_meshes, // measured, never drawn (load_measuring_only_mesh_of_layer)
+    };
+  }
+  // A layer's reference surface: the meshes its patches are measured against by the
+  // difference shading (the heatmap), and that the fit (auto_fit.ts) moves points onto. One
+  // source for both, so a fitted point shows grey.
+  // NOTE: a layer whose meshes have not all settled yet is measured against none
+  // (start_difference_shading_mesh_load): today's blue.
+  function reference_surface_meshes_of_layer(layer: Layer): DifferenceShadingMeshes {
+    if (!layers_with_difference_shading_meshes_settled.has(layer)) return { stored_side: [], mirrored_side: [] };
+    return difference_shading_meshes_of_layer(difference_shading_references_of_page(), layer);
+  }
   // Reference opacity (plan-skin-over-skull-study.md Q6): the page's optional
   // `#reference_alpha` slider; below 1 the reference (eyeballs included) is drawn
   // translucent, sorted back to front (render.ts draw_reference_model_translucent).
@@ -2066,27 +2089,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const hot_patch_is_on_mirrored_side = hot_item !== null && hot_item.kind === "patch" && hot_item.is_mirrored_side;
     // Difference shading (difference_shading.ts): what each layer's patches are measured
     // against, worked out once a frame.
-    const difference_shading_references = {
-      page_meshes_layer: setup.difference_shading_reference_layer ?? null,
-      layers_measured_against_page_meshes_only: setup.layers_measured_against_page_meshes_only ?? [],
-      reference_mesh,
-      body_mesh,
-      layer_meshes_of_stored_side: layer_reference_meshes_of_stored_side,
-      layer_meshes_of_mirrored_side: layer_reference_meshes_of_mirrored_side,
-      layer_imported_meshes_of_stored_side,
-      layer_imported_meshes_of_mirrored_side,
-      layer_measuring_only_meshes, // measured, never drawn (load_measuring_only_mesh_of_layer)
-    };
     const difference_shading_meshes_by_layer = new Map<Layer, DifferenceShadingMeshes>();
-    for (const layer of ALL_LAYERS) {
-      // NOTE: a layer whose meshes have not all settled yet is measured against none
-      // (start_difference_shading_mesh_load): today's blue.
-      if (!layers_with_difference_shading_meshes_settled.has(layer)) {
-        difference_shading_meshes_by_layer.set(layer, { stored_side: [], mirrored_side: [] });
-        continue;
-      }
-      difference_shading_meshes_by_layer.set(layer, difference_shading_meshes_of_layer(difference_shading_references, layer));
-    }
+    for (const layer of ALL_LAYERS) difference_shading_meshes_by_layer.set(layer, reference_surface_meshes_of_layer(layer));
     // The measuring is spread over frames (difference_shading.ts DifferenceShadingBudget): a
     // patch not measured yet keeps its plain look this frame, and another frame follows.
     const difference_shading_budget = new_difference_shading_budget();

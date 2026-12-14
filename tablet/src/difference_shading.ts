@@ -15,7 +15,7 @@
 // untrusted triangles; the plain colour is left for a copy that did not load.
 
 import { V3 } from "./math";
-import { MeshSearchGrid, build_mesh_search_grid, corners_of_mesh, signed_nearest_point_on_mesh_search_grid_within } from "./mesh_search_grid";
+import { MeshSearchGrid, build_mesh_search_grid, corners_of_mesh, nearest_point_on_mesh_search_grid_within, signed_nearest_point_on_mesh_search_grid_within } from "./mesh_search_grid";
 import type { SearchGridWorkerAnswer, SearchGridWorkerRequest } from "./difference_shading_worker";
 import { ReferenceMesh } from "./reference";
 import { WORLD_PER_MM } from "./reference_skull_view";
@@ -209,17 +209,22 @@ function distance_to_search_grid_box(grid: MeshSearchGrid, point: V3): number {
   return Math.sqrt(outside_x * outside_x + outside_y * outside_y + outside_z * outside_z);
 }
 
+// The grids with their place in `grids`, nearest box to `point` first.
+type GridByBoxDistance = { grid: MeshSearchGrid; grid_index: number; box_distance: number };
+function grids_nearest_box_first(grids: MeshSearchGrid[], point: V3): GridByBoxDistance[] {
+  return grids
+    .map((grid, grid_index) => ({ grid, grid_index, box_distance: distance_to_search_grid_box(grid, point) }))
+    .sort((a, b) => a.box_distance - b.box_distance);
+}
+
 // The nearest point of several meshes to `point`, signed by its own mesh: which grid, which
 // triangle of it. null = no grids. The grids are asked nearest box first, each only as far
 // as the best distance so far, so a mesh far from the point costs little.
 type NearestPointOfGrids = { signed_distance: number; grid_index: number; triangle: number };
 function nearest_point_of_grids(grids: MeshSearchGrid[], point: V3): NearestPointOfGrids | null {
-  const grids_by_box_distance = grids
-    .map((grid, grid_index) => ({ grid, grid_index, box_distance: distance_to_search_grid_box(grid, point) }))
-    .sort((a, b) => a.box_distance - b.box_distance);
   let best_distance = Infinity;
   let best: NearestPointOfGrids | null = null;
-  for (const { grid, grid_index, box_distance } of grids_by_box_distance) {
+  for (const { grid, grid_index, box_distance } of grids_nearest_box_first(grids, point)) {
     if (box_distance >= best_distance) break;
     const signed_nearest = signed_nearest_point_on_mesh_search_grid_within(grid, point, best_distance);
     if (signed_nearest === null) continue;
@@ -227,6 +232,21 @@ function nearest_point_of_grids(grids: MeshSearchGrid[], point: V3): NearestPoin
     best = { signed_distance: signed_nearest.signed_distance, grid_index, triangle: signed_nearest.triangle };
   }
   return best;
+}
+
+// The point of several meshes nearest to `point`, unsigned: where the fit (auto_fit.ts) moves
+// a point to. null = no grids. Asked as nearest_point_of_grids asks, nearest box first.
+export function nearest_surface_point_of_grids(grids: MeshSearchGrid[], point: V3): V3 | null {
+  let best_distance = Infinity;
+  let best_point: V3 | null = null;
+  for (const { grid, box_distance } of grids_nearest_box_first(grids, point)) {
+    if (box_distance >= best_distance) break;
+    const nearest = nearest_point_on_mesh_search_grid_within(grid, point, best_distance);
+    if (nearest === null) continue;
+    best_distance = nearest.distance;
+    best_point = nearest.point;
+  }
+  return best_point;
 }
 
 // The surface difference of a point in world units against several meshes together (the
