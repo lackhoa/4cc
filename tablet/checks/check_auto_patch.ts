@@ -63,6 +63,19 @@ function same_set(a: readonly number[], b: readonly number[]): boolean {
   check("loose triangle makes one patch", add_auto_patches(doc, ca).length === 1, sides_text(doc, ca));
 }
 
+// At most four sides (Khoa, 2026-12-14): a loose pentagon makes nothing.
+{
+  const { doc, point, line } = fixture();
+  const a = point(0, 0), b = point(4, 0), c = point(5, 3), d = point(2, 5), e = point(-1, 3);
+  line(a, b);
+  line(b, c);
+  line(c, d);
+  line(d, e);
+  const ea = line(e, a);
+  const text = sides_text(doc, ea);
+  check("loose pentagon makes no patch", add_auto_patches(doc, ea).length === 0 && text.includes("5 sides"), text);
+}
+
 // Figure steps 4-6: three lines out from a square patch's side; the third closes a loop beside it.
 {
   const { doc, point, line } = fixture();

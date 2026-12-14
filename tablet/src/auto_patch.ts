@@ -22,7 +22,7 @@
 // way round, and if that one is refused nothing is made on that side.
 
 import { Patch, Stroke, StrokeId, TabletDocument, VertexId, VertexPin, add_patch, stroke_by_id } from "./document";
-import { OrientedStroke, SurfaceGrid, chain_into_loop, loop_normal, patch_surface_grid, resolve_patch_fill, stroke_drawn_point } from "./patch";
+import { OrientedStroke, SurfaceGrid, chain_into_loop, cut_loop_into_sides,loop_normal, patch_surface_grid, resolve_patch_fill, stroke_drawn_point } from "./patch";
 import { V3, v3, v3_add, v3_dot, v3_length, v3_scale, v3_sub } from "./math";
 
 // The line that ends on `vertex` when it is a loose end, else null.
@@ -44,6 +44,9 @@ export function merge_closing_line(tablet_document: TabletDocument, vertex: Vert
 // The longest loop searched, closing line included. No patch in skull-zanatomy has more than
 // 8 parts on its border (facts F6).
 const MAX_LOOP_PARTS = 10;
+
+// The most sides an auto patch may have; a loop with more is refused (refusal_reason).
+const MAX_AUTO_PATCH_SIDES = 4;
 
 // A part of a line, and the patches whose border runs along it.
 type Part = { stroke: Stroke; from: { vertex: VertexId; t: number }; to: { vertex: VertexId; t: number }; patches: Patch[] };
@@ -225,6 +228,10 @@ function refusal_reason(tablet_document: TabletDocument, walk: Walk, loop: Orien
   const stroke_ids = loop.map((piece) => piece.stroke.id);
   const fill = resolve_patch_fill({ id: -1, strokes: stroke_ids }, tablet_document);
   if (fill === null) return "the loop would get no surface";
+  // At most four sides (Khoa, 2026-12-14): a bigger loop is left for a patch by hand. Sides as
+  // the fill counts them, runs between corners, so a knotted chain of lines is one side.
+  const side_count = cut_loop_into_sides(loop, tablet_document)?.length ?? 0;
+  if (side_count > MAX_AUTO_PATCH_SIDES) return `the loop has ${side_count} sides`;
   const read_back = chain_into_loop(stroke_ids.map((id) => stroke_by_id(tablet_document, id)), tablet_document);
   if (read_back === null || loop_key(read_back) !== loop_key(loop)) return "the loop would be read differently from its lines";
   for (const { part } of walk) {
