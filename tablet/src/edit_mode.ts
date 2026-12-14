@@ -58,7 +58,17 @@ export type EditState = {
   // While p0/p3 is dragged: the strokes ending on it as they were at pen-down, with the t of
   // every point pinned on them (move_vertex_continuing_lines).
   start_lines: StartLine[] | null;
+  // While a handle (p1/p2) is dragged or nudged: the points pinned on the lines it reshapes, as
+  // they were when it began (PinAnchor). Null between drags.
+  pin_anchors: PinAnchor[] | null;
 };
+
+// A point pinned on a line a handle edit reshapes, taken when the edit begins. After each step
+// of the edit its pin's t is picked again: the point of the new curve nearest `position`, with t
+// inside (`low_t`, `high_t`), the t of its neighbours on the line (an end or another pin) at the
+// start, so pins never pass each other or reach an end (Khoa, 2026-12-14: the t is arbitrary,
+// so a pinned point has no reason to move when the line is reshaped).
+type PinAnchor = { vertex: VertexId; host_stroke: StrokeId; position: V3; low_t: number; high_t: number };
 
 // A drag that started on the body of a selected line: it moves every selected line.
 // `vertices`: the end vertices of the selected lines, each once, without the pinned
@@ -71,7 +81,7 @@ export type MovingLines = {
 
 export function begin_edit_state(stroke_id: StrokeId): EditState {
   return {
-    stroke_id, dragging: null, dragging_pin: null, selected_handle: null, last_screen: null, moving_lines: null, start_lines: null,
+    stroke_id, dragging: null, dragging_pin: null, selected_handle: null, last_screen: null, moving_lines: null, start_lines: null, pin_anchors: null,
   };
 }
 
@@ -333,6 +343,7 @@ export function edit_pen_down(
   }
   // An end drag measures every step on the lines as they are now.
   state.start_lines = null;
+  state.pin_anchors = null; // taken by the first step of a handle drag (move_handle)
   // TOUR keep-line-shape/pen-down
   // Pen-down of an end drag of the selected line. Taken after the pick: a grabbed end that is
   // pinned has just turned into a pin drag (it slides on its host), and that one keeps no
@@ -584,6 +595,16 @@ function move_handle(
     .filter((knot) => knot.stroke_a === stroke.id || knot.stroke_b === stroke.id);
   const knots = knots_of_stroke_at(knot_vertex);
   const other_end_knots = knots_of_stroke_at(other_vertex);
+  // The lines this edit reshapes: the stroke and its smooth-knot neighbours, whose handles
+  // follow. Their pinned points are anchored at the edit's first step.
+  if (state.pin_anchors === null) {
+    const reshaped = new Set<StrokeId>([stroke.id]);
+    for (const knot of [...knots, ...other_end_knots]) {
+      reshaped.add(knot.stroke_a);
+      reshaped.add(knot.stroke_b);
+    }
+    state.pin_anchors = pin_anchors_of_strokes(tablet_document, [...reshaped]);
+  }
   apply_move();
   for (const knot of knots) enforce_smooth_knot(tablet_document, knot, stroke.id);
   // A swing also turns the handle at the other end (into the new plane): the
@@ -591,6 +612,61 @@ function move_handle(
   // turns (plan-smooth-knot-wrong-handle.md Q2, Q4). In plane mode the other
   // handle did not move and this is a no-op on a smooth knot.
   for (const knot of other_end_knots) enforce_smooth_knot(tablet_document, knot, stroke.id);
+  // Only pin.t is written; the pin pass (update_pinned_vertex_positions) puts the points there
+  // on the next render, as after an end drag.
+  for (const anchor of state.pin_anchors) {
+    const pin = pin_by_vertex(tablet_document, anchor.vertex);
+    if (pin === null || pin.host_stroke !== anchor.host_stroke) continue;
+    pin.t = nearest_t_on_stroke_between(stroke_by_id(tablet_document, anchor.host_stroke), tablet_document, anchor.position, anchor.low_t, anchor.high_t);
+  }
+}
+
+// The PinAnchors of the points pinned on `stroke_ids`, as they are now. For an on-surface line
+// the position is the point on the surface, near enough the curve's own (the pass refits it).
+function pin_anchors_of_strokes(tablet_document: TabletDocument, stroke_ids: readonly StrokeId[]): PinAnchor[] {
+  const anchors: PinAnchor[] = [];
+  for (const stroke_id of stroke_ids) {
+    const pins = tablet_document.vertex_pins.filter((pin) => pin.host_stroke === stroke_id).sort((a, b) => a.t - b.t);
+    pins.forEach((pin, index) => {
+      anchors.push({
+        vertex: pin.vertex, host_stroke: stroke_id, position: vertex_position(tablet_document, pin.vertex),
+        low_t: index === 0 ? 0 : pins[index - 1].t,
+        high_t: index === pins.length - 1 ? 1 : pins[index + 1].t,
+      });
+    });
+  }
+  return anchors;
+}
+
+// The t inside (low_t, high_t) of the curve point nearest `point`: a sweep, then a ternary
+// refinement around the best sample. Kept a little inside the bounds, so a pin never lands on
+// its neighbour or an end.
+const PIN_ANCHOR_SAMPLES = 64;
+function nearest_t_on_stroke_between(stroke: Stroke, tablet_document: TabletDocument, point: V3, low_t: number, high_t: number): number {
+  const margin = (high_t - low_t) * 1e-3;
+  const low = low_t + margin;
+  const high = high_t - margin;
+  const points = stroke_control_points(stroke, tablet_document);
+  const distance_at = (t: number) => v3_length(v3_sub(bezier_point(points, t), point));
+  const step = (high - low) / PIN_ANCHOR_SAMPLES;
+  let best_t = low;
+  let best_distance = Infinity;
+  for (let i = 0; i <= PIN_ANCHOR_SAMPLES; i++) {
+    const t = low + i * step;
+    const distance = distance_at(t);
+    if (distance < best_distance) {
+      best_distance = distance;
+      best_t = t;
+    }
+  }
+  let a = Math.max(low, best_t - step);
+  let b = Math.min(high, best_t + step);
+  for (let i = 0; i < 30; i++) {
+    const t1 = a + (b - a) / 3;
+    const t2 = b - (b - a) / 3;
+    if (distance_at(t1) < distance_at(t2)) b = t2; else a = t1;
+  }
+  return (a + b) / 2;
 }
 
 // Keyboard move of a handle (p1/p2) of the edited stroke, through the same
@@ -616,6 +692,7 @@ export function edit_nudge_handle(
   state.dragging = handle;
   state.dragging_pin = null;
   state.moving_lines = null;
+  state.pin_anchors = null; // each nudge anchors the pins where they are now
   if (screen_step.x !== 0 || screen_step.y !== 0) {
     state.last_screen = handle_screen;
     edit_pen_move(
@@ -645,6 +722,7 @@ export function edit_nudge_handle(
   }
   state.dragging = null;
   state.last_screen = null;
+  state.pin_anchors = null;
 }
 
 // Move the dragged interior handle with the pen — see the header comment for
@@ -782,4 +860,5 @@ export function edit_pen_up(state: EditState): void {
   // Pen-up forgets the start lines. The next drag must measure from the lines as they are
   // then, which include this drag and anything done in between (undo, the buttons).
   state.start_lines = null;
+  state.pin_anchors = null;
 }

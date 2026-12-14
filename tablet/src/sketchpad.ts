@@ -6675,6 +6675,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // function, not stored.
   Object.assign(window, {
     debug_edit_state: () => edit_state,
+    // The document itself (live, not a copy): read vertex positions and pins in a browser check.
+    debug_document: () => tablet_document,
     // The selected lines, the primary first.
     debug_selected_stroke_ids: selected_strokes,
     debug_select_stroke: (stroke_id: StrokeId, handle: "p1" | "p2" | null = null) => {
