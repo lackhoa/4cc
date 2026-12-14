@@ -15,6 +15,7 @@
 // Z-Anatomy skull). The page's HTML supplies the canvas and the toolbar buttons by id.
 
 import { HotkeyAction, hotkey_action_of_key_press, is_nudge_action, text_with_hotkey } from "./keymap";
+import { open_command_palette, toolbar_button_commands } from "./command_palette";
 import { CameraSnapState, OrbitCamera, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
 import { ALL_LAYERS, EYEBALL_BONE_ID, nearest_point_on_stroke_world, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, vertex_ends_midline_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, move_vertex_continuing_lines, StartLine, start_lines_at_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, move_handle_position, pen_is_on_move_handle, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
@@ -5841,6 +5842,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     toggle_surfaces: toggle_surface_drawn,
     toggle_picture_view: toggle_picture_view,
     toggle_history: () => history_button.click(),
+    // The toolbar's buttons, searched by name (a page without the toolbar: nothing).
+    command_palette: () => {
+      const toolbar = document.getElementById("toolbar");
+      if (toolbar !== null) open_command_palette(toolbar_button_commands(toolbar));
+    },
     nudge_left: (event) => nudge_selection(event, -1, 0, 0),
     nudge_right: (event) => nudge_selection(event, 1, 0, 0),
     nudge_down: (event) => nudge_selection(event, 0, -1, 0),

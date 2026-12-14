@@ -34,6 +34,7 @@ export type GlobalHotkeyAction =
   | "toggle_surfaces"
   | "toggle_picture_view"
   | "toggle_history"
+  | "command_palette"
   | NudgeAction;
 
 // A nudge reads shift (a bigger step) and ctrl (inside the line's plane) itself, so its keys
@@ -80,6 +81,7 @@ export const global_keymap: Record<GlobalHotkeyAction, Hotkey[]> = {
   toggle_surfaces: ["s"],
   toggle_picture_view: ["v"],
   toggle_history: ["h"], // the history panel (Khoa, 2026-12-13)
+  command_palette: [";"], // command_palette.ts (Khoa, 2026-12-15)
 
   nudge_left: ["arrowleft"],
   nudge_right: ["arrowright"],
