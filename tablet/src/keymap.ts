@@ -14,7 +14,8 @@ export type HotkeyAction = GlobalHotkeyAction | SelectionHotkeyAction;
 
 export type SelectionHotkeyAction =
   | "split"
-  | "toggle_one_handle";
+  | "toggle_one_handle"
+  | "other_handle";
 
 export type GlobalHotkeyAction =
   | "draw_line"
@@ -56,6 +57,7 @@ export type Hotkey = `${"" | "ctrl+"}${"" | "shift+"}${Key}`;
 export const selection_keymap: Record<SelectionHotkeyAction, Hotkey[]> = {
   split: ["s"], // "split here" with a pinned vertex selected, else "split patches" with a line selected whose ends sit on other lines; nothing when no split fits
   toggle_one_handle: ["1", "2"], // the "1 handle" button: one handle <-> two handles, either key (Khoa, 2026-12-13)
+  other_handle: ["tab"], // a handle selected: the line's other handle; only a line selected: its p1 (Khoa, 2026-12-14)
 };
 
 export const global_keymap: Record<GlobalHotkeyAction, Hotkey[]> = {

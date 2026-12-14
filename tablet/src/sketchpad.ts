@@ -5800,6 +5800,20 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     toggle_always_drawn: document_toggle_always_drawn,
     // The "1 handle" button (does nothing while it is disabled: no line selected).
     toggle_one_handle: () => one_handle_button.click(),
+    // Tab: p1 <-> p2 of the selected line, while one of them is selected; with only the line
+    // selected, its p1 (Khoa, 2026-12-14). A one-handle line has only its one, so after that
+    // nothing changes.
+    other_handle: () => {
+      if (edit_state === null) return;
+      if (edit_state.selected_handle === null) {
+        edit_state.selected_handle = "p1";
+        request_render();
+        return;
+      }
+      if (stroke_by_id(tablet_document, edit_state.stroke_id).has_one_handle === true) return;
+      edit_state.selected_handle = edit_state.selected_handle === "p1" ? "p2" : "p1";
+      request_render();
+    },
     toggle_style: () => style_button.click(),
     // The del button, lock included (plan-patch-subcurve-boundary.md Q12).
     delete: () => delete_button.click(),
