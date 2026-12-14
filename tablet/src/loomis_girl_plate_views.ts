@@ -38,6 +38,7 @@
 import { OrbitCamera, camera_distance_for_world_units_per_pixel, camera_orthographic_view_projection } from "./camera";
 import { TabletDocument, bezier_point, stroke_control_points, vertex_position } from "./document";
 import { V2, V3, v3 } from "./math";
+import { MOUSE_BUTTON_LEFT } from "./gestures";
 import { stroke_drawn_polyline } from "./patch";
 import { Rgb } from "./vertex_sink";
 import { HeadMeshes, create_head_meshes, draw_head_meshes, update_head_meshes } from "./head_meshes";
@@ -793,7 +794,7 @@ function attach_view_gestures(state: PlateViewsState, view: PlateView): void {
   };
 
   canvas.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 && e.pointerType === "mouse") return;
+    if (e.button !== MOUSE_BUTTON_LEFT && e.pointerType === "mouse") return;
     e.preventDefault();
     try { canvas.setPointerCapture(e.pointerId); } catch { /* throws for synthetic events */ }
     const canvas_point = canvas_point_of(e);

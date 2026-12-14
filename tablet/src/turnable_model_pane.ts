@@ -5,6 +5,7 @@
 // a tap picks the point under it.
 import { mirrored_across_midline } from "./document";
 import { V2, V3 } from "./math";
+import { MOUSE_BUTTON_LEFT } from "./gestures";
 
 // How a tap reaches the points: within `radius_pixels` of a point's picture; through the
 // point's mirror image on the other side of the body too when `mirror_images_are_hit`.
@@ -58,7 +59,7 @@ export function attach_tap_listener(canvas: HTMLCanvasElement, on_tap: (tap_poin
     if (press_start !== null) press_travel_pixels = Math.max(press_travel_pixels, Math.hypot(e.clientX - press_start.x, e.clientY - press_start.y));
   });
   canvas.addEventListener("pointerup", (e) => {
-    const was_tap = press_start !== null && press_travel_pixels < 4 && e.button === 0;
+    const was_tap = press_start !== null && press_travel_pixels < 4 && e.button === MOUSE_BUTTON_LEFT;
     press_start = null;
     if (!was_tap) return;
     const rectangle = canvas.getBoundingClientRect();

@@ -11,6 +11,14 @@
 import { OrbitCamera, camera_orbit, camera_pan, camera_world_units_per_pixel, camera_zoom } from "./camera";
 import { V2 } from "./math";
 
+// PointerEvent.button: which button changed (pointerdown / pointerup).
+export const MOUSE_BUTTON_LEFT = 0;
+export const MOUSE_BUTTON_MIDDLE = 1;
+export const MOUSE_BUTTON_RIGHT = 2;
+// PointerEvent.buttons: a bit mask of the buttons held. NOTE: middle and right are
+// numbered the other way round from `button` above.
+const MOUSE_BUTTONS_MASK_MIDDLE = 4;
+
 export const ORBIT_RADIANS_PER_PIXEL = 0.006; // shared with pen-drag orbiting in sketchpad.ts
 
 // Wheel zoom: one notch (deltaY ≈ 100) scales the target distance by e^0.15 ≈ 1.16x.
@@ -91,11 +99,11 @@ export function attach_gestures(
     if (is_mouse_pointer(e)) {
       // Right button pans: the middle button is hard to hold, and it no longer pans,
       // so the right-button habit forms (Khoa, 2026-12-15).
-      if (e.altKey || e.button === 2) {
+      if (e.altKey || e.button === MOUSE_BUTTON_RIGHT) {
         alt_pan_last_position = position;
         return;
       }
-      if (e.button === 1) return; // middle button: does nothing
+      if (e.button === MOUSE_BUTTON_MIDDLE) return; // does nothing
       pen.on_pen_down(position, e);
     } else {
       touch_positions.set(e.pointerId, position);
@@ -128,7 +136,8 @@ export function attach_gestures(
         on_camera_change();
         return;
       }
-      if ((e.buttons & ~4) !== 0) pen.on_pen_move(position, e); // 4 = middle button, ignored
+      const held_buttons_except_middle = e.buttons & ~MOUSE_BUTTONS_MASK_MIDDLE; // the middle button is ignored
+      if (held_buttons_except_middle !== 0) pen.on_pen_move(position, e);
       else pen.on_pen_hover(position);
       return;
     }
@@ -208,7 +217,7 @@ export function attach_gestures(
           alt_pan_last_position = null;
           return;
         }
-        if (e.button === 1) return; // middle button: does nothing
+        if (e.button === MOUSE_BUTTON_MIDDLE) return; // does nothing
         pen.on_pen_up(position, e);
       } else {
         touch_positions.delete(e.pointerId);
