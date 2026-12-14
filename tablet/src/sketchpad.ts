@@ -5877,7 +5877,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (grids === null) return;
       grids_of_layer.set(stroke.layer, grids);
     }
-    const strokes_to_fit = strokes_off_patches.map((stroke) => ({ stroke_id: stroke.id, grids: grids_of_layer.get(stroke.layer)! }));
+    const strokes_to_fit = strokes_off_patches.map((stroke) => ({
+      stroke_id: stroke.id,
+      grids: grids_of_layer.get(stroke.layer)!,
+      is_shown_mirrored: selected_stroke_is_shown_mirrored(stroke), // Q9: the surface under its picture
+    }));
     reset_blink_before_edit(); // the lines are fitted from where they are stored
     begin_history_step(history, tablet_document);
     fit_strokes(tablet_document, strokes_to_fit);
@@ -5894,8 +5898,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const grids = reference_surface_grids_for_fit(active_layer);
     if (grids === null) return;
     reset_blink_before_edit(); // the vertex is fitted from where it is stored
+    // Q9: a vertex shown on its mirrored side goes onto the surface under that picture.
+    const is_shown_mirrored = selected_vertex_is_shown_mirrored(vertex_id, drawn_mirrored_vertex_positions());
     begin_history_step(history, tablet_document);
-    fit_vertex(tablet_document, vertex_id, grids);
+    fit_vertex(tablet_document, vertex_id, grids, is_shown_mirrored);
     end_edit_step(`fit vertex ${vertex_id}`);
     request_render();
   }

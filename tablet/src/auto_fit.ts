@@ -3,12 +3,21 @@
 // surface: the meshes its patches are measured against by the heatmap (difference shading,
 // reference_surface_meshes_of_layer in sketchpad.ts), so a fitted point shows grey there.
 // Nothing here knows the page: the sketchpad picks the meshes and opens the history step.
-import { Stroke, StrokeId, VertexId, TabletDocument, bezier_point, enforce_smooth_knots_of_stroke, move_vertex, set_stroke_world_handle_offsets, stroke_by_id, stroke_control_points, vertex_is_pinned, vertex_position } from "./document";
+import { Stroke, StrokeId, VertexId, TabletDocument, bezier_point, enforce_smooth_knots_of_stroke, mirrored_across_midline, move_vertex, set_stroke_world_handle_offsets, stroke_by_id, stroke_control_points, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
 import { mesh_search_grid_of, nearest_surface_point_of_grids } from "./difference_shading";
 import { MeshSearchGrid } from "./mesh_search_grid";
-import { V3, v3_lerp, v3_sub } from "./math";
+import { V3, v3, v3_lerp, v3_sub } from "./math";
 import { ON_SURFACE_STROKE_SAMPLES, planar_fitted_handles_through_projected_samples } from "./patch";
 import { ReferenceMesh } from "./reference";
+
+// How many times a point on the midline is put back on the surface and then on the midline
+// again (midline_point_near_surface). Measured on skull-zanatomy (317 skull and 649 skin
+// midline points, 2026-12-15): almost every point settles in 1 to 3 rounds; a few slide slowly
+// along the midline where the surface crosses it at a shallow angle. The worst skin point
+// (low on the trunk, y = -817 mm) ends 4.93 mm off the surface after 5 rounds, 2.20 after 20, 1.01
+// after 40; the worst skull point 0.67, 0.45, 0.32. Each press of F runs the rounds again from
+// where the point is, so pressing again settles it further.
+export const MIDLINE_FIT_ROUNDS = 20;
 
 // The search grids of the meshes, or null while any of them is still being built: every mesh
 // is asked, so all the builds start on the first ask (mesh_search_grid_of).
@@ -19,21 +28,52 @@ export function search_grids_of_reference_meshes(meshes: readonly ReferenceMesh[
   return built_grids;
 }
 
-// Where a point goes when fitted: the nearest point of the surface (Q12: however far).
+// Where a stored point goes when fitted: the nearest point of the surface (Q12: however far).
+// - `is_on_midline`: the point stays on the midline (midline_point_near_surface, Q8 B).
+// - `is_shown_mirrored`: the point is fitted where its mirrored picture is drawn, to the
+//   surface under that picture: reflected across the midline, fitted, reflected back (Q9).
 // `grids` is never empty (the sketchpad has said "no reference surface here" before).
-function fitted_point(grids: MeshSearchGrid[], point: V3): V3 {
+function fitted_point(grids: MeshSearchGrid[], stored_point: V3, is_on_midline: boolean, is_shown_mirrored: boolean): V3 {
+  let point = stored_point;
+  if (is_shown_mirrored) point = mirrored_across_midline(point);
+  point = nearest_point_of_surface(grids, point);
+  if (is_on_midline) point = midline_point_near_surface(grids, point);
+  if (is_shown_mirrored) point = mirrored_across_midline(point);
+  return point;
+}
+
+function nearest_point_of_surface(grids: MeshSearchGrid[], point: V3): V3 {
   const nearest = nearest_surface_point_of_grids(grids, point);
   if (nearest === null) throw new Error("fit: no reference surface to fit onto");
   return nearest;
 }
 
-// Move the vertex onto the surface (move_vertex: the lines ending on it turn along).
-export function fit_vertex(tablet_document: TabletDocument, vertex_id: VertexId, grids: MeshSearchGrid[]): void {
-  move_vertex(tablet_document, vertex_id, fitted_point(grids, vertex_position(tablet_document, vertex_id)));
+// Q8 B: a point on the surface, put on the midline and back on the surface, MIDLINE_FIT_ROUNDS
+// times, and last on the midline (where enforce_midline would put it anyway): it ends near
+// where the surface crosses the midline, instead of on the surface beside it and then pulled
+// off it by the midline pass.
+// NOTE: the midline here is world x = 0, the midline of a bone at rest; enforce_midline
+// holds bone x = 0, which is the same on a document whose bones are at rest (skull-zanatomy
+// has one bone, at rest).
+function midline_point_near_surface(grids: MeshSearchGrid[], point_on_surface: V3): V3 {
+  let point = point_on_surface;
+  for (let round = 0; round < MIDLINE_FIT_ROUNDS; round++) point = nearest_point_of_surface(grids, point_on_midline(point));
+  return point_on_midline(point);
 }
 
-// A line to fit, with the grids of its own layer's surface (Q10).
-export type StrokeToFit = { stroke_id: StrokeId; grids: MeshSearchGrid[] };
+function point_on_midline(point: V3): V3 {
+  return v3(0, point.y, point.z);
+}
+
+// Move the vertex onto the surface (move_vertex: the lines ending on it turn along).
+export function fit_vertex(tablet_document: TabletDocument, vertex_id: VertexId, grids: MeshSearchGrid[], is_shown_mirrored: boolean): void {
+  const is_on_midline = vertex_is_on_midline(tablet_document, vertex_id);
+  move_vertex(tablet_document, vertex_id, fitted_point(grids, vertex_position(tablet_document, vertex_id), is_on_midline, is_shown_mirrored));
+}
+
+// A line to fit, with the grids of its own layer's surface (Q10), and whether it is fitted
+// where its mirrored picture is drawn (Q9).
+export type StrokeToFit = { stroke_id: StrokeId; grids: MeshSearchGrid[]; is_shown_mirrored: boolean };
 
 // Fit the lines (plan Q4 B): their ends first, each vertex once (a vertex two of the lines
 // share moves once), a pinned end staying where it is (Q7). Then the shape of each line with
@@ -41,19 +81,19 @@ export type StrokeToFit = { stroke_id: StrokeId; grids: MeshSearchGrid[] };
 // The caller leaves out the lines that ride a patch (on_surface).
 export function fit_strokes(tablet_document: TabletDocument, strokes_to_fit: readonly StrokeToFit[]): void {
   const vertices_fitted = new Set<VertexId>();
-  for (const { stroke_id, grids } of strokes_to_fit) {
+  for (const { stroke_id, grids, is_shown_mirrored } of strokes_to_fit) {
     const stroke = stroke_by_id(tablet_document, stroke_id);
     for (const vertex_id of [stroke.p0_vertex, stroke.p3_vertex]) {
       if (vertices_fitted.has(vertex_id)) continue;
       vertices_fitted.add(vertex_id);
       if (vertex_is_pinned(tablet_document, vertex_id)) continue;
-      fit_vertex(tablet_document, vertex_id, grids);
+      fit_vertex(tablet_document, vertex_id, grids, is_shown_mirrored);
     }
   }
-  for (const { stroke_id, grids } of strokes_to_fit) {
+  for (const { stroke_id, grids, is_shown_mirrored } of strokes_to_fit) {
     const stroke = stroke_by_id(tablet_document, stroke_id);
     if (stroke.has_one_handle === true) continue;
-    fit_stroke_shape(tablet_document, stroke, grids);
+    fit_stroke_shape(tablet_document, stroke, grids, is_shown_mirrored);
   }
 }
 
@@ -62,11 +102,13 @@ export function fit_strokes(tablet_document: TabletDocument, strokes_to_fit: rea
 // app's refit of a line drawn on a patch (planar_fitted_handles_through_projected_samples,
 // as first_block_on_mesh.ts uses it on a mesh). Then the smooth knots the line takes part in
 // are re-aimed with it leading, as after a handle edit (so a neighbour may turn a little).
-function fit_stroke_shape(tablet_document: TabletDocument, stroke: Stroke, grids: MeshSearchGrid[]): void {
+function fit_stroke_shape(tablet_document: TabletDocument, stroke: Stroke, grids: MeshSearchGrid[], is_shown_mirrored: boolean): void {
   const points = stroke_control_points(stroke, tablet_document);
+  const is_on_midline = stroke.midline === true;
   const projected: V3[] = [points.p0];
   for (let i = 1; i < ON_SURFACE_STROKE_SAMPLES; i++) {
-    projected.push(fitted_point(grids, bezier_point(points, i / ON_SURFACE_STROKE_SAMPLES)));
+    const sample = bezier_point(points, i / ON_SURFACE_STROKE_SAMPLES);
+    projected.push(fitted_point(grids, sample, is_on_midline, is_shown_mirrored));
   }
   projected.push(points.p3);
   const handles = planar_fitted_handles_through_projected_samples(points.p0, points.p3, projected);
