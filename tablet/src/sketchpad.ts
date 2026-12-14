@@ -49,6 +49,8 @@ import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, mixed_color, pol
 import { add_card_ribbon, begin_card_ribbon_frame, create_card_stroke_ribbons, finish_card_ribbon_frame } from "./card_stroke_ribbons";
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, push_vertex_floats, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
+import { fit_vertex, search_grids_of_reference_meshes } from "./auto_fit";
+import { MeshSearchGrid } from "./mesh_search_grid";
 import { DifferenceShadingMeshes, DifferenceShadingReferences, GridPointDifferenceColors, cached_surface_grid_difference_colors, difference_shading_meshes_of_layer, new_difference_shading_budget, on_search_grid_ready } from "./difference_shading";
 import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main_model_bone_part";
 import { SET_BONE_NAMES } from "./limb_bone_names";
@@ -5808,6 +5810,64 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (!split_here_button.hidden) split_here_button.click();
     else if (!split_patches_button.hidden) split_patches_button.click();
   }
+  // The fit (auto_fit.ts, plan-auto-fit.md): F, or "fit" in the command palette. The search
+  // grids of the layer's reference surface, or null with a notice why there are none (Q11):
+  // the page has no reference surface for the layer, or its meshes are still loading or their
+  // grids being built (asking starts the builds, so the next F finds them).
+  const FIT_NOTICE_NO_REFERENCE_SURFACE = "no fit: no reference surface here";
+  const FIT_NOTICE_REFERENCE_NOT_READY = "fit: reference not ready, press F again";
+  function reference_surface_grids_for_fit(layer: Layer): MeshSearchGrid[] | null {
+    if (!page_has_reference_surface_for_layer(layer)) {
+      show_change_notice(FIT_NOTICE_NO_REFERENCE_SURFACE);
+      return null;
+    }
+    if (!layers_with_difference_shading_meshes_settled.has(layer)) {
+      show_change_notice(FIT_NOTICE_REFERENCE_NOT_READY);
+      return null;
+    }
+    // Both sides have the same meshes (difference_shading_meshes_of_layer).
+    const meshes = reference_surface_meshes_of_layer(layer).stored_side;
+    if (meshes.length === 0) {
+      show_change_notice(FIT_NOTICE_NO_REFERENCE_SURFACE);
+      return null;
+    }
+    const grids = search_grids_of_reference_meshes(meshes);
+    if (grids === null) show_change_notice(FIT_NOTICE_REFERENCE_NOT_READY);
+    return grids;
+  }
+  // Whether the page has a reference surface for the layer at all, loaded or not: the page's
+  // meshes are its reference, or it has reference bones or a measuring-only mesh of its own.
+  // Imported meshes alone do not make one (difference_shading_meshes_of_layer).
+  function page_has_reference_surface_for_layer(layer: Layer): boolean {
+    if (layers_measured_against_page_meshes.includes(layer)) return true;
+    if (setup.load_layer_reference_meshes?.[layer] !== undefined) return true;
+    return setup.load_layer_measuring_only_meshes?.[layer] !== undefined;
+  }
+  // Each press is one undo step; a refused press changes nothing and says why.
+  function fit_selection(): void {
+    if (pen_down_screen !== null) return;
+    if (editing_is_refused_while_active_layer_is_hidden()) return;
+    const vertex_id = sole_selected_vertex();
+    if (vertex_id === null) {
+      show_change_notice("no fit: select a vertex or a line");
+      return;
+    }
+    fit_selected_vertex(vertex_id);
+  }
+  // Q10: a vertex alone is fitted to the active layer's surface. Q7: a pinned one stays.
+  function fit_selected_vertex(vertex_id: VertexId): void {
+    if (vertex_is_pinned(tablet_document, vertex_id)) {
+      show_change_notice("no fit: the vertex is pinned");
+      return;
+    }
+    const grids = reference_surface_grids_for_fit(active_layer);
+    if (grids === null) return;
+    reset_blink_before_edit(); // the vertex is fitted from where it is stored
+    begin_history_step(history, tablet_document);
+    fit_vertex(tablet_document, vertex_id, grids);
+    end_edit_step(`fit vertex ${vertex_id}`);
+    request_render();
+  }
   const hotkey_actions: Record<HotkeyAction, (event: KeyboardEvent) => void> = {
     split: split_if_it_fits_selection,
     draw_line: () => line_button.click(),
@@ -5833,6 +5893,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       edit_state.selected_handle = edit_state.selected_handle === "p1" ? "p2" : "p1";
       request_render();
     },
+    fit: fit_selection,
     toggle_style: () => style_button.click(),
     // The del button, lock included (plan-patch-subcurve-boundary.md Q12).
     delete: () => delete_button.click(),
@@ -5863,6 +5924,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (docs_button === null) {
         commands.push({ name: "docs", detail: "switch to another document, make a new one, or rename this one", run: toggle_docs_panel });
       }
+      commands.push({ name: text_with_hotkey("fit", "fit"), detail: "move the selected vertex or lines onto the reference surface", run: fit_selection });
       open_command_palette(commands);
     },
     nudge_left: (event) => nudge_selection(event, -1, 0, 0),
