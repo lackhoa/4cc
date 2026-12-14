@@ -218,7 +218,11 @@ const PIN_HOST_STROKE_TINT_AMOUNT = 0.7;
 const PIN_HOST_PATCH_COLOR = { r: 0.45, g: 0.72, b: 0.85 };
 const PREVIEW_COLOR = { r: 0.6, g: 0.75, b: 1.0 };
 const ANCHOR_COLOR = { r: 1.0, g: 1.0, b: 1.0 };
-const HANDLE_COLOR = { r: 0.45, g: 0.8, b: 1.0 };
+const HANDLE_COLOR = { r: 0.45, g: 0.8, b: 1.0 }; // the cut handles
+// The one point picked: the selected handle of the selected line, or a selected vertex. The
+// line itself is HIGHLIGHT_COLOR and its unpicked handles ANCHOR_COLOR (Khoa, 2026-12-14:
+// an orange handle on the orange line was hard to see).
+const SELECTED_POINT_COLOR = { r: 0.45, g: 0.8, b: 1.0 };
 const HANDLE_LINE_COLOR = { r: 0.5, g: 0.5, b: 0.55 };
 const KNOT_COLOR = { r: 0.55, g: 1.0, b: 0.55 }; // smooth knots (smooth_knots)
 const MOVE_HANDLE_COLOR = { r: 0.85, g: 0.55, b: 1.0 }; // the selected line's move handle (move_handle_position)
@@ -2405,7 +2409,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (is_selected) {
         let world_position = stored_position;
         if (selected_side_is_mirrored && mirrored_position !== undefined) world_position = mirrored_position;
-        append_billboard_disc(world_position, anchor_half, basis.right, basis.up, HIGHLIGHT_COLOR, triangle_vertices);
+        append_billboard_disc(world_position, anchor_half, basis.right, basis.up, SELECTED_POINT_COLOR, triangle_vertices);
       }
       const hot_side_is_mirrored = hot_vertex_is_on_mirrored_side && mirrored_position !== undefined;
       const hot_is_under_selected_disc = is_selected && hot_side_is_mirrored === selected_side_is_mirrored;
@@ -2461,10 +2465,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         hot ? HOT_COLOR : color, triangle_vertices,
       );
     };
-    // The selected handle (the nudge keys' target) draws anchor-sized and in the selection
+    // The selected handle (the nudge keys' target) draws anchor-sized and in the selected-point
     // color, as a selected vertex does (Khoa, 2026-12-12: the size alone did not show it).
+    // The other handles are white like the end points, only smaller (Khoa, 2026-12-14).
     const handle_marker_half = (is_selected: boolean) => (is_selected ? anchor_half : handle_half);
-    const handle_marker_color = (is_selected: boolean) => (is_selected ? HIGHLIGHT_COLOR : HANDLE_COLOR);
+    const handle_marker_color = (is_selected: boolean) => (is_selected ? SELECTED_POINT_COLOR : ANCHOR_COLOR);
     const selected_handle = edit_state.selected_handle;
     if (!handles_are_shown) {
       const preview = pin_drop_preview_position();
@@ -2490,6 +2495,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // Endpoints that are smooth knots show in the knot color so it is clear the
     // neighbour handle will follow. Pinned vertices get no color of their own.
     const anchor_color = (vertex: VertexId) => {
+      // A selected vertex at an end: this marker sits over its disc, so it takes its color.
+      if (vertex === selected_vertex || vertex === extra_vertex) return SELECTED_POINT_COLOR;
       if (smooth_knots_at_vertex(tablet_document, vertex).length > 0) return KNOT_COLOR;
       return ANCHOR_COLOR;
     };
