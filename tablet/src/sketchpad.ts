@@ -49,7 +49,7 @@ import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, mixed_color, pol
 import { add_card_ribbon, begin_card_ribbon_frame, create_card_stroke_ribbons, finish_card_ribbon_frame } from "./card_stroke_ribbons";
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, push_vertex_floats, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
-import { fit_vertex, search_grids_of_reference_meshes } from "./auto_fit";
+import { fit_strokes, fit_vertex, search_grids_of_reference_meshes } from "./auto_fit";
 import { MeshSearchGrid } from "./mesh_search_grid";
 import { DifferenceShadingMeshes, DifferenceShadingReferences, GridPointDifferenceColors, cached_surface_grid_difference_colors, difference_shading_meshes_of_layer, new_difference_shading_budget, on_search_grid_ready } from "./difference_shading";
 import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main_model_bone_part";
@@ -5847,12 +5847,43 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function fit_selection(): void {
     if (pen_down_screen !== null) return;
     if (editing_is_refused_while_active_layer_is_hidden()) return;
+    // A selected handle fits its line, as the line alone would (Q6).
+    const stroke_ids = selected_strokes();
+    if (stroke_ids.length > 0) {
+      fit_selected_strokes(stroke_ids);
+      return;
+    }
     const vertex_id = sole_selected_vertex();
     if (vertex_id === null) {
       show_change_notice("no fit: select a vertex or a line");
       return;
     }
     fit_selected_vertex(vertex_id);
+  }
+  // Each line on its own layer's surface (Q10). A line that rides a patch (on_surface) is left
+  // alone, its shape belongs to the patch (Q4); the notice says how many were.
+  function fit_selected_strokes(stroke_ids: StrokeId[]): void {
+    const strokes = stroke_ids.map((stroke_id) => stroke_by_id(tablet_document, stroke_id));
+    const strokes_off_patches = strokes.filter((stroke) => stroke.on_surface !== true);
+    const riding_count = strokes.length - strokes_off_patches.length;
+    if (strokes_off_patches.length === 0) {
+      show_change_notice("no fit: the line rides a patch (on surface)");
+      return;
+    }
+    const grids_of_layer = new Map<Layer, MeshSearchGrid[]>();
+    for (const stroke of strokes_off_patches) {
+      if (grids_of_layer.has(stroke.layer)) continue;
+      const grids = reference_surface_grids_for_fit(stroke.layer);
+      if (grids === null) return;
+      grids_of_layer.set(stroke.layer, grids);
+    }
+    const strokes_to_fit = strokes_off_patches.map((stroke) => ({ stroke_id: stroke.id, grids: grids_of_layer.get(stroke.layer)! }));
+    reset_blink_before_edit(); // the lines are fitted from where they are stored
+    begin_history_step(history, tablet_document);
+    fit_strokes(tablet_document, strokes_to_fit);
+    end_edit_step(`fit lines ${strokes_off_patches.map((stroke) => stroke.id).join(", ")}`);
+    request_render();
+    if (riding_count > 0) show_change_notice(`fit ${strokes_off_patches.length} lines; ${riding_count} riding a patch (on surface) left alone`);
   }
   // Q10: a vertex alone is fitted to the active layer's surface. Q7: a pinned one stays.
   function fit_selected_vertex(vertex_id: VertexId): void {
