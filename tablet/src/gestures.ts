@@ -5,8 +5,7 @@
 // Mouse events are forwarded to the caller's handlers (named "pen" for history:
 // "pen" here now means the mouse). Mouse wheel = zoom, eased toward a target
 // distance over about 80 ms so notched wheels feel smooth; alt+drag or
-// middle-button drag = pan, right-button drag = orbit (neither reaches the pen
-// handlers).
+// middle- or right-button drag = pan (none reaches the pen handlers).
 
 import { OrbitCamera, camera_orbit, camera_pan, camera_world_units_per_pixel, camera_zoom } from "./camera";
 import { V2 } from "./math";
@@ -57,13 +56,11 @@ export function attach_gestures(
     return { centroid, spread };
   }
 
-  // Alt+drag / middle-button pan: last position of the panning mouse,
-  // null when idle. Decided at button-down, so releasing alt mid-drag keeps panning.
+  // Alt+drag / middle- or right-button pan: last position of the panning mouse,
+  // null when idle. Decided at button-down, so releasing alt mid-drag keeps panning,
+  // and kept here, so it never reaches a tool (also not one waiting for its drag,
+  // like extrude).
   let alt_pan_last_position: V2 | null = null;
-  // Right-button orbit: last position of the orbiting mouse, null when idle. Decided
-  // at button-down and kept here, so it never reaches a tool (also not one waiting
-  // for its drag, like extrude).
-  let right_orbit_last_position: V2 | null = null;
 
   // Every position handed out is in CSS pixels from the canvas's top left corner,
   // the same origin the caller projects into (camera_world_to_screen). The
@@ -74,14 +71,14 @@ export function attach_gestures(
     return { x: e.clientX - rectangle.left, y: e.clientY - rectangle.top };
   }
 
-  // The right button orbits, so its browser menu never opens on the canvas.
+  // The right button pans, so its browser menu never opens on the canvas.
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
   // TOUR pen-stroke-to-ribbon/pen-or-finger
   // Every stroke starts here, as a browser pointer event on the canvas. Only the
   // mouse draws; pen and fingers only move the camera, so the sketchpad never
-  // gets them as pen events. A mouse down with alt or the middle button is a pan,
-  // with the right button an orbit, and stops here too. What reaches
+  // gets them as pen events. A mouse down with alt or the middle or right button
+  // is a pan, and stops here too. What reaches
   // `on_pen_down` is a position in CSS pixels from the canvas corner, the space
   // the camera projects into.
   canvas.addEventListener("pointerdown", (e) => {
@@ -91,11 +88,8 @@ export function attach_gestures(
     try { canvas.setPointerCapture(e.pointerId); } catch {}
     const position = canvas_local_position(e);
     if (is_mouse_pointer(e)) {
-      if (e.button === 2) {
-        right_orbit_last_position = position;
-        return;
-      }
-      if (e.altKey || e.button === 1) {
+      // Right button pans too: the middle button is hard to hold (Khoa, 2026-12-15).
+      if (e.altKey || e.button === 1 || e.button === 2) {
         alt_pan_last_position = position;
         return;
       }
@@ -105,7 +99,7 @@ export function attach_gestures(
     }
   });
 
-  // One pointer (finger, pen, or the right mouse button) dragged by `from` -> `to`
+  // One pointer (finger or pen) dragged by `from` -> `to`
   // turns the view, the same signs everywhere.
   function orbit_by_drag(from: V2, to: V2): void {
     camera_orbit(
@@ -120,11 +114,6 @@ export function attach_gestures(
     e.preventDefault();
     const position = canvas_local_position(e);
     if (is_mouse_pointer(e)) {
-      if (right_orbit_last_position !== null) {
-        orbit_by_drag(right_orbit_last_position, position);
-        right_orbit_last_position = position;
-        return;
-      }
       if (alt_pan_last_position !== null) {
         const units_per_pixel = camera_world_units_per_pixel(camera, canvas.clientHeight);
         camera_pan(
@@ -212,10 +201,6 @@ export function attach_gestures(
       e.preventDefault();
       const position = canvas_local_position(e);
       if (is_mouse_pointer(e)) {
-        if (right_orbit_last_position !== null) {
-          right_orbit_last_position = null;
-          return;
-        }
         if (alt_pan_last_position !== null) {
           alt_pan_last_position = null;
           return;
