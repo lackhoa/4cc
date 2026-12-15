@@ -1392,6 +1392,66 @@ function planar_handle_fit(target: HandleFitSamples): HandleFit {
   return { d0, d3, plane_perpendicular };
 }
 
+// As planar_fitted_handles_through_projected_samples, but the curve bends one way only (no
+// S-curve): the planar fit where that already does, else the closest one-way curve.
+// In the curve's plane put p0 at (0, 0), p3 at (chord_length, 0), p1 at (x1, y1) and p2 at
+// (x2, y2). The curvature keeps its sign along the whole curve when it has the same sign at
+// both ends, which for y1, y2 >= 0 (bending towards +y) and x1 <= x2 reads
+//   y1 x2 >= y2 x1                                       (at p0)
+//   y2 (chord_length - x1) >= y1 (chord_length - x2)     (at p3)
+// So with x1, x2 kept from the planar fit, the allowed (y1, y2) lie between two rays from
+// (0, 0), and the closest curve to a fit outside them lies on one of the rays: the handles'
+// perpendicular parts are then one unknown vector times the ray's two numbers.
+export function one_way_handles_through_projected_samples(p0: V3, p3: V3, projected: V3[]): { p1: V3; p2: V3 } {
+  const target = handle_fit_samples(p0, p3, projected);
+  const fit = planar_handle_fit(target);
+  const { chord_direction } = target;
+  const chord_length = v3_length(v3_sub(p3, p0));
+  let x1 = chord_length / 3 + v3_dot(fit.d0, chord_direction);
+  let x2 = 2 * chord_length / 3 + v3_dot(fit.d3, chord_direction);
+  let y1 = v3_dot(fit.d0, fit.plane_perpendicular);
+  let y2 = v3_dot(fit.d3, fit.plane_perpendicular);
+  if (y1 + y2 < 0) {
+    y1 = -y1;
+    y2 = -y2;
+  }
+  const bends_one_way = y1 >= 0 && y2 >= 0 && x1 <= x2
+    && y1 * x2 >= y2 * x1 && y2 * (chord_length - x1) >= y1 * (chord_length - x2);
+  // Ends that coincide: a closed loop has no chord to bend to one side of.
+  if (bends_one_way || chord_length <= REFIT_DIRECTION_EPSILON) return planar_fitted_handles_through_projected_samples(p0, p3, projected);
+
+  // Handles that cross along the chord leave no room between the rays: both go to their middle.
+  if (x1 > x2) x1 = x2 = (x1 + x2) / 2;
+  const rays = [
+    { y1: Math.max(x1, 0), y2: x2 },
+    { y1: chord_length - x1, y2: Math.max(chord_length - x2, 0) },
+  ];
+  let perpendicular_1 = v3(0, 0, 0);
+  let perpendicular_2 = v3(0, 0, 0);
+  let most_error_removed = 0; // against the straight line, summed over the samples, squared
+  for (const ray of rays) {
+    if (ray.y1 < 0 || ray.y2 < 0) continue; // both handles past the same end
+    let moment = v3(0, 0, 0);
+    let weight_squares = 0;
+    for (let i = 0; i < target.residuals.length; i++) {
+      const weight = ray.y1 * target.weights[i].weight_d0 + ray.y2 * target.weights[i].weight_d3;
+      moment = v3_add(moment, v3_scale(target.residuals[i], weight));
+      weight_squares += weight * weight;
+    }
+    if (weight_squares === 0) continue;
+    moment = v3_sub(moment, v3_scale(chord_direction, v3_dot(moment, chord_direction)));
+    const error_removed = v3_dot(moment, moment) / weight_squares;
+    if (error_removed <= most_error_removed) continue;
+    most_error_removed = error_removed;
+    perpendicular_1 = v3_scale(moment, ray.y1 / weight_squares);
+    perpendicular_2 = v3_scale(moment, ray.y2 / weight_squares);
+  }
+  return {
+    p1: v3_add(v3_add(p0, v3_scale(chord_direction, x1)), perpendicular_1),
+    p2: v3_add(v3_add(p0, v3_scale(chord_direction, x2)), perpendicular_2),
+  };
+}
+
 // Least-squares fit of a one-handle stroke: d0 = d3 = d, a single unknown offset,
 // so it is planar by construction.
 function one_handle_fit(target: RefitTarget): HandleFit {

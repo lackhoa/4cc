@@ -7,7 +7,7 @@ import { Stroke, StrokeId, VertexId, TabletDocument, bezier_point, enforce_smoot
 import { mesh_search_grid_of, nearest_surface_point_of_grids } from "./difference_shading";
 import { MeshSearchGrid } from "./mesh_search_grid";
 import { V3, v3, v3_dot, v3_lerp, v3_sub } from "./math";
-import { ON_SURFACE_STROKE_SAMPLES, planar_fitted_handles_through_projected_samples } from "./patch";
+import { ON_SURFACE_STROKE_SAMPLES, one_way_handles_through_projected_samples, update_pinned_vertex_positions } from "./patch";
 import { ReferenceMesh } from "./reference";
 
 // How many steps a point on the midline takes towards where the surface crosses the midline
@@ -106,7 +106,7 @@ export type StrokeToFit = { stroke_id: StrokeId; grids: MeshSearchGrid[]; is_sho
 
 // Fit the lines (plan Q4 B): their ends first, each vertex once (a vertex two of the lines
 // share moves once), a pinned end staying where it is (Q7). Then the shape of each line
-// (fit_stroke_shape). A line with one handle becomes a two-handle line first (Q5 D): taking
+// (fit_stroke_shape), the pinned ends following their hosts in between. A line with one handle becomes a two-handle line first (Q5 D): taking
 // the mark off changes no shape, and two free handles follow the surface better than one.
 // The caller leaves out the lines that ride a patch (on_surface).
 export function fit_strokes(tablet_document: TabletDocument, strokes_to_fit: readonly StrokeToFit[]): void {
@@ -121,16 +121,40 @@ export function fit_strokes(tablet_document: TabletDocument, strokes_to_fit: rea
       fit_vertex(tablet_document, vertex_id, grids, is_shown_mirrored);
     }
   }
-  for (const { stroke_id, grids, is_shown_mirrored } of strokes_to_fit) {
+  update_pinned_vertex_positions(tablet_document);
+  for (const { stroke_id, grids, is_shown_mirrored } of hosts_before_lines_pinned_to_them(tablet_document, strokes_to_fit)) {
     fit_stroke_shape(tablet_document, stroke_by_id(tablet_document, stroke_id), grids, is_shown_mirrored);
+    update_pinned_vertex_positions(tablet_document);
   }
 }
 
+// The lines in their order, but a line after the lines its ends are pinned to: fitting a host
+// moves the pinned ends on it, which would bend a line fitted before it into an S-curve.
+// Pins that go round in a circle are cut where the walk meets a line again.
+function hosts_before_lines_pinned_to_them(tablet_document: TabletDocument, strokes_to_fit: readonly StrokeToFit[]): StrokeToFit[] {
+  const ordered: StrokeToFit[] = [];
+  const visited = new Set<StrokeId>();
+  const visit = (stroke_to_fit: StrokeToFit): void => {
+    if (visited.has(stroke_to_fit.stroke_id)) return;
+    visited.add(stroke_to_fit.stroke_id);
+    const stroke = stroke_by_id(tablet_document, stroke_to_fit.stroke_id);
+    for (const pin of tablet_document.vertex_pins) {
+      if (pin.vertex !== stroke.p0_vertex && pin.vertex !== stroke.p3_vertex) continue;
+      const host = strokes_to_fit.find((candidate) => candidate.stroke_id === pin.host_stroke);
+      if (host !== undefined) visit(host);
+    }
+    ordered.push(stroke_to_fit);
+  };
+  for (const stroke_to_fit of strokes_to_fit) visit(stroke_to_fit);
+  return ordered;
+}
+
 // ON_SURFACE_STROKE_SAMPLES + 1 points evenly along the line by t (ends as they are), each
-// inner one moved onto the surface, and the two handles fitted through them, ends fixed: the
-// app's refit of a line drawn on a patch (planar_fitted_handles_through_projected_samples,
-// as first_block_on_mesh.ts uses it on a mesh). Then the smooth knots the line takes part in
-// are re-aimed with it leading, as after a handle edit (so a neighbour may turn a little).
+// inner one moved onto the surface, and the two handles fitted through them, ends fixed, as
+// the app's refit of a line drawn on a patch, but bending one way only: no S-curve, also
+// where the surface has one (Khoa, 2026-12-15; one_way_handles_through_projected_samples).
+// Then the smooth knots the line takes part in are re-aimed with it leading, as after a
+// handle edit (so a neighbour may turn a little).
 function fit_stroke_shape(tablet_document: TabletDocument, stroke: Stroke, grids: MeshSearchGrid[], is_shown_mirrored: boolean): void {
   const points = stroke_control_points(stroke, tablet_document);
   const is_on_midline = stroke.midline === true;
@@ -140,7 +164,7 @@ function fit_stroke_shape(tablet_document: TabletDocument, stroke: Stroke, grids
     projected.push(fitted_point(grids, sample, is_on_midline, is_shown_mirrored));
   }
   projected.push(points.p3);
-  const handles = planar_fitted_handles_through_projected_samples(points.p0, points.p3, projected);
+  const handles = one_way_handles_through_projected_samples(points.p0, points.p3, projected);
   // Back to world offsets: p1 = (2 p0 + p3) / 3 + d0, p2 = (p0 + 2 p3) / 3 + d3
   // (stroke_control_points_of_side).
   const d0 = v3_sub(handles.p1, v3_lerp(points.p0, points.p3, 1 / 3));
