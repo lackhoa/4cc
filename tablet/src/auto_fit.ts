@@ -6,18 +6,21 @@
 import { Stroke, StrokeId, VertexId, TabletDocument, bezier_point, enforce_smooth_knots_of_stroke, mirrored_across_midline, move_vertex, set_stroke_world_handle_offsets, set_strokes_have_one_handle, stroke_by_id, stroke_control_points, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
 import { mesh_search_grid_of, nearest_surface_point_of_grids } from "./difference_shading";
 import { MeshSearchGrid } from "./mesh_search_grid";
-import { V3, v3, v3_lerp, v3_sub } from "./math";
+import { V3, v3, v3_dot, v3_lerp, v3_sub } from "./math";
 import { ON_SURFACE_STROKE_SAMPLES, planar_fitted_handles_through_projected_samples } from "./patch";
 import { ReferenceMesh } from "./reference";
 
-// How many times a point on the midline is put back on the surface and then on the midline
-// again (midline_point_near_surface). Measured on skull-zanatomy (317 skull and 649 skin
-// midline points, 2026-12-15): almost every point settles in 1 to 3 rounds; a few slide slowly
-// along the midline where the surface crosses it at a shallow angle. The worst skin point
-// (low on the trunk, y = -817 mm) ends 4.93 mm off the surface after 5 rounds, 2.20 after 20, 1.01
-// after 40; the worst skull point 0.67, 0.45, 0.32. Each press of F runs the rounds again from
-// where the point is, so pressing again settles it further.
+// How many steps a point on the midline takes towards where the surface crosses the midline
+// (midline_point_near_surface). Measured on skull-zanatomy (317 skull and 649 skin midline
+// points, 2026-12-15), the worst point's distance to the surface after 10 and 20 steps:
+// skin 0.23, 0.19 mm (low on the trunk, y = -817 mm); skull 0.59, 0.42 (on the face, where
+// the steps swing about a spot 0.25 mm off the surface). Each press of F runs the steps
+// again from where the point is.
 export const MIDLINE_FIT_ROUNDS = 20;
+// The most a midline step is stretched (midline_point_near_surface): 4 lets one step reach a
+// surface that crosses the midline at 30 degrees or more (sin² = 1 / 4). Larger caps (10)
+// swing more on the skull's face and leave a few points further off.
+const MIDLINE_STEP_MOST_STRETCH = 4;
 
 // The search grids of the meshes, or null while any of them is still being built: every mesh
 // is asked, so all the builds start on the first ask (mesh_search_grid_of).
@@ -48,17 +51,43 @@ function nearest_point_of_surface(grids: MeshSearchGrid[], point: V3): V3 {
   return nearest;
 }
 
-// Q8 B: a point on the surface, put on the midline and back on the surface, MIDLINE_FIT_ROUNDS
-// times, and last on the midline (where enforce_midline would put it anyway): it ends near
-// where the surface crosses the midline, instead of on the surface beside it and then pulled
-// off it by the midline pass.
+// Q8 B: the point near a point on the surface where the surface crosses the midline, instead
+// of a point on the surface beside the midline that the midline pass then pulls off it.
+// From the point put on the midline, up to MIDLINE_FIT_ROUNDS steps inside the midline plane,
+// each to where the surface's tangent plane at the nearest point crosses the midline plane
+// (the nearest such point: a Newton step on the distance to the surface). On a flat piece of
+// surface one step lands on it.
+// - The tangent plane is the one facing the point: `away`, from the nearest point to the
+//   point, is its normal times the distance.
+// - The step is `away`'s part in the midline plane, stretched by |away|² / |that part|²
+//   (the 1 / sin² of the angle between the normal and the midline's normal, x).
+// - Where the surface nearly faces along x the stretch grows without bound: it is capped
+//   (MIDLINE_STEP_MOST_STRETCH).
+// - Where the surface comes near the midline without crossing it there (a crease or gap
+//   along the midline: one on the skull's face stays 0.25 mm off, with a crossing 4 mm
+//   away), the steps swing about that spot. So the point of all the rounds that was nearest
+//   the surface is the one returned, not the last.
+// - A bone far from x = 0 has no crossing to reach; its point stays off.
 // NOTE: the midline here is world x = 0, the midline of a bone at rest; enforce_midline
 // holds bone x = 0, which is the same on a document whose bones are at rest (skull-zanatomy
 // has one bone, at rest).
-function midline_point_near_surface(grids: MeshSearchGrid[], point_on_surface: V3): V3 {
-  let point = point_on_surface;
-  for (let round = 0; round < MIDLINE_FIT_ROUNDS; round++) point = nearest_point_of_surface(grids, point_on_midline(point));
-  return point_on_midline(point);
+export function midline_point_near_surface(grids: MeshSearchGrid[], point_on_surface: V3): V3 {
+  let point = point_on_midline(point_on_surface);
+  let nearest_point_to_surface = point;
+  let nearest_distance_squared = Infinity;
+  for (let round = 0; round < MIDLINE_FIT_ROUNDS; round++) {
+    const away = v3_sub(point, nearest_point_of_surface(grids, point));
+    const distance_squared = v3_dot(away, away);
+    if (distance_squared < nearest_distance_squared) {
+      nearest_point_to_surface = point;
+      nearest_distance_squared = distance_squared;
+    }
+    const away_in_midline_squared = away.y * away.y + away.z * away.z;
+    if (away_in_midline_squared === 0) break; // on the surface, or straight across x from it
+    const stretch = Math.min(distance_squared / away_in_midline_squared, MIDLINE_STEP_MOST_STRETCH);
+    point = v3(0, point.y - away.y * stretch, point.z - away.z * stretch);
+  }
+  return nearest_point_to_surface;
 }
 
 function point_on_midline(point: V3): V3 {
