@@ -3,7 +3,7 @@
 // surface: the meshes its patches are measured against by the heatmap (difference shading,
 // reference_surface_meshes_of_layer in sketchpad.ts), so a fitted point shows grey there.
 // Nothing here knows the page: the sketchpad picks the meshes and opens the history step.
-import { Stroke, StrokeId, VertexId, TabletDocument, bezier_point, enforce_smooth_knots_of_stroke, mirrored_across_midline, move_vertex, set_stroke_world_handle_offsets, stroke_by_id, stroke_control_points, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
+import { Stroke, StrokeId, VertexId, TabletDocument, bezier_point, enforce_smooth_knots_of_stroke, mirrored_across_midline, move_vertex, set_stroke_world_handle_offsets, set_strokes_have_one_handle, stroke_by_id, stroke_control_points, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
 import { mesh_search_grid_of, nearest_surface_point_of_grids } from "./difference_shading";
 import { MeshSearchGrid } from "./mesh_search_grid";
 import { V3, v3, v3_lerp, v3_sub } from "./math";
@@ -76,10 +76,12 @@ export function fit_vertex(tablet_document: TabletDocument, vertex_id: VertexId,
 export type StrokeToFit = { stroke_id: StrokeId; grids: MeshSearchGrid[]; is_shown_mirrored: boolean };
 
 // Fit the lines (plan Q4 B): their ends first, each vertex once (a vertex two of the lines
-// share moves once), a pinned end staying where it is (Q7). Then the shape of each line with
-// two handles (fit_stroke_shape). A line with one handle only turns with its chord (Q5).
+// share moves once), a pinned end staying where it is (Q7). Then the shape of each line
+// (fit_stroke_shape). A line with one handle becomes a two-handle line first (Q5 D): taking
+// the mark off changes no shape, and two free handles follow the surface better than one.
 // The caller leaves out the lines that ride a patch (on_surface).
 export function fit_strokes(tablet_document: TabletDocument, strokes_to_fit: readonly StrokeToFit[]): void {
+  set_strokes_have_one_handle(tablet_document, strokes_to_fit.map((stroke_to_fit) => stroke_to_fit.stroke_id), false);
   const vertices_fitted = new Set<VertexId>();
   for (const { stroke_id, grids, is_shown_mirrored } of strokes_to_fit) {
     const stroke = stroke_by_id(tablet_document, stroke_id);
@@ -91,9 +93,7 @@ export function fit_strokes(tablet_document: TabletDocument, strokes_to_fit: rea
     }
   }
   for (const { stroke_id, grids, is_shown_mirrored } of strokes_to_fit) {
-    const stroke = stroke_by_id(tablet_document, stroke_id);
-    if (stroke.has_one_handle === true) continue;
-    fit_stroke_shape(tablet_document, stroke, grids, is_shown_mirrored);
+    fit_stroke_shape(tablet_document, stroke_by_id(tablet_document, stroke_id), grids, is_shown_mirrored);
   }
 }
 
