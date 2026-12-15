@@ -97,12 +97,26 @@ export function append_stroke_ribbon(
 }
 
 // What a ribbon needs of its camera: the screen plane (right, up) its band lies in, and the
-// view rays (forward, eye, is_orthographic) its wide parts are pulled along.
-type CameraBasis = { right: V3; up: V3; forward: V3; eye: V3; is_orthographic: boolean };
+// view rays (forward, eye, is_orthographic) its wide parts are pulled along, and the pixel
+// limit of its width (OrbitCamera line_half_width_limit_per_depth, null = none).
+type CameraBasis = { right: V3; up: V3; forward: V3; eye: V3; is_orthographic: boolean; line_half_width_limit_per_depth: number | null };
 
 function ribbon_camera_basis(camera: OrbitCamera): CameraBasis {
   const { right, up, forward } = camera_basis(camera);
-  return { right, up, forward, eye: camera_eye(camera), is_orthographic: camera.is_orthographic === true };
+  return {
+    right, up, forward, eye: camera_eye(camera), is_orthographic: camera.is_orthographic === true,
+    line_half_width_limit_per_depth: camera.line_half_width_limit_per_depth ?? null,
+  };
+}
+
+// `half_width` at the line point (x, y, z), cut to the camera's pixel limit there. A point
+// behind the eye, which is not seen, gets 0.
+function half_width_within_pixel_limit(half_width: number, x: number, y: number, z: number, basis: CameraBasis): number {
+  if (basis.line_half_width_limit_per_depth === null) return half_width;
+  const { forward, eye } = basis;
+  const view_depth = (x - eye.x) * forward.x + (y - eye.y) * forward.y + (z - eye.z) * forward.z;
+  const largest_half_width = basis.line_half_width_limit_per_depth * Math.max(0, view_depth);
+  return Math.min(half_width, largest_half_width);
 }
 
 // The steepest tilt the patch fills' own push covers (line_depth.ts), and its tangent: how far
@@ -635,7 +649,8 @@ function fill_cubic_ribbon_samples(points: StrokeControlPoints, piece_count: num
 // meeting at an angle leave no wedge gap at the corner. An end whose radius is zero
 // (a tapered point) gets no cap.
 // Each sample, its cap included, is pulled nearer the camera by the wide-line pull and by its
-// outline pull (`outline_pull`); without `has_depth_pull` by neither.
+// outline pull (`outline_pull`); without `has_depth_pull` by neither. The camera's pixel limit
+// cuts the half-width before all of these read it.
 function append_polyline_ribbon(
   sample_count: number, widths: StrokeWidths, taper_window: TaperWindow, basis: CameraBasis, color: Rgb,
   fades: StrokeWidths | null, end_caps: RibbonEndCaps, tint: RibbonTint | null, outline_pull: RibbonOutlinePull,
@@ -653,7 +668,8 @@ function append_polyline_ribbon(
     const screen_y = tangent_x * up.x + tangent_y * up.y + tangent_z * up.z;
     const len = Math.hypot(screen_x, screen_y);
     const taper_t = taper_window.start + (taper_window.end - taper_window.start) * length_fraction;
-    const radius = sample_radius_at(widths, taper_t);
+    const own_radius = sample_radius_at(widths, taper_t);
+    const radius = half_width_within_pixel_limit(own_radius, centers[3 * i], centers[3 * i + 1], centers[3 * i + 2], basis);
     sample_radii[i] = radius;
     outline_pulls[i] = sample_outline_pull(outline_pull, i, radius, basis);
     colors[i] = sample_color_at(color, fades, tint, taper_t);
@@ -814,8 +830,8 @@ export function append_chain_ribbon_with_knot_values(
 // CARD_RIBBON_VERTEX_SHADER). A drawn stroke's ribbon is append_stroke_ribbon's, split in
 // two: what does not depend on the camera (each sample's center, tangent, half-width and
 // color, and the patch sides along it there) is written here once per change of the stroke,
-// and the shader does the rest every frame (the band's offset in the screen plane, the round
-// caps' rims, the wide-line pull and the outline pull), with the same formulas.
+// and the shader does the rest every frame (the pixel limit, the band's offset in the screen
+// plane, the round caps' rims, the wide-line pull and the outline pull), with the same formulas.
 // Vertex layout, CARD_RIBBON_FLOATS_PER_VERTEX floats, all of one sample:
 //   0..2   center
 //   3..5   tangent

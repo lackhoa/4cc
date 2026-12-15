@@ -16,7 +16,7 @@
 
 import { HotkeyAction, hotkey_action_of_key_press, is_nudge_action, text_with_hotkey } from "./keymap";
 import { open_command_palette, toolbar_button_commands } from "./command_palette";
-import { CameraSnapState, OrbitCamera, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_world_units_per_pixel, default_camera } from "./camera";
+import { CameraSnapState, OrbitCamera, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_with_pixel_limit, camera_world_units_per_pixel, default_camera } from "./camera";
 import { ALL_LAYERS, EYEBALL_BONE_ID, nearest_point_on_stroke_world, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, vertex_ends_midline_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, move_vertex_continuing_lines, StartLine, start_lines_at_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, move_handle_position, pen_is_on_move_handle, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
@@ -60,20 +60,26 @@ import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_s
 import { BACKGROUND_COLOR, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
 // The camera as the contour ribbons read it (the eye the chains are found from, the screen
-// plane they are widened in, the view rays they are pulled along), by value: the camera
-// object is changed in place.
-type ContourCameraKey = { pivot_x: number; pivot_y: number; pivot_z: number; yaw: number; pitch: number; distance: number; is_orthographic: boolean };
+// plane they are widened in, the view rays they are pulled along, the pixel limit of their
+// width), by value: the camera object is changed in place. The pixel limit is what changes
+// with the view, style mode and the canvas height while the camera stands still.
+type ContourCameraKey = {
+  pivot_x: number; pivot_y: number; pivot_z: number; yaw: number; pitch: number; distance: number; is_orthographic: boolean;
+  line_half_width_limit_per_depth: number | null;
+};
 
 function contour_camera_key_of(camera: OrbitCamera): ContourCameraKey {
   return {
     pivot_x: camera.pivot.x, pivot_y: camera.pivot.y, pivot_z: camera.pivot.z,
     yaw: camera.yaw, pitch: camera.pitch, distance: camera.distance, is_orthographic: camera.is_orthographic === true,
+    line_half_width_limit_per_depth: camera.line_half_width_limit_per_depth ?? null,
   };
 }
 
 function contour_camera_keys_equal(a: ContourCameraKey, b: ContourCameraKey): boolean {
   return a.pivot_x === b.pivot_x && a.pivot_y === b.pivot_y && a.pivot_z === b.pivot_z
-    && a.yaw === b.yaw && a.pitch === b.pitch && a.distance === b.distance && a.is_orthographic === b.is_orthographic;
+    && a.yaw === b.yaw && a.pitch === b.pitch && a.distance === b.distance && a.is_orthographic === b.is_orthographic
+    && a.line_half_width_limit_per_depth === b.line_half_width_limit_per_depth;
 }
 
 // One patch side's contour ribbons (the stroke sink's floats) and what they were drawn from.
@@ -247,6 +253,10 @@ const UNTOUCHED_STROKE_COLOR = { r: 0.2, g: 0.27, b: 0.42 };
 // width numbers of `widths` are raised one by one, which raises the whole width curve
 // between them.
 const EDIT_VIEW_LOWEST_DRAWN_WIDTH = DEFAULT_JUNCTION_WIDTH;
+// The pixel limit: the edit view outside style mode draws no line wider than this many CSS
+// pixels across, so lines do not cover the details when the camera is close
+// (plan-line-width-when-zoomed-in.md). Each point of a line is measured at its own depth.
+const EDIT_VIEW_PIXEL_LIMIT = 3;
 // Style mode in the edit view draws the real widths instead, so bringing a width below the
 // default shows on screen (plan-native-head-blink.md Q9); only a line thinner than this many CSS
 // pixels across is drawn this wide, so a width of 0 still shows as a hairline. Measured at
@@ -1640,7 +1650,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // which tags each line's vertices in the stroke sink: there every stroke goes in it.
     const card_draws_strokes = drawn_thing_tags === null;
     if (card_draws_strokes) begin_card_ribbon_frame(card_stroke_ribbons);
-    set_card_ribbon_camera(renderer, ribbon_camera_basis(camera), card_draws_strokes);
+    // The camera every line of this frame is drawn for: it carries the pixel limit, if any.
+    let line_camera = camera;
+    if (!is_picture_view && !style_mode_is_on()) line_camera = camera_with_pixel_limit(camera, EDIT_VIEW_PIXEL_LIMIT, canvas.clientHeight);
+    set_card_ribbon_camera(renderer, ribbon_camera_basis(line_camera), card_draws_strokes);
     add_frame_timing("strokes.setup", setup_started_ms);
     const pull_borders = timed("frame.outline_pull_borders", () => current_outline_pull_borders());
     // The lowest width the edit view draws: the default width, or in style mode the width
@@ -1783,9 +1796,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         pull_borders_of_stroke_ms += ribbon_started_ms - phase_started_ms;
         const is_drawn_by_card = card_draws_strokes && !is_on_eyeball_bone
           && add_card_ribbon(card_stroke_ribbons, stroke, tablet_document, /* is_mirrored_side */ false, stored_side_color, stored_side_widths, stored_side_fades, tint, stored_side_pull_borders);
-        if (!is_drawn_by_card) append_stroke_ribbon(stroke, tablet_document, camera, stored_side_color, stored_side_widths, stored_side_fades, tint, /* is_mirrored_side */ false, line_sink, stored_side_pull_borders);
+        if (!is_drawn_by_card) append_stroke_ribbon(stroke, tablet_document, line_camera, stored_side_color, stored_side_widths, stored_side_fades, tint, /* is_mirrored_side */ false, line_sink, stored_side_pull_borders);
         if (is_on_eyeball_bone) {
-          append_stroke_ribbon(stroke, tablet_document, camera, stored_side_color, stored_side_widths, stored_side_fades, tint, /* is_mirrored_side */ false, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
+          append_stroke_ribbon(stroke, tablet_document, line_camera, stored_side_color, stored_side_widths, stored_side_fades, tint, /* is_mirrored_side */ false, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
         }
         strokes_drawn_on_stored_side.add(stroke.id);
         if (drawn_thing_tags !== null) drawn_thing_tags.push(drawn_line_tag("stroke", stroke.id, /* is_mirror_copy */ false, line_sink, line_start, unpulled_line_sink, unpulled_line_start));
@@ -1800,9 +1813,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         pull_borders_of_stroke_ms += ribbon_started_ms - phase_started_ms;
         const is_drawn_by_card = card_draws_strokes && !is_on_eyeball_bone
           && add_card_ribbon(card_stroke_ribbons, stroke, tablet_document, /* is_mirrored_side */ true, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, mirrored_side_pull_borders);
-        if (!is_drawn_by_card) append_stroke_ribbon(stroke, tablet_document, camera, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, /* is_mirrored_side */ true, line_sink, mirrored_side_pull_borders);
+        if (!is_drawn_by_card) append_stroke_ribbon(stroke, tablet_document, line_camera, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, /* is_mirrored_side */ true, line_sink, mirrored_side_pull_borders);
         if (is_on_eyeball_bone) {
-          append_stroke_ribbon(stroke, tablet_document, camera, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, /* is_mirrored_side */ true, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
+          append_stroke_ribbon(stroke, tablet_document, line_camera, mirrored_side_color, mirrored_side_widths, mirrored_side_fades, tint, /* is_mirrored_side */ true, eyeball_unpulled_stroke_sink, null, /* has_depth_pull */ false);
         }
         strokes_drawn_on_mirrored_side.add(stroke.id);
         if (drawn_thing_tags !== null) drawn_thing_tags.push(drawn_line_tag("stroke", stroke.id, /* is_mirror_copy */ true, line_sink, line_start, unpulled_line_sink, unpulled_line_start));
@@ -1838,7 +1851,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (outline_is_on_eyeball_bone) unpulled_outline_sink = eyeball_unpulled_stroke_sink;
       const outline_start = outline_sink.length;
       const unpulled_outline_start = eyeball_unpulled_stroke_sink.length;
-      append_sphere_outline_ribbons(sphere, tablet_document, camera, sphere_outline_color, mirrored_side_is_drawn_now(), sphere_outline_sinks);
+      append_sphere_outline_ribbons(sphere, tablet_document, line_camera, sphere_outline_color, mirrored_side_is_drawn_now(), sphere_outline_sinks);
       if (drawn_thing_tags !== null) {
         const tag = drawn_line_tag("sphere_outline", sphere.id, /* is_mirror_copy */ false, outline_sink, outline_start, unpulled_outline_sink, unpulled_outline_start);
         tag.side_centers = sphere_drawn_sides(sphere, tablet_document, mirrored_side_is_drawn_now());
@@ -1846,7 +1859,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       }
     }
     add_frame_timing("strokes.spheres", spheres_started_ms);
-    timed("frame.contours", () => append_contour_ribbons(pull_borders, vertices));
+    timed("frame.contours", () => append_contour_ribbons(line_camera, pull_borders, vertices));
     timed("frame.upload", () => {
       if (card_draws_strokes) finish_card_ribbon_frame(card_stroke_ribbons, renderer);
       set_stroke_mesh(renderer, vertex_sink_view(vertices));
@@ -1891,10 +1904,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // and draw order as drawn strokes; they are derived per frame, never stored in the
   // document (a patch side's ribbons are kept between frames only while nothing they come
   // from changed: kept_contour_ribbons).
-  // `pull_borders`: this frame's outline pull pieces.
-  function append_contour_ribbons(pull_borders: OutlinePullBorders, vertices: VertexSink): void {
-    const eye = camera_eye(camera);
-    const camera_key = contour_camera_key_of(camera);
+  // `line_camera`: the camera with this frame's pixel limit. `pull_borders`: this frame's
+  // outline pull pieces.
+  function append_contour_ribbons(line_camera: OrbitCamera, pull_borders: OutlinePullBorders, vertices: VertexSink): void {
+    const eye = camera_eye(line_camera);
+    const camera_key = contour_camera_key_of(line_camera);
     kept_contour_ribbon_stats.kept = 0;
     kept_contour_ribbon_stats.drawn = 0;
     frame_contour_geometries.length = 0;
@@ -1916,12 +1930,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       // Width and fade from the patch's boundary strokes (plan Q8), the same on both sides.
       const blend = timed("contours.widths", () => cached_contour_width_blend(contour_width_blends, geometry.fill, grid, tablet_document));
       const contour_start = vertices.length;
-      append_patch_side_contour_ribbons(grid, blend, color, eye, camera_key, vertices);
+      append_patch_side_contour_ribbons(grid, blend, color, eye, line_camera, camera_key, vertices);
       if (drawn_thing_tags !== null) drawn_thing_tags.push(drawn_line_tag("patch_contour", patch.id, /* is_mirror_copy */ false, vertices, contour_start, null, 0));
       if (is_mirrored) {
         const mirrored_grid = timed("contours.grids", () => cached_mirrored_grid(geometry));
         const mirrored_contour_start = vertices.length;
-        append_patch_side_contour_ribbons(mirrored_grid, blend, color, eye, camera_key, vertices);
+        append_patch_side_contour_ribbons(mirrored_grid, blend, color, eye, line_camera, camera_key, vertices);
         if (drawn_thing_tags !== null) drawn_thing_tags.push(drawn_line_tag("patch_contour", patch.id, /* is_mirror_copy */ true, vertices, mirrored_contour_start, null, 0));
       }
     }
@@ -1933,7 +1947,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       border_contours = timed("contours.borders.build", () => build_border_contours());
     }
     const built_border_contours = border_contours;
-    timed("contours.borders", () => append_border_contour_ribbons(built_border_contours, tablet_document, camera, border_piece_look_of, vertices, pull_borders));
+    timed("contours.borders", () => append_border_contour_ribbons(built_border_contours, tablet_document, line_camera, border_piece_look_of, vertices, pull_borders));
     close_border_piece_tag();
   }
   // One patch side's contour chains (from `grid`, seen from `eye`) drawn into `vertices`, or
@@ -1941,7 +1955,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The frame that keeps the tags (debug_what_is_drawn_at) draws them anew, so what it reports
   // is never a kept copy.
   function append_patch_side_contour_ribbons(
-    grid: SurfaceGrid, blend: ContourWidthBlend, color: Rgb, eye: V3, camera_key: ContourCameraKey, vertices: VertexSink,
+    grid: SurfaceGrid, blend: ContourWidthBlend, color: Rgb, eye: V3, line_camera: OrbitCamera, camera_key: ContourCameraKey, vertices: VertexSink,
   ): void {
     const kept = drawn_thing_tags === null ? kept_contour_ribbons.get(grid) : undefined;
     if (kept !== undefined && kept.blend === blend && kept.color === color && contour_camera_keys_equal(kept.camera, camera_key)) {
@@ -1951,7 +1965,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     const chains = timed("contours.extract", () => extract_placed_contour_chains(grid, eye, cached_surface_partials(grid)));
     const start = vertices.length;
-    timed("contours.ribbons", () => append_contour_ribbons_with_blend(chains, blend, /* has_fade */ true, camera, color, vertices, /* has_outline_pull */ true));
+    timed("contours.ribbons", () => append_contour_ribbons_with_blend(chains, blend, /* has_fade */ true, line_camera, color, vertices, /* has_outline_pull */ true));
     // A copy: the sink's array is replaced when it grows, and refilled every frame.
     kept_contour_ribbons.set(grid, { camera: camera_key, blend, color, floats: vertices.data.slice(start, vertices.length) });
     kept_contour_ribbon_stats.drawn++;

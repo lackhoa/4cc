@@ -69,6 +69,8 @@ function glsl_float(value: number): string {
 // As ribbon.ts: the steepest tilt the fills' push covers, its cosine and tangent.
 const CARD_STEEPEST_PUSHED_TILT_RADIANS = (LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES * Math.PI) / 180;
 const CARD_SMALLEST_OUTLINE_TILT_COSINE = 1e-6;
+// u_line_half_width_limit_per_depth of a camera without a pixel limit.
+const NO_LINE_HALF_WIDTH_LIMIT = -1;
 
 const CARD_RIBBON_VERTEX_SHADER = `
 attribute vec3 a_center;
@@ -85,6 +87,7 @@ uniform vec3 u_up;
 uniform vec3 u_forward;
 uniform vec3 u_eye;
 uniform float u_is_orthographic;
+uniform float u_line_half_width_limit_per_depth;
 varying vec3 v_color;
 varying vec3 v_world_position;
 // ribbon.ts outline_line_depth_pull.
@@ -106,6 +109,11 @@ float border_outline_pull(vec3 normal, vec3 inward, vec3 toward_eye, float half_
 }
 void main() {
   float half_width = a_shape.w;
+  // ribbon.ts half_width_within_pixel_limit; NO_LINE_HALF_WIDTH_LIMIT is below 0.
+  if (u_line_half_width_limit_per_depth >= 0.0) {
+    float view_depth = dot(a_center - u_eye, u_forward);
+    half_width = min(half_width, u_line_half_width_limit_per_depth * max(0.0, view_depth));
+  }
   vec3 position;
   if (a_shape.z > 0.5) {
     // A cap vertex: its rim point, or the center (cos and sin 0).
@@ -297,8 +305,8 @@ export type LineRenderer = {
 
 // The card ribbons (CARD_RIBBON_VERTEX_SHADER): their program, the geometry and color
 // buffers by vertex, the index buffer of the triangles drawn, and the camera they are
-// finished for.
-export type CardRibbonCamera = { right: V3; up: V3; forward: V3; eye: V3; is_orthographic: boolean };
+// finished for (ribbon.ts CameraBasis).
+export type CardRibbonCamera = { right: V3; up: V3; forward: V3; eye: V3; is_orthographic: boolean; line_half_width_limit_per_depth: number | null };
 type CardRibbons = {
   program: WebGLProgram;
   u_view_projection: WebGLUniformLocation;
@@ -308,6 +316,7 @@ type CardRibbons = {
   u_forward: WebGLUniformLocation;
   u_eye: WebGLUniformLocation;
   u_is_orthographic: WebGLUniformLocation;
+  u_line_half_width_limit_per_depth: WebGLUniformLocation;
   geometry_buffer: WebGLBuffer;
   geometry_capacity_bytes: number;
   color_buffer: WebGLBuffer;
@@ -404,6 +413,7 @@ function create_card_ribbons(gl: WebGLRenderingContext): CardRibbons {
     u_forward: uniform("u_forward"),
     u_eye: uniform("u_eye"),
     u_is_orthographic: uniform("u_is_orthographic"),
+    u_line_half_width_limit_per_depth: uniform("u_line_half_width_limit_per_depth"),
     geometry_buffer: gl.createBuffer()!,
     geometry_capacity_bytes: 0,
     color_buffer: gl.createBuffer()!,
@@ -411,7 +421,7 @@ function create_card_ribbons(gl: WebGLRenderingContext): CardRibbons {
     index_buffer: gl.createBuffer()!,
     index_capacity_bytes: 0,
     index_count: 0,
-    camera: { right: { x: 1, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 }, forward: { x: 0, y: 0, z: -1 }, eye: { x: 0, y: 0, z: 0 }, is_orthographic: false },
+    camera: { right: { x: 1, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 }, forward: { x: 0, y: 0, z: -1 }, eye: { x: 0, y: 0, z: 0 }, is_orthographic: false, line_half_width_limit_per_depth: null },
     is_drawn: true,
   };
 }
@@ -816,6 +826,7 @@ function draw_card_ribbons(renderer: LineRenderer, view_projection: Mat4, cross_
   gl.uniform3f(card.u_forward, forward.x, forward.y, forward.z);
   gl.uniform3f(card.u_eye, eye.x, eye.y, eye.z);
   gl.uniform1f(card.u_is_orthographic, card.camera.is_orthographic ? 1 : 0);
+  gl.uniform1f(card.u_line_half_width_limit_per_depth, card.camera.line_half_width_limit_per_depth ?? NO_LINE_HALF_WIDTH_LIMIT);
   const stride = CARD_RIBBON_FLOATS_PER_VERTEX * Float32Array.BYTES_PER_ELEMENT;
   gl.bindBuffer(gl.ARRAY_BUFFER, card.geometry_buffer);
   CARD_RIBBON_GEOMETRY_ATTRIBUTES.forEach((attribute, location) => {

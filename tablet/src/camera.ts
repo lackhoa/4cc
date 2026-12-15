@@ -11,6 +11,10 @@ export type OrbitCamera = {
   // Shown through camera_orthographic_view_projection: every view ray runs along the
   // camera forward instead of through the eye. Absent = perspective.
   is_orthographic?: boolean;
+  // The pixel limit of the lines drawn for this camera (camera_with_pixel_limit): no line is
+  // drawn wider than this half-width per meter of view depth. Absent = no limit. For a
+  // perspective camera only.
+  line_half_width_limit_per_depth?: number;
 };
 
 export const PITCH_LIMIT = Math.PI / 2 - 0.01;
@@ -53,6 +57,14 @@ export function camera_zoom(camera: OrbitCamera, factor: number): void {
 // World units per screen pixel at the pivot's depth — converts pixel drags to pans.
 export function camera_world_units_per_pixel(camera: OrbitCamera, viewport_height_pixels: number): number {
   return (2 * camera.distance * Math.tan(FOV_Y / 2)) / viewport_height_pixels;
+}
+
+// A copy of `camera` whose lines are drawn at most `limit_pixels` pixels across, each point of
+// a line measured at its own depth.
+export function camera_with_pixel_limit(camera: OrbitCamera, limit_pixels: number, viewport_height_pixels: number): OrbitCamera {
+  const world_units_per_pixel_at_pivot = camera_world_units_per_pixel(camera, viewport_height_pixels);
+  const half_width_at_pivot = (limit_pixels / 2) * world_units_per_pixel_at_pivot;
+  return { ...camera, line_half_width_limit_per_depth: half_width_at_pivot / camera.distance };
 }
 
 // The distance that gives `world_units_per_pixel` at the pivot's depth: the inverse of
