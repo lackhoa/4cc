@@ -16,7 +16,7 @@
 // a line that is not selected) is NOT consumed — the caller orbits the camera
 // instead (Q35).
 
-import { OrbitCamera, Ray, camera_basis, camera_pen_ray, camera_screen_projector, camera_world_to_screen, camera_world_units_per_pixel } from "./camera";
+import { OrbitCamera, Ray, camera_basis, camera_pen_ray, camera_screen_projector, camera_world_to_screen, camera_world_units_per_pixel, camera_world_units_per_pixel_at_position } from "./camera";
 import { CrossSection, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { Layer, SmoothKnot, Stroke, StrokeId, TabletDocument, VertexId, bezier_point, enforce_smooth_knot, move_vertex, move_vertex_continuing_lines, StartLine, start_lines_at_vertex, pin_by_vertex, set_vertex_junction_value, vertex_junction_value, smooth_knots_at_vertex, surface_pin_by_vertex, vertex_is_pinned, set_stroke_single_handle_point, set_stroke_world_handle_offsets, stroke_world_handle_offsets, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, mirrored_across_midline, stroke_plane_normal, stroke_single_handle_point, swing_offset_into_plane, translate_vertices, unpin_vertices, vertex_by_id, vertex_is_on_layers,vertex_is_on_layers_check, vertex_position, vertex_world_position } from "./document";
 import { V2, V3, v3_add, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
@@ -372,8 +372,8 @@ export const MOVE_HANDLE_OFFSET_PIXELS = 28;
 
 // Where the move handle of `stroke` is drawn, on the picture of `is_mirrored_side`, through
 // the real camera; and the middle of the line it hangs off. Null when the middle does not
-// project. The offset is in world units at the pivot's depth, so it is MOVE_HANDLE_OFFSET_PIXELS
-// on screen only near that depth; the draw and the pick both use this point, so they agree.
+// project. The offset is measured at the line's own depth, so it is MOVE_HANDLE_OFFSET_PIXELS
+// on screen near and far; the draw and the pick both use this point, so they agree.
 export function move_handle_position(
   stroke: Stroke, tablet_document: TabletDocument, camera: OrbitCamera, canvas: HTMLCanvasElement, is_mirrored_side: boolean,
 ): { handle: V3; line_middle: V3 } | null {
@@ -393,7 +393,7 @@ export function move_handle_position(
       if (across.y > 0) across = { x: -across.x, y: -across.y };
     }
   }
-  const step = MOVE_HANDLE_OFFSET_PIXELS * camera_world_units_per_pixel(camera, canvas.clientHeight);
+  const step = MOVE_HANDLE_OFFSET_PIXELS * camera_world_units_per_pixel_at_position(camera, line_middle, canvas.clientHeight);
   const basis = camera_basis(camera);
   const handle = v3_add(line_middle, v3_add(v3_scale(basis.right, across.x * step), v3_scale(basis.up, -across.y * step)));
   return { handle, line_middle };

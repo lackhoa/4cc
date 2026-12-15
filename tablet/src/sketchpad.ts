@@ -16,7 +16,7 @@
 
 import { HotkeyAction, hotkey_action_of_key_press, is_nudge_action, text_with_hotkey } from "./keymap";
 import { open_command_palette, toolbar_button_commands } from "./command_palette";
-import { CameraSnapState, OrbitCamera, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_with_pixel_limit, camera_world_units_per_pixel, default_camera } from "./camera";
+import { CameraSnapState, OrbitCamera, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_with_pixel_limit, camera_world_units_per_pixel, camera_world_units_per_pixel_at_position, default_camera } from "./camera";
 import { ALL_LAYERS, EYEBALL_BONE_ID, nearest_point_on_stroke_world, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, vertex_ends_midline_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, move_vertex_continuing_lines, StartLine, start_lines_at_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, move_handle_position, pen_is_on_move_handle, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
@@ -2305,11 +2305,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
 
   // Camera-facing round marker.
-  // A disc of radius `half_size`, as a triangle fan.
+  // A disc of radius `half_size_pixels` on screen, as a triangle fan. Sized at its own depth, so
+  // it is the same size near and far.
   function append_billboard_disc(
-    center: V3, half_size: number, right: V3, up: V3,
+    center: V3, half_size_pixels: number, right: V3, up: V3,
     color: { r: number; g: number; b: number }, out: number[],
   ): void {
+    const half_size = half_size_pixels * camera_world_units_per_pixel_at_position(camera, center, canvas.clientHeight);
     const segment_count = 16;
     const rim_point = (index: number) => {
       const angle = (index / segment_count) * Math.PI * 2;
@@ -2401,9 +2403,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
 
   function rebuild_edit_overlay(): void {
     const basis = camera_basis(camera);
-    const units_per_pixel = camera_world_units_per_pixel(camera, canvas.clientHeight);
-    const anchor_half = (ANCHOR_SIZE_PIXELS / 2) * units_per_pixel;
-    const handle_half = (HANDLE_SIZE_PIXELS / 2) * units_per_pixel;
+    const anchor_half_pixels = ANCHOR_SIZE_PIXELS / 2;
+    const handle_half_pixels = HANDLE_SIZE_PIXELS / 2;
     // The page's comparison lines first, so the editor's own markers draw over them. Its
     // triangles are fills, drawn with the patches' fills (rebuild_surface_mesh), not here.
     const comparison = setup.comparison_overlay?.();
@@ -2434,14 +2435,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (is_selected) {
         let world_position = stored_position;
         if (selected_side_is_mirrored && mirrored_position !== undefined) world_position = mirrored_position;
-        append_billboard_disc(world_position, anchor_half, basis.right, basis.up, SELECTED_POINT_COLOR, triangle_vertices);
+        append_billboard_disc(world_position, anchor_half_pixels, basis.right, basis.up, SELECTED_POINT_COLOR, triangle_vertices);
       }
       const hot_side_is_mirrored = hot_vertex_is_on_mirrored_side && mirrored_position !== undefined;
       const hot_is_under_selected_disc = is_selected && hot_side_is_mirrored === selected_side_is_mirrored;
       if (hot && !hot_is_under_selected_disc) {
         let world_position = stored_position;
         if (hot_side_is_mirrored && mirrored_position !== undefined) world_position = mirrored_position;
-        append_billboard_disc(world_position, handle_half * HOT_SIZE_SCALE, basis.right, basis.up, HOT_COLOR, triangle_vertices);
+        append_billboard_disc(world_position, handle_half_pixels * HOT_SIZE_SCALE, basis.right, basis.up, HOT_COLOR, triangle_vertices);
       }
     }
     add_frame_timing("overlay.vertices", vertices_started_ms);
@@ -2484,21 +2485,21 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (hot_item === null || hot_item.kind !== "vertex" || hot_item.vertex !== vertex) return false;
       return hot_item.is_mirrored_side === selected_stroke_side_is_mirrored || !mirrored_positions.has(vertex);
     };
-    const push_marker = (center: V3, half_size: number, color: { r: number; g: number; b: number }, hot: boolean) => {
+    const push_marker = (center: V3, half_size_pixels: number, color: { r: number; g: number; b: number }, hot: boolean) => {
       append_billboard_disc(
-        center, hot ? half_size * HOT_SIZE_SCALE : half_size, basis.right, basis.up,
+        center, hot ? half_size_pixels * HOT_SIZE_SCALE : half_size_pixels, basis.right, basis.up,
         hot ? HOT_COLOR : color, triangle_vertices,
       );
     };
     // The selected handle (the nudge keys' target) draws anchor-sized and in the selected-point
     // color, as a selected vertex does (Khoa, 2026-12-12: the size alone did not show it).
     // The other handles are white like the end points, only smaller (Khoa, 2026-12-14).
-    const handle_marker_half = (is_selected: boolean) => (is_selected ? anchor_half : handle_half);
+    const handle_marker_half = (is_selected: boolean) => (is_selected ? anchor_half_pixels : handle_half_pixels);
     const handle_marker_color = (is_selected: boolean) => (is_selected ? SELECTED_POINT_COLOR : ANCHOR_COLOR);
     const selected_handle = edit_state.selected_handle;
     if (!handles_are_shown) {
       const preview = pin_drop_preview_position();
-      if (preview !== null) push_marker(preview, anchor_half, HOT_COLOR, false);
+      if (preview !== null) push_marker(preview, anchor_half_pixels, HOT_COLOR, false);
     } else if (has_one_handle) {
       // The single handle answers to "p1" when picked; any selected handle is this one.
       push_marker(single_handle_point, handle_marker_half(selected_handle !== null), handle_marker_color(selected_handle !== null), is_hot_handle("p1"));
@@ -2515,7 +2516,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       push_line(move_handle.line_middle, move_handle.handle, MOVE_HANDLE_COLOR);
       const move_handle_is_hot = hot_item !== null && hot_item.kind === "move_handle" && hot_item.is_mirrored_side === selected_stroke_side_is_mirrored;
       const move_handle_is_dragged = edit_state.moving_lines !== null;
-      push_marker(move_handle.handle, anchor_half, move_handle_is_dragged ? HIGHLIGHT_COLOR : MOVE_HANDLE_COLOR, move_handle_is_hot);
+      push_marker(move_handle.handle, anchor_half_pixels, move_handle_is_dragged ? HIGHLIGHT_COLOR : MOVE_HANDLE_COLOR, move_handle_is_hot);
     }
     // Endpoints that are smooth knots show in the knot color so it is clear the
     // neighbour handle will follow. Pinned vertices get no color of their own.
@@ -2525,8 +2526,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (smooth_knots_at_vertex(tablet_document, vertex).length > 0) return KNOT_COLOR;
       return ANCHOR_COLOR;
     };
-    push_marker(points.p0, anchor_half, anchor_color(selected_stroke.p0_vertex), is_hot_vertex(selected_stroke.p0_vertex));
-    push_marker(points.p3, anchor_half, anchor_color(selected_stroke.p3_vertex), is_hot_vertex(selected_stroke.p3_vertex));
+    push_marker(points.p0, anchor_half_pixels, anchor_color(selected_stroke.p0_vertex), is_hot_vertex(selected_stroke.p0_vertex));
+    push_marker(points.p3, anchor_half_pixels, anchor_color(selected_stroke.p3_vertex), is_hot_vertex(selected_stroke.p3_vertex));
     append_cut_handles(triangle_vertices);
     upload_edit_overlay(line_vertices, triangle_vertices);
   }
@@ -2591,20 +2592,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // HOT_COLOR, as the other handles do.
   function append_cut_handles(out: number[]): void {
     const basis = camera_basis(camera);
-    const units_per_pixel = camera_world_units_per_pixel(camera, canvas.clientHeight);
-    const eye = camera_eye(camera);
-    const forward = basis.forward;
     for (const handle of cut_handles_shown()) {
       const is_hot = handle.cut === hot_cut;
       let half_size_pixels = HANDLE_SIZE_PIXELS / 2;
       if (is_hot) half_size_pixels *= HOT_SIZE_SCALE;
       let color = HANDLE_COLOR;
       if (is_hot) color = HOT_COLOR;
-      // Sized at the handle's own depth, so it is the same size near and far.
-      const units_per_pixel_at_handle = units_per_pixel * v3_dot(v3_sub(handle.position, eye), forward) / camera.distance;
-      const ring_half_size = (half_size_pixels + CUT_HANDLE_RING_PIXELS) * units_per_pixel_at_handle;
-      append_billboard_disc(handle.position, ring_half_size, basis.right, basis.up, CUT_HANDLE_RING_COLOR, out);
-      append_billboard_disc(handle.position, half_size_pixels * units_per_pixel_at_handle, basis.right, basis.up, color, out);
+      append_billboard_disc(handle.position, half_size_pixels + CUT_HANDLE_RING_PIXELS, basis.right, basis.up, CUT_HANDLE_RING_COLOR, out);
+      append_billboard_disc(handle.position, half_size_pixels, basis.right, basis.up, color, out);
     }
   }
 

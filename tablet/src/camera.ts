@@ -59,6 +59,13 @@ export function camera_world_units_per_pixel(camera: OrbitCamera, viewport_heigh
   return (2 * camera.distance * Math.tan(FOV_Y / 2)) / viewport_height_pixels;
 }
 
+// World units per screen pixel at the depth of `position`: for a marker that has to be the same
+// size on screen near the eye and far from it.
+export function camera_world_units_per_pixel_at_position(camera: OrbitCamera, position: V3, viewport_height_pixels: number): number {
+  const depth = v3_dot(v3_sub(position, camera_eye(camera)), camera_basis(camera).forward);
+  return camera_world_units_per_pixel(camera, viewport_height_pixels) * depth / camera.distance;
+}
+
 // A copy of `camera` whose lines are drawn at most `limit_pixels` pixels across, each point of
 // a line measured at its own depth.
 export function camera_with_pixel_limit(camera: OrbitCamera, limit_pixels: number, viewport_height_pixels: number): OrbitCamera {
