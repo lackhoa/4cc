@@ -351,6 +351,9 @@ function joined_id(new_ids: ReadonlyMap<number, number>, head_ids: ReadonlySet<n
   return id_in_man_document;
 }
 
+// Passes that leave every pinned point within 0.01 mm of its line, with a hand turned by 70 degrees too.
+const PIN_FOLLOW_PASSES = 4;
+
 // A copy of the head document with the man's body added, moved by the fit. The head's own
 // pieces are not changed; the body's points, lines and patches get new ids from the head's
 // counters. The man's bones (imported meshes) come along with the two fits that move them and
@@ -416,9 +419,9 @@ export function character_document_from_fit(man_document: TabletDocument, head_d
   }
 
   // A body line that ends on a point of the head, or turned at a knot, is not quite the line
-  // the fit made: the points pinned to it follow. Twice, as in man_document_moved_by_fit.
-  update_pinned_vertex_positions(character);
-  update_pinned_vertex_positions(character);
+  // the fit made: the points pinned to it follow. A pinned point can end a line that hosts another
+  // pin; each pass brings such a chain closer.
+  for (let pass = 0; pass < PIN_FOLLOW_PASSES; pass++) update_pinned_vertex_positions(character);
 
   character.imported_meshes = structuredClone(man_document.imported_meshes ?? []);
   const bone_names = character.imported_meshes.map((imported_mesh) => imported_mesh.object_name);
