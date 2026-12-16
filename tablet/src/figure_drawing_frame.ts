@@ -47,7 +47,7 @@ export type FigureDrawingFrameMarks = {
   side_ear_canal_row_pixels: number; // where the ear mark is drawn; not used by the frame
 };
 
-// One body landmark's mark on the drawing.
+// A mark's place on the drawing, in both views, and which of them it was read from.
 //  - front_half_width_pixels: distance from the front midline; not used for a midline
 //    point (x = 0 on the template), which sits on the midline.
 //  - row_pixels: front-view row.
@@ -56,17 +56,21 @@ export type FigureDrawingFrameMarks = {
 //    coordinate no view gave is a guess. With one of the two only, the fit takes the other
 //    view's coordinate from the man (body_mark_fit_position) and that view does not draw
 //    the mark; its pixel number is kept, unused.
-//  - note: what the mark was read from, and what was doubtful.
-//  - is_removed: the owner removed the landmark on the page (plan-body-landmarks.md Q14):
-//    the views draw no mark for it and the fit leaves it out; its numbers stay as they were,
-//    unused. Absent (an older file too) = not removed.
-export type FigureBodyMark = {
-  name: BodyLandmarkName;
+export type FigureMarkPlace = {
   front_half_width_pixels: number;
   row_pixels: number;
   side_column_pixels: number;
   read_from_front: boolean;
   read_from_side: boolean;
+};
+
+// One body landmark's mark on the drawing.
+//  - note: what the mark was read from, and what was doubtful.
+//  - is_removed: the owner removed the landmark on the page (plan-body-landmarks.md Q14):
+//    the views draw no mark for it and the fit leaves it out; its numbers stay as they were,
+//    unused. Absent (an older file too) = not removed.
+export type FigureBodyMark = FigureMarkPlace & {
+  name: BodyLandmarkName;
   note: string;
   is_removed?: true;
 };
@@ -75,9 +79,9 @@ export function body_mark_is_removed(mark: FigureBodyMark): boolean {
   return mark.is_removed === true;
 }
 
-// The file tablet/fit-landmarks/figure-drawing-body.json.
 // A place on the drawn edge of the trunk's skin: the fitted body's edge goes through it in its
 // view (body_skin_marks.ts). Rows are front-view rows in both views, as in FigureBodyMark.
+// is_removed: the fit leaves it out, as in FigureBodyMark.
 export type FigureSkinMarkName =
   | "shoulder_outer_edge" | "chest_side_under_armpit" | "waist_side" | "hip_side"
   | "chest_front" | "waist_front" | "belly_front" | "back_at_shoulder_blade" | "back_at_sacrum" | "buttock";
@@ -87,15 +91,42 @@ export type FigureSkinMark = {
   view: "front" | "side";
   column_pixels: number;
   row_pixels: number;
+  is_removed?: true;
 };
 
+// A mark the owner added on the page: a point of the man and where the drawing has it.
+// man_position is in the man's own space, on his stored side (x >= 0); a point of his midline
+// has x = 0 exactly (added_mark_man_position) and then front_half_width_pixels is not used.
+export type FigureAddedMark = FigureMarkPlace & {
+  name: string;
+  man_position: V3;
+  surface: "skin" | "bone"; // what of the man the point was put on
+};
+
+// The file tablet/fit-landmarks/figure-drawing-body.json.
 export type FigureDrawingMarksFile = {
   version: 1;
   frame_marks: FigureDrawingFrameMarks;
   body_marks: FigureBodyMark[];
   skin_marks?: FigureSkinMark[]; // missing: skin_marks_of_marks_file
   outline_marks?: FigureSkinMark[]; // an older file's name for skin_marks
+  added_marks?: FigureAddedMark[]; // missing: none
 };
+
+const ADDED_MARK_ON_MIDLINE_DISTANCE_WORLD = 0.005;
+
+// The man's point of an added mark for a point picked on him: on his stored side, and on the
+// midline when it is close to it. A point beside the midline and its mirror image would be two
+// pairs on nearly one place.
+export function added_mark_man_position(picked_position: V3): V3 {
+  const x = Math.abs(picked_position.x);
+  if (x < ADDED_MARK_ON_MIDLINE_DISTANCE_WORLD) return v3(0, picked_position.y, picked_position.z);
+  return v3(x, picked_position.y, picked_position.z);
+}
+
+export function added_mark_is_on_midline(mark: FigureAddedMark): boolean {
+  return mark.man_position.x === 0;
+}
 
 export function skin_marks_of_marks_file(marks_file: FigureDrawingMarksFile): FigureSkinMark[] {
   return marks_file.skin_marks ?? marks_file.outline_marks ?? starting_skin_marks();
@@ -185,10 +216,18 @@ export function side_pixel_of_world(frame: FigureDrawingFrame, p: V3): V2 {
 // The world point a body mark stands for, on the stored side (x >= 0); x = 0 exactly for a
 // midline point.
 export function body_mark_world_position(frame: FigureDrawingFrame, mark: FigureBodyMark): V3 {
-  let x = mark.front_half_width_pixels / frame.pixels_per_world_unit;
-  if (body_landmark_is_on_midline(mark.name)) x = 0;
-  const y = world_y_of_front_row(frame, mark.row_pixels);
-  const z = world_z_of_side_column(frame, mark.side_column_pixels);
+  return mark_place_world_position(frame, mark, body_landmark_is_on_midline(mark.name));
+}
+
+export function added_mark_world_position(frame: FigureDrawingFrame, mark: FigureAddedMark): V3 {
+  return mark_place_world_position(frame, mark, added_mark_is_on_midline(mark));
+}
+
+function mark_place_world_position(frame: FigureDrawingFrame, place: FigureMarkPlace, is_on_midline: boolean): V3 {
+  let x = place.front_half_width_pixels / frame.pixels_per_world_unit;
+  if (is_on_midline) x = 0;
+  const y = world_y_of_front_row(frame, place.row_pixels);
+  const z = world_z_of_side_column(frame, place.side_column_pixels);
   return v3(x, y, z);
 }
 
@@ -199,16 +238,16 @@ export function world_z_of_side_column(frame: FigureDrawingFrame, side_column_pi
 // A mark seen in one view only (plan-body-landmarks.md Q16): "front only" is read from the
 // front view and not the side, "side only" the other way round. "both views" and "guess"
 // (read from neither) are drawn in both views.
-export function body_mark_is_front_only(mark: FigureBodyMark): boolean {
+export function body_mark_is_front_only(mark: FigureMarkPlace): boolean {
   return mark.read_from_front && !mark.read_from_side;
 }
 
-export function body_mark_is_side_only(mark: FigureBodyMark): boolean {
+export function body_mark_is_side_only(mark: FigureMarkPlace): boolean {
   return mark.read_from_side && !mark.read_from_front;
 }
 
 // Whether the page draws the mark in this view: not in the view a one-view mark is not seen in.
-export function body_mark_is_drawn_in_view(mark: FigureBodyMark, is_front_view: boolean): boolean {
+export function body_mark_is_drawn_in_view(mark: FigureMarkPlace, is_front_view: boolean): boolean {
   if (is_front_view) return !body_mark_is_side_only(mark);
   return !body_mark_is_front_only(mark);
 }
@@ -224,14 +263,19 @@ export function body_mark_is_drawn_in_view(mark: FigureBodyMark, is_front_view: 
 // the man's Frankfurt frame, ear_canal_world_z in the drawing's.
 export function body_mark_fit_position(frame: FigureDrawingFrame, mark: FigureBodyMark, template_document: TabletDocument, height_ratio: number): V3 {
   const drawn = body_mark_world_position(frame, mark);
-  if (body_mark_is_front_only(mark)) {
-    const man = template_named_vertex_world_position(template_document, mark.name);
-    return v3(drawn.x, drawn.y, frame.ear_canal_world_z + man.z * height_ratio);
-  }
-  if (body_mark_is_side_only(mark) && !body_landmark_is_on_midline(mark.name)) {
-    const man = template_named_vertex_world_position(template_document, mark.name);
-    return v3(man.x * height_ratio, drawn.y, drawn.z);
-  }
+  const man_position = template_named_vertex_world_position(template_document, mark.name);
+  return position_with_unseen_coordinate_from_the_man(frame, mark, drawn, man_position, height_ratio);
+}
+
+// The same for an added mark on a bone.
+export function added_bone_mark_fit_position(frame: FigureDrawingFrame, mark: FigureAddedMark, height_ratio: number): V3 {
+  const drawn = added_mark_world_position(frame, mark);
+  return position_with_unseen_coordinate_from_the_man(frame, mark, drawn, mark.man_position, height_ratio);
+}
+
+function position_with_unseen_coordinate_from_the_man(frame: FigureDrawingFrame, place: FigureMarkPlace, drawn: V3, man_position: V3, height_ratio: number): V3 {
+  if (body_mark_is_front_only(place)) return v3(drawn.x, drawn.y, frame.ear_canal_world_z + man_position.z * height_ratio);
+  if (body_mark_is_side_only(place)) return v3(man_position.x * height_ratio, drawn.y, drawn.z);
   return drawn;
 }
 

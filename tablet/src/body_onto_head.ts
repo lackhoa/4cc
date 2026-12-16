@@ -4,13 +4,13 @@
 import { posed_body_landmarks } from "./body_fit";
 import { placed_body_landmarks } from "./body_landmarks";
 import { update_pinned_vertex_positions } from "./patch";
-import { PlacedSkinMark, body_surface_points, skin_edge_distance_from_mark, placed_skin_marks, surface_points_moved_by_warp } from "./body_skin_marks";
+import { PlacedSkinMark, added_skin_mark_landmark, body_surface_points, skin_edge_distance_from_mark, placed_skin_marks, surface_points_moved_by_warp } from "./body_skin_marks";
 import {
   LandmarkFit, Layer, PatchId, SmoothKnot, Stroke, StrokeId, TabletDocument, Vertex, VertexId, bezier_point, enforce_midline, enforce_smooth_knot, stroke_by_id, stroke_control_points, vertex_by_id,
   vertex_world_position,
 } from "./document";
 import {
-  FigureDrawingFrame, FigureDrawingFrameMarks, FigureDrawingMarksFile, FigureSkinMarkName, body_landmarks_of_figure_drawing, figure_drawing_frame_of_head,
+  FigureDrawingFrame, FigureDrawingFrameMarks, FigureDrawingMarksFile, FigureSkinMarkName, added_bone_mark_fit_position, body_landmarks_of_figure_drawing, figure_drawing_frame_of_head,
   figure_to_man_height_ratio, skin_marks_of_marks_file,
 } from "./figure_drawing_frame";
 import {
@@ -107,6 +107,9 @@ export function head_rim_pairs(man_document: TabletDocument, head_document: Tabl
 const EXACT_FIT_STIFFNESS = 0; // the warp goes through every pair
 const SKIN_MARK_REPEAT_PASSES = 3;
 const SKIN_EDGE_CLOSE_ENOUGH_WORLD = 0.002;
+// An added skin mark this near the point a skin mark found on the man takes its place: two
+// marks that close, pulling differently, would dent the skin between them.
+const ADDED_MARK_TAKES_OVER_DISTANCE_WORLD = 0.01;
 
 // The only skin mark the arm's surface is part of.
 const ARM_SKIN_MARK: FigureSkinMarkName = "shoulder_outer_edge";
@@ -121,21 +124,38 @@ export type BodyOntoHeadFit = {
   frame: FigureDrawingFrame;
   head_rim_pairs: PlacedLandmark[];
   joint_pairs: PlacedLandmark[];
+  added_bone_pairs: PlacedLandmark[]; // the owner's marks on a bone: in all three fits
+  added_skin_pairs: PlacedLandmark[]; // the owner's marks on the skin: in the trunk fit only
   skin_marks: PlacedSkinMark[]; // the pair each mark started with
   repeated_skin_marks: PlacedSkinMark[]; // the pairs added where another place became the edge
-  joint_fit: BodyFit; // no skin marks
+  joint_fit: BodyFit; // no marks on the skin
   arm_fit: BodyFit; // moves the arm's lines, patches and bones
   trunk_fit: BodyFit; // moves everything else
 };
 
 function body_fit_through_placed_landmarks(placed_landmarks: PlacedLandmark[]): BodyFit {
   const warp = thin_plate_warp_from_landmarks(landmark_pairs_of_placed_landmarks(placed_landmarks), EXACT_FIT_STIFFNESS);
-  if (warp === null) throw new Error("body onto head: no warp goes through the pairs (two of them are on one place)");
+  if (warp === null) throw new Error(`body onto head: no warp goes through the pairs (${landmarks_on_one_place_text(placed_landmarks)})`);
   return { placed_landmarks, warp };
 }
 
+function landmarks_on_one_place_text(placed_landmarks: readonly PlacedLandmark[]): string {
+  const name_pairs: string[] = [];
+  placed_landmarks.forEach((placed, index) => {
+    for (const other of placed_landmarks.slice(index + 1)) {
+      if (is_on_a_placed_landmark([placed], other.template_position)) name_pairs.push(`"${placed.name}" and "${other.name}" are on one place of the man`);
+    }
+  });
+  if (name_pairs.length === 0) return "no two of them are on one place of the man";
+  return name_pairs.join(", ");
+}
+
 function is_on_a_placed_landmark(placed_landmarks: readonly PlacedLandmark[], template_position: V3): boolean {
-  return placed_landmarks.some((placed) => v3_length(v3_sub(placed.template_position, template_position)) < SAME_PLACE_DISTANCE_WORLD);
+  return is_near_a_placed_landmark(placed_landmarks, template_position, SAME_PLACE_DISTANCE_WORLD);
+}
+
+function is_near_a_placed_landmark(placed_landmarks: readonly PlacedLandmark[], template_position: V3, distance: number): boolean {
+  return placed_landmarks.some((placed) => v3_length(v3_sub(placed.template_position, template_position)) < distance);
 }
 
 // The fits that take the man's body under the character's head and onto the drawing.
@@ -143,14 +163,22 @@ export function fit_body_onto_head(man_document: TabletDocument, head_document: 
   const frame = figure_drawing_frame_of_head_document(marks_file.frame_marks, head_document);
   const rim_pairs = head_rim_pairs(man_document, head_document);
   const drawn_landmarks = body_landmarks_of_figure_drawing(frame, marks_file, man_document);
-  const posed_landmarks = posed_body_landmarks(man_document, drawn_landmarks, figure_to_man_height_ratio(man_document, frame, marks_file));
+  const height_ratio = figure_to_man_height_ratio(man_document, frame, marks_file);
+  const posed_landmarks = posed_body_landmarks(man_document, drawn_landmarks, height_ratio);
   const joint_pairs = placed_body_landmarks(man_document, posed_landmarks);
   const surface_points = body_surface_points(man_document);
-  const marks = skin_marks_of_marks_file(marks_file);
+  const marks = skin_marks_of_marks_file(marks_file).filter((mark) => mark.is_removed !== true);
   const arm_marks = marks.filter((mark) => mark.name === ARM_SKIN_MARK);
   const trunk_marks = marks.filter((mark) => mark.name !== ARM_SKIN_MARK);
 
-  const joint_fit = body_fit_through_placed_landmarks([...rim_pairs, ...joint_pairs]);
+  const added_marks = marks_file.added_marks ?? [];
+  const added_bone_pairs = added_marks.filter((mark) => mark.surface === "bone").map((mark): PlacedLandmark => ({
+    name: mark.name,
+    template_position: mark.man_position,
+    target_position: added_bone_mark_fit_position(frame, mark, height_ratio),
+  }));
+
+  const joint_fit = body_fit_through_placed_landmarks([...rim_pairs, ...joint_pairs, ...added_bone_pairs]);
   const arm_skin_marks = placed_skin_marks(frame, arm_marks, surface_points_moved_by_warp(surface_points, joint_fit.warp));
   const arm_fit = body_fit_through_placed_landmarks([...joint_fit.placed_landmarks, ...arm_skin_marks.map((placed) => placed.placed_landmark)]);
 
@@ -172,7 +200,18 @@ export function fit_body_onto_head(man_document: TabletDocument, head_document: 
     if (pass_landmarks.length === 0) break;
     trunk_fit = body_fit_through_placed_landmarks([...trunk_fit.placed_landmarks, ...pass_landmarks]);
   }
-  return { frame, head_rim_pairs: rim_pairs, joint_pairs, skin_marks: [...arm_skin_marks, ...trunk_skin_marks], repeated_skin_marks, joint_fit, arm_fit, trunk_fit };
+
+  // The added skin marks come last, on the fit the skin marks made.
+  const added_skin_pairs = added_marks.filter((mark) => mark.surface === "skin").map((mark) => added_skin_mark_landmark(frame, mark, trunk_fit.warp));
+  if (added_skin_pairs.length > 0) {
+    const searched_landmarks = new Set([...arm_skin_marks, ...trunk_skin_marks, ...repeated_skin_marks].map((placed) => placed.placed_landmark));
+    const kept_landmarks = trunk_fit.placed_landmarks.filter((placed) => {
+      if (!searched_landmarks.has(placed)) return true;
+      return !is_near_a_placed_landmark(added_skin_pairs, placed.template_position, ADDED_MARK_TAKES_OVER_DISTANCE_WORLD);
+    });
+    trunk_fit = body_fit_through_placed_landmarks([...kept_landmarks, ...added_skin_pairs]);
+  }
+  return { frame, head_rim_pairs: rim_pairs, joint_pairs, added_bone_pairs, added_skin_pairs, skin_marks: [...arm_skin_marks, ...trunk_skin_marks], repeated_skin_marks, joint_fit, arm_fit, trunk_fit };
 }
 
 function man_document_moved_by_body_fit(man_document: TabletDocument, body_fit: BodyFit): TabletDocument {

@@ -5,7 +5,7 @@
 // fit without the skin marks; that point then gets the drawn coordinate.
 // No DOM here: scripts run this under node.
 import { Layer, PatchId, TabletDocument, patch_layer } from "./document";
-import { FigureDrawingFrame, FigureSkinMark, FigureSkinMarkName, world_y_of_front_row, world_z_of_side_column } from "./figure_drawing_frame";
+import { FigureAddedMark, FigureDrawingFrame, FigureSkinMark, FigureSkinMarkName, added_mark_is_on_midline, added_mark_world_position, world_y_of_front_row, world_z_of_side_column } from "./figure_drawing_frame";
 import { PlacedLandmark, ThinPlateWarp, thin_plate_warp_point } from "./landmark_fit";
 import { V3, v3 } from "./math";
 import { patch_surface_grid } from "./patch";
@@ -102,6 +102,19 @@ export function placed_skin_marks(frame: FigureDrawingFrame, skin_marks: readonl
     }
     return { mark, points_in_band, edge_point, placed_landmark: { name: mark.name, template_position, target_position } };
   });
+}
+
+// The pair of a mark the owner added on the skin. fit_warp: the fit without the added skin
+// marks. The height and what the mark's views show come from the drawing, the rest stays as
+// that fit put it: a mark left where the fit has its point changes nothing.
+export function added_skin_mark_landmark(frame: FigureDrawingFrame, mark: FigureAddedMark, fit_warp: ThinPlateWarp): PlacedLandmark {
+  const drawn = added_mark_world_position(frame, mark);
+  const target_position = thin_plate_warp_point(fit_warp, mark.man_position);
+  target_position.y = drawn.y;
+  if (mark.read_from_front) target_position.x = drawn.x;
+  if (mark.read_from_side) target_position.z = drawn.z;
+  if (added_mark_is_on_midline(mark)) target_position.x = 0;
+  return { name: mark.name, template_position: mark.man_position, target_position };
 }
 
 // How far the edge the mark was placed from stands from the mark, in the mark's
