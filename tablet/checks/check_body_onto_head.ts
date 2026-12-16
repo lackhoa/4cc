@@ -8,9 +8,9 @@ import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { default_camera } from "../src/camera";
 import { measure_limb_bones, midline_check } from "../src/body_fit";
-import { BodySurfacePoint, body_surface_points, outline_edge_point, outline_mark_coordinate, surface_points_moved_by_warp } from "../src/body_outline_marks";
+import { BodySurfacePoint, body_surface_points, skin_edge_point, skin_mark_coordinate, surface_points_moved_by_warp } from "../src/body_skin_marks";
 import { LandmarkFit, TabletDocument, bezier_point, empty_document, stroke_by_id, stroke_control_points, vertex_by_id, vertex_world_position } from "../src/document";
-import { FigureDrawingMarksFile, FigureOutlineMarkName, figure_drawing_frame, figure_height_world, loomis_chin_bottom_row_pixels, side_pixel_of_world, world_y_of_front_row } from "../src/figure_drawing_frame";
+import { FigureDrawingMarksFile, FigureSkinMarkName, figure_drawing_frame, figure_height_world, loomis_chin_bottom_row_pixels, side_pixel_of_world, world_y_of_front_row } from "../src/figure_drawing_frame";
 import { BACK_OF_HEAD_RIM_VERTEX, CHIN_VERTEX, DRAWN_BACK_OF_HEAD_COLUMN_PIXELS, DRAWN_CHIN_FRONT_COLUMN_PIXELS, HEAD_RIM_STROKES, character_document_from_fit, figure_drawing_frame_of_head_document, fit_body_onto_head, man_document_moved_by_fit, points_only_arm_lines_use } from "../src/body_onto_head";
 import { document_problems } from "../src/document_commands";
 import { imported_mesh_vertex_placement_of_bone, is_trunk_bone_name } from "../src/drawing_page_meshes";
@@ -69,8 +69,8 @@ console.log(`Loomis frame: ${JSON.stringify(figure_drawing_frame(marks_file.fram
 
 // ---- the fit ----------------------------------------------------------------------------
 
-// The drawn outline of the trunk, read off the drawing halfway between outline marks.
-const DRAWN_EDGE_BETWEEN_MARKS: { name: FigureOutlineMarkName; view: "front" | "side"; column_pixels: number; row_pixels: number }[] = [
+// The drawn outline of the trunk, read off the drawing halfway between skin marks.
+const DRAWN_EDGE_BETWEEN_MARKS: { name: FigureSkinMarkName; view: "front" | "side"; column_pixels: number; row_pixels: number }[] = [
   { name: "waist_side", view: "front", column_pixels: 1514, row_pixels: 606 },
   { name: "waist_side", view: "front", column_pixels: 1556, row_pixels: 775 },
   { name: "chest_front", view: "side", column_pixels: 2094, row_pixels: 610 },
@@ -88,7 +88,7 @@ const FARTHEST_OVER_MIDLINE_MM = 0.2;
 const started_at = performance.now();
 const fit = fit_body_onto_head(man_document, head_document, marks_file);
 const fitted_document = man_document_moved_by_fit(man_document, fit);
-console.log(`pairs: ${fit.head_rim_pairs.length} on the head's rim, ${fit.joint_pairs.length} joint marks, ${fit.outline_marks.length} outline marks, ${fit.repeated_outline_marks.length} repeated (${fit.repeated_outline_marks.map((placed) => placed.mark.name).join(", ")}); ${(performance.now() - started_at).toFixed(0)} ms`);
+console.log(`pairs: ${fit.head_rim_pairs.length} on the head's rim, ${fit.joint_pairs.length} joint marks, ${fit.skin_marks.length} skin marks, ${fit.repeated_skin_marks.length} repeated (${fit.repeated_skin_marks.map((placed) => placed.mark.name).join(", ")}); ${(performance.now() - started_at).toFixed(0)} ms`);
 
 for (const stroke_id of HEAD_RIM_STROKES) {
   const man_control_points = stroke_control_points(stroke_by_id(man_document, stroke_id), man_document);
@@ -168,11 +168,11 @@ const surface_points_by_fit = man_surface_points.map((point) => {
   const body_fit = point.layer === "arm" ? fit.arm_fit : fit.trunk_fit;
   return { ...point, position: thin_plate_warp_point(body_fit.warp, point.template_position) };
 });
-for (const { mark, points_in_band, edge_point, placed_landmark } of fit.outline_marks) {
+for (const { mark, points_in_band, edge_point, placed_landmark } of fit.skin_marks) {
   const target = placed_landmark.target_position;
   const distance_from_mark = (points: readonly BodySurfacePoint[]): number => {
-    const { edge_point: fitted_edge } = outline_edge_point(points, mark.name, world_y_of_front_row(fit.frame, mark.row_pixels));
-    return coordinate_of_view(mark.view, fitted_edge.position) - outline_mark_coordinate(fit.frame, mark);
+    const { edge_point: fitted_edge } = skin_edge_point(points, mark.name, world_y_of_front_row(fit.frame, mark.row_pixels));
+    return coordinate_of_view(mark.view, fitted_edge.position) - skin_mark_coordinate(fit.frame, mark);
   };
   const off_by_fit = distance_from_mark(surface_points_by_fit);
   const off_by_lines = distance_from_mark(fitted_surface_points);
@@ -182,14 +182,14 @@ for (const { mark, points_in_band, edge_point, placed_landmark } of fit.outline_
 const first_fit_surface_points = surface_points_moved_by_warp(man_surface_points, fit.joint_fit.warp);
 for (const drawn of DRAWN_EDGE_BETWEEN_MARKS) {
   const off_of = (points: readonly BodySurfacePoint[]): number => {
-    const { edge_point } = outline_edge_point(points, drawn.name, world_y_of_front_row(fit.frame, drawn.row_pixels));
-    return coordinate_of_view(drawn.view, edge_point.position) - outline_mark_coordinate(fit.frame, drawn);
+    const { edge_point } = skin_edge_point(points, drawn.name, world_y_of_front_row(fit.frame, drawn.row_pixels));
+    return coordinate_of_view(drawn.view, edge_point.position) - skin_mark_coordinate(fit.frame, drawn);
   };
   const patch_of = (points: readonly BodySurfacePoint[]): string => {
-    const { edge_point } = outline_edge_point(points, drawn.name, world_y_of_front_row(fit.frame, drawn.row_pixels));
+    const { edge_point } = skin_edge_point(points, drawn.name, world_y_of_front_row(fit.frame, drawn.row_pixels));
     return `${edge_point.patch_id}, ${edge_point.layer}`;
   };
-  console.log(`between marks, ${drawn.view} row ${drawn.row_pixels}: edge ${mm(off_of(fitted_surface_points))} mm outside the drawn one, on patch ${patch_of(fitted_surface_points)} (${mm(off_of(first_fit_surface_points))} without outline marks)`);
+  console.log(`between marks, ${drawn.view} row ${drawn.row_pixels}: edge ${mm(off_of(fitted_surface_points))} mm outside the drawn one, on patch ${patch_of(fitted_surface_points)} (${mm(off_of(first_fit_surface_points))} without skin marks)`);
 }
 function coordinate_of_view(view: "front" | "side", position: V3): number {
   if (view === "front") return position.x;

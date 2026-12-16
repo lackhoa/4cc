@@ -11,7 +11,7 @@
 // face to the left of the picture, as the drawing's side view), its z and y. A midline point
 // keeps x = 0; a paired point stays at x >= 0 (its mirror at -x is drawn darker, not
 // pickable).
-// While the page has outline spots to show (the man's half of the outline marks), the man's
+// While the page has skin spots to show (the man's half of the skin marks), the man's
 // skin is drawn over the bones, see-through, with the spots on it as numbered blue dots. They
 // are only shown: the fit picks them, so they cannot be tapped or dragged.
 // A drag of a point saves it when it ends, through POST /api/document-named-vertex
@@ -34,15 +34,15 @@ import { Rgb, create_vertex_sink, reset_vertex_sink } from "../../src/vertex_sin
 import { ModelPointDrag, dragged_model_point_position } from "./model_point_drag";
 
 // `label` is the number the same mark has on the drawing.
-export type LabelledOutlineSpot = { label: string; world_position: V3; is_selected: boolean };
+export type LabelledSkinSpot = { label: string; world_position: V3; is_selected: boolean };
 // surface_corner_positions: three per triangle; the same array as long as the surface is the same.
-export type LabelledOutlineSpots = { spots: LabelledOutlineSpot[]; surface_corner_positions: V3[] };
+export type LabelledSkinSpots = { spots: LabelledSkinSpot[]; surface_corner_positions: V3[] };
 
 export type ModelPointsPaneOptions = {
   page_name: string;
   template_document_name: string;
   selected_point_name: () => BodyLandmarkName | null;
-  outline_spots: () => LabelledOutlineSpots | null; // null = none to show
+  skin_spots: () => LabelledSkinSpots | null; // null = none to show
   on_point_selected: (vertex_name: BodyLandmarkName) => void;
   // After the server saved a move made by a drag (not one made by move_point_to).
   on_point_moved: (vertex_name: BodyLandmarkName, position_before: V3) => void;
@@ -76,8 +76,8 @@ const MIRROR_IMAGE_COLOR: Rgb = { r: 0.45, g: 0.27, b: 0.1 };
 const NAME_COLORS = { name_color: "#ff8c1a", selected_name_color: "#ff3df0" };
 const SKIN_COLOR = v3(0.9, 0.66, 0.58);
 const SKIN_ALPHA = 0.3;
-const OUTLINE_SPOT_STYLE = "#2563eb"; // as the outline marks on the drawing
-const OUTLINE_SPOT_RADIUS_PIXELS = 9;
+const SKIN_SPOT_STYLE = "#2563eb"; // as the skin marks on the drawing
+const SKIN_SPOT_RADIUS_PIXELS = 9;
 const POINT_RADIUS = 0.012; // meters
 const SELECTED_POINT_RADIUS = 0.016;
 // A point this close behind the bone surface in front of it still counts as on it (the
@@ -185,29 +185,29 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
     if (marker_triangles !== null) append_reference_mesh(marker_triangles, camera, marker_shading);
     set_translucent_mesh(marker_mesh, translucent_vertices_of(marker_shading, 1));
     draw_mesh_solid(marker_mesh, matrix);
-    const outline_spots = options.outline_spots();
-    if (outline_spots === null) return;
-    if (skin_mesh_corner_positions !== outline_spots.surface_corner_positions) {
-      skin_mesh_corner_positions = outline_spots.surface_corner_positions;
+    const skin_spots = options.skin_spots();
+    if (skin_spots === null) return;
+    if (skin_mesh_corner_positions !== skin_spots.surface_corner_positions) {
+      skin_mesh_corner_positions = skin_spots.surface_corner_positions;
       set_translucent_mesh(skin_mesh, mesh_vertices_of([skin_mesh_corner_positions], SKIN_COLOR, SKIN_ALPHA));
     }
     draw_mesh_translucent(skin_mesh, matrix, camera_eye(camera));
   }
 
   // The number is drawn inside the dot, so it cannot be read as another dot's.
-  function draw_outline_spots(context: CanvasRenderingContext2D, project: (world: V3) => V2): void {
-    const outline_spots = options.outline_spots();
-    if (outline_spots === null) return;
+  function draw_skin_spots(context: CanvasRenderingContext2D, project: (world: V3) => V2): void {
+    const skin_spots = options.skin_spots();
+    if (skin_spots === null) return;
     context.font = "bold 11px system-ui, sans-serif";
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.lineWidth = 1.5;
     context.strokeStyle = "#ffffff";
-    for (const spot of outline_spots.spots) {
+    for (const spot of skin_spots.spots) {
       const screen = project(spot.world_position);
       context.beginPath();
-      context.arc(screen.x, screen.y, OUTLINE_SPOT_RADIUS_PIXELS, 0, 2 * Math.PI);
-      context.fillStyle = spot.is_selected ? NAME_COLORS.selected_name_color : OUTLINE_SPOT_STYLE;
+      context.arc(screen.x, screen.y, SKIN_SPOT_RADIUS_PIXELS, 0, 2 * Math.PI);
+      context.fillStyle = spot.is_selected ? NAME_COLORS.selected_name_color : SKIN_SPOT_STYLE;
       context.fill();
       context.stroke();
       context.fillStyle = "#ffffff";
@@ -229,7 +229,7 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
     // From here on, coordinates are CSS pixels.
     context.setTransform(device_pixel_ratio, 0, 0, device_pixel_ratio, 0, 0);
     const project = project_to_pane(matrix);
-    draw_outline_spots(context, project);
+    draw_skin_spots(context, project);
     const selected_name = options.selected_point_name();
     for (const point of points) {
       if (point.is_mirror_image) continue;

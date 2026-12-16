@@ -1,17 +1,17 @@
 // The fitted trunk of fit-body-to-figure-drawing: the man's body fitted under the character's
 // head by the page's marks (src/body_onto_head.ts), its skin lines and patches drawn over both
 // views of the drawing, and the whole character written as a trial document.
-// Of the arms and legs only the patches an outline mark took its edge from are drawn: the fit
+// Of the arms and legs only the patches a skin mark took its edge from are drawn: the fit
 // keeps the man's pose, so the limbs do not lie on the drawing's limbs.
-// For the model pane it also gives the other half of each outline mark: the spot on the
+// For the model pane it also gives the other half of each skin mark: the spot on the
 // unwarped man that the fit moves onto the mark, with the surface the spots lie on.
 // A fit takes most of a second, so it runs after an edit, not during a drag, and only while
 // its lines are shown. Writing always reads both documents again and fits anew.
-import { FIRST_BODY_PATCH_ID } from "../../src/body_outline_marks";
+import { FIRST_BODY_PATCH_ID } from "../../src/body_skin_marks";
 import { BodyOntoHeadFit, FIRST_BODY_STROKE, character_document_from_fit, fit_body_onto_head } from "../../src/body_onto_head";
 import { default_camera } from "../../src/camera";
 import { Patch, TabletDocument, empty_document, mirrored_across_midline, patch_layer } from "../../src/document";
-import { FigureDrawingFrame, FigureDrawingMarksFile, FigureOutlineMarkName, front_pixel_of_world, side_pixel_of_world } from "../../src/figure_drawing_frame";
+import { FigureDrawingFrame, FigureDrawingMarksFile, FigureSkinMarkName, front_pixel_of_world, side_pixel_of_world } from "../../src/figure_drawing_frame";
 import { V2, V3 } from "../../src/math";
 import { patch_surface_grid, stroke_drawn_polyline_of_side } from "../../src/patch";
 import { apply_document_state, replace_document_on_server, serialize_document_state } from "../../src/persistence";
@@ -30,9 +30,9 @@ export type FittedTrunkOptions = {
   on_changed: () => void; // the lines or a message changed: draw
 };
 
-// The man's half of the outline marks. surface_corner_positions: three per triangle.
-export type OutlineSpotOnMan = { mark_name: FigureOutlineMarkName; world_position: V3 };
-export type OutlineSpotsOnMan = { spots: OutlineSpotOnMan[]; surface_corner_positions: V3[] };
+// The man's half of the skin marks. surface_corner_positions: three per triangle.
+export type SkinSpotOnMan = { mark_name: FigureSkinMarkName; world_position: V3 };
+export type SkinSpotsOnMan = { spots: SkinSpotOnMan[]; surface_corner_positions: V3[] };
 
 export type FittedTrunk = {
   set_shown: (is_shown: boolean) => void;
@@ -43,7 +43,7 @@ export type FittedTrunk = {
   write_trial_document: () => Promise<void>;
   draw: (context: CanvasRenderingContext2D, is_front_view: boolean, canvas_scale: number) => void;
   // As the last fit found them, a new object after each fit; null while the trunk is not shown.
-  outline_spots_on_man: () => OutlineSpotsOnMan | null;
+  skin_spots_on_man: () => SkinSpotsOnMan | null;
   messages: () => string[];
 };
 
@@ -61,9 +61,9 @@ async function document_from_server(document_name: string): Promise<TabletDocume
   return loaded_document;
 }
 
-// The trunk's skin patches, and the arm and leg patches an outline mark took its edge from.
-function patches_outline_marks_can_show(documents: LoadedDocuments, fit: BodyOntoHeadFit, character: TabletDocument): DrawnPatches {
-  const patch_ids_under_marks = new Set([...fit.outline_marks, ...fit.repeated_outline_marks].map((placed) => placed.edge_point.patch_id));
+// The trunk's skin patches, and the arm and leg patches a skin mark took its edge from.
+function patches_skin_marks_can_show(documents: LoadedDocuments, fit: BodyOntoHeadFit, character: TabletDocument): DrawnPatches {
+  const patch_ids_under_marks = new Set([...fit.skin_marks, ...fit.repeated_skin_marks].map((placed) => placed.edge_point.patch_id));
   const body_patches_of_man = documents.man.patches.filter((patch) => patch.id >= FIRST_BODY_PATCH_ID);
   // NOTE: the character has the head's patches first, then the man's body patches in his order.
   const body_patches_of_character = character.patches.slice(documents.head.patches.length);
@@ -74,8 +74,8 @@ function patches_outline_marks_can_show(documents: LoadedDocuments, fit: BodyOnt
   };
 }
 
-// Both halves of the man's unwarped surface, and the spot of each outline mark on it.
-function outline_spots_of_fit(man: TabletDocument, fitted: FittedCharacter): OutlineSpotsOnMan {
+// Both halves of the man's unwarped surface, and the spot of each skin mark on it.
+function skin_spots_of_fit(man: TabletDocument, fitted: FittedCharacter): SkinSpotsOnMan {
   const stored_half: V3[] = [];
   for (const patch of fitted.drawn_patches.of_man) {
     const grid = patch_surface_grid(patch, man);
@@ -91,7 +91,7 @@ function outline_spots_of_fit(man: TabletDocument, fitted: FittedCharacter): Out
     }
   }
   return {
-    spots: fitted.fit.outline_marks.map((placed) => ({ mark_name: placed.mark.name, world_position: placed.placed_landmark.template_position })),
+    spots: fitted.fit.skin_marks.map((placed) => ({ mark_name: placed.mark.name, world_position: placed.placed_landmark.template_position })),
     surface_corner_positions: [...stored_half, ...stored_half.map(mirrored_across_midline)],
   };
 }
@@ -100,7 +100,7 @@ function fitted_character(documents: LoadedDocuments, marks_file: FigureDrawingM
   const started_at = performance.now();
   const fit = fit_body_onto_head(documents.man, documents.head, marks_file);
   const character = character_document_from_fit(documents.man, documents.head, fit);
-  const drawn_patches = patches_outline_marks_can_show(documents, fit, character);
+  const drawn_patches = patches_skin_marks_can_show(documents, fit, character);
   return { fit, character, drawn_patches, frame: fit.frame, milliseconds: performance.now() - started_at };
 }
 
@@ -157,7 +157,7 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
   let is_shown = false;
   let lines: LinesOverDrawing | null = null;
   let patches: PatchesOverDrawing | null = null;
-  let outline_spots: OutlineSpotsOnMan | null = null;
+  let skin_spots: SkinSpotsOnMan | null = null;
   let refit_is_pending = false;
   let document_message = "";
   let fit_message = "";
@@ -171,7 +171,7 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
   function show_fitted_character(man: TabletDocument, fitted: FittedCharacter): void {
     lines = skin_lines_over_drawing(fitted);
     patches = patches_over_drawing(fitted);
-    outline_spots = outline_spots_of_fit(man, fitted);
+    skin_spots = skin_spots_of_fit(man, fitted);
     fit_message = `fitted in ${fitted.milliseconds.toFixed(0)} ms`;
     console.log(`${options.page_name}: trunk ${fit_message}`);
   }
@@ -185,7 +185,7 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
     } catch (error) {
       lines = null;
       patches = null;
-      outline_spots = null;
+      skin_spots = null;
       fit_message = log_failure("the fit", error);
     }
     options.on_changed();
@@ -263,7 +263,7 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
     load_documents,
     write_trial_document,
     draw,
-    outline_spots_on_man: () => (is_shown ? outline_spots : null),
+    skin_spots_on_man: () => (is_shown ? skin_spots : null),
     messages: () => [write_message, document_message, fit_message].filter((message) => message !== ""),
   };
 }

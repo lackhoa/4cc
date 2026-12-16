@@ -76,14 +76,14 @@ export function body_mark_is_removed(mark: FigureBodyMark): boolean {
 }
 
 // The file tablet/fit-landmarks/figure-drawing-body.json.
-// A place on the drawn outline of the trunk: the fitted body's outline goes through it in its
-// view (body_outline_marks.ts). Rows are front-view rows in both views, as in FigureBodyMark.
-export type FigureOutlineMarkName =
+// A place on the drawn edge of the trunk's skin: the fitted body's edge goes through it in its
+// view (body_skin_marks.ts). Rows are front-view rows in both views, as in FigureBodyMark.
+export type FigureSkinMarkName =
   | "shoulder_outer_edge" | "chest_side_under_armpit" | "waist_side" | "hip_side"
   | "chest_front" | "waist_front" | "belly_front" | "back_at_shoulder_blade" | "back_at_sacrum" | "buttock";
 
-export type FigureOutlineMark = {
-  name: FigureOutlineMarkName;
+export type FigureSkinMark = {
+  name: FigureSkinMarkName;
   view: "front" | "side";
   column_pixels: number;
   row_pixels: number;
@@ -93,11 +93,18 @@ export type FigureDrawingMarksFile = {
   version: 1;
   frame_marks: FigureDrawingFrameMarks;
   body_marks: FigureBodyMark[];
-  outline_marks?: FigureOutlineMark[]; // missing: starting_outline_marks()
+  skin_marks?: FigureSkinMark[]; // missing: skin_marks_of_marks_file
+  outline_marks?: FigureSkinMark[]; // an older file's name for skin_marks
 };
 
-export function outline_marks_of_marks_file(marks_file: FigureDrawingMarksFile): FigureOutlineMark[] {
-  return marks_file.outline_marks ?? starting_outline_marks();
+export function skin_marks_of_marks_file(marks_file: FigureDrawingMarksFile): FigureSkinMark[] {
+  return marks_file.skin_marks ?? marks_file.outline_marks ?? starting_skin_marks();
+}
+
+// Puts the skin marks under their own name, so that the next save writes them there.
+export function move_skin_marks_to_their_own_field(marks_file: FigureDrawingMarksFile): void {
+  marks_file.skin_marks = skin_marks_of_marks_file(marks_file);
+  delete marks_file.outline_marks;
 }
 
 // The body landmarks that lie on the midline (x = 0 on the template): their mark has a row
@@ -274,8 +281,8 @@ export function figure_to_man_height_ratio(template_document: TabletDocument, fr
 
 // ---- the starting marks ---------------------------------------------------------------
 
-// The outline marks as Claude read them off the drawing (2026-12-16).
-export function starting_outline_marks(): FigureOutlineMark[] {
+// The skin marks as Claude read them off the drawing (2026-12-16).
+export function starting_skin_marks(): FigureSkinMark[] {
   return [
     { name: "shoulder_outer_edge", view: "front", column_pixels: 1590, row_pixels: 452 },
     { name: "chest_side_under_armpit", view: "front", column_pixels: 1521, row_pixels: 548 },
@@ -306,7 +313,7 @@ export function starting_figure_drawing_marks_file(): FigureDrawingMarksFile {
   });
   return {
     version: 1,
-    outline_marks: starting_outline_marks(),
+    skin_marks: starting_skin_marks(),
     frame_marks: {
       front_head_top_row_pixels: 111,
       front_chin_row_pixels: 361,
