@@ -645,6 +645,21 @@ async function current_document_revision_on_server(state: PersistenceState): Pro
 
 // One file as the server holds it; `revision` is of exactly `json` (for a document at
 // another address, document_address: of the part it holds, without the camera).
+// Writes a whole document over what the server lists under that name right before the write;
+// a new file when it lists none. Throws with the server's reason when it refuses.
+export async function replace_document_on_server(document_name: string, json: string): Promise<void> {
+  const entries = await list_documents_from_server();
+  if (entries === null) throw new Error("could not list the documents (is the server running?)");
+  const listed_entry = entries.find((entry) => entry.name === document_name);
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  // No base revision = a new file: the server refuses to replace a file without one (vite.config.ts).
+  if (listed_entry !== undefined) headers["X-Base-Revision"] = listed_entry.revision;
+  const response = await fetch(`/api/documents/${encodeURIComponent(document_name)}`, { method: "POST", headers, body: json });
+  if (response.ok) return;
+  const response_body = (await response.json()) as { error?: string };
+  throw new Error(`HTTP ${response.status}: ${response_body.error ?? "the server gave no reason"}`);
+}
+
 export type FetchedDocument = { name: string; json: string; revision: string | null };
 
 // GET the document itself (never trust the list alone: a name absent from it may still

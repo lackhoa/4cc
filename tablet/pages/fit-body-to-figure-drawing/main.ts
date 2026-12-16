@@ -2,9 +2,11 @@
 // man's 18 body points and of the figure drawing's frame (src/figure_drawing_frame.ts) on
 // the owner's figure drawing, front view and side view, in the generic plate views.
 // The drawing's views show no 3D model: they only place marks. try-body-fit fits the man to them.
-// A mark of the list `marks` below is either a body mark (one per BODY_LANDMARK_NAMES) or
-// a frame mark (head top and chin per view, the side ear canal); the front midline is the
-// views' midline handle.
+// A mark of the list `page_marks` below is a body mark (one per BODY_LANDMARK_NAMES), a frame
+// mark (head top and chin per view, the side ear canal) or an outline mark (where the drawn
+// edge of the body is, in one view); the front midline is the views' midline handle.
+// "fitted trunk" draws the man's trunk, fitted under the character's head by these marks, over
+// both views, and "write fitted-body-trial" writes the whole fitted character (fitted_trunk.ts).
 // Every drag is saved to fit-landmarks/figure-drawing-body.json when it ends; nothing is
 // saved until the file (or the starting marks, when the server has none) has loaded.
 // Beside the drawing, the model pane (model_points_pane.ts, plan-body-landmarks.md Q8 = A,
@@ -26,15 +28,16 @@ import "../../pages.css";
 import { body_landmark_is_turned_limb_point } from "../../src/body_fit";
 import { BODY_LANDMARK_NAMES, BodyLandmarkName } from "../../src/body_landmarks";
 import { add_body_mark_back, remove_body_mark } from "../../src/fit_landmark_editing";
+import { FittedTrunk, create_fitted_trunk } from "./fitted_trunk";
 import { start_model_points_pane } from "./model_points_pane";
 import {
-  FIGURE_DRAWING_IMAGE, FIGURE_DRAWING_MARKS_NAME, FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, body_landmark_is_on_midline,
+  FIGURE_DRAWING_IMAGE, FIGURE_DRAWING_MARKS_NAME, FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, FigureOutlineMark, body_landmark_is_on_midline,
   body_mark_is_drawn_in_view, body_mark_is_front_only, body_mark_is_removed, body_mark_is_side_only, body_mark_world_position, fetch_figure_drawing_marks_file, figure_drawing_frame, figure_height_world, front_pixel_of_world, front_row_of_world_y,
-  loomis_chin_bottom_row_pixels, side_pixel_of_world, starting_figure_drawing_marks_file, world_y_of_front_row,
+  loomis_chin_bottom_row_pixels, outline_marks_of_marks_file, side_pixel_of_world, starting_figure_drawing_marks_file, world_y_of_front_row,
 } from "../../src/figure_drawing_frame";
 import { empty_document } from "../../src/document";
 import { LOOMIS_GIRL_FIT_LANDMARKS_NAME, fetch_fit_landmarks_file, save_fit_landmarks_file } from "../../src/loomis_girl_plate";
-import { PlateMark, PlateViewsAdapter, PlateViewsLayout, start_plate_views } from "../../src/loomis_girl_plate_views";
+import { PlateLandmark, PlateMark, PlateViewsAdapter, PlateViewsLayout, start_plate_views } from "../../src/loomis_girl_plate_views";
 import { V2, V3, v3 } from "../../src/math";
 import { segment_marks_at } from "./segment_turn_animation";
 import { TurnedMarksOfView, turned_marks_of_figure_drawing } from "./turned_marks";
@@ -67,8 +70,14 @@ const FIGURE_DRAWING_VIEWS_LAYOUT: PlateViewsLayout = {
 type FrameMarkName = "front head top" | "front chin bottom" | "side head top" | "side chin bottom" | "side ear canal";
 const FRAME_MARK_NAMES: readonly FrameMarkName[] = ["front head top", "front chin bottom", "side head top", "side chin bottom", "side ear canal"];
 
-// The marks in the views' order: the body marks in BODY_LANDMARK_NAMES order, then the frame marks.
-type PageMark = { kind: "body"; body_mark_index: number } | { kind: "frame"; frame_mark_name: FrameMarkName };
+const OUTLINE_MARK_STYLE = "#2563eb";
+
+// The marks in the views' order: the body marks in BODY_LANDMARK_NAMES order, then the frame
+// marks, then the outline marks in the file's order.
+type PageMark =
+  | { kind: "body"; body_mark_index: number }
+  | { kind: "frame"; frame_mark_name: FrameMarkName }
+  | { kind: "outline"; outline_mark_index: number };
 
 // The file as the server had it when the page loaded (or the starting marks); null = not
 // loaded yet: the page shows no marks and saves nothing.
@@ -96,11 +105,13 @@ function page_marks_of_file(file: FigureDrawingMarksFile): PageMark[] {
     return { kind: "body", body_mark_index };
   });
   const frame_marks: PageMark[] = FRAME_MARK_NAMES.map((frame_mark_name) => ({ kind: "frame", frame_mark_name }));
-  return [...body_marks, ...frame_marks];
+  const outline_marks: PageMark[] = outline_marks_of_marks_file(file).map((_mark, outline_mark_index) => ({ kind: "outline", outline_mark_index }));
+  return [...body_marks, ...frame_marks, ...outline_marks];
 }
 
 function page_mark_name(file: FigureDrawingMarksFile, page_mark: PageMark): string {
   if (page_mark.kind === "frame") return page_mark.frame_mark_name;
+  if (page_mark.kind === "outline") return `${page_mark.outline_mark_index + 1} ${outline_marks_of_marks_file(file)[page_mark.outline_mark_index].name}`;
   return file.body_marks[page_mark.body_mark_index].name;
 }
 
@@ -149,11 +160,20 @@ function frame_mark_pixel(file: FigureDrawingMarksFile, frame_mark_name: FrameMa
   return { x: frame_marks.side_ear_canal_column_pixels, y: frame_marks.side_ear_canal_row_pixels };
 }
 
+// An outline mark shows in its own view only; its row is a front-view row in both.
+function outline_mark_pixel(file: FigureDrawingMarksFile, mark: FigureOutlineMark, is_front_view: boolean): V2 | null {
+  if ((mark.view === "front") !== is_front_view) return null;
+  if (is_front_view) return { x: mark.column_pixels, y: mark.row_pixels };
+  return { x: mark.column_pixels, y: mark.row_pixels + side_row_offset_pixels(file) };
+}
+
 function marks_of_landmark(is_front_view: boolean, landmark_index: number): PlateMark[] {
   if (marks_file === null) return [];
   const page_mark = page_marks[landmark_index];
   if (page_mark.kind === "body") return body_mark_pixels(marks_file, marks_file.body_marks[page_mark.body_mark_index], is_front_view, landmark_index);
-  const image_pixel = frame_mark_pixel(marks_file, page_mark.frame_mark_name, is_front_view);
+  let image_pixel: V2 | null;
+  if (page_mark.kind === "outline") image_pixel = outline_mark_pixel(marks_file, outline_marks_of_marks_file(marks_file)[page_mark.outline_mark_index], is_front_view);
+  else image_pixel = frame_mark_pixel(marks_file, page_mark.frame_mark_name, is_front_view);
   if (image_pixel === null) return [];
   return [{ landmark_index, side_sign: 1, image_pixel }];
 }
@@ -161,7 +181,7 @@ function marks_of_landmark(is_front_view: boolean, landmark_index: number): Plat
 function mark_is_read_from_view(is_front_view: boolean, landmark_index: number): boolean {
   if (marks_file === null) return false;
   const page_mark = page_marks[landmark_index];
-  if (page_mark.kind === "frame") return true;
+  if (page_mark.kind !== "body") return true;
   const body_mark = marks_file.body_marks[page_mark.body_mark_index];
   if (is_front_view) return body_mark.read_from_front;
   return body_mark.read_from_side;
@@ -183,6 +203,12 @@ function move_mark_to(is_front_view: boolean, mark: PlateMark): void {
     }
     body_mark.row_pixels = row;
     if (!body_landmark_is_on_midline(body_mark.name)) body_mark.front_half_width_pixels = Math.max(0, (column - frame_marks.front_midline_column_pixels) * mark.side_sign);
+    return;
+  }
+  if (page_mark.kind === "outline") {
+    const outline_mark = outline_marks_of_marks_file(marks_file)[page_mark.outline_mark_index];
+    outline_mark.column_pixels = column;
+    outline_mark.row_pixels = is_front_view ? row : row - side_row_offset_pixels(marks_file);
     return;
   }
   const frame_mark_name = page_mark.frame_mark_name;
@@ -220,10 +246,29 @@ function image_pixel_from_world(is_front_view: boolean, position: V3): V2 {
 
 const template_document = empty_document(); // no template: no mark is "missing"
 
+function plate_landmark_of_page_mark(file: FigureDrawingMarksFile, page_mark: PageMark): PlateLandmark {
+  const landmark: PlateLandmark = { name: page_mark_name(file, page_mark), template_point: { vertex: -1 } };
+  if (page_mark.kind === "outline") {
+    landmark.mark_style = OUTLINE_MARK_STYLE;
+    landmark.label_always_shown = String(page_mark.outline_mark_index + 1);
+  }
+  return landmark;
+}
+
+const fitted_trunk: FittedTrunk = create_fitted_trunk({
+  page_name: PAGE_NAME,
+  man_document_name: TEMPLATE_DOCUMENT_NAME,
+  marks_file: () => marks_file,
+  on_changed: () => {
+    plate_views.draw();
+    update_status();
+  },
+});
+
 const figure_drawing_adapter: PlateViewsAdapter = {
   scene: () => ({
     template_document,
-    landmarks: marks_file === null ? [] : page_marks.map((page_mark) => ({ name: page_mark_name(marks_file!, page_mark), template_point: { vertex: -1 } })),
+    landmarks: marks_file === null ? [] : page_marks.map((page_mark) => plate_landmark_of_page_mark(marks_file!, page_mark)),
     selected_landmark_index: selected_mark_index,
     background_document: null,
   }),
@@ -240,7 +285,10 @@ const figure_drawing_adapter: PlateViewsAdapter = {
     },
   },
   background_vertex_pinning: null,
-  draw_over_marks: draw_turned_marks,
+  draw_over_marks: (context, is_front_view, canvas_scale) => {
+    fitted_trunk.draw(context, is_front_view, canvas_scale);
+    draw_turned_marks(context, is_front_view, canvas_scale);
+  },
 };
 
 // ---- how the marks were turned ------------------------------------------------------------
@@ -400,6 +448,7 @@ function marks_edited(): void {
   end_turned_marks_display();
   save_marks_file();
   update_everything();
+  fitted_trunk.marks_changed();
 }
 
 function undo_mark_edit(): void {
@@ -413,6 +462,7 @@ function undo_mark_edit(): void {
       // NOTE: a refused undo goes back on the stack, so it can be tried again.
       if (!is_saved) undo_stack.push(previous);
       update_everything();
+      void fitted_trunk.load_documents();
     });
     return;
   }
@@ -491,6 +541,7 @@ const model_points_pane = start_model_points_pane(document.getElementById("model
     end_turned_marks_display();
     undo_stack.push({ kind: "model point", vertex_name, position_before });
     update_everything();
+    void fitted_trunk.load_documents();
   },
   on_status: (message) => {
     model_message = message;
@@ -582,6 +633,15 @@ function update_mark_table(): void {
       add_cell(side_column_text);
       row.appendChild(document.createElement("td")).appendChild(read_from_select(body_mark));
       add_cell(body_mark.note).className = "note";
+    } else if (page_mark.kind === "outline") {
+      const outline_mark = outline_marks_of_marks_file(marks_file!)[page_mark.outline_mark_index];
+      const is_front_mark = outline_mark.view === "front";
+      add_cell(page_mark_name(marks_file!, page_mark));
+      add_cell(is_front_mark ? String(outline_mark.column_pixels - marks_file!.frame_marks.front_midline_column_pixels) : "");
+      add_cell(String(outline_mark.row_pixels));
+      add_cell(is_front_mark ? "" : String(outline_mark.column_pixels));
+      add_cell(`outline, ${outline_mark.view} view`);
+      add_cell("").className = "note";
     } else {
       const pixel = frame_mark_pixel(marks_file!, page_mark.frame_mark_name, page_mark.frame_mark_name.startsWith("front"))!;
       add_cell(page_mark.frame_mark_name);
@@ -619,6 +679,7 @@ function update_status(): void {
   if (save_message !== "") messages.push(save_message);
   if (model_message !== "") messages.push(model_message);
   if (turned_marks_message !== "") messages.push(turned_marks_message);
+  messages.push(...fitted_trunk.messages());
   fit_status.textContent = messages.join(" | ");
   const selected_name = document.getElementById("selected_mark_name")!;
   if (selected_mark_index === null || marks_file === null) selected_name.textContent = "no mark selected";
@@ -643,6 +704,14 @@ document.getElementById("undo_mark_edit_button")!.addEventListener("click", undo
 document.getElementById("reset_marks_button")!.addEventListener("click", reset_marks);
 remove_mark_button.addEventListener("click", remove_selected_mark);
 turned_marks_button.addEventListener("click", toggle_turned_marks);
+const fitted_trunk_box = document.getElementById("fitted_trunk_visible") as HTMLInputElement;
+fitted_trunk_box.addEventListener("change", () => fitted_trunk.set_shown(fitted_trunk_box.checked));
+const write_trial_button = document.getElementById("write_fitted_body_trial_button") as HTMLButtonElement;
+write_trial_button.addEventListener("click", async () => {
+  write_trial_button.disabled = true;
+  await fitted_trunk.write_trial_document();
+  write_trial_button.disabled = false;
+});
 
 async function load_marks(): Promise<void> {
   const [loaded_marks_file, loomis_file] = await Promise.all([fetch_figure_drawing_marks_file(), fetch_fit_landmarks_file(LOOMIS_GIRL_FIT_LANDMARKS_NAME)]);
@@ -652,6 +721,8 @@ async function load_marks(): Promise<void> {
     return;
   }
   try {
+    // A file saved before there were outline marks gets the starting ones, to be dragged.
+    loaded_marks_file.outline_marks = outline_marks_of_marks_file(loaded_marks_file);
     page_marks = page_marks_of_file(loaded_marks_file);
     if (loomis_file !== null) loomis_chin_row_pixels = loomis_chin_bottom_row_pixels(loomis_file);
     else failure_message = "could not load the Loomis landmarks: the frame numbers are not shown";
@@ -665,4 +736,6 @@ async function load_marks(): Promise<void> {
 }
 
 update_everything();
-void load_marks();
+// NOTE: a browser can restore the box ticked on a reload.
+fitted_trunk.set_shown(fitted_trunk_box.checked);
+void load_marks().then(fitted_trunk.load_documents);

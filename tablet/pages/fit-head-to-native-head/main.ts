@@ -30,7 +30,7 @@ import { V2, V3, v3, v3_length, v3_sub } from "../../src/math";
 import {
   NativeHeadLandmark, NativeHeadLandmarksFile, native_head_fit, native_head_landmark_target_position, scan_head_prepared_for_native_fit,
 } from "../../src/native_head_fit";
-import { apply_document_state, list_documents_from_server } from "../../src/persistence";
+import { apply_document_state, list_documents_from_server, replace_document_on_server } from "../../src/persistence";
 import { Rgb } from "../../src/vertex_sink";
 
 const PAGE_NAME = "fit-head-to-native-head";
@@ -246,17 +246,7 @@ async function write_corrected_head_document(): Promise<void> {
   try {
     const corrected_head_document = corrected_head_document_from_landmarks(loaded_scan_head, native_head.tablet_document, editor.file);
     const document_text = corrected_head_document_text(corrected_head_document.corrected_head);
-    const entries = await list_documents_from_server();
-    if (entries === null) throw new Error("could not list the documents (is the server running?)");
-    const listed_entry = entries.find((entry) => entry.name === CORRECTED_HEAD_DOCUMENT_NAME);
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    // No base revision = a new file: the server refuses to replace a file without one (vite.config.ts).
-    if (listed_entry !== undefined) headers["X-Base-Revision"] = listed_entry.revision;
-    const response = await fetch(`/api/documents/${CORRECTED_HEAD_DOCUMENT_NAME}`, { method: "POST", headers, body: document_text });
-    if (!response.ok) {
-      const response_body = (await response.json()) as { error?: string };
-      throw new Error(`HTTP ${response.status}: ${response_body.error ?? "the server gave no reason"}`);
-    }
+    await replace_document_on_server(CORRECTED_HEAD_DOCUMENT_NAME, document_text);
     corrected_head_write_message = `${CORRECTED_HEAD_DOCUMENT_NAME} written ${new Date().toLocaleTimeString()}`;
   } catch (error) {
     console.error(`${PAGE_NAME}: writing ${CORRECTED_HEAD_DOCUMENT_NAME} failed`, error);

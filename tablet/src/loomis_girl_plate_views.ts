@@ -136,10 +136,17 @@ export type PlateViewsLayout = {
 // of a landmark off the midline in the front view, else 1.
 export type PlateMark = { landmark_index: number; side_sign: number; image_pixel: V2 };
 
+export type PlateLandmark = {
+  name: string;
+  template_point: TemplatePoint;
+  mark_style?: string; // missing = the layout's landmark_style
+  label_always_shown?: string; // beside the mark while it is not selected; missing = none
+};
+
 // The landmarks as the views see them, asked from the adapter on every draw.
 export type PlateMarksScene = {
   template_document: TabletDocument; // says which landmarks are midline landmarks
-  landmarks: { name: string; template_point: TemplatePoint }[];
+  landmarks: PlateLandmark[];
   selected_landmark_index: number | null;
   background_document: ShownDocument | null; // drawn in every view in the layout's background stroke color
 };
@@ -652,7 +659,7 @@ function draw_overlay_layer(state: PlateViewsState, view: PlateView): void {
     // An empty template is one that is not loaded yet, not one with every point missing.
     const is_missing_template_point = template_position === null && scene.template_document.vertices.length > 0;
     const is_read_from_this_view = adapter.mark_is_read_from_view(view.is_front_view, landmark_index);
-    const style = is_missing_template_point ? MISSING_TEMPLATE_POINT_STYLE : is_selected ? state.layout.selected_landmark_style : state.layout.landmark_style;
+    const style = is_missing_template_point ? MISSING_TEMPLATE_POINT_STYLE : is_selected ? state.layout.selected_landmark_style : landmark.mark_style ?? state.layout.landmark_style;
     const drawn_position = shown === null ? null : template_point_world_position(shown.tablet_document, landmark.template_point);
     const marks = adapter.marks_of_landmark(view.is_front_view, landmark_index);
     for (const mark of marks) {
@@ -692,9 +699,11 @@ function draw_overlay_layer(state: PlateViewsState, view: PlateView): void {
     }
     // A landmark the adapter cannot place (its target is gone) has no mark to label.
     if (marks.length === 0) return;
-    // Only the selected landmark's name is drawn; the page's list names the others.
+    // Only the selected landmark's name is drawn (and the labels a page asks for); the page's list names the others.
     if (is_selected) {
       labels.push({ text: is_missing_template_point ? `${landmark.name} (template point missing)` : landmark.name, image_pixel: marks[0].image_pixel, is_selected, style });
+    } else if (landmark.label_always_shown !== undefined) {
+      labels.push({ text: landmark.label_always_shown, image_pixel: marks[0].image_pixel, is_selected, style });
     }
   });
   if (adapter.draw_over_marks !== null) adapter.draw_over_marks(context, view.is_front_view, canvas_scale);

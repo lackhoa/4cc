@@ -56,6 +56,8 @@
 <p class="sub">
   Mark the man's 18 body points and the frame (head top and chin in each view, the front midline, the side
   ear canal) on the figure drawing. <a href="../try-body-fit/">try-body-fit</a> warps the man's bones by these marks.
+  The ten numbered outline marks say where the drawn edge of the trunk is; with them the man's body is fitted
+  under the character's head ("fitted trunk").
 </p>
 
 <div class="controls" id="mark_bar">
@@ -63,6 +65,9 @@
   <button id="remove_mark_button" disabled>remove</button>
   <button id="reset_marks_button">reset to the starting marks</button>
   <button id="turned_marks_button" data-state="off">show how the marks were turned</button>
+  <label><input type="checkbox" id="fitted_trunk_visible"> fitted trunk</label>
+  <button id="write_fitted_body_trial_button">write fitted-body-trial</button>
+  <a href="/draw/?document=fitted-body-trial">open fitted-body-trial</a>
   <span id="selected_mark_name">no mark selected</span>
   <label>drawing <input type="range" id="plate_opacity" min="0" max="1" step="0.05" value="1"></label>
   <span id="fit_status"></span>
@@ -86,6 +91,8 @@
 </div>
 <div class="legend">
   <span class="entry"><svg viewBox="0 0 22 14"><path d="M5 7 H17 M11 1 V13" stroke="#0a9a3a" stroke-width="1.8"/></svg> read from this view</span>
+  <span class="entry"><svg viewBox="0 0 22 14"><path d="M5 7 H17 M11 1 V13" stroke="#2563eb" stroke-width="1.8"/></svg> an outline mark: on the drawn edge of the body, in this view only</span>
+  <span class="entry"><svg viewBox="0 0 22 14"><path d="M2 12 L20 2" stroke="#dc2626" stroke-width="1.2"/></svg> the fitted trunk and her head</span>
   <span class="entry"><svg viewBox="0 0 22 14"><circle cx="11" cy="7" r="4.5" fill="none" stroke="#0a9a3a" stroke-width="1.8"/></svg> a guess (read from neither view); a "front only" or "side only" mark is not drawn in its other view, the man gives that coordinate</span>
   <span class="entry">A midline point has one mark on the front midline: drag it up or down; its depth is the side view's.</span>
   <span class="entry"><svg viewBox="0 0 22 14"><path d="M2 12 L20 2" stroke="#0a9a3a" stroke-width="1.2" stroke-dasharray="3 2"/></svg> the limbs as drawn,</span>
@@ -103,6 +110,10 @@
   from; change it when you move a mark by what a view shows. A tap on a table row selects its mark.
   "remove" takes the selected body landmark out of the fit: its marks go, its row is greyed, and "add back"
   in the row puts its mark at the starting place. Undo undoes both. Its model point is not touched.
+  "fitted trunk" draws the skin lines of the fitted character over both views and fits again after every edit
+  (under a second or so); arms and legs are not drawn, they stand in the man's pose. "write fitted-body-trial"
+  writes the whole fitted character, bones included, into <code>documents/fitted-body-trial.json</code>,
+  replacing the last one.
   The model pane (right, dark) moves the man's side of a pair: tap a point to select it, then drag it; it
   moves across the screen at its own depth. A drag anywhere else turns the model, the middle button moves
   it, the wheel zooms; "Front" (a drag moves x, y) and "Side" (depth, y) turn it back to a straight view.
