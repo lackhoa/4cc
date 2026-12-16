@@ -225,6 +225,9 @@ export const FIRST_BODY_PATCH: PatchId = 93;
 // Which fit moves the bones of which layer, the same way it moves the layer's lines.
 const IMPORTED_MESH_LAYERS_OF_TRUNK_FIT: readonly Layer[] = ["skull", "leg"];
 const IMPORTED_MESH_LAYERS_OF_ARM_FIT: readonly Layer[] = ["arm"];
+// Arm bones that the trunk fit moves: the shoulder blade lies between the ribs and the skin
+// of the back, and both of those are the trunk fit's.
+export const ARM_BONE_NAMES_MOVED_BY_TRUNK_FIT: readonly string[] = ["Scapula.l"];
 
 // The body's points: the ends of its lines, but not the rim points it shares with the head,
 // and the named points no line uses (landmarks), but not those the head has itself. A point
@@ -324,8 +327,8 @@ export function character_document_from_fit(man_document: TabletDocument, head_d
 
   character.imported_meshes = structuredClone(man_document.imported_meshes ?? []);
   character.landmark_fits = [
-    landmark_fit_of_body_fit(fit.trunk_fit, IMPORTED_MESH_LAYERS_OF_TRUNK_FIT),
-    landmark_fit_of_body_fit(fit.arm_fit, IMPORTED_MESH_LAYERS_OF_ARM_FIT),
+    { ...landmark_fit_of_body_fit(fit.trunk_fit, IMPORTED_MESH_LAYERS_OF_TRUNK_FIT), imported_mesh_names_added: [...ARM_BONE_NAMES_MOVED_BY_TRUNK_FIT] },
+    { ...landmark_fit_of_body_fit(fit.arm_fit, IMPORTED_MESH_LAYERS_OF_ARM_FIT), imported_mesh_names_left_out: [...ARM_BONE_NAMES_MOVED_BY_TRUNK_FIT] },
   ];
   return character;
 }

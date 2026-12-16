@@ -9,11 +9,11 @@ import { isDeepStrictEqual } from "node:util";
 import { default_camera } from "../src/camera";
 import { measure_limb_bones, midline_check } from "../src/body_fit";
 import { BodySurfacePoint, body_surface_points, outline_edge_point, outline_mark_coordinate, surface_points_moved_by_warp } from "../src/body_outline_marks";
-import { TabletDocument, bezier_point, empty_document, stroke_by_id, stroke_control_points, vertex_by_id, vertex_world_position } from "../src/document";
+import { LandmarkFit, TabletDocument, bezier_point, empty_document, stroke_by_id, stroke_control_points, vertex_by_id, vertex_world_position } from "../src/document";
 import { FigureDrawingMarksFile, FigureOutlineMarkName, figure_drawing_frame, figure_height_world, loomis_chin_bottom_row_pixels, side_pixel_of_world, world_y_of_front_row } from "../src/figure_drawing_frame";
 import { BACK_OF_HEAD_RIM_VERTEX, CHIN_VERTEX, DRAWN_BACK_OF_HEAD_COLUMN_PIXELS, DRAWN_CHIN_FRONT_COLUMN_PIXELS, HEAD_RIM_STROKES, character_document_from_fit, figure_drawing_frame_of_head_document, fit_body_onto_head, man_document_moved_by_fit, points_only_arm_lines_use } from "../src/body_onto_head";
 import { document_problems } from "../src/document_commands";
-import { imported_mesh_vertex_placement_of_layer, is_trunk_bone_name } from "../src/drawing_page_meshes";
+import { imported_mesh_vertex_placement_of_bone, is_trunk_bone_name } from "../src/drawing_page_meshes";
 import { imported_mesh_vertex_placement_of_landmark_fits, thin_plate_warp_point } from "../src/landmark_fit";
 import { is_arm_bone_name, is_leg_bone_name } from "../src/limb_bone_names";
 import { V3, v3_length, v3_scale, v3_sub } from "../src/math";
@@ -22,6 +22,7 @@ import { frankfurt_coordinates, frankfurt_frame_from_landmarks, parse_landmarks_
 import { WORLD_PER_MM } from "../src/reference_skull_view";
 
 const MM_PER_METER = 1000;
+const SHOULDER_BLADE_NAME = "Scapula.l";
 const data_folder = process.argv[2];
 if (data_folder === undefined) throw new Error("give the data folder (a tablet/ folder) as the first argument");
 
@@ -153,7 +154,7 @@ for (const pin of man_document.vertex_pins) {
   if (!points_of_arm_lines.has(pin.vertex) && host_layer !== "arm") continue;
   console.log(`  pin across the join: point ${pin.vertex} on ${host_layer} line ${pin.host_stroke}, ${mm(distance_between_fits(man_position(pin.vertex)))} mm`);
 }
-print_distances_between_fits("shoulder blade", bone_vertices.get("Scapula.l")!);
+print_distances_between_fits("shoulder blade", bone_vertices.get(SHOULDER_BLADE_NAME)!);
 const points_lines_use = new Set(man_document.strokes.flatMap((stroke) => [stroke.p0_vertex, stroke.p3_vertex]));
 for (const vertex of man_document.vertices) {
   if (vertex.name === undefined || points_lines_use.has(vertex.id)) continue;
@@ -241,33 +242,38 @@ check("every pinned body point is on its line", farthest_pin * MM_PER_METER < FA
 
 // ---- the bones in the joined document ---------------------------------------------------
 
-const BONE_VERTICES_PER_LAYER = 200;
+const BONE_VERTICES_PER_GROUP = 200;
 const FARTHEST_BONE_VERTEX_MM = 0.001;
-const BONE_LAYERS = [
-  { layer: "skull", is_bone_name: is_trunk_bone_name, body_fit: fit.trunk_fit },
-  { layer: "arm", is_bone_name: is_arm_bone_name, body_fit: fit.arm_fit },
-  { layer: "leg", is_bone_name: is_leg_bone_name, body_fit: fit.trunk_fit },
+const BONE_GROUPS = [
+  { group_name: "trunk", layer: "skull", is_bone_name: is_trunk_bone_name, body_fit: fit.trunk_fit },
+  { group_name: "shoulder blade", layer: "arm", is_bone_name: (bone_name: string) => bone_name === SHOULDER_BLADE_NAME, body_fit: fit.trunk_fit },
+  { group_name: "other arm", layer: "arm", is_bone_name: (bone_name: string) => is_arm_bone_name(bone_name) && bone_name !== SHOULDER_BLADE_NAME, body_fit: fit.arm_fit },
+  { group_name: "leg", layer: "leg", is_bone_name: is_leg_bone_name, body_fit: fit.trunk_fit },
 ] as const;
-for (const { layer, is_bone_name, body_fit } of BONE_LAYERS) {
-  const positions = man_document.imported_meshes!.filter((mesh) => is_bone_name(mesh.object_name)).flatMap((mesh) => bone_vertices.get(mesh.object_name)!);
-  const sample = Array.from({ length: BONE_VERTICES_PER_LAYER }, (_, place) => positions[Math.floor((place * positions.length) / BONE_VERTICES_PER_LAYER)]);
-  const farthest_between = (place_a: (position: V3) => V3, place_b: (position: V3) => V3): number => Math.max(...sample.map((position) => v3_length(v3_sub(place_a(position), place_b(position)))));
-  const place_in_character = imported_mesh_vertex_placement_of_layer(loaded_character_document.landmark_fits!, layer);
-  const farthest = farthest_between(place_in_character, (position) => thin_plate_warp_point(body_fit.warp, position));
-  check(`${layer} bones are moved by the fit of their layer`, farthest * MM_PER_METER < FARTHEST_BONE_VERTEX_MM, `farthest ${(farthest * MM_PER_METER).toFixed(5)} mm of ${sample.length} places`);
+type BoneVertex = { bone_name: string; position: V3 };
+type BoneVertexPlacement = (vertex: BoneVertex) => V3;
+for (const { group_name, layer, is_bone_name, body_fit } of BONE_GROUPS) {
+  const group_bone_names = man_document.imported_meshes!.map((mesh) => mesh.object_name).filter(is_bone_name);
+  const vertices: BoneVertex[] = group_bone_names.flatMap((bone_name) => bone_vertices.get(bone_name)!.map((position) => ({ bone_name, position })));
+  const sample = Array.from({ length: BONE_VERTICES_PER_GROUP }, (_, place) => vertices[Math.floor((place * vertices.length) / BONE_VERTICES_PER_GROUP)]);
+  const farthest_between = (place_a: BoneVertexPlacement, place_b: BoneVertexPlacement): number => Math.max(...sample.map((vertex) => v3_length(v3_sub(place_a(vertex), place_b(vertex)))));
+  const placement_by_fits = (landmark_fits: readonly LandmarkFit[]): BoneVertexPlacement => (vertex) => imported_mesh_vertex_placement_of_bone(landmark_fits, layer, vertex.bone_name)(vertex.position);
+  const farthest = farthest_between(placement_by_fits(loaded_character_document.landmark_fits!), (vertex) => thin_plate_warp_point(body_fit.warp, vertex.position));
+  check(`${group_name} bones are moved by their own fit`, farthest * MM_PER_METER < FARTHEST_BONE_VERTEX_MM, `farthest ${(farthest * MM_PER_METER).toFixed(5)} mm of ${sample.length} places`);
 
-  const fits_without_layers = loaded_character_document.landmark_fits!.map((landmark_fit) => ({ landmark_pairs: landmark_fit.landmark_pairs, stiffness: landmark_fit.stiffness }));
-  const unchanged_without_layers = farthest_between(imported_mesh_vertex_placement_of_layer(fits_without_layers, layer), imported_mesh_vertex_placement_of_landmark_fits(fits_without_layers)) === 0;
-  const unchanged_without_fits = farthest_between(imported_mesh_vertex_placement_of_layer(man_document.landmark_fits ?? [], layer), (position) => position) === 0;
-  check(`${layer} bones of a document without the layers field stay as they were`, unchanged_without_layers && unchanged_without_fits);
+  const fits_without_bone_choice = loaded_character_document.landmark_fits!.map((landmark_fit) => ({ landmark_pairs: landmark_fit.landmark_pairs, stiffness: landmark_fit.stiffness }));
+  const place_by_every_fit = imported_mesh_vertex_placement_of_landmark_fits(fits_without_bone_choice);
+  const unchanged_without_bone_choice = farthest_between(placement_by_fits(fits_without_bone_choice), (vertex) => place_by_every_fit(vertex.position)) === 0;
+  const unchanged_without_fits = farthest_between(placement_by_fits(man_document.landmark_fits ?? []), (vertex) => vertex.position) === 0;
+  check(`${group_name} bones of a document without the layers and names fields stay as they were`, unchanged_without_bone_choice && unchanged_without_fits);
 }
 
 function nearest_distance(position: V3, others: readonly V3[]): number {
   return Math.min(...others.map((other) => v3_length(v3_sub(position, other))));
 }
 const place_bone = (bone_name: string): ((position: V3) => V3) => {
-  const bone_layer = BONE_LAYERS.find(({ is_bone_name }) => is_bone_name(bone_name))!;
-  return (position) => thin_plate_warp_point(bone_layer.body_fit.warp, position);
+  const bone_group = BONE_GROUPS.find(({ is_bone_name }) => is_bone_name(bone_name))!;
+  return (position) => thin_plate_warp_point(bone_group.body_fit.warp, position);
 };
 function print_gap_between_bones(label: string, bone_name: string, is_other_bone_name: (bone_name: string) => boolean): void {
   const other_names = [...bone_vertices.keys()].filter(is_other_bone_name);
@@ -278,8 +284,29 @@ function print_gap_between_bones(label: string, bone_name: string, is_other_bone
   };
   console.log(`${label}: nearest ${mm(gap_of(false))} mm in the man, ${mm(gap_of(true))} mm fitted`);
 }
-print_gap_between_bones("upper arm bone to shoulder blade", "Humerus.l", (name) => name === "Scapula.l");
-print_gap_between_bones("shoulder blade to ribs", "Scapula.l", (name) => /rib/i.test(name) && name.endsWith(".l"));
+print_gap_between_bones("upper arm bone to shoulder blade", "Humerus.l", (name) => name === SHOULDER_BLADE_NAME);
+print_gap_between_bones("shoulder blade to ribs", SHOULDER_BLADE_NAME, (name) => /rib/i.test(name) && name.endsWith(".l"));
+
+// The skin behind a blade vertex: the rearmost skin or arm surface point of the fitted body
+// within this distance of it, sideways and in height.
+const SKIN_BEHIND_BLADE_REACH = 0.004;
+const back_surface = body_surface_points(man_document_moved_by_fit(man_document, fit)).filter((point) => point.layer !== "leg").map((point) => point.position);
+let blade_vertices_judged = 0;
+let blade_vertices_outside = 0;
+let least_depth_under_skin = Infinity;
+for (const position of bone_vertices.get(SHOULDER_BLADE_NAME)!.map(place_bone(SHOULDER_BLADE_NAME))) {
+  let rearmost_skin_z = Infinity;
+  for (const surface_point of back_surface) {
+    const is_over_vertex = Math.abs(surface_point.x - position.x) < SKIN_BEHIND_BLADE_REACH && Math.abs(surface_point.y - position.y) < SKIN_BEHIND_BLADE_REACH;
+    if (is_over_vertex && surface_point.z < rearmost_skin_z) rearmost_skin_z = surface_point.z;
+  }
+  if (rearmost_skin_z === Infinity) continue;
+  blade_vertices_judged++;
+  const depth_under_skin = position.z - rearmost_skin_z;
+  if (depth_under_skin < 0) blade_vertices_outside++;
+  if (depth_under_skin < least_depth_under_skin) least_depth_under_skin = depth_under_skin;
+}
+check("the shoulder blade is under the skin of the back", blade_vertices_judged > 0 && blade_vertices_outside === 0, `${blade_vertices_outside} of ${blade_vertices_judged} vertices outside, nearest to the skin ${mm(least_depth_under_skin)} mm`);
 
 console.log(failures === 0 ? "all checks pass" : `${failures} checks FAILED`);
 process.exitCode = failures === 0 ? 0 : 1;

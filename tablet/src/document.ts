@@ -537,7 +537,17 @@ export type LandmarkPair = { template_position: V3; target_position: V3 };
 // `imported_mesh_layers`: the fit moves only the bones of these layers (a body whose arms
 // and trunk were moved by two fits side by side: src/body_onto_head.ts). Absent = the bones
 // of every layer.
-export type LandmarkFit = { landmark_pairs: LandmarkPair[]; stiffness: number; imported_mesh_layers?: Layer[] };
+// `imported_mesh_names_added`, `imported_mesh_names_left_out`: the bones that go against
+// their layer, by the object name `imported_meshes` has: the fit moves the added ones
+// although their layer is not in its list, and does not move the left out ones although
+// their layer is (the scapula is an arm bone, but lies on the trunk).
+export type LandmarkFit = {
+  landmark_pairs: LandmarkPair[];
+  stiffness: number;
+  imported_mesh_layers?: Layer[];
+  imported_mesh_names_added?: string[];
+  imported_mesh_names_left_out?: string[];
+};
 
 // An imported mesh (plan-bones-as-imported-meshes.md): a triangle mesh that is an object of
 // the model and lives in a reference file; the model keeps only the pointer to it, which
