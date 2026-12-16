@@ -537,16 +537,25 @@ function labelled_skin_spots(): LabelledSkinSpots | null {
   const spots = spots_on_man.spots.map((spot) => {
     const skin_mark_index = skin_marks.findIndex((mark) => mark.name === spot.mark_name);
     const is_selected = selected_mark !== null && selected_mark.kind === "skin" && selected_mark.skin_mark_index === skin_mark_index;
-    return { label: String(skin_mark_index + 1), world_position: spot.world_position, is_selected };
+    return { mark_name: spot.mark_name, label: String(skin_mark_index + 1), world_position: spot.world_position, is_selected };
   });
   return { spots, surface_corner_positions: spots_on_man.surface_corner_positions };
 }
+
+const model_skin_opacity_slider = document.getElementById("model_skin_opacity") as HTMLInputElement;
 
 const model_points_pane = start_model_points_pane(document.getElementById("model_view")!, {
   page_name: PAGE_NAME,
   template_document_name: TEMPLATE_DOCUMENT_NAME,
   selected_point_name: selected_body_landmark_name,
   skin_spots: labelled_skin_spots,
+  skin_opacity: () => Number(model_skin_opacity_slider.value),
+  on_skin_spot_selected: (mark_name) => {
+    if (marks_file === null) return;
+    const skin_mark_index = skin_marks_of_marks_file(marks_file).findIndex((mark) => mark.name === mark_name);
+    selected_mark_index = page_marks.findIndex((page_mark) => page_mark.kind === "skin" && page_mark.skin_mark_index === skin_mark_index);
+    update_everything();
+  },
   on_point_selected: (vertex_name) => {
     if (marks_file === null) return;
     const mark_index = page_marks.findIndex((page_mark) => page_mark.kind === "body" && marks_file!.body_marks[page_mark.body_mark_index].name === vertex_name);
@@ -566,6 +575,7 @@ const model_points_pane = start_model_points_pane(document.getElementById("model
 });
 document.getElementById("model_front_button")!.addEventListener("click", model_points_pane.show_front_view);
 document.getElementById("model_side_button")!.addEventListener("click", model_points_pane.show_side_view);
+model_skin_opacity_slider.addEventListener("input", model_points_pane.draw);
 
 // ---- the table ------------------------------------------------------------------------------
 

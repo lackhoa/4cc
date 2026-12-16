@@ -12,8 +12,9 @@
 // keeps x = 0; a paired point stays at x >= 0 (its mirror at -x is drawn darker, not
 // pickable).
 // While the page has skin spots to show (the man's half of the skin marks), the man's
-// skin is drawn over the bones, see-through, with the spots on it as numbered blue dots. They
-// are only shown: the fit picks them, so they cannot be tapped or dragged.
+// skin is drawn over the bones, see-through (the page's "skin" slider), with the spots on it as
+// numbered blue dots. A tap on a dot selects its mark; the fit picks the place, so a dot cannot
+// be dragged.
 // A drag of a point saves it when it ends, through POST /api/document-named-vertex
 // (vite.config.ts), which changes only that one vertex's position in documents/<template>.json.
 import { BODY_LANDMARK_NAMES, BodyLandmarkName } from "../../src/body_landmarks";
@@ -22,7 +23,7 @@ import { OrbitCamera, camera_distance_for_world_units_per_pixel, camera_drawn_vi
 import { TabletDocument, Vertex, empty_document, mirrored_across_midline, vertex_world_position } from "../../src/document";
 import { load_body_skeleton_obj_world, load_skull_mandible_teeth_mesh } from "../../src/drawing_page_meshes";
 import { attach_orbit_controls } from "../../src/explainer/orbit_controls";
-import { body_landmark_is_on_midline } from "../../src/figure_drawing_frame";
+import { FigureSkinMarkName, body_landmark_is_on_midline } from "../../src/figure_drawing_frame";
 import { Marker, marker_triangles_of, translucent_vertices_of } from "../../src/head_meshes";
 import { Mat4, V2, V3, v3 } from "../../src/math";
 import { apply_document_state } from "../../src/persistence";
@@ -34,7 +35,7 @@ import { Rgb, create_vertex_sink, reset_vertex_sink } from "../../src/vertex_sin
 import { ModelPointDrag, dragged_model_point_position } from "./model_point_drag";
 
 // `label` is the number the same mark has on the drawing.
-export type LabelledSkinSpot = { label: string; world_position: V3; is_selected: boolean };
+export type LabelledSkinSpot = { mark_name: FigureSkinMarkName; label: string; world_position: V3; is_selected: boolean };
 // surface_corner_positions: three per triangle; the same array as long as the surface is the same.
 export type LabelledSkinSpots = { spots: LabelledSkinSpot[]; surface_corner_positions: V3[] };
 
@@ -43,7 +44,9 @@ export type ModelPointsPaneOptions = {
   template_document_name: string;
   selected_point_name: () => BodyLandmarkName | null;
   skin_spots: () => LabelledSkinSpots | null; // null = none to show
+  skin_opacity: () => number; // 0 = the skin is not drawn, its spots still are
   on_point_selected: (vertex_name: BodyLandmarkName) => void;
+  on_skin_spot_selected: (mark_name: FigureSkinMarkName) => void;
   // After the server saved a move made by a drag (not one made by move_point_to).
   on_point_moved: (vertex_name: BodyLandmarkName, position_before: V3) => void;
   on_status: (message: string) => void;
@@ -75,7 +78,6 @@ const SELECTED_POINT_COLOR: Rgb = { r: 1, g: 0.24, b: 0.94 };
 const MIRROR_IMAGE_COLOR: Rgb = { r: 0.45, g: 0.27, b: 0.1 };
 const NAME_COLORS = { name_color: "#ff8c1a", selected_name_color: "#ff3df0" };
 const SKIN_COLOR = v3(0.9, 0.66, 0.58);
-const SKIN_ALPHA = 0.3;
 const SKIN_SPOT_STYLE = "#2563eb"; // as the skin marks on the drawing
 const SKIN_SPOT_RADIUS_PIXELS = 9;
 const POINT_RADIUS = 0.012; // meters
@@ -85,6 +87,8 @@ const SELECTED_POINT_RADIUS = 0.016;
 const ON_SURFACE_TOLERANCE = 0.01;
 // Only the points themselves are hit, not their mirror images (those are not moved).
 const TAP_REACH: TapReach = { radius_pixels: 14, mirror_images_are_hit: false };
+// Little more than the dot itself, so an orange point beside it can still be tapped.
+const SKIN_SPOT_REACH: TapReach = { radius_pixels: SKIN_SPOT_RADIUS_PIXELS + 2, mirror_images_are_hit: false };
 
 export function start_model_points_pane(container: HTMLElement, options: ModelPointsPaneOptions): ModelPointsPane {
   let template_document: TabletDocument | null = null;
@@ -102,7 +106,9 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
   const bone_mesh: TranslucentMesh | null = gl === null ? null : create_translucent_mesh(gl);
   const marker_mesh: TranslucentMesh | null = gl === null ? null : create_translucent_mesh(gl);
   const skin_mesh: TranslucentMesh | null = gl === null ? null : create_translucent_mesh(gl);
-  let skin_mesh_corner_positions: V3[] | null = null; // what skin_mesh holds
+  // What skin_mesh holds; the opacity is in its vertices.
+  let skin_mesh_corner_positions: V3[] | null = null;
+  let skin_mesh_opacity = 0;
   const marker_shading = create_vertex_sink(1024);
 
   // The distance at which the orthographic camera shows FITTED_HEIGHT_WORLD over the pane's height.
@@ -186,10 +192,12 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
     set_translucent_mesh(marker_mesh, translucent_vertices_of(marker_shading, 1));
     draw_mesh_solid(marker_mesh, matrix);
     const skin_spots = options.skin_spots();
-    if (skin_spots === null) return;
-    if (skin_mesh_corner_positions !== skin_spots.surface_corner_positions) {
+    const skin_opacity = options.skin_opacity();
+    if (skin_spots === null || skin_opacity === 0) return;
+    if (skin_mesh_corner_positions !== skin_spots.surface_corner_positions || skin_mesh_opacity !== skin_opacity) {
       skin_mesh_corner_positions = skin_spots.surface_corner_positions;
-      set_translucent_mesh(skin_mesh, mesh_vertices_of([skin_mesh_corner_positions], SKIN_COLOR, SKIN_ALPHA));
+      skin_mesh_opacity = skin_opacity;
+      set_translucent_mesh(skin_mesh, mesh_vertices_of([skin_mesh_corner_positions], SKIN_COLOR, skin_opacity));
     }
     draw_mesh_translucent(skin_mesh, matrix, camera_eye(camera));
   }
@@ -256,13 +264,22 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
 
   // ---- editing
 
-  // The point under a tap: among the points a bone does not hide, else (a point inside a
-  // bone, drawn as a ring) among all of them.
+  // The skin spot under a tap (they are drawn on top of everything), else the point: among
+  // the points a bone does not hide, else (a point inside a bone, drawn as a ring) among all
+  // of them.
   function tap(tap_point: V2): void {
     const matrix = view_projection();
     const project = project_to_pane(matrix);
-    const points = shown_points(matrix).filter((point) => !point.is_mirror_image);
     const is_not_hidden = (): boolean => false;
+    const skin_spots = options.skin_spots();
+    if (skin_spots !== null) {
+      const tapped_spot = candidate_under_tap(skin_spots.spots, tap_point, project, is_not_hidden, SKIN_SPOT_REACH);
+      if (tapped_spot !== null) {
+        options.on_skin_spot_selected(tapped_spot.mark_name);
+        return;
+      }
+    }
+    const points = shown_points(matrix).filter((point) => !point.is_mirror_image);
     const visible_points = points.filter((point) => !point.is_hidden);
     const tapped = candidate_under_tap(visible_points, tap_point, project, is_not_hidden, TAP_REACH) ?? candidate_under_tap(points, tap_point, project, is_not_hidden, TAP_REACH);
     // NOTE: a tap on nothing keeps the selection: it is the drawing's selected mark too.
