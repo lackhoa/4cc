@@ -58,6 +58,7 @@ export function is_leg_bone_name(object_name: string): boolean {
   return name_without_side.endsWith("of foot");
 }
 
+export type LimbName = "arm" | "leg";
 // A part of a limb, the piece that turns as a whole about the joint above it (src/limb_turns.ts).
 export type LimbPartName = "upper_arm" | "forearm" | "hand" | "thigh" | "shin" | "foot";
 

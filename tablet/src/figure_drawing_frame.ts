@@ -23,6 +23,7 @@
 // No DOM here: scripts run this under node.
 import { BODY_LANDMARK_NAMES, BodyLandmark, BodyLandmarkName, template_named_vertex_world_position } from "./body_landmarks";
 import { TabletDocument, vertex_world_position } from "./document";
+import { LimbName, LimbPartName } from "./limb_bone_names";
 import { FitLandmarksFile, PIXELS_PER_WORLD_UNIT, WORLD_Y_ZERO_ROW_PIXELS } from "./loomis_girl_plate";
 import { V2, V3, v3 } from "./math";
 
@@ -101,7 +102,11 @@ export type FigureAddedMark = FigureMarkPlace & {
   name: string;
   man_position: V3;
   surface: "skin" | "bone"; // what of the man the point was put on
+  // What the mark turns with when it is on an arm or a leg (src/limb_turns.ts): the limb for a
+  // mark on the skin, the bone's part for one on a bone. Missing: the mark is not on a limb.
+  turns_with?: MarkedLimb;
 };
+export type MarkedLimb = LimbName | LimbPartName;
 
 // The file tablet/fit-landmarks/figure-drawing-body.json.
 export type FigureDrawingMarksFile = {

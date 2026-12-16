@@ -1,13 +1,14 @@
 // What of the man a tap in the model pane (model_points_pane.ts) meets: the place on his skin
-// or on a bone, and which part of the body it belongs to. A mark can be added on the trunk only.
+// or on a bone, and which part of the body it belongs to.
 import { ARM_BONE_NAMES_MOVED_BY_TRUNK_FIT } from "../../src/body_onto_head";
 import { Ray } from "../../src/camera";
 import { STORED_SIDE_OBJECT_SUFFIX } from "../../src/drawing_page_meshes";
-import { is_arm_bone_name, is_leg_bone_name } from "../../src/limb_bone_names";
+import { LimbName, LimbPartName, limb_part_of_bone_name } from "../../src/limb_bone_names";
 import { V3, v3_add, v3_scale } from "../../src/math";
 import { ray_triangle_distance } from "../../src/reference_skull_view";
 
-export type ManPart = "trunk" | "limb" | "head";
+// A limb's skin is "arm" or "leg"; a limb's bone has the part it turns with.
+export type ManPart = "trunk" | "head" | LimbName | LimbPartName;
 // corner_positions: three per triangle; triangle_parts: one per triangle.
 export type ManSurface = { corner_positions: V3[]; triangle_parts: ManPart[] };
 export type TappedManPoint = { position: V3; surface: "skin" | "bone"; part: ManPart };
@@ -18,8 +19,7 @@ type SurfaceHit = { distance: number; part: ManPart };
 export function man_part_of_bone(object_name: string): ManPart {
   const stored_side_name = object_name.replace(/\.r$/, STORED_SIDE_OBJECT_SUFFIX);
   if (ARM_BONE_NAMES_MOVED_BY_TRUNK_FIT.includes(stored_side_name)) return "trunk";
-  if (is_arm_bone_name(object_name) || is_leg_bone_name(object_name)) return "limb";
-  return "trunk";
+  return limb_part_of_bone_name(stored_side_name) ?? "trunk";
 }
 
 function first_surface_hit(ray: Ray, surface: ManSurface): SurfaceHit | null {
@@ -37,15 +37,11 @@ function point_on_ray(ray: Ray, distance: number): V3 {
   return v3_add(ray.origin, v3_scale(ray.direction, distance));
 }
 
-// skin: null = not drawn. The skin goes before the bones, except that an arm or leg bone in
-// front of it is met first: most of the limbs' skin is not drawn.
+// skin: null = not drawn. The skin goes before the bones.
 export function tapped_man_point(ray: Ray, skin: ManSurface | null, bones: ManSurface): TappedManPoint | null {
-  const bone_hit = first_surface_hit(ray, bones);
   const skin_hit = skin === null ? null : first_surface_hit(ray, skin);
-  if (skin_hit !== null) {
-    const limb_bone_is_in_front = bone_hit !== null && bone_hit.part === "limb" && bone_hit.distance < skin_hit.distance;
-    if (!limb_bone_is_in_front) return { position: point_on_ray(ray, skin_hit.distance), surface: "skin", part: skin_hit.part };
-  }
+  if (skin_hit !== null) return { position: point_on_ray(ray, skin_hit.distance), surface: "skin", part: skin_hit.part };
+  const bone_hit = first_surface_hit(ray, bones);
   if (bone_hit === null) return null;
   return { position: point_on_ray(ray, bone_hit.distance), surface: "bone", part: bone_hit.part };
 }

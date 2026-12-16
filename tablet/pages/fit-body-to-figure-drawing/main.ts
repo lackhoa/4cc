@@ -29,6 +29,7 @@
 // without the 18 points passes tmp-body-landmarks-with-points).
 import "../../pages.css";
 import { body_landmark_is_turned_limb_point } from "../../src/body_fit";
+import { fitted_position_of_added_mark } from "../../src/body_onto_head";
 import { BODY_LANDMARK_NAMES, BodyLandmarkName } from "../../src/body_landmarks";
 import {
   add_body_mark_back, add_skin_mark_back, attach_landmark_adding_switch, attach_landmark_name_field, first_free_landmark_name,
@@ -44,7 +45,6 @@ import {
   loomis_chin_bottom_row_pixels, mark_place_pixels_of_world, move_skin_marks_to_their_own_field, skin_marks_of_marks_file, side_pixel_of_world, starting_figure_drawing_marks_file, world_y_of_front_row,
 } from "../../src/figure_drawing_frame";
 import { empty_document } from "../../src/document";
-import { thin_plate_warp_point } from "../../src/landmark_fit";
 import { LOOMIS_GIRL_FIT_LANDMARKS_NAME, fetch_fit_landmarks_file, save_fit_landmarks_file } from "../../src/loomis_girl_plate";
 import { PlateLandmark, PlateMark, PlateViewsAdapter, PlateViewsLayout, start_plate_views } from "../../src/loomis_girl_plate_views";
 import { V2, V3, v3 } from "../../src/math";
@@ -609,14 +609,14 @@ function taken_mark_names(file: FigureDrawingMarksFile): Set<string> {
 // Why a mark cannot be added at a tapped place; null = it can.
 function reason_not_to_add_at(tapped: TappedManPoint | null): string | null {
   if (tapped === null) return "the tap met neither the man's skin nor a bone";
-  if (tapped.part === "limb") return "that is an arm or a leg; a mark can be added on the trunk only";
-  if (tapped.part === "head") return "that is the skull, which this fit does not move; a mark can be added on the trunk only";
+  if (tapped.part === "head") return "that is the skull, which this fit does not move; a mark can be added on the trunk, arms and legs only";
   if (fitted_trunk.fit() === null) return "a new mark starts where the fit puts its point: \"fitted body\" must be ticked and the fit must work";
   return null;
 }
 
-// Its place on the drawing is where the fit puts the point now, so the new mark moves nothing
-// until it is dragged. After a refused tap, adding stays armed for another one.
+// Its place on the drawing is where the fitted and turned body has the point now,
+// so the new mark moves nothing until it is dragged. After a refused tap, adding stays armed
+// for another one.
 function add_mark_at_tapped_place(tapped: TappedManPoint | null, is_nearer_to_front_view: boolean): void {
   const refusal = reason_not_to_add_at(tapped);
   const fit = fitted_trunk.fit();
@@ -626,14 +626,15 @@ function add_mark_at_tapped_place(tapped: TappedManPoint | null, is_nearer_to_fr
     update_status();
     return;
   }
-  if (marks_file === null || tapped === null || fit === null) return;
+  if (marks_file === null || tapped === null || tapped.part === "head" || fit === null) return;
   const man_position = added_mark_man_position(tapped.position);
   const is_on_bone = tapped.surface === "bone";
+  const place_on_man: Pick<FigureAddedMark, "man_position" | "surface" | "turns_with"> = { man_position, surface: tapped.surface };
+  if (tapped.part !== "trunk") place_on_man.turns_with = tapped.part;
   const added_mark: FigureAddedMark = {
     name: first_free_landmark_name(taken_mark_names(marks_file), (marks_file.added_marks ?? []).length),
-    man_position,
-    surface: tapped.surface,
-    ...mark_place_pixels_of_world(fit.frame, thin_plate_warp_point(fit.trunk_fit.warp, man_position)),
+    ...place_on_man,
+    ...mark_place_pixels_of_world(fit.frame, fitted_position_of_added_mark(fit, place_on_man)),
     read_from_front: is_on_bone || is_nearer_to_front_view,
     read_from_side: is_on_bone || !is_nearer_to_front_view,
   };
@@ -644,6 +645,11 @@ function add_mark_at_tapped_place(tapped: TappedManPoint | null, is_nearer_to_fr
   mark_adding.is_adding_landmark = false;
   console.log(`${PAGE_NAME}: added mark "${added_mark.name}"`, added_mark);
   marks_edited();
+}
+
+function added_mark_note(mark: FigureAddedMark): string {
+  const limb_text = mark.turns_with === undefined ? "" : `, turned with the ${mark.turns_with.replace("_", " ")}`;
+  return `added on the man's ${mark.surface}${limb_text}`;
 }
 
 function rename_selected_mark(typed_name: string): void {
@@ -854,7 +860,7 @@ function update_mark_table(): void {
       add_cell(marks_file!.body_marks[page_mark.body_mark_index].note).className = "note";
     } else if (page_mark.kind === "added") {
       add_cells_of_mark_in_both_views(mark_in_both_views(marks_file!, page_mark)!);
-      add_cell(`added on the man's ${added_mark_at(marks_file!, page_mark.added_mark_index).surface}`).className = "note";
+      add_cell(added_mark_note(added_mark_at(marks_file!, page_mark.added_mark_index))).className = "note";
     } else if (page_mark.kind === "skin" && is_removed) {
       const skin_mark = skin_marks_of_marks_file(marks_file!)[page_mark.skin_mark_index];
       add_cells_of_removed_mark(() => add_removed_skin_mark_back(skin_mark.name));
@@ -912,7 +918,7 @@ function update_status(): void {
   let selected_name: string | null = null;
   if (marks_file !== null && selected_mark !== null) selected_name = page_mark_name(marks_file, selected_mark);
   update_landmark_name_field(mark_name_field, selected_name, /* can_be_renamed */ selected_added_mark() !== null);
-  update_add_landmark_button(add_mark_button, mark_adding.is_adding_landmark, "tap the man's trunk…");
+  update_add_landmark_button(add_mark_button, mark_adding.is_adding_landmark, "tap the man's body…");
   add_mark_button.disabled = marks_file === null;
   (document.getElementById("undo_mark_edit_button") as HTMLButtonElement).disabled = undo_stack.length === 0;
   remove_mark_button.disabled = !selected_mark_can_be_removed();

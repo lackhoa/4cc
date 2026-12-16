@@ -105,16 +105,23 @@ export function placed_skin_marks(frame: FigureDrawingFrame, skin_marks: readonl
 }
 
 // The pair of a mark the owner added on the skin. fit_warp: the fit without the added skin
-// marks. The height and what the mark's views show come from the drawing, the rest stays as
-// that fit put it: a mark left where the fit has its point changes nothing.
+// marks.
 export function added_skin_mark_landmark(frame: FigureDrawingFrame, mark: FigureAddedMark, fit_warp: ThinPlateWarp): PlacedLandmark {
+  const target_position = added_mark_target_position(frame, mark, thin_plate_warp_point(fit_warp, mark.man_position));
+  return { name: mark.name, template_position: mark.man_position, target_position };
+}
+
+// Where an added mark wants its point, which the fit without it has at fitted_position. The
+// height and what the mark's views show come from the drawing, the rest stays as that fit put
+// it: a mark left where the fit has its point changes nothing.
+export function added_mark_target_position(frame: FigureDrawingFrame, mark: FigureAddedMark, fitted_position: V3): V3 {
   const drawn = added_mark_world_position(frame, mark);
-  const target_position = thin_plate_warp_point(fit_warp, mark.man_position);
+  const target_position = { ...fitted_position };
   target_position.y = drawn.y;
   if (mark.read_from_front) target_position.x = drawn.x;
   if (mark.read_from_side) target_position.z = drawn.z;
   if (added_mark_is_on_midline(mark)) target_position.x = 0;
-  return { name: mark.name, template_position: mark.man_position, target_position };
+  return target_position;
 }
 
 // How far the edge the mark was placed from stands from the mark, in the mark's

@@ -3,14 +3,15 @@
 // lines and patches of its skin, arms and legs drawn over both views of the drawing, and the
 // whole character written as a trial document.
 // For the model pane it also gives the other half of each skin mark: the spot on the
-// unwarped man that the fit moves onto the mark, with the surface the spots lie on. Of the arms
-// and legs that surface has only the patches a skin mark took its edge from: marks go on the trunk.
+// unwarped man that the fit moves onto the mark, with the surface the spots lie on: the skin of
+// his trunk, arms and legs.
 // A fit takes most of a second, so it runs after an edit, not during a drag, and only while
 // its lines are shown. Writing always reads both documents again and fits anew.
 import { FIRST_BODY_PATCH_ID } from "../../src/body_skin_marks";
-import { BodyOntoHeadFit, FIRST_BODY_STROKE, character_document_from_fit, fit_body_onto_head } from "../../src/body_onto_head";
+import { BodyOntoHeadFit, FIRST_BODY_STROKE, LARGEST_LIMB_BONE_BEND_WORLD, character_document_from_fit, fit_body_onto_head, limb_bones_bent_too_much, measure_fitted_limb_bones } from "../../src/body_onto_head";
 import { default_camera } from "../../src/camera";
 import { Layer, Patch, TabletDocument, empty_document, mirrored_across_midline, patch_layer } from "../../src/document";
+import { load_body_skeleton_obj_world } from "../../src/drawing_page_meshes";
 import { FigureDrawingFrame, FigureDrawingMarksFile, FigureSkinMarkName, front_pixel_of_world, side_pixel_of_world } from "../../src/figure_drawing_frame";
 import { V2, V3 } from "../../src/math";
 import { patch_surface_grid, stroke_drawn_polyline_of_side } from "../../src/patch";
@@ -26,6 +27,9 @@ const SAMPLES_PER_LINE = 12;
 // NOTE: the tint is one path, filled again at every draw; a cell for every cell of the grids (about
 // 170,000 in the front view) blocks the page for many seconds.
 const GRID_STEPS_PER_TINTED_CELL = 4;
+// The model pane sorts every triangle of the man's skin when the model is turned, so it gets every second step.
+const GRID_STEPS_PER_SKIN_CELL = 2;
+const MM_PER_METER = 1000;
 const LAYERS_OVER_DRAWING: readonly Layer[] = ["skin", "arm", "leg"];
 
 export type FittedTrunkOptions = {
@@ -54,10 +58,11 @@ export type FittedTrunk = {
   messages: () => string[];
 };
 
-type FittedCharacter = { fit: BodyOntoHeadFit; character: TabletDocument; patches_over_drawing: Patch[]; patches_on_man: Patch[]; frame: FigureDrawingFrame; milliseconds: number };
+type FittedCharacter = { fit: BodyOntoHeadFit; character: TabletDocument; patches_over_drawing: Patch[]; bent_bones_text: string; frame: FigureDrawingFrame; milliseconds: number };
+type BoneVertices = ReadonlyMap<string, readonly V3[]>;
 type PatchesOverDrawing = { front: Path2D; side: Path2D };
 type LinesOverDrawing = { front: V2[][]; side: V2[][] };
-type LoadedDocuments = { man: TabletDocument; head: TabletDocument };
+type LoadedDocuments = { man: TabletDocument; head: TabletDocument; man_skin: ManSurface; bone_vertices: BoneVertices | null };
 
 async function document_from_server(document_name: string): Promise<TabletDocument> {
   const response = await fetch(`/api/documents/${encodeURIComponent(document_name)}`, { cache: "no-store" });
@@ -67,11 +72,27 @@ async function document_from_server(document_name: string): Promise<TabletDocume
   return loaded_document;
 }
 
-// The man's trunk skin patches, and the arm and leg patches a skin mark took its edge from.
-function patches_skin_marks_can_show(man: TabletDocument, fit: BodyOntoHeadFit): Patch[] {
-  const patch_ids_under_marks = new Set([...fit.skin_marks, ...fit.repeated_skin_marks].map((placed) => placed.edge_point.patch_id));
-  const body_patches = man.patches.filter((patch) => patch.id >= FIRST_BODY_PATCH_ID);
-  return body_patches.filter((patch) => patch_layer(patch, man) === "skin" || patch_ids_under_marks.has(patch.id));
+// Every bone's corners by object name; null when the skeleton could not be read.
+async function load_bone_vertices(page_name: string): Promise<BoneVertices | null> {
+  const skeleton = await load_body_skeleton_obj_world(page_name);
+  if (skeleton === null) return null;
+  const bone_vertices = new Map<string, V3[]>();
+  skeleton.triangle_indices.forEach((vertex_index, corner) => {
+    const object_name = skeleton.triangle_object_names[Math.floor(corner / 3)];
+    const positions = bone_vertices.get(object_name) ?? [];
+    positions.push(skeleton.positions[vertex_index]);
+    bone_vertices.set(object_name, positions);
+  });
+  return bone_vertices;
+}
+
+// The warning of a limb bone the fit bends too much; "" when there is none.
+function bent_bones_text(bone_vertices: BoneVertices | null, fit: BodyOntoHeadFit): string {
+  if (bone_vertices === null) return "";
+  const bent_bones = limb_bones_bent_too_much(measure_fitted_limb_bones(bone_vertices, fit));
+  if (bent_bones.length === 0) return "";
+  const bends = bent_bones.map((bone) => `${bone.bone_name} by ${(bone.bend * MM_PER_METER).toFixed(1)} mm`);
+  return `WARNING: the marks bend a limb bone more than ${LARGEST_LIMB_BONE_BEND_WORLD * MM_PER_METER} mm: ${bends.join(", ")}`;
 }
 
 // The character's body patches of the layers drawn over the drawing.
@@ -81,32 +102,42 @@ function body_patches_over_drawing(documents: LoadedDocuments, character: Tablet
   return body_patches.filter((patch) => LAYERS_OVER_DRAWING.includes(patch_layer(patch, character)));
 }
 
-// Both halves of the man's unwarped surface, and the spot of each skin mark on it.
-function skin_spots_of_fit(man: TabletDocument, fitted: FittedCharacter): SkinSpotsOnMan {
+// Both halves of the skin of the man's trunk, arms and legs, unwarped.
+function skin_of_man(man: TabletDocument): ManSurface {
   const stored_half: V3[] = [];
   const stored_half_parts: ManPart[] = [];
-  for (const patch of fitted.patches_on_man) {
+  for (const patch of man.patches) {
+    if (patch.id < FIRST_BODY_PATCH_ID) continue;
+    const part = part_of_skin_layer(patch_layer(patch, man));
     const grid = patch_surface_grid(patch, man);
-    if (grid === null) continue;
-    const part: ManPart = patch_layer(patch, man) === "skin" ? "trunk" : "limb";
-    for (let i = 0; i + 1 < grid.positions.length; i++) {
-      for (let j = 0; j + 1 < grid.positions[i].length; j++) {
-        const a = grid.positions[i][j];
-        const b = grid.positions[i][j + 1];
-        const c = grid.positions[i + 1][j + 1];
-        const d = grid.positions[i + 1][j];
+    if (part === null || grid === null) continue;
+    const positions = every_nth_step(grid.positions, GRID_STEPS_PER_SKIN_CELL).map((line) => every_nth_step(line, GRID_STEPS_PER_SKIN_CELL));
+    for (let i = 0; i + 1 < positions.length; i++) {
+      for (let j = 0; j + 1 < positions[i].length; j++) {
+        const a = positions[i][j];
+        const b = positions[i][j + 1];
+        const c = positions[i + 1][j + 1];
+        const d = positions[i + 1][j];
         stored_half.push(a, b, c, a, c, d);
         stored_half_parts.push(part, part);
       }
     }
   }
   return {
-    spots: fitted.fit.skin_marks.map((placed) => ({ mark_name: placed.mark.name, world_position: placed.placed_landmark.template_position })),
-    surface: {
-      corner_positions: [...stored_half, ...stored_half.map(mirrored_across_midline)],
-      triangle_parts: [...stored_half_parts, ...stored_half_parts],
-    },
+    corner_positions: [...stored_half, ...stored_half.map(mirrored_across_midline)],
+    triangle_parts: [...stored_half_parts, ...stored_half_parts],
   };
+}
+
+function part_of_skin_layer(layer: Layer): ManPart | null {
+  if (layer === "skin") return "trunk";
+  if (layer === "arm" || layer === "leg") return layer;
+  return null;
+}
+
+function skin_spots_of_fit(man_skin: ManSurface, fit: BodyOntoHeadFit): SkinSpotsOnMan {
+  const spots = fit.skin_marks.map((placed) => ({ mark_name: placed.mark.name, world_position: placed.placed_landmark.template_position }));
+  return { spots, surface: man_skin };
 }
 
 function fitted_character(documents: LoadedDocuments, marks_file: FigureDrawingMarksFile): FittedCharacter {
@@ -117,7 +148,7 @@ function fitted_character(documents: LoadedDocuments, marks_file: FigureDrawingM
     fit,
     character,
     patches_over_drawing: body_patches_over_drawing(documents, character),
-    patches_on_man: patches_skin_marks_can_show(documents.man, fit),
+    bent_bones_text: bent_bones_text(documents.bone_vertices, fit),
     frame: fit.frame,
     milliseconds: performance.now() - started_at,
   };
@@ -149,12 +180,12 @@ function add_cell_to_path(path: Path2D, corners: readonly V2[]): void {
   path.closePath();
 }
 
-function every_tinted_step<T>(items: readonly T[]): T[] {
-  return items.filter((_, index) => index % GRID_STEPS_PER_TINTED_CELL === 0 || index === items.length - 1);
+function every_nth_step<T>(items: readonly T[], steps: number): T[] {
+  return items.filter((_, index) => index % steps === 0 || index === items.length - 1);
 }
 
 function add_grid_to_path(path: Path2D, positions: readonly V3[][], pixel_of_world: (position: V3) => V2): void {
-  const pixels = every_tinted_step(positions).map((line) => every_tinted_step(line).map(pixel_of_world));
+  const pixels = every_nth_step(positions, GRID_STEPS_PER_TINTED_CELL).map((line) => every_nth_step(line, GRID_STEPS_PER_TINTED_CELL).map(pixel_of_world));
   for (let i = 0; i + 1 < pixels.length; i++) {
     for (let j = 0; j + 1 < pixels[i].length; j++) {
       add_cell_to_path(path, [pixels[i][j], pixels[i][j + 1], pixels[i + 1][j + 1], pixels[i + 1][j]]);
@@ -185,6 +216,7 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
   let refit_is_pending = false;
   let document_message = "";
   let fit_message = "";
+  let bone_message = "";
   let write_message = "";
 
   function log_failure(what: string, error: unknown): string {
@@ -192,11 +224,12 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
     return `${what} failed: ${error instanceof Error ? error.message : String(error)}`;
   }
 
-  function show_fitted_character(man: TabletDocument, fitted: FittedCharacter): void {
+  function show_fitted_character(man_skin: ManSurface, fitted: FittedCharacter): void {
     lines = lines_over_drawing(fitted);
     patches = patches_over_drawing(fitted);
-    skin_spots = skin_spots_of_fit(man, fitted);
+    skin_spots = skin_spots_of_fit(man_skin, fitted.fit);
     last_fit = fitted.fit;
+    bone_message = fitted.bent_bones_text;
     fit_message = `fitted in ${fitted.milliseconds.toFixed(0)} ms`;
     console.log(`${options.page_name}: body ${fit_message}`);
   }
@@ -206,12 +239,13 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
     const marks_file = options.marks_file();
     if (!is_shown || documents === null || marks_file === null) return;
     try {
-      show_fitted_character(documents.man, fitted_character(documents, marks_file));
+      show_fitted_character(documents.man_skin, fitted_character(documents, marks_file));
     } catch (error) {
       lines = null;
       patches = null;
       skin_spots = null;
       last_fit = null;
+      bone_message = "";
       fit_message = log_failure("the fit", error);
     }
     options.on_changed();
@@ -225,11 +259,15 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
   }
 
   async function read_documents(): Promise<LoadedDocuments> {
-    const [man, head] = await Promise.all([document_from_server(options.man_document_name), document_from_server(CHARACTER_HEAD_DOCUMENT_NAME)]);
+    const [man, head, bone_vertices] = await Promise.all([
+      document_from_server(options.man_document_name),
+      document_from_server(CHARACTER_HEAD_DOCUMENT_NAME),
+      load_bone_vertices(options.page_name),
+    ]);
     const body_line_count = man.strokes.filter((stroke) => stroke.id >= FIRST_BODY_STROKE).length;
     document_message = `man: ${options.man_document_name}.json, ${body_line_count} body lines`;
     console.log(`${options.page_name}: ${document_message}`);
-    return { man, head };
+    return { man, head, man_skin: skin_of_man(man), bone_vertices };
   }
 
   async function load_documents(): Promise<void> {
@@ -256,6 +294,7 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
       documents = await read_documents();
       const fitted = fitted_character(documents, marks_of_this_write);
       await replace_document_on_server(FITTED_BODY_TRIAL_DOCUMENT_NAME, serialize_document_state(fitted.character, default_camera()));
+      bone_message = fitted.bent_bones_text;
       write_message = `${FITTED_BODY_TRIAL_DOCUMENT_NAME} written ${new Date().toLocaleTimeString()}`;
     } catch (error) {
       write_message = log_failure(`writing ${FITTED_BODY_TRIAL_DOCUMENT_NAME}`, error);
@@ -281,7 +320,10 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
   return {
     set_shown: (shown) => {
       is_shown = shown;
-      if (!is_shown) fit_message = "";
+      if (!is_shown) {
+        fit_message = "";
+        bone_message = "";
+      }
       options.on_changed();
       marks_changed();
     },
@@ -291,6 +333,6 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
     draw,
     skin_spots_on_man: () => (is_shown ? skin_spots : null),
     fit: () => (is_shown ? last_fit : null),
-    messages: () => [write_message, document_message, fit_message].filter((message) => message !== ""),
+    messages: () => [bone_message, write_message, document_message, fit_message].filter((message) => message !== ""),
   };
 }

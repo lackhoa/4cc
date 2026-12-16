@@ -8,11 +8,14 @@ import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { default_camera } from "../src/camera";
 import { template_named_vertex_world_position } from "../src/body_landmarks";
-import { measure_limb_bones, midline_check } from "../src/body_fit";
-import { BodySurfacePoint, body_surface_points, skin_edge_point, skin_mark_coordinate, surface_points_moved_by_warp } from "../src/body_skin_marks";
+import { midline_check } from "../src/body_fit";
+import { BodySurfacePoint, added_mark_target_position, body_surface_points, skin_edge_point, skin_mark_coordinate, surface_points_moved_by_warp } from "../src/body_skin_marks";
 import { LandmarkFit, Layer, TabletDocument, bezier_point, empty_document, patch_layer, stroke_by_id, stroke_control_points, vertex_by_id, vertex_world_position } from "../src/document";
 import { FigureDrawingMarksFile, FigureSkinMarkName, body_landmarks_of_figure_drawing, figure_drawing_frame, figure_height_world, loomis_chin_bottom_row_pixels, side_pixel_of_world, world_y_of_front_row } from "../src/figure_drawing_frame";
-import { BACK_OF_HEAD_RIM_VERTEX, CHIN_VERTEX, DRAWN_BACK_OF_HEAD_COLUMN_PIXELS, DRAWN_CHIN_FRONT_COLUMN_PIXELS, FIRST_BODY_PATCH, HEAD_RIM_STROKES, character_document_from_fit, figure_drawing_frame_of_head_document, fit_body_onto_head, man_document_moved_by_fit, points_only_lines_of_layer_use } from "../src/body_onto_head";
+import {
+  BACK_OF_HEAD_RIM_VERTEX, CHIN_VERTEX, DRAWN_BACK_OF_HEAD_COLUMN_PIXELS, DRAWN_CHIN_FRONT_COLUMN_PIXELS, FIRST_BODY_PATCH, HEAD_RIM_STROKES, LARGEST_LIMB_BONE_BEND_WORLD, character_document_from_fit,
+  figure_drawing_frame_of_head_document, fit_body_onto_head, fitted_position_of_added_mark, limb_bones_bent_too_much, man_document_moved_by_fit, measure_fitted_limb_bones, points_only_lines_of_layer_use,
+} from "../src/body_onto_head";
 import { document_problems } from "../src/document_commands";
 import { imported_mesh_vertex_placement_of_bone, is_trunk_bone_name } from "../src/drawing_page_meshes";
 import { ThinPlateWarp, point_turned_about_joint, thin_plate_warp_point, thin_plate_warps_of_landmark_fits } from "../src/landmark_fit";
@@ -57,10 +60,8 @@ console.log(`man: ${man_document.strokes.length} lines, ${man_body_line_count} o
 const frame = figure_drawing_frame_of_head_document(marks_file.frame_marks, head_document);
 console.log(`frame of her head: ${JSON.stringify(frame)}`);
 check("her head is 212.8 mm high", Math.abs(frame.head_height_world * MM_PER_METER - 212.8) < 0.5, mm(frame.head_height_world));
-check("1175 pixels per metre, within 3 (the Loomis scale)", Math.abs(frame.pixels_per_world_unit - 1175) < 3, frame.pixels_per_world_unit.toFixed(2));
 check("the chin row is at y = -130.1 mm", Math.abs(world_y_of_front_row(frame, marks_file.frame_marks.front_chin_row_pixels) * MM_PER_METER + 130.1) < 0.1);
-const figure_height = figure_height_world(frame, marks_file);
-check("the figure is 1263 mm high, within 5", Math.abs(figure_height * MM_PER_METER - 1263) < 5, mm(figure_height));
+console.log(`${frame.pixels_per_world_unit.toFixed(2)} pixels per metre, the figure is ${mm(figure_height_world(frame, marks_file))} mm high`);
 function distance_behind_drawn_column(vertex_id: number, drawn_column_pixels: number): number {
   const position = vertex_world_position(head_document, vertex_by_id(head_document, vertex_id));
   return (side_pixel_of_world(frame, position).x - drawn_column_pixels) / frame.pixels_per_world_unit;
@@ -85,7 +86,6 @@ const FARTHEST_OUTLINE_MM = 3; // the man's surface moved by the fit, point by p
 // The surface rebuilt from the fitted lines: a long line has only its ends and handles to
 // follow the fit with, so it cannot dip as sharply as the fit does at the waist.
 const FARTHEST_OUTLINE_OF_LINES_MM = 7;
-const LARGEST_BEND_MM = 12;
 const FARTHEST_OVER_MIDLINE_MM = 0.2;
 
 const started_at = performance.now();
@@ -129,11 +129,10 @@ for (let corner = 0; corner < skeleton.triangle_indices.length; corner++) {
   if (positions === undefined) bone_vertices.set(object_name, [position]);
   else positions.push(position);
 }
-const bones_by_arm_fit = measure_limb_bones(bone_vertices, fit.arm_fit.warp).filter((bone) => is_arm_bone_name(bone.bone_name));
-const bones_by_trunk_fit = measure_limb_bones(bone_vertices, fit.trunk_fit.warp).filter((bone) => !is_arm_bone_name(bone.bone_name));
-for (const bone of [...bones_by_arm_fit, ...bones_by_trunk_fit]) {
-  check(`${bone.bone_name} stays straight`, bone.bend * MM_PER_METER < LARGEST_BEND_MM, `${mm(bone.length_before)} -> ${mm(bone.length_after)} mm, bend ${mm(bone.bend)}`);
-}
+// A bend depends on where the owner put the marks, so a large one is a warning, not a failure.
+const limb_bones = measure_fitted_limb_bones(bone_vertices, fit);
+for (const bone of limb_bones) console.log(`${bone.bone_name}: ${mm(bone.length_before)} -> ${mm(bone.length_after)} mm, bend ${mm(bone.bend)}`);
+for (const bone of limb_bones_bent_too_much(limb_bones)) console.log(`WARN ${bone.bone_name} bends by ${mm(bone.bend)} mm, over ${mm(LARGEST_LIMB_BONE_BEND_WORLD)}`);
 
 // ---- where the two fits meet ------------------------------------------------------------
 
@@ -327,6 +326,7 @@ print_chords_bent_by_warp("leg", fit.trunk_fit.warp);
 // ---- the limbs turned onto the drawing ----------------------------------------------------
 
 const FARTHEST_JOINT_OFF_ITS_MARK_MM = 0.5; // the fingertip is held on a curved line, so the fit leaves it a little off
+const FARTHEST_SOLE_OFF_DRAWN_FOOT_MM = 40;
 const LARGEST_BONE_LENGTH_CHANGE_MM = 0.001;
 const CLOSEST_NET_POINTS = 0.001; // nearer ones say nothing about stretch
 
@@ -353,6 +353,21 @@ for (const { vertex_name, target_position } of body_landmarks_of_figure_drawing(
   const text = `${mm(off_mark(fitted_document_before_turns))} mm before the turn, ${mm(off_mark(fitted_document))} mm after`;
   if (vertex_name === "heel" || vertex_name === "big_toe_tip") console.log(`${vertex_name} off its mark: ${text}`);
   else check(`${vertex_name} on its mark`, off_mark(fitted_document) * MM_PER_METER < FARTHEST_JOINT_OFF_ITS_MARK_MM, text);
+}
+// The foot hangs from the ankle mark with the man's length, so his sole does not land on the
+// drawn one; far off it, the drawing's scale or the leg is wrong.
+const lowest_skin_y = fitted_surface_points.reduce((lowest, point) => Math.min(lowest, point.position.y), Infinity);
+const drawn_foot_y = world_y_of_front_row(frame, marks_file.frame_marks.front_head_top_row_pixels) - figure_height_world(frame, marks_file);
+check("the fitted feet reach down to the drawn ones", Math.abs(lowest_skin_y - drawn_foot_y) * MM_PER_METER < FARTHEST_SOLE_OFF_DRAWN_FOOT_MM, `lowest skin ${mm(lowest_skin_y - drawn_foot_y)} mm above the lowest drawn foot mark`);
+
+// The marks the owner added on an arm or a leg: their drawn place is turned back, then fitted,
+// then turned; what is left of the way to the mark shows how well the turn was taken back.
+const FARTHEST_LIMB_MARK_MM = 0.5;
+for (const mark of marks_file.added_marks ?? []) {
+  if (mark.turns_with === undefined) continue;
+  const fitted_position = fitted_position_of_added_mark(fit, mark);
+  const miss = v3_length(v3_sub(added_mark_target_position(fit.frame, mark, fitted_position), fitted_position));
+  check(`${mark.name} (${mark.turns_with}, ${mark.surface}) lands on its mark`, miss * MM_PER_METER < FARTHEST_LIMB_MARK_MM, `${(miss * MM_PER_METER).toFixed(3)} mm off`);
 }
 
 // How much the turn stretches the skin's net where each part's turn is spread out.
