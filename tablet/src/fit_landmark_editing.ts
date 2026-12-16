@@ -9,11 +9,57 @@
 // The bottom bar's elements are found by fixed ids (one editor per page):
 // add_landmark_button, landmark_name_field, remove_landmark_button,
 // undo_landmark_edit_button, redo_landmark_edit_button, reset_landmarks_button.
-// Also, at the bottom: remove and add back of a body mark on fit-body-to-figure-drawing,
-// whose marks are a fixed list rather than an editable one.
+// Also, at the bottom: remove and add back of a body mark and of a skin mark on
+// fit-body-to-figure-drawing, which are fixed lists rather than editable ones. That page adds
+// marks of its own too; its file has no `landmarks`, so it uses the parts under "adding and
+// naming" and not the editor.
 import { BodyLandmarkName } from "./body_landmarks";
-import { FigureDrawingMarksFile, starting_figure_drawing_marks_file } from "./figure_drawing_frame";
+import { FigureDrawingMarksFile, FigureSkinMarkName, skin_marks_of_marks_file, starting_figure_drawing_marks_file, starting_skin_marks } from "./figure_drawing_frame";
 import { TemplatePoint } from "./loomis_girl_plate";
+
+// ---- adding and naming ---------------------------------------------------------------------
+
+// "landmark N" for the first free N, counting from one more than the landmarks there are.
+export function first_free_landmark_name(taken_names: ReadonlySet<string>, landmark_count: number): string {
+  let number = landmark_count + 1;
+  while (taken_names.has(`landmark ${number}`)) number++;
+  return `landmark ${number}`;
+}
+
+// The add button arms and disarms adding; Escape disarms it, unless a name is being typed.
+export function attach_landmark_adding_switch(state: { is_adding_landmark: boolean }, add_button: HTMLButtonElement, name_field: HTMLInputElement, on_switched: () => void): void {
+  const switch_adding = (is_adding: boolean): void => {
+    if (state.is_adding_landmark === is_adding) return;
+    state.is_adding_landmark = is_adding;
+    on_switched();
+  };
+  add_button.addEventListener("click", () => switch_adding(!state.is_adding_landmark));
+  window.addEventListener("keydown", (e) => {
+    if (document.activeElement === name_field) return; // the keys belong to the name being typed
+    if (e.key === "Escape") switch_adding(false);
+  });
+}
+
+export function update_add_landmark_button(add_button: HTMLButtonElement, is_adding: boolean, armed_text: string): void {
+  add_button.classList.toggle("armed", is_adding);
+  add_button.textContent = is_adding ? armed_text : "add landmark";
+}
+
+// Enter and Escape leave the field, which renames.
+export function attach_landmark_name_field(name_field: HTMLInputElement, on_renamed: (name: string) => void): void {
+  name_field.addEventListener("change", () => on_renamed(name_field.value));
+  name_field.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === "Escape") name_field.blur();
+  });
+}
+
+// selected_name: null = nothing is selected.
+export function update_landmark_name_field(name_field: HTMLInputElement, selected_name: string | null, can_be_renamed: boolean): void {
+  if (document.activeElement !== name_field) name_field.value = selected_name ?? "";
+  name_field.disabled = !can_be_renamed;
+}
+
+// ---- the editor of a landmarks file --------------------------------------------------------
 
 export type EditableLandmark = { name: string; template_point: TemplatePoint };
 export type EditableLandmarksFile<L extends EditableLandmark> = { landmarks: L[] };
@@ -102,9 +148,7 @@ export function create_fit_landmark_editor<F extends EditableLandmarksFile<Edita
     // The new landmark is "landmark N" for the first free N, and becomes the selection.
     add_landmark_at: (template_point) => {
       const names = new Set(editor.file.landmarks.map((landmark) => landmark.name));
-      let number = editor.file.landmarks.length + 1;
-      while (names.has(`landmark ${number}`)) number++;
-      const landmark = listeners.new_landmark(template_point, `landmark ${number}`);
+      const landmark = listeners.new_landmark(template_point, first_free_landmark_name(names, editor.file.landmarks.length));
       if (landmark === null) return;
       editor.remember_for_undo();
       editor.file.landmarks.push(landmark);
@@ -141,34 +185,25 @@ export function create_fit_landmark_editor<F extends EditableLandmarksFile<Edita
 
     update_bottom_bar: () => {
       const selected = editor.selected_landmark_index === null ? null : editor.file.landmarks[editor.selected_landmark_index];
-      if (document.activeElement !== landmark_name_field) landmark_name_field.value = selected === null ? "" : selected.name;
-      landmark_name_field.disabled = selected === null;
+      update_landmark_name_field(landmark_name_field, selected === null ? null : selected.name, /* can_be_renamed */ selected !== null);
       remove_landmark_button.disabled = selected === null;
       undo_button.disabled = undo_stack.length === 0;
       redo_button.disabled = redo_stack.length === 0;
-      add_landmark_button.classList.toggle("armed", editor.is_adding_landmark);
-      add_landmark_button.textContent = editor.is_adding_landmark ? listeners.armed_add_button_text : "add landmark";
+      update_add_landmark_button(add_landmark_button, editor.is_adding_landmark, listeners.armed_add_button_text);
     },
   };
 
-  const toggle_adding = (is_adding: boolean): void => {
-    if (editor.is_adding_landmark === is_adding) return;
-    editor.is_adding_landmark = is_adding;
+  attach_landmark_adding_switch(editor, add_landmark_button, landmark_name_field, () => {
     editor.update_bottom_bar();
     listeners.on_view_changed();
-  };
-
-  add_landmark_button.addEventListener("click", () => toggle_adding(!editor.is_adding_landmark));
+  });
   remove_landmark_button.addEventListener("click", editor.remove_selected_landmark);
   undo_button.addEventListener("click", editor.undo_landmark_edit);
   redo_button.addEventListener("click", editor.redo_landmark_edit);
   reset_button.addEventListener("click", editor.reset_landmarks);
-  landmark_name_field.addEventListener("change", () => editor.rename_selected_landmark(landmark_name_field.value));
-  landmark_name_field.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === "Escape") landmark_name_field.blur();
-  });
+  attach_landmark_name_field(landmark_name_field, editor.rename_selected_landmark);
 
-  // Hotkeys: undo, redo, remove the selected landmark, disarm "add landmark".
+  // Hotkeys: undo, redo, remove the selected landmark.
   window.addEventListener("keydown", (e) => {
     if (document.activeElement === landmark_name_field) return; // the keys belong to the name being typed
     const is_command = e.ctrlKey || e.metaKey;
@@ -182,8 +217,6 @@ export function create_fit_landmark_editor<F extends EditableLandmarksFile<Edita
     } else if (e.key === "Delete") {
       e.preventDefault();
       editor.remove_selected_landmark();
-    } else if (e.key === "Escape") {
-      toggle_adding(false);
     }
   });
 
@@ -191,8 +224,8 @@ export function create_fit_landmark_editor<F extends EditableLandmarksFile<Edita
   return editor;
 }
 
-// ---- the body marks of fit-body-to-figure-drawing ------------------------------------------
-// A body landmark is one of a fixed list (BODY_LANDMARK_NAMES), so its mark is not deleted:
+// ---- the body marks and skin marks of fit-body-to-figure-drawing ---------------------------
+// A body landmark is one of a fixed list (BODY_LANDMARK_NAMES), as a skin mark is, so its mark is not deleted:
 // "remove" keeps it in the marks file, marked removed (the views draw no mark for it, the fit
 // leaves it out), and "add back" puts its mark at the starting place again. The page passes
 // its own undo: remember_for_undo is called before the file changes; the page saves and
@@ -217,4 +250,21 @@ export function add_body_mark_back(marks_file: FigureDrawingMarksFile, name: Bod
   mark.note = starting_mark.note;
   delete mark.is_removed;
   console.log(`body mark ${name}: added back at the starting mark (row ${mark.row_pixels}, side column ${mark.side_column_pixels})`);
+}
+
+export function remove_skin_mark(marks_file: FigureDrawingMarksFile, name: FigureSkinMarkName, remember_for_undo: () => void): void {
+  remember_for_undo();
+  const mark = skin_marks_of_marks_file(marks_file).find((skin_mark) => skin_mark.name === name)!;
+  mark.is_removed = true;
+  console.log(`skin mark ${name}: removed`);
+}
+
+export function add_skin_mark_back(marks_file: FigureDrawingMarksFile, name: FigureSkinMarkName, remember_for_undo: () => void): void {
+  remember_for_undo();
+  const mark = skin_marks_of_marks_file(marks_file).find((skin_mark) => skin_mark.name === name)!;
+  const starting_mark = starting_skin_marks().find((skin_mark) => skin_mark.name === name)!;
+  mark.column_pixels = starting_mark.column_pixels;
+  mark.row_pixels = starting_mark.row_pixels;
+  delete mark.is_removed;
+  console.log(`skin mark ${name}: added back at the starting mark (column ${mark.column_pixels}, row ${mark.row_pixels})`);
 }

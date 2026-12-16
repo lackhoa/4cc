@@ -231,6 +231,15 @@ function mark_place_world_position(frame: FigureDrawingFrame, place: FigureMarkP
   return v3(x, y, z);
 }
 
+// Where a mark stands for a world point on the stored side, in both views.
+export function mark_place_pixels_of_world(frame: FigureDrawingFrame, position: V3): Pick<FigureMarkPlace, "front_half_width_pixels" | "row_pixels" | "side_column_pixels"> {
+  return {
+    front_half_width_pixels: Math.max(0, position.x * frame.pixels_per_world_unit),
+    row_pixels: front_row_of_world_y(frame, position.y),
+    side_column_pixels: side_pixel_of_world(frame, position).x,
+  };
+}
+
 export function world_z_of_side_column(frame: FigureDrawingFrame, side_column_pixels: number): number {
   return frame.ear_canal_world_z + (frame.side_ear_canal_column_pixels - side_column_pixels) / frame.pixels_per_world_unit;
 }

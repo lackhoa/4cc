@@ -15,11 +15,15 @@
 // skin is drawn over the bones, see-through (the page's "skin" slider), with the spots on it as
 // numbered blue dots. A tap on a dot selects its mark; the fit picks the place, so a dot cannot
 // be dragged.
-// A drag of a point saves it when it ends, through POST /api/document-named-vertex
+// The marks the page's owner added are purple dots (paler = the mirrored side), shown with or
+// without the skin. A tap selects one, a drag moves it as it moves an orange point; its place is
+// in the page's marks file, not in the template document. While the page is adding a mark, a tap
+// gives the page the place it meets on the man (man_tap.ts), and no point is grabbed.
+// A drag of an orange point saves it when it ends, through POST /api/document-named-vertex
 // (vite.config.ts), which changes only that one vertex's position in documents/<template>.json.
 import { BODY_LANDMARK_NAMES, BodyLandmarkName } from "../../src/body_landmarks";
 import { mesh_vertices_of, screen_pixel_of_world } from "../../src/bone_mesh_vertices";
-import { OrbitCamera, camera_distance_for_world_units_per_pixel, camera_drawn_view_projection, camera_eye, default_camera } from "../../src/camera";
+import { OrbitCamera, camera_distance_for_world_units_per_pixel, camera_drawn_view_projection, camera_eye, camera_orthographic_pen_ray, default_camera } from "../../src/camera";
 import { TabletDocument, Vertex, empty_document, mirrored_across_midline, vertex_world_position } from "../../src/document";
 import { load_body_skeleton_obj_world, load_skull_mandible_teeth_mesh } from "../../src/drawing_page_meshes";
 import { attach_orbit_controls } from "../../src/explainer/orbit_controls";
@@ -32,12 +36,16 @@ import { TranslucentMesh, create_translucent_mesh, draw_mesh_solid, draw_mesh_tr
 import { triangles_hide_points } from "../../src/triangles_hide_points";
 import { TapReach, attach_tap_listener, candidate_under_tap, draw_point_name, size_canvas_to_pane } from "../../src/turnable_model_pane";
 import { Rgb, create_vertex_sink, reset_vertex_sink } from "../../src/vertex_sink";
+import { ManPart, ManSurface, TappedManPoint, man_part_of_bone, tapped_man_point } from "./man_tap";
 import { ModelPointDrag, dragged_model_point_position } from "./model_point_drag";
 
 // `label` is the number the same mark has on the drawing.
 export type LabelledSkinSpot = { mark_name: FigureSkinMarkName; label: string; world_position: V3; is_selected: boolean };
-// surface_corner_positions: three per triangle; the same array as long as the surface is the same.
-export type LabelledSkinSpots = { spots: LabelledSkinSpot[]; surface_corner_positions: V3[] };
+// surface: the same object as long as the surface is the same.
+export type LabelledSkinSpots = { spots: LabelledSkinSpot[]; surface: ManSurface };
+
+// The man's half of a mark the owner added.
+export type AddedPoint = { mark_name: string; world_position: V3; is_on_midline: boolean; is_selected: boolean };
 
 export type ModelPointsPaneOptions = {
   page_name: string;
@@ -45,6 +53,16 @@ export type ModelPointsPaneOptions = {
   selected_point_name: () => BodyLandmarkName | null;
   skin_spots: () => LabelledSkinSpots | null; // null = none to show
   skin_opacity: () => number; // 0 = the skin is not drawn, its spots still are
+  added_points: () => AddedPoint[];
+  is_adding_mark: () => boolean;
+  // A tap while adding; null = it met nothing. is_nearer_to_front_view: the model is turned
+  // nearer to its front (or back) than to a side.
+  on_man_tapped_while_adding: (tapped: TappedManPoint | null, is_nearer_to_front_view: boolean) => void;
+  on_added_point_selected: (mark_name: string) => void;
+  // The page moves the point: it is in the page's marks file.
+  on_added_point_drag_started: () => void;
+  on_added_point_dragged: (mark_name: string, position: V3) => void;
+  on_added_point_drag_ended: () => void;
   on_point_selected: (vertex_name: BodyLandmarkName) => void;
   on_skin_spot_selected: (mark_name: FigureSkinMarkName) => void;
   // After the server saved a move made by a drag (not one made by move_point_to).
@@ -64,6 +82,10 @@ export type ModelPointsPane = {
   show_side_view: () => void;
 };
 
+// What a drag moves: a point of the template document, or the man's half of an added mark.
+type DraggedPoint = { kind: "model point"; vertex_name: BodyLandmarkName } | { kind: "added mark"; mark_name: string };
+type SelectedPoint = { point: DraggedPoint; position: V3; is_on_midline: boolean };
+
 // One picture of a point: the point itself or its mirror image, and whether a bone hides it.
 type ShownPoint = { vertex_name: BodyLandmarkName; world_position: V3; is_mirror_image: boolean; is_hidden: boolean };
 
@@ -80,6 +102,9 @@ const NAME_COLORS = { name_color: "#ff8c1a", selected_name_color: "#ff3df0" };
 const SKIN_COLOR = v3(0.9, 0.66, 0.58);
 const SKIN_SPOT_STYLE = "#2563eb"; // as the skin marks on the drawing
 const SKIN_SPOT_RADIUS_PIXELS = 9;
+export const ADDED_MARK_STYLE = "#9333ea"; // on the drawing and on the man
+const ADDED_MIRROR_IMAGE_STYLE = "rgba(147, 51, 234, 0.45)";
+const ADDED_POINT_RADIUS_PIXELS = 6;
 const POINT_RADIUS = 0.012; // meters
 const SELECTED_POINT_RADIUS = 0.016;
 // A point this close behind the bone surface in front of it still counts as on it (the
@@ -92,11 +117,11 @@ const SKIN_SPOT_REACH: TapReach = { radius_pixels: SKIN_SPOT_RADIUS_PIXELS + 2, 
 
 export function start_model_points_pane(container: HTMLElement, options: ModelPointsPaneOptions): ModelPointsPane {
   let template_document: TabletDocument | null = null;
-  // The bones' triangle corners, three per triangle, for the test of which points they hide.
-  let bone_corner_positions: V3[] = [];
+  // For the test of which points the bones hide, and for a tap that adds a mark.
+  let bones: ManSurface = { corner_positions: [], triangle_parts: [] };
   // Saves run one after another, so an older one never lands after a newer one.
   let save_queue: Promise<void> = Promise.resolve();
-  let drag: (ModelPointDrag & { vertex_name: BodyLandmarkName; has_moved: boolean }) | null = null;
+  let drag: (ModelPointDrag & { point: DraggedPoint; has_moved: boolean }) | null = null;
 
   const bone_canvas = container.appendChild(document.createElement("canvas"));
   const point_canvas = container.appendChild(document.createElement("canvas"));
@@ -165,7 +190,7 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
       shown.push({ vertex_name, world_position, is_mirror_image: false });
       if (!point_is_on_midline(vertex_name)) shown.push({ vertex_name, world_position: mirrored_across_midline(world_position), is_mirror_image: true });
     }
-    const hidden_flags = triangles_hide_points(bone_corner_positions, shown.map((point) => point.world_position), camera, matrix, ON_SURFACE_TOLERANCE);
+    const hidden_flags = triangles_hide_points(bones.corner_positions, shown.map((point) => point.world_position), camera, matrix, ON_SURFACE_TOLERANCE);
     return shown.map((point, index) => ({ ...point, is_hidden: hidden_flags[index] }));
   }
 
@@ -194,8 +219,8 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
     const skin_spots = options.skin_spots();
     const skin_opacity = options.skin_opacity();
     if (skin_spots === null || skin_opacity === 0) return;
-    if (skin_mesh_corner_positions !== skin_spots.surface_corner_positions || skin_mesh_opacity !== skin_opacity) {
-      skin_mesh_corner_positions = skin_spots.surface_corner_positions;
+    if (skin_mesh_corner_positions !== skin_spots.surface.corner_positions || skin_mesh_opacity !== skin_opacity) {
+      skin_mesh_corner_positions = skin_spots.surface.corner_positions;
       skin_mesh_opacity = skin_opacity;
       set_translucent_mesh(skin_mesh, mesh_vertices_of([skin_mesh_corner_positions], SKIN_COLOR, skin_opacity));
     }
@@ -225,6 +250,24 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
     context.textBaseline = "alphabetic";
   }
 
+  function draw_added_points(context: CanvasRenderingContext2D, project: (world: V3) => V2): void {
+    const fill_dot = (screen: V2, style: string): void => {
+      context.beginPath();
+      context.arc(screen.x, screen.y, ADDED_POINT_RADIUS_PIXELS, 0, 2 * Math.PI);
+      context.fillStyle = style;
+      context.fill();
+    };
+    for (const point of options.added_points()) {
+      if (!point.is_on_midline) fill_dot(project(mirrored_across_midline(point.world_position)), ADDED_MIRROR_IMAGE_STYLE);
+      const screen = project(point.world_position);
+      fill_dot(screen, point.is_selected ? NAME_COLORS.selected_name_color : ADDED_MARK_STYLE);
+      context.strokeStyle = "#ffffff";
+      context.lineWidth = 1.5;
+      context.stroke(); // round the point itself only, not its mirror image
+      if (point.is_selected) draw_point_name(context, point.mark_name, screen, point.is_selected, NAME_COLORS);
+    }
+  }
+
   // A ring where a bone hides a point, so a point inside a bone can still be found; the names
   // beside the points not hidden, and the selected point's always.
   function draw_overlay(matrix: Mat4, points: ShownPoint[]): void {
@@ -238,6 +281,7 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
     context.setTransform(device_pixel_ratio, 0, 0, device_pixel_ratio, 0, 0);
     const project = project_to_pane(matrix);
     draw_skin_spots(context, project);
+    draw_added_points(context, project);
     const selected_name = options.selected_point_name();
     for (const point of points) {
       if (point.is_mirror_image) continue;
@@ -264,20 +308,38 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
 
   // ---- editing
 
-  // The skin spot under a tap (they are drawn on top of everything), else the point: among
-  // the points a bone does not hide, else (a point inside a bone, drawn as a ring) among all
-  // of them.
+  function give_page_the_man_point_under_tap(tap_point: V2): void {
+    const skin_spots = options.skin_spots();
+    let drawn_skin: ManSurface | null = null;
+    if (skin_spots !== null && options.skin_opacity() > 0) drawn_skin = skin_spots.surface;
+    const ray = camera_orthographic_pen_ray(camera, tap_point, point_canvas.clientWidth, point_canvas.clientHeight);
+    const is_nearer_to_front_view = Math.abs(Math.cos(camera.yaw)) >= Math.abs(Math.sin(camera.yaw));
+    options.on_man_tapped_while_adding(tapped_man_point(ray, drawn_skin, bones), is_nearer_to_front_view);
+  }
+
+  // The added point or skin spot under a tap (they are drawn on top of everything), else the
+  // point: among the points a bone does not hide, else (a point inside a bone, drawn as a ring)
+  // among all of them.
   function tap(tap_point: V2): void {
+    if (options.is_adding_mark()) {
+      give_page_the_man_point_under_tap(tap_point);
+      return;
+    }
     const matrix = view_projection();
     const project = project_to_pane(matrix);
     const is_not_hidden = (): boolean => false;
-    const skin_spots = options.skin_spots();
-    if (skin_spots !== null) {
-      const tapped_spot = candidate_under_tap(skin_spots.spots, tap_point, project, is_not_hidden, SKIN_SPOT_REACH);
-      if (tapped_spot !== null) {
-        options.on_skin_spot_selected(tapped_spot.mark_name);
-        return;
-      }
+    const added_dots = options.added_points().map((point) => ({
+      world_position: point.world_position,
+      select: () => options.on_added_point_selected(point.mark_name),
+    }));
+    const skin_dots = (options.skin_spots()?.spots ?? []).map((spot) => ({
+      world_position: spot.world_position,
+      select: () => options.on_skin_spot_selected(spot.mark_name),
+    }));
+    const tapped_dot = candidate_under_tap([...added_dots, ...skin_dots], tap_point, project, is_not_hidden, SKIN_SPOT_REACH);
+    if (tapped_dot !== null) {
+      tapped_dot.select();
+      return;
     }
     const points = shown_points(matrix).filter((point) => !point.is_mirror_image);
     const visible_points = points.filter((point) => !point.is_hidden);
@@ -335,22 +397,38 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
     return { x: event.clientX - rectangle.left, y: event.clientY - rectangle.top };
   }
 
+  function selected_point(): SelectedPoint | null {
+    const added_point = options.added_points().find((point) => point.is_selected);
+    if (added_point !== undefined) {
+      return { point: { kind: "added mark", mark_name: added_point.mark_name }, position: added_point.world_position, is_on_midline: added_point.is_on_midline };
+    }
+    const vertex_name = options.selected_point_name();
+    if (template_document === null || vertex_name === null) return null;
+    return { point: { kind: "model point", vertex_name }, position: point_position(vertex_name), is_on_midline: point_is_on_midline(vertex_name) };
+  }
+
   // A left press on the selected point starts its drag; every other press turns the model.
   function claim_press_on_selected_point(event: PointerEvent): boolean {
-    const selected_name = options.selected_point_name();
-    if (event.button !== 0 || template_document === null || selected_name === null) return false;
+    if (event.button !== 0 || options.is_adding_mark()) return false;
+    const selected = selected_point();
+    if (selected === null) return false;
     const pointer = pane_point_of_event(event);
-    const position = point_position(selected_name);
-    const screen = project_to_pane(view_projection())(position);
+    const screen = project_to_pane(view_projection())(selected.position);
     if (Math.hypot(screen.x - pointer.x, screen.y - pointer.y) >= TAP_REACH.radius_pixels) return false;
-    drag = { vertex_name: selected_name, position_at_press: position, pointer_at_press: pointer, is_on_midline: point_is_on_midline(selected_name), has_moved: false };
+    drag = { point: selected.point, position_at_press: selected.position, pointer_at_press: pointer, is_on_midline: selected.is_on_midline, has_moved: false };
     try { point_canvas.setPointerCapture(event.pointerId); } catch { /* throws for synthetic events (scripted tests), as in loomis_girl_plate_views.ts */ }
     return true;
   }
 
   point_canvas.addEventListener("pointermove", (event) => {
     if (drag === null) return;
-    set_point_position(drag.vertex_name, dragged_model_point_position(drag, pane_point_of_event(event), camera, point_canvas.clientHeight));
+    const position = dragged_model_point_position(drag, pane_point_of_event(event), camera, point_canvas.clientHeight);
+    if (drag.point.kind === "added mark") {
+      if (!drag.has_moved) options.on_added_point_drag_started();
+      options.on_added_point_dragged(drag.point.mark_name, position);
+    } else {
+      set_point_position(drag.point.vertex_name, position);
+    }
     drag.has_moved = true;
     draw();
   });
@@ -359,9 +437,14 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
     const ended = drag;
     drag = null;
     if (!ended.has_moved) return;
-    const position = point_position(ended.vertex_name);
-    void save_point(ended.vertex_name, position, ended.position_at_press).then((is_saved) => {
-      if (is_saved) options.on_point_moved(ended.vertex_name, ended.position_at_press);
+    if (ended.point.kind === "added mark") {
+      options.on_added_point_drag_ended();
+      return;
+    }
+    const vertex_name = ended.point.vertex_name;
+    const position = point_position(vertex_name);
+    void save_point(vertex_name, position, ended.position_at_press).then((is_saved) => {
+      if (is_saved) options.on_point_moved(vertex_name, ended.position_at_press);
     });
   };
   point_canvas.addEventListener("pointerup", end_drag);
@@ -401,9 +484,13 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
       return;
     }
     const skeleton_corner_positions = skeleton.triangle_indices.map((index) => skeleton.positions[index]);
-    bone_corner_positions = [...skull.triangle_positions, ...skeleton_corner_positions];
-    if (bone_mesh !== null) set_translucent_mesh(bone_mesh, mesh_vertices_of([bone_corner_positions], BONE_COLOR, 1));
-    console.log(`${options.page_name}: model pane: template ${options.template_document_name}, bones loaded (${bone_corner_positions.length / 3} triangles)`);
+    const skull_parts = new Array<ManPart>(skull.triangle_positions.length / 3).fill("head");
+    bones = {
+      corner_positions: [...skull.triangle_positions, ...skeleton_corner_positions],
+      triangle_parts: [...skull_parts, ...skeleton.triangle_object_names.map(man_part_of_bone)],
+    };
+    if (bone_mesh !== null) set_translucent_mesh(bone_mesh, mesh_vertices_of([bones.corner_positions], BONE_COLOR, 1));
+    console.log(`${options.page_name}: model pane: template ${options.template_document_name}, bones loaded (${bones.triangle_parts.length} triangles)`);
     const draw_start = performance.now();
     draw();
     console.log(`${options.page_name}: model pane: one draw with the bones took ${(performance.now() - draw_start).toFixed(1)} ms`);

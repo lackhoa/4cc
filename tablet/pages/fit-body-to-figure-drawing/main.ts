@@ -4,7 +4,8 @@
 // The drawing's views show no 3D model: they only place marks. try-body-fit fits the man to them.
 // A mark of the list `page_marks` below is a body mark (one per BODY_LANDMARK_NAMES), a frame
 // mark (head top and chin per view, the side ear canal) or a skin mark (where the drawn
-// edge of the body is, in one view); the front midline is the views' midline handle.
+// edge of the body is, in one view) or a mark the owner added ("add landmark", then a tap on the
+// man in the model pane); the front midline is the views' midline handle.
 // "fitted trunk" draws the man's trunk, fitted under the character's head by these marks, over
 // both views, and "write fitted-body-trial" writes the whole fitted character (fitted_trunk.ts).
 // Every drag is saved to fit-landmarks/figure-drawing-body.json when it ends; nothing is
@@ -14,10 +15,12 @@
 // document, on his unwarped bones, in one view that turns; a tap selects a point (and its
 // mark), a drag of the selected point saves that one point into documents/<template>.json.
 // Undo covers both kinds of edit; "reset" resets the drawing's marks only.
-// "remove" takes the selected body landmark out of the fit (plan-body-landmarks.md Q14,
-// src/fit_landmark_editing.ts): its marks leave both views, its table row is greyed with an
-// "add back" button that puts its mark at the starting place; its model point stays. A tap
-// on a table row selects that mark.
+// "remove" takes the selected body landmark or skin mark out of the fit (plan-body-landmarks.md
+// Q14, src/fit_landmark_editing.ts): its marks leave both views, its table row is greyed with an
+// "add back" button that puts its mark at the starting place; its model point stays. An added
+// mark is deleted. A tap on a table row selects that mark.
+// Both halves of an added mark are in the marks file, its point on the man too: adding or
+// moving one never writes the man's document.
 // "show how the marks were turned" (turned_marks.ts) plays, on both views of the drawing,
 // how the fit's pose turns each limb segment about its joint to the man's direction, and then
 // keeps the turned marks shown until it is pressed again or a mark or model point is edited.
@@ -27,15 +30,21 @@
 import "../../pages.css";
 import { body_landmark_is_turned_limb_point } from "../../src/body_fit";
 import { BODY_LANDMARK_NAMES, BodyLandmarkName } from "../../src/body_landmarks";
-import { add_body_mark_back, remove_body_mark } from "../../src/fit_landmark_editing";
-import { FittedTrunk, create_fitted_trunk } from "./fitted_trunk";
-import { LabelledSkinSpots, start_model_points_pane } from "./model_points_pane";
 import {
-  FIGURE_DRAWING_IMAGE, FIGURE_DRAWING_MARKS_NAME, FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, FigureSkinMark, body_landmark_is_on_midline,
+  add_body_mark_back, add_skin_mark_back, attach_landmark_adding_switch, attach_landmark_name_field, first_free_landmark_name,
+  remove_body_mark, remove_skin_mark, update_add_landmark_button, update_landmark_name_field,
+} from "../../src/fit_landmark_editing";
+import { FittedTrunk, create_fitted_trunk } from "./fitted_trunk";
+import { TappedManPoint } from "./man_tap";
+import { ADDED_MARK_STYLE, AddedPoint, LabelledSkinSpots, start_model_points_pane } from "./model_points_pane";
+import {
+  FIGURE_DRAWING_IMAGE, FIGURE_DRAWING_MARKS_NAME, FigureAddedMark, FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, FigureMarkPlace,
+  FigureSkinMark, FigureSkinMarkName, added_mark_is_on_midline, added_mark_man_position, body_landmark_is_on_midline,
   body_mark_is_drawn_in_view, body_mark_is_front_only, body_mark_is_removed, body_mark_is_side_only, body_mark_world_position, fetch_figure_drawing_marks_file, figure_drawing_frame, figure_height_world, front_pixel_of_world, front_row_of_world_y,
-  loomis_chin_bottom_row_pixels, move_skin_marks_to_their_own_field, skin_marks_of_marks_file, side_pixel_of_world, starting_figure_drawing_marks_file, world_y_of_front_row,
+  loomis_chin_bottom_row_pixels, mark_place_pixels_of_world, move_skin_marks_to_their_own_field, skin_marks_of_marks_file, side_pixel_of_world, starting_figure_drawing_marks_file, world_y_of_front_row,
 } from "../../src/figure_drawing_frame";
 import { empty_document } from "../../src/document";
+import { thin_plate_warp_point } from "../../src/landmark_fit";
 import { LOOMIS_GIRL_FIT_LANDMARKS_NAME, fetch_fit_landmarks_file, save_fit_landmarks_file } from "../../src/loomis_girl_plate";
 import { PlateLandmark, PlateMark, PlateViewsAdapter, PlateViewsLayout, start_plate_views } from "../../src/loomis_girl_plate_views";
 import { V2, V3, v3 } from "../../src/math";
@@ -73,11 +82,15 @@ const FRAME_MARK_NAMES: readonly FrameMarkName[] = ["front head top", "front chi
 const SKIN_MARK_STYLE = "#2563eb";
 
 // The marks in the views' order: the body marks in BODY_LANDMARK_NAMES order, then the frame
-// marks, then the skin marks in the file's order.
+// marks, then the skin marks in the file's order, then the added marks in the file's order
+// (last, so adding or deleting one leaves every other kind's index as it was).
 type PageMark =
   | { kind: "body"; body_mark_index: number }
   | { kind: "frame"; frame_mark_name: FrameMarkName }
-  | { kind: "skin"; skin_mark_index: number };
+  | { kind: "skin"; skin_mark_index: number }
+  | { kind: "added"; added_mark_index: number };
+// The two kinds with a place in both views, the body marks and the added marks.
+type MarkInBothViews = { place: FigureMarkPlace; is_on_midline: boolean };
 
 // The file as the server had it when the page loaded (or the starting marks); null = not
 // loaded yet: the page shows no marks and saves nothing.
@@ -91,11 +104,15 @@ let selected_mark_index: number | null = null;
 let loomis_chin_row_pixels: number | null = null;
 let failure_message = "";
 let save_message = "";
+let adding_message = ""; // why the last tap added nothing, or why a name was refused
 let model_message = ""; // the model pane's last load or save message
 // Saves run one after another, so an older one never lands after a newer one.
 let save_queue: Promise<void> = Promise.resolve();
 
 const fit_status = document.getElementById("fit_status")!;
+const mark_adding = { is_adding_landmark: false }; // "add landmark" is armed
+const add_mark_button = document.getElementById("add_landmark_button") as HTMLButtonElement;
+const mark_name_field = document.getElementById("landmark_name_field") as HTMLInputElement;
 const remove_mark_button = document.getElementById("remove_mark_button") as HTMLButtonElement;
 
 function page_marks_of_file(file: FigureDrawingMarksFile): PageMark[] {
@@ -106,13 +123,38 @@ function page_marks_of_file(file: FigureDrawingMarksFile): PageMark[] {
   });
   const frame_marks: PageMark[] = FRAME_MARK_NAMES.map((frame_mark_name) => ({ kind: "frame", frame_mark_name }));
   const skin_marks: PageMark[] = skin_marks_of_marks_file(file).map((_mark, skin_mark_index) => ({ kind: "skin", skin_mark_index }));
-  return [...body_marks, ...frame_marks, ...skin_marks];
+  const added_marks: PageMark[] = (file.added_marks ?? []).map((_mark, added_mark_index) => ({ kind: "added", added_mark_index }));
+  return [...body_marks, ...frame_marks, ...skin_marks, ...added_marks];
+}
+
+function added_mark_at(file: FigureDrawingMarksFile, added_mark_index: number): FigureAddedMark {
+  return file.added_marks![added_mark_index];
 }
 
 function page_mark_name(file: FigureDrawingMarksFile, page_mark: PageMark): string {
   if (page_mark.kind === "frame") return page_mark.frame_mark_name;
   if (page_mark.kind === "skin") return `${page_mark.skin_mark_index + 1} ${skin_marks_of_marks_file(file)[page_mark.skin_mark_index].name}`;
+  if (page_mark.kind === "added") return added_mark_at(file, page_mark.added_mark_index).name;
   return file.body_marks[page_mark.body_mark_index].name;
+}
+
+// null = a frame mark or a skin mark.
+function mark_in_both_views(file: FigureDrawingMarksFile, page_mark: PageMark): MarkInBothViews | null {
+  if (page_mark.kind === "body") {
+    const body_mark = file.body_marks[page_mark.body_mark_index];
+    return { place: body_mark, is_on_midline: body_landmark_is_on_midline(body_mark.name) };
+  }
+  if (page_mark.kind === "added") {
+    const added_mark = added_mark_at(file, page_mark.added_mark_index);
+    return { place: added_mark, is_on_midline: added_mark_is_on_midline(added_mark) };
+  }
+  return null;
+}
+
+function page_mark_is_removed(file: FigureDrawingMarksFile, page_mark: PageMark): boolean {
+  if (page_mark.kind === "body") return body_mark_is_removed(file.body_marks[page_mark.body_mark_index]);
+  if (page_mark.kind === "skin") return skin_marks_of_marks_file(file)[page_mark.skin_mark_index].is_removed === true;
+  return false;
 }
 
 // The frame from the marks as they are now; null until the files are loaded.
@@ -127,23 +169,22 @@ function side_row_offset_pixels(file: FigureDrawingMarksFile): number {
   return file.frame_marks.side_chin_row_pixels - file.frame_marks.front_chin_row_pixels;
 }
 
-// A removed mark is drawn in neither view; a "front only" mark not in the side view, a "side
-// only" one not in the front view.
-function body_mark_pixels(file: FigureDrawingMarksFile, mark: FigureBodyMark, is_front_view: boolean, landmark_index: number): PlateMark[] {
+// A "front only" mark is not drawn in the side view, a "side only" one not in the front view.
+function pixels_of_mark_in_both_views(file: FigureDrawingMarksFile, mark: MarkInBothViews, is_front_view: boolean, landmark_index: number): PlateMark[] {
   const frame_marks = file.frame_marks;
-  if (body_mark_is_removed(mark)) return [];
-  if (!body_mark_is_drawn_in_view(mark, is_front_view)) return [];
+  const place = mark.place;
+  if (!body_mark_is_drawn_in_view(place, is_front_view)) return [];
   if (!is_front_view) {
-    return [{ landmark_index, side_sign: 1, image_pixel: { x: mark.side_column_pixels, y: mark.row_pixels + side_row_offset_pixels(file) } }];
+    return [{ landmark_index, side_sign: 1, image_pixel: { x: place.side_column_pixels, y: place.row_pixels + side_row_offset_pixels(file) } }];
   }
-  if (body_landmark_is_on_midline(mark.name)) {
-    return [{ landmark_index, side_sign: 1, image_pixel: { x: frame_marks.front_midline_column_pixels, y: mark.row_pixels } }];
+  if (mark.is_on_midline) {
+    return [{ landmark_index, side_sign: 1, image_pixel: { x: frame_marks.front_midline_column_pixels, y: place.row_pixels } }];
   }
   // x >= 0 (the figure's left) is the right of the picture.
   return [1, -1].map((side_sign) => ({
     landmark_index,
     side_sign,
-    image_pixel: { x: frame_marks.front_midline_column_pixels + side_sign * mark.front_half_width_pixels, y: mark.row_pixels },
+    image_pixel: { x: frame_marks.front_midline_column_pixels + side_sign * place.front_half_width_pixels, y: place.row_pixels },
   }));
 }
 
@@ -167,24 +208,26 @@ function skin_mark_pixel(file: FigureDrawingMarksFile, mark: FigureSkinMark, is_
   return { x: mark.column_pixels, y: mark.row_pixels + side_row_offset_pixels(file) };
 }
 
+// A removed mark is drawn in neither view.
 function marks_of_landmark(is_front_view: boolean, landmark_index: number): PlateMark[] {
   if (marks_file === null) return [];
   const page_mark = page_marks[landmark_index];
-  if (page_mark.kind === "body") return body_mark_pixels(marks_file, marks_file.body_marks[page_mark.body_mark_index], is_front_view, landmark_index);
-  let image_pixel: V2 | null;
+  if (page_mark_is_removed(marks_file, page_mark)) return [];
+  const both_views_mark = mark_in_both_views(marks_file, page_mark);
+  if (both_views_mark !== null) return pixels_of_mark_in_both_views(marks_file, both_views_mark, is_front_view, landmark_index);
+  let image_pixel: V2 | null = null;
   if (page_mark.kind === "skin") image_pixel = skin_mark_pixel(marks_file, skin_marks_of_marks_file(marks_file)[page_mark.skin_mark_index], is_front_view);
-  else image_pixel = frame_mark_pixel(marks_file, page_mark.frame_mark_name, is_front_view);
+  if (page_mark.kind === "frame") image_pixel = frame_mark_pixel(marks_file, page_mark.frame_mark_name, is_front_view);
   if (image_pixel === null) return [];
   return [{ landmark_index, side_sign: 1, image_pixel }];
 }
 
 function mark_is_read_from_view(is_front_view: boolean, landmark_index: number): boolean {
   if (marks_file === null) return false;
-  const page_mark = page_marks[landmark_index];
-  if (page_mark.kind !== "body") return true;
-  const body_mark = marks_file.body_marks[page_mark.body_mark_index];
-  if (is_front_view) return body_mark.read_from_front;
-  return body_mark.read_from_side;
+  const both_views_mark = mark_in_both_views(marks_file, page_marks[landmark_index]);
+  if (both_views_mark === null) return true;
+  if (is_front_view) return both_views_mark.place.read_from_front;
+  return both_views_mark.place.read_from_side;
 }
 
 // Whole pixels: the marks are read off a drawing.
@@ -194,15 +237,16 @@ function move_mark_to(is_front_view: boolean, mark: PlateMark): void {
   const row = Math.round(mark.image_pixel.y);
   const frame_marks = marks_file.frame_marks;
   const page_mark = page_marks[mark.landmark_index];
-  if (page_mark.kind === "body") {
-    const body_mark = marks_file.body_marks[page_mark.body_mark_index];
+  const both_views_mark = mark_in_both_views(marks_file, page_mark);
+  if (both_views_mark !== null) {
+    const place = both_views_mark.place;
     if (!is_front_view) {
-      body_mark.side_column_pixels = column;
-      body_mark.row_pixels = row - side_row_offset_pixels(marks_file);
+      place.side_column_pixels = column;
+      place.row_pixels = row - side_row_offset_pixels(marks_file);
       return;
     }
-    body_mark.row_pixels = row;
-    if (!body_landmark_is_on_midline(body_mark.name)) body_mark.front_half_width_pixels = Math.max(0, (column - frame_marks.front_midline_column_pixels) * mark.side_sign);
+    place.row_pixels = row;
+    if (!both_views_mark.is_on_midline) place.front_half_width_pixels =Math.max(0, (column - frame_marks.front_midline_column_pixels) * mark.side_sign);
     return;
   }
   if (page_mark.kind === "skin") {
@@ -211,6 +255,7 @@ function move_mark_to(is_front_view: boolean, mark: PlateMark): void {
     skin_mark.row_pixels = is_front_view ? row : row - side_row_offset_pixels(marks_file);
     return;
   }
+  if (page_mark.kind !== "frame") return;
   const frame_mark_name = page_mark.frame_mark_name;
   if (frame_mark_name === "front head top") frame_marks.front_head_top_row_pixels = row;
   else if (frame_mark_name === "front chin bottom") frame_marks.front_chin_row_pixels = row;
@@ -252,6 +297,7 @@ function plate_landmark_of_page_mark(file: FigureDrawingMarksFile, page_mark: Pa
     landmark.mark_style = SKIN_MARK_STYLE;
     landmark.label_always_shown = String(page_mark.skin_mark_index + 1);
   }
+  if (page_mark.kind === "added") landmark.mark_style = ADDED_MARK_STYLE;
   return landmark;
 }
 
@@ -447,6 +493,7 @@ function save_marks_file(): void {
 
 function marks_edited(): void {
   end_turned_marks_display();
+  adding_message = "";
   save_marks_file();
   update_everything();
   fitted_trunk.marks_changed();
@@ -468,38 +515,175 @@ function undo_mark_edit(): void {
     return;
   }
   if (marks_file === null) return;
-  marks_file = previous.file;
-  page_marks = page_marks_of_file(marks_file);
+  replace_marks_file(previous.file);
   marks_edited();
 }
 
 function reset_marks(): void {
   if (marks_file === null) return;
   remember_for_undo();
-  marks_file = starting_figure_drawing_marks_file();
-  page_marks = page_marks_of_file(marks_file);
+  replace_marks_file(starting_figure_drawing_marks_file());
   marks_edited();
 }
 
-// The selected body mark, null when nothing or a frame mark is selected.
+// NOTE: with more or fewer added marks in the new file, the index of a selected added mark may
+// be another mark's, or no mark's.
+function replace_marks_file(file: FigureDrawingMarksFile): void {
+  const new_page_marks = page_marks_of_file(file);
+  if (selected_added_mark() !== null && new_page_marks.length !== page_marks.length) selected_mark_index = null;
+  marks_file = file;
+  page_marks = new_page_marks;
+}
+
+// NOTE: the name field is left first: a name still being typed belongs to the mark selected
+// until now.
+function select_mark(mark_index: number | null): void {
+  mark_name_field.blur();
+  selected_mark_index = mark_index;
+  update_everything();
+}
+
+function selected_page_mark(): PageMark | null {
+  if (selected_mark_index === null) return null;
+  return page_marks[selected_mark_index];
+}
+
+// The selected body mark, null when nothing or another kind of mark is selected.
 function selected_body_mark(): FigureBodyMark | null {
-  if (selected_mark_index === null || marks_file === null) return null;
-  const page_mark = page_marks[selected_mark_index];
-  if (page_mark.kind !== "body") return null;
+  const page_mark = selected_page_mark();
+  if (marks_file === null || page_mark === null || page_mark.kind !== "body") return null;
   return marks_file.body_marks[page_mark.body_mark_index];
 }
 
+function selected_added_mark(): FigureAddedMark | null {
+  const page_mark = selected_page_mark();
+  if (marks_file === null || page_mark === null || page_mark.kind !== "added") return null;
+  return added_mark_at(marks_file, page_mark.added_mark_index);
+}
+
+// Not a frame mark, and not one that is removed already.
+function selected_mark_can_be_removed(): boolean {
+  const page_mark = selected_page_mark();
+  if (marks_file === null || page_mark === null || page_mark.kind === "frame") return false;
+  return !page_mark_is_removed(marks_file, page_mark);
+}
+
 function remove_selected_mark(): void {
-  const body_mark = selected_body_mark();
-  if (body_mark === null || body_mark_is_removed(body_mark)) return;
-  remove_body_mark(marks_file!, body_mark.name, remember_for_undo);
+  const page_mark = selected_page_mark();
+  if (marks_file === null || page_mark === null || !selected_mark_can_be_removed()) return;
+  if (page_mark.kind === "body") remove_body_mark(marks_file, marks_file.body_marks[page_mark.body_mark_index].name, remember_for_undo);
+  if (page_mark.kind === "skin") remove_skin_mark(marks_file, skin_marks_of_marks_file(marks_file)[page_mark.skin_mark_index].name, remember_for_undo);
+  if (page_mark.kind === "added") delete_added_mark(marks_file, page_mark.added_mark_index);
   marks_edited();
 }
 
-function add_mark_back(name: BodyLandmarkName): void {
+function add_removed_body_mark_back(name: BodyLandmarkName): void {
   if (marks_file === null) return;
   add_body_mark_back(marks_file, name, remember_for_undo);
   marks_edited();
+}
+
+function add_removed_skin_mark_back(name: FigureSkinMarkName): void {
+  if (marks_file === null) return;
+  add_skin_mark_back(marks_file, name, remember_for_undo);
+  marks_edited();
+}
+
+// ---- the added marks ------------------------------------------------------------------------
+
+function delete_added_mark(file: FigureDrawingMarksFile, added_mark_index: number): void {
+  remember_for_undo();
+  console.log(`${PAGE_NAME}: added mark "${added_mark_at(file, added_mark_index).name}" deleted`);
+  file.added_marks!.splice(added_mark_index, 1);
+  selected_mark_index = null;
+  page_marks = page_marks_of_file(file);
+}
+
+// A skin mark's name is taken with and without the number the page shows before it.
+function taken_mark_names(file: FigureDrawingMarksFile): Set<string> {
+  const shown_names = page_marks.map((page_mark) => page_mark_name(file, page_mark));
+  const skin_mark_names = skin_marks_of_marks_file(file).map((mark) => mark.name);
+  return new Set([...shown_names, ...skin_mark_names]);
+}
+
+// Why a mark cannot be added at a tapped place; null = it can.
+function reason_not_to_add_at(tapped: TappedManPoint | null): string | null {
+  if (tapped === null) return "the tap met neither the man's skin nor a bone";
+  if (tapped.part === "limb") return "that is an arm or a leg; a mark can be added on the trunk only";
+  if (tapped.part === "head") return "that is the skull, which this fit does not move; a mark can be added on the trunk only";
+  if (fitted_trunk.fit() === null) return "a new mark starts where the fit puts its point: \"fitted trunk\" must be ticked and the fit must work";
+  return null;
+}
+
+// Its place on the drawing is where the fit puts the point now, so the new mark moves nothing
+// until it is dragged. After a refused tap, adding stays armed for another one.
+function add_mark_at_tapped_place(tapped: TappedManPoint | null, is_nearer_to_front_view: boolean): void {
+  const refusal = reason_not_to_add_at(tapped);
+  const fit = fitted_trunk.fit();
+  if (refusal !== null) {
+    adding_message = `nothing added: ${refusal}`;
+    console.log(`${PAGE_NAME}: ${adding_message}`);
+    update_status();
+    return;
+  }
+  if (marks_file === null || tapped === null || fit === null) return;
+  const man_position = added_mark_man_position(tapped.position);
+  const is_on_bone = tapped.surface === "bone";
+  const added_mark: FigureAddedMark = {
+    name: first_free_landmark_name(taken_mark_names(marks_file), (marks_file.added_marks ?? []).length),
+    man_position,
+    surface: tapped.surface,
+    ...mark_place_pixels_of_world(fit.frame, thin_plate_warp_point(fit.trunk_fit.warp, man_position)),
+    read_from_front: is_on_bone || is_nearer_to_front_view,
+    read_from_side: is_on_bone || !is_nearer_to_front_view,
+  };
+  remember_for_undo();
+  marks_file.added_marks = [...(marks_file.added_marks ?? []), added_mark];
+  page_marks = page_marks_of_file(marks_file);
+  selected_mark_index = page_marks.length - 1;
+  mark_adding.is_adding_landmark = false;
+  console.log(`${PAGE_NAME}: added mark "${added_mark.name}"`, added_mark);
+  marks_edited();
+}
+
+function rename_selected_mark(typed_name: string): void {
+  const added_mark = selected_added_mark();
+  if (marks_file === null || added_mark === null) return;
+  const name = typed_name.trim();
+  if (name === "" || name === added_mark.name) {
+    mark_name_field.value = added_mark.name;
+    return;
+  }
+  if (taken_mark_names(marks_file).has(name)) {
+    adding_message = `not renamed: there is a mark named "${name}" already`;
+    mark_name_field.value = added_mark.name;
+    update_status();
+    return;
+  }
+  remember_for_undo();
+  added_mark.name = name;
+  marks_edited();
+}
+
+function added_points_on_man(): AddedPoint[] {
+  const selected_mark = selected_added_mark();
+  return (marks_file?.added_marks ?? []).map((mark) => ({
+    mark_name: mark.name,
+    world_position: mark.man_position,
+    is_on_midline: added_mark_is_on_midline(mark),
+    is_selected: mark === selected_mark,
+  }));
+}
+
+function select_added_mark(mark_name: string): void {
+  if (marks_file === null) return;
+  const file = marks_file;
+  select_mark(page_marks.findIndex((page_mark) => page_mark.kind === "added" && added_mark_at(file, page_mark.added_mark_index).name === mark_name));
+}
+
+function move_added_mark_on_man(mark_name: string, position: V3): void {
+  const added_mark = marks_file!.added_marks!.find((mark) => mark.name === mark_name)!;
+  added_mark.man_position = added_mark_man_position(position);
 }
 
 const plate_views = start_plate_views(
@@ -511,10 +695,7 @@ const plate_views = start_plate_views(
     on_drag_started: remember_for_undo,
     on_dragged: update_everything,
     on_drag_ended: marks_edited,
-    on_landmark_selected: (landmark_index) => {
-      selected_mark_index = landmark_index;
-      update_everything();
-    },
+    on_landmark_selected: select_mark,
     landmark_adding_on_views: null,
   },
 );
@@ -533,13 +714,13 @@ function labelled_skin_spots(): LabelledSkinSpots | null {
   const spots_on_man = fitted_trunk.skin_spots_on_man();
   if (spots_on_man === null || marks_file === null) return null;
   const skin_marks = skin_marks_of_marks_file(marks_file);
-  const selected_mark = selected_mark_index === null ? null : page_marks[selected_mark_index];
+  const selected_mark = selected_page_mark();
   const spots = spots_on_man.spots.map((spot) => {
     const skin_mark_index = skin_marks.findIndex((mark) => mark.name === spot.mark_name);
     const is_selected = selected_mark !== null && selected_mark.kind === "skin" && selected_mark.skin_mark_index === skin_mark_index;
     return { mark_name: spot.mark_name, label: String(skin_mark_index + 1), world_position: spot.world_position, is_selected };
   });
-  return { spots, surface_corner_positions: spots_on_man.surface_corner_positions };
+  return { spots, surface: spots_on_man.surface };
 }
 
 const model_skin_opacity_slider = document.getElementById("model_skin_opacity") as HTMLInputElement;
@@ -553,14 +734,19 @@ const model_points_pane = start_model_points_pane(document.getElementById("model
   on_skin_spot_selected: (mark_name) => {
     if (marks_file === null) return;
     const skin_mark_index = skin_marks_of_marks_file(marks_file).findIndex((mark) => mark.name === mark_name);
-    selected_mark_index = page_marks.findIndex((page_mark) => page_mark.kind === "skin" && page_mark.skin_mark_index === skin_mark_index);
-    update_everything();
+    select_mark(page_marks.findIndex((page_mark) => page_mark.kind === "skin" && page_mark.skin_mark_index === skin_mark_index));
   },
+  added_points: added_points_on_man,
+  is_adding_mark: () => mark_adding.is_adding_landmark,
+  on_man_tapped_while_adding: add_mark_at_tapped_place,
+  on_added_point_selected: select_added_mark,
+  on_added_point_drag_started: remember_for_undo,
+  on_added_point_dragged: move_added_mark_on_man,
+  on_added_point_drag_ended: marks_edited,
   on_point_selected: (vertex_name) => {
     if (marks_file === null) return;
     const mark_index = page_marks.findIndex((page_mark) => page_mark.kind === "body" && marks_file!.body_marks[page_mark.body_mark_index].name === vertex_name);
-    if (mark_index >= 0) selected_mark_index = mark_index;
-    update_everything();
+    if (mark_index >= 0) select_mark(mark_index);
   },
   on_point_moved: (vertex_name, position_before) => {
     end_turned_marks_display();
@@ -582,27 +768,27 @@ model_skin_opacity_slider.addEventListener("input", model_points_pane.draw);
 type ReadFrom = "both views" | "front only" | "side only" | "guess";
 const READ_FROM_CHOICES: readonly ReadFrom[] = ["both views", "front only", "side only", "guess"];
 
-function read_from_of_body_mark(mark: FigureBodyMark): ReadFrom {
+function read_from_of_mark_place(mark: FigureMarkPlace): ReadFrom {
   if (mark.read_from_front && mark.read_from_side) return "both views";
   if (mark.read_from_front) return "front only";
   if (mark.read_from_side) return "side only";
   return "guess";
 }
 
-function set_read_from_of_body_mark(mark: FigureBodyMark, read_from: ReadFrom): void {
+function set_read_from_of_mark_place(mark: FigureMarkPlace,read_from: ReadFrom): void {
   mark.read_from_front = read_from === "both views" || read_from === "front only";
   mark.read_from_side = read_from === "both views" || read_from === "side only";
 }
 
-function read_from_select(body_mark: FigureBodyMark): HTMLSelectElement {
+function read_from_select(page_mark: PageMark, place: FigureMarkPlace): HTMLSelectElement {
   const select = document.createElement("select");
   for (const choice of READ_FROM_CHOICES) select.appendChild(new Option(choice, choice));
-  select.value = read_from_of_body_mark(body_mark);
+  select.value = read_from_of_mark_place(place);
   select.addEventListener("change", () => {
     remember_for_undo();
-    // The undo copy is taken; the mark is found again by name in the file as it is now.
-    const current_mark = marks_file!.body_marks.find((mark) => mark.name === body_mark.name)!;
-    set_read_from_of_body_mark(current_mark, select.value as ReadFrom);
+    // The undo copy is taken; the mark is found again in the file as it is now.
+    const current_mark = mark_in_both_views(marks_file!, page_mark)!;
+    set_read_from_of_mark_place(current_mark.place, select.value as ReadFrom);
     marks_edited();
   });
   return select;
@@ -620,45 +806,59 @@ function update_mark_table(): void {
     // on its drop-down or button, which redrawing the table would close.
     row.addEventListener("click", (event) => {
       if ((event.target as HTMLElement).closest("select, button") !== null) return;
-      selected_mark_index = mark_index;
-      update_everything();
+      select_mark(mark_index);
     });
     const add_cell = (text: string): HTMLTableCellElement => {
       const cell = row.appendChild(document.createElement("td"));
       cell.textContent = text;
       return cell;
     };
-    if (page_mark.kind === "body" && body_mark_is_removed(marks_file!.body_marks[page_mark.body_mark_index])) {
-      const body_mark = marks_file!.body_marks[page_mark.body_mark_index];
+    // NOTE: shown in whole pixels: an added mark starts where the fit puts it, between two.
+    const add_cells_of_mark_in_both_views = (mark: MarkInBothViews): void => {
+      const place = mark.place;
+      add_cell(page_mark_name(marks_file!, page_mark));
+      // A one-view mark's other coordinate comes from the man: its kept pixel number is unused.
+      let half_width_text = String(Math.round(place.front_half_width_pixels));
+      if (body_mark_is_side_only(place)) half_width_text = "from the man";
+      if (mark.is_on_midline) half_width_text = "midline";
+      let side_column_text = String(Math.round(place.side_column_pixels));
+      if (body_mark_is_front_only(place)) side_column_text = "from the man";
+      add_cell(half_width_text);
+      add_cell(String(Math.round(place.row_pixels)));
+      add_cell(side_column_text);
+      row.appendChild(document.createElement("td")).appendChild(read_from_select(page_mark, place));
+    };
+    const add_cells_of_removed_mark = (on_add_back: () => void): void => {
       row.classList.add("removed");
-      add_cell(body_mark.name);
+      add_cell(page_mark_name(marks_file!, page_mark));
       add_cell("removed");
       add_cell("");
       add_cell("");
       const add_back_button = document.createElement("button");
       add_back_button.textContent = "add back";
       add_back_button.className = "add_back_button";
-      add_back_button.addEventListener("click", () => add_mark_back(body_mark.name));
+      add_back_button.addEventListener("click", on_add_back);
       row.appendChild(document.createElement("td")).appendChild(add_back_button);
-      let removed_note = "removed: the fit leaves it out; \"add back\" puts its mark at the starting place";
+    };
+    let removed_note = "removed: the fit leaves it out; \"add back\" puts its mark at the starting place";
+    const is_removed = page_mark_is_removed(marks_file!, page_mark);
+    if (page_mark.kind === "body" && is_removed) {
+      const body_mark = marks_file!.body_marks[page_mark.body_mark_index];
+      add_cells_of_removed_mark(() => add_removed_body_mark_back(body_mark.name));
       if (body_landmark_is_turned_limb_point(body_mark.name)) {
         removed_note += ". A limb point: the limb segments touching it are not turned or sized by the drawing, they take the man's direction and his length scaled by the figure's height";
       }
       add_cell(removed_note).className = "note";
     } else if (page_mark.kind === "body") {
-      const body_mark = marks_file!.body_marks[page_mark.body_mark_index];
-      add_cell(body_mark.name);
-      // A one-view mark's other coordinate comes from the man: its kept pixel number is unused.
-      let half_width_text = String(body_mark.front_half_width_pixels);
-      if (body_mark_is_side_only(body_mark)) half_width_text = "from the man";
-      if (body_landmark_is_on_midline(body_mark.name)) half_width_text = "midline";
-      let side_column_text = String(body_mark.side_column_pixels);
-      if (body_mark_is_front_only(body_mark)) side_column_text = "from the man";
-      add_cell(half_width_text);
-      add_cell(String(body_mark.row_pixels));
-      add_cell(side_column_text);
-      row.appendChild(document.createElement("td")).appendChild(read_from_select(body_mark));
-      add_cell(body_mark.note).className = "note";
+      add_cells_of_mark_in_both_views(mark_in_both_views(marks_file!, page_mark)!);
+      add_cell(marks_file!.body_marks[page_mark.body_mark_index].note).className = "note";
+    } else if (page_mark.kind === "added") {
+      add_cells_of_mark_in_both_views(mark_in_both_views(marks_file!, page_mark)!);
+      add_cell(`added on the man's ${added_mark_at(marks_file!, page_mark.added_mark_index).surface}`).className = "note";
+    } else if (page_mark.kind === "skin" && is_removed) {
+      const skin_mark = skin_marks_of_marks_file(marks_file!)[page_mark.skin_mark_index];
+      add_cells_of_removed_mark(() => add_removed_skin_mark_back(skin_mark.name));
+      add_cell(removed_note).className = "note";
     } else if (page_mark.kind === "skin") {
       const skin_mark = skin_marks_of_marks_file(marks_file!)[page_mark.skin_mark_index];
       const is_front_mark = skin_mark.view === "front";
@@ -702,18 +902,20 @@ function update_status(): void {
   const messages: string[] = [];
   if (failure_message !== "") messages.push(failure_message);
   else if (marks_file === null) messages.push("loading the marks…");
+  if (adding_message !== "") messages.push(adding_message);
   if (save_message !== "") messages.push(save_message);
   if (model_message !== "") messages.push(model_message);
   if (turned_marks_message !== "") messages.push(turned_marks_message);
   messages.push(...fitted_trunk.messages());
   fit_status.textContent = messages.join(" | ");
-  const selected_name = document.getElementById("selected_mark_name")!;
-  if (selected_mark_index === null || marks_file === null) selected_name.textContent = "no mark selected";
-  else selected_name.textContent = page_mark_name(marks_file, page_marks[selected_mark_index]);
+  const selected_mark = selected_page_mark();
+  let selected_name: string | null = null;
+  if (marks_file !== null && selected_mark !== null) selected_name = page_mark_name(marks_file, selected_mark);
+  update_landmark_name_field(mark_name_field, selected_name, /* can_be_renamed */ selected_added_mark() !== null);
+  update_add_landmark_button(add_mark_button, mark_adding.is_adding_landmark, "tap the man's trunk…");
+  add_mark_button.disabled = marks_file === null;
   (document.getElementById("undo_mark_edit_button") as HTMLButtonElement).disabled = undo_stack.length === 0;
-  // remove acts on a selected body mark that is not removed yet.
-  const body_mark = selected_body_mark();
-  remove_mark_button.disabled = body_mark === null || body_mark_is_removed(body_mark);
+  remove_mark_button.disabled = !selected_mark_can_be_removed();
 }
 
 function update_everything(): void {
@@ -729,6 +931,11 @@ function update_everything(): void {
 document.getElementById("undo_mark_edit_button")!.addEventListener("click", undo_mark_edit);
 document.getElementById("reset_marks_button")!.addEventListener("click", reset_marks);
 remove_mark_button.addEventListener("click", remove_selected_mark);
+attach_landmark_adding_switch(mark_adding, add_mark_button, mark_name_field, () => {
+  adding_message = "";
+  update_status();
+});
+attach_landmark_name_field(mark_name_field, rename_selected_mark);
 turned_marks_button.addEventListener("click", toggle_turned_marks);
 const fitted_trunk_box = document.getElementById("fitted_trunk_visible") as HTMLInputElement;
 fitted_trunk_box.addEventListener("change", () => fitted_trunk.set_shown(fitted_trunk_box.checked));

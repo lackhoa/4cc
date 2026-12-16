@@ -204,6 +204,19 @@ export function camera_pen_ray(camera: OrbitCamera, screen: { x: number; y: numb
   return { origin: camera_eye(camera), direction };
 }
 
+// The same ray for a camera drawn by camera_orthographic_view_projection: along the line of
+// sight, from the plane its eye stands in.
+export function camera_orthographic_pen_ray(camera: OrbitCamera, screen: { x: number; y: number }, viewport_width: number, viewport_height: number): Ray {
+  const units_per_pixel = camera_world_units_per_pixel(camera, viewport_height);
+  const basis = camera_basis(camera);
+  const offset = v3_add(
+    v3_scale(basis.right, (screen.x - viewport_width / 2) * units_per_pixel),
+    v3_scale(basis.up, (viewport_height / 2 - screen.y) * units_per_pixel),
+  );
+  const origin = v3_add(v3_add(camera.pivot, offset), v3_scale(basis.forward, -FAR / 2));
+  return { origin, direction: basis.forward };
+}
+
 // World point -> CSS-pixel screen position; null when behind the camera.
 export function camera_world_to_screen(
   camera: OrbitCamera, world: V3, viewport_width: number, viewport_height: number,
