@@ -606,8 +606,8 @@ function update_frame_text(): void {
   const pit_of_neck = marks_file.body_marks.find((mark) => mark.name === "pit_of_neck" && !body_mark_is_removed(mark));
   const pit_text = pit_of_neck === undefined ? "" : `; pit of the neck at y ${(body_mark_world_position(frame, pit_of_neck).y * MM_PER_METER).toFixed(1)} mm`;
   frame_text.textContent =
-    `frame: figure head ${frame.figure_head_height_pixels} px = Loomis head ${(frame.loomis_head_height_world * MM_PER_METER).toFixed(1)} mm, ` +
-    `${frame.pixels_per_world_unit.toFixed(1)} px per meter; figure ${(height * MM_PER_METER).toFixed(1)} mm = ${(height / frame.loomis_head_height_world).toFixed(2)} heads; ` +
+    `frame: figure head ${frame.figure_head_height_pixels} px = Loomis head ${(frame.head_height_world * MM_PER_METER).toFixed(1)} mm, ` +
+    `${frame.pixels_per_world_unit.toFixed(1)} px per meter; figure ${(height * MM_PER_METER).toFixed(1)} mm = ${(height / frame.head_height_world).toFixed(2)} heads; ` +
     `midline column ${frame.front_midline_column_pixels}, ear canal column ${frame.side_ear_canal_column_pixels}, side rows = front rows + ${frame.side_row_offset_pixels}; ` +
     `y = 0 at front row ${front_row_of_world_y(frame, 0).toFixed(1)}${pit_text}`;
 }

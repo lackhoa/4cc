@@ -272,7 +272,7 @@ function update_numbers(): void {
   let removed_text = "none removed";
   if (removed_names.length > 0) removed_text = `removed: ${removed_names.join(", ")}`;
   const lines = [
-    `frame: ${frame.pixels_per_world_unit.toFixed(1)} drawing pixels per meter (figure head ${frame.figure_head_height_pixels} px = Loomis head ${format_mm(frame.loomis_head_height_world)} mm); figure height ${format_mm(height)} mm = ${(height / frame.loomis_head_height_world).toFixed(2)} heads`,
+    `frame: ${frame.pixels_per_world_unit.toFixed(1)} drawing pixels per meter (figure head ${frame.figure_head_height_pixels} px = Loomis head ${format_mm(frame.head_height_world)} mm); figure height ${format_mm(height)} mm = ${(height / frame.head_height_world).toFixed(2)} heads`,
     `${fit.placed_landmarks.length} landmarks (${fit.placed_landmarks.length - posed.length} head, ${posed.length} body, ${removed_text}); ${pose_rule}`,
     `head vertices (at or above the lowest head landmark, ${head.vertex_count}) against the head-only fit: median ${format_mm(head.median)} mm, largest ${format_mm(head.largest)} mm, ${head.count_over_one_mm} over 1 mm`,
     `midline: ${midline.vertices_at_negative_x} document vertices at x < 0, ${midline.midline_vertices_off_zero} midline vertices off x = 0`,

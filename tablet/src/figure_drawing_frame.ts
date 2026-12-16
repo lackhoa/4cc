@@ -14,6 +14,10 @@
 // the "chin bottom" landmark's row), so the figure's head is the same size as the fitted
 // head. Each view's chin row maps to the Loomis chin's world height.
 //
+// The same marks can be tied to another head (figure_drawing_frame_of_head): its height, its
+// chin's height and the depth of its ear canal take the place of the Loomis girl's. The
+// character's own head gives them in body_onto_head.ts.
+//
 // A body mark keeps one row, read in front-view rows; the side view shows it shifted by
 // the difference of the two views' chin rows.
 // No DOM here: scripts run this under node.
@@ -72,11 +76,29 @@ export function body_mark_is_removed(mark: FigureBodyMark): boolean {
 }
 
 // The file tablet/fit-landmarks/figure-drawing-body.json.
+// A place on the drawn outline of the trunk: the fitted body's outline goes through it in its
+// view (body_outline_marks.ts). Rows are front-view rows in both views, as in FigureBodyMark.
+export type FigureOutlineMarkName =
+  | "shoulder_outer_edge" | "chest_side_under_armpit" | "waist_side" | "hip_side"
+  | "chest_front" | "waist_front" | "belly_front" | "back_at_shoulder_blade" | "back_at_sacrum" | "buttock";
+
+export type FigureOutlineMark = {
+  name: FigureOutlineMarkName;
+  view: "front" | "side";
+  column_pixels: number;
+  row_pixels: number;
+};
+
 export type FigureDrawingMarksFile = {
   version: 1;
   frame_marks: FigureDrawingFrameMarks;
   body_marks: FigureBodyMark[];
+  outline_marks?: FigureOutlineMark[]; // missing: starting_outline_marks()
 };
+
+export function outline_marks_of_marks_file(marks_file: FigureDrawingMarksFile): FigureOutlineMark[] {
+  return marks_file.outline_marks ?? starting_outline_marks();
+}
 
 // The body landmarks that lie on the midline (x = 0 on the template): their mark has a row
 // and a side column only.
@@ -90,13 +112,14 @@ export function body_landmark_is_on_midline(name: BodyLandmarkName): boolean {
 
 export type FigureDrawingFrame = {
   pixels_per_world_unit: number;
-  loomis_head_height_world: number;
+  head_height_world: number; // the head the frame is tied to, skull top to chin bottom
   figure_head_height_pixels: number; // mean of the two views
-  chin_world_y: number; // the Loomis chin bottom's world height
+  chin_world_y: number; // that head's chin bottom's world height
   front_chin_row_pixels: number;
   side_row_offset_pixels: number; // side-view row minus front-view row of one height
   front_midline_column_pixels: number;
   side_ear_canal_column_pixels: number;
+  ear_canal_world_z: number; // the depth the ear canal column stands for (the Loomis head: 0)
 };
 
 // The Loomis girl's "chin bottom" mark row (plate pixels). Throws when the Loomis landmarks
@@ -109,18 +132,26 @@ export function loomis_chin_bottom_row_pixels(loomis_file: FitLandmarksFile): nu
 
 export function figure_drawing_frame(frame_marks: FigureDrawingFrameMarks, loomis_chin_row_pixels: number): FigureDrawingFrame {
   const loomis_head_height_world = (loomis_chin_row_pixels - LOOMIS_HEAD_TOP_ROW_PIXELS) / PIXELS_PER_WORLD_UNIT;
+  const loomis_chin_world_y = (WORLD_Y_ZERO_ROW_PIXELS - loomis_chin_row_pixels) / PIXELS_PER_WORLD_UNIT;
+  return figure_drawing_frame_of_head(frame_marks, loomis_head_height_world, loomis_chin_world_y, 0);
+}
+
+// The frame in which the figure's head has this head's height, its chin this chin's height and
+// its ear canal column this depth (world units).
+export function figure_drawing_frame_of_head(frame_marks: FigureDrawingFrameMarks, head_height_world: number, chin_world_y: number, ear_canal_world_z: number): FigureDrawingFrame {
   const front_head_height_pixels = frame_marks.front_chin_row_pixels - frame_marks.front_head_top_row_pixels;
   const side_head_height_pixels = frame_marks.side_chin_row_pixels - frame_marks.side_head_top_row_pixels;
   const figure_head_height_pixels = (front_head_height_pixels + side_head_height_pixels) / 2;
   return {
-    pixels_per_world_unit: figure_head_height_pixels / loomis_head_height_world,
-    loomis_head_height_world,
+    pixels_per_world_unit: figure_head_height_pixels / head_height_world,
+    head_height_world,
     figure_head_height_pixels,
-    chin_world_y: (WORLD_Y_ZERO_ROW_PIXELS - loomis_chin_row_pixels) / PIXELS_PER_WORLD_UNIT,
+    chin_world_y,
     front_chin_row_pixels: frame_marks.front_chin_row_pixels,
     side_row_offset_pixels: frame_marks.side_chin_row_pixels - frame_marks.front_chin_row_pixels,
     front_midline_column_pixels: frame_marks.front_midline_column_pixels,
     side_ear_canal_column_pixels: frame_marks.side_ear_canal_column_pixels,
+    ear_canal_world_z,
   };
 }
 
@@ -141,7 +172,7 @@ export function front_pixel_of_world(frame: FigureDrawingFrame, p: V3): V2 {
 // A world point as a drawing pixel in the side view (the figure faces left: +z is to the
 // left of the ear canal).
 export function side_pixel_of_world(frame: FigureDrawingFrame, p: V3): V2 {
-  return { x: frame.side_ear_canal_column_pixels - p.z * frame.pixels_per_world_unit, y: front_row_of_world_y(frame, p.y) + frame.side_row_offset_pixels };
+  return { x: frame.side_ear_canal_column_pixels - (p.z - frame.ear_canal_world_z) * frame.pixels_per_world_unit, y: front_row_of_world_y(frame, p.y) + frame.side_row_offset_pixels };
 }
 
 // The world point a body mark stands for, on the stored side (x >= 0); x = 0 exactly for a
@@ -150,8 +181,12 @@ export function body_mark_world_position(frame: FigureDrawingFrame, mark: Figure
   let x = mark.front_half_width_pixels / frame.pixels_per_world_unit;
   if (body_landmark_is_on_midline(mark.name)) x = 0;
   const y = world_y_of_front_row(frame, mark.row_pixels);
-  const z = (frame.side_ear_canal_column_pixels - mark.side_column_pixels) / frame.pixels_per_world_unit;
+  const z = world_z_of_side_column(frame, mark.side_column_pixels);
   return v3(x, y, z);
+}
+
+export function world_z_of_side_column(frame: FigureDrawingFrame, side_column_pixels: number): number {
+  return frame.ear_canal_world_z + (frame.side_ear_canal_column_pixels - side_column_pixels) / frame.pixels_per_world_unit;
 }
 
 // A mark seen in one view only (plan-body-landmarks.md Q16): "front only" is read from the
@@ -175,17 +210,16 @@ export function body_mark_is_drawn_in_view(mark: FigureBodyMark, is_front_view: 
 // one-view mark takes the coordinate its unseen view would give from the man's own point,
 // scaled by height_ratio (figure_to_man_height_ratio), so the fit does not move the landmark
 // in the direction the drawing does not show:
-//  - "front only": z = the man's z times height_ratio;
+//  - "front only": the depth from the ear canal = the man's depth from his times height_ratio;
 //  - "side only": x = the man's x times height_ratio (0 still for a midline point).
 // The height (y) is always the mark's row, read in the one view it is seen in.
-// NOTE: the scaling origin is the world origin: x = 0 is the midline in both the drawing's
-// frame and the man; z = 0 is the ear canal (porion) in the drawing's frame (the side view's
-// ear canal column) and in the man's Frankfurt frame.
+// NOTE: the scaling origin is the midline (x = 0 in both) and the ear canal (porion): z = 0 in
+// the man's Frankfurt frame, ear_canal_world_z in the drawing's.
 export function body_mark_fit_position(frame: FigureDrawingFrame, mark: FigureBodyMark, template_document: TabletDocument, height_ratio: number): V3 {
   const drawn = body_mark_world_position(frame, mark);
   if (body_mark_is_front_only(mark)) {
     const man = template_named_vertex_world_position(template_document, mark.name);
-    return v3(drawn.x, drawn.y, man.z * height_ratio);
+    return v3(drawn.x, drawn.y, frame.ear_canal_world_z + man.z * height_ratio);
   }
   if (body_mark_is_side_only(mark) && !body_landmark_is_on_midline(mark.name)) {
     const man = template_named_vertex_world_position(template_document, mark.name);
@@ -240,6 +274,22 @@ export function figure_to_man_height_ratio(template_document: TabletDocument, fr
 
 // ---- the starting marks ---------------------------------------------------------------
 
+// The outline marks as Claude read them off the drawing (2026-12-16).
+export function starting_outline_marks(): FigureOutlineMark[] {
+  return [
+    { name: "shoulder_outer_edge", view: "front", column_pixels: 1590, row_pixels: 452 },
+    { name: "chest_side_under_armpit", view: "front", column_pixels: 1521, row_pixels: 548 },
+    { name: "waist_side", view: "front", column_pixels: 1506, row_pixels: 665 },
+    { name: "hip_side", view: "front", column_pixels: 1565, row_pixels: 885 },
+    { name: "chest_front", view: "side", column_pixels: 2080, row_pixels: 560 },
+    { name: "waist_front", view: "side", column_pixels: 2100, row_pixels: 660 },
+    { name: "belly_front", view: "side", column_pixels: 2097, row_pixels: 770 },
+    { name: "back_at_shoulder_blade", view: "side", column_pixels: 2262, row_pixels: 470 },
+    { name: "back_at_sacrum", view: "side", column_pixels: 2253, row_pixels: 800 },
+    { name: "buttock", view: "side", column_pixels: 2254, row_pixels: 905 },
+  ];
+}
+
 // The marks as Claude placed them (2026-12-10) by reading the drawing: what the page shows
 // while the server has no marks file, and what "reset" goes back to. Rows are front-view
 // rows; the side view's chin is 1 pixel lower, so a row read in the side view differs from
@@ -256,6 +306,7 @@ export function starting_figure_drawing_marks_file(): FigureDrawingMarksFile {
   });
   return {
     version: 1,
+    outline_marks: starting_outline_marks(),
     frame_marks: {
       front_head_top_row_pixels: 111,
       front_chin_row_pixels: 361,

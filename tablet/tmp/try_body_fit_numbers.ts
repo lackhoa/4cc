@@ -101,10 +101,10 @@ function main(): void {
   const frame = figure_drawing_frame(marks_file.frame_marks, loomis_chin_bottom_row_pixels(loomis_file));
   const height = figure_height_world(frame, marks_file);
   console.log("\n=== frame");
-  console.log(`Loomis head height ${format_mm(frame.loomis_head_height_world)} mm (chin bottom row ${loomis_chin_bottom_row_pixels(loomis_file).toFixed(2)}), chin world y ${format_mm(frame.chin_world_y)} mm`);
+  console.log(`Loomis head height ${format_mm(frame.head_height_world)} mm (chin bottom row ${loomis_chin_bottom_row_pixels(loomis_file).toFixed(2)}), chin world y ${format_mm(frame.chin_world_y)} mm`);
   console.log(`figure head height ${frame.figure_head_height_pixels} px (front ${marks_file.frame_marks.front_chin_row_pixels - marks_file.frame_marks.front_head_top_row_pixels}, side ${marks_file.frame_marks.side_chin_row_pixels - marks_file.frame_marks.side_head_top_row_pixels})`);
   console.log(`scale ${frame.pixels_per_world_unit.toFixed(1)} px per meter; front midline column ${frame.front_midline_column_pixels}, side ear canal column ${frame.side_ear_canal_column_pixels}, front chin row ${frame.front_chin_row_pixels}, side rows = front rows + ${frame.side_row_offset_pixels}`);
-  console.log(`figure height ${format_mm(height)} mm = ${(height / frame.loomis_head_height_world).toFixed(2)} heads`);
+  console.log(`figure height ${format_mm(height)} mm = ${(height / frame.head_height_world).toFixed(2)} heads`);
 
   // ---- the marks against the man
   const man_head_top_y = Math.max(...template_document.vertices.map((vertex) => vertex.position.y));
