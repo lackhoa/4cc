@@ -246,7 +246,7 @@ function move_mark_to(is_front_view: boolean, mark: PlateMark): void {
       return;
     }
     place.row_pixels = row;
-    if (!both_views_mark.is_on_midline) place.front_half_width_pixels =Math.max(0, (column - frame_marks.front_midline_column_pixels) * mark.side_sign);
+    if (!both_views_mark.is_on_midline) place.front_half_width_pixels = Math.max(0, (column - frame_marks.front_midline_column_pixels) * mark.side_sign);
     return;
   }
   if (page_mark.kind === "skin") {
@@ -775,7 +775,7 @@ function read_from_of_mark_place(mark: FigureMarkPlace): ReadFrom {
   return "guess";
 }
 
-function set_read_from_of_mark_place(mark: FigureMarkPlace,read_from: ReadFrom): void {
+function set_read_from_of_mark_place(mark: FigureMarkPlace, read_from: ReadFrom): void {
   mark.read_from_front = read_from === "both views" || read_from === "front only";
   mark.read_from_side = read_from === "both views" || read_from === "side only";
 }
