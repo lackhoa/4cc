@@ -3,13 +3,15 @@
 // views of the drawing, and the whole character written as a trial document.
 // Of the arms and legs only the patches an outline mark took its edge from are drawn: the fit
 // keeps the man's pose, so the limbs do not lie on the drawing's limbs.
+// For the model pane it also gives the other half of each outline mark: the spot on the
+// unwarped man that the fit moves onto the mark, with the surface the spots lie on.
 // A fit takes most of a second, so it runs after an edit, not during a drag, and only while
 // its lines are shown. Writing always reads both documents again and fits anew.
 import { FIRST_BODY_PATCH_ID } from "../../src/body_outline_marks";
 import { BodyOntoHeadFit, FIRST_BODY_STROKE, character_document_from_fit, fit_body_onto_head } from "../../src/body_onto_head";
 import { default_camera } from "../../src/camera";
-import { Patch, TabletDocument, empty_document, patch_layer } from "../../src/document";
-import { FigureDrawingFrame, FigureDrawingMarksFile, front_pixel_of_world, side_pixel_of_world } from "../../src/figure_drawing_frame";
+import { Patch, TabletDocument, empty_document, mirrored_across_midline, patch_layer } from "../../src/document";
+import { FigureDrawingFrame, FigureDrawingMarksFile, FigureOutlineMarkName, front_pixel_of_world, side_pixel_of_world } from "../../src/figure_drawing_frame";
 import { V2, V3 } from "../../src/math";
 import { patch_surface_grid, stroke_drawn_polyline_of_side } from "../../src/patch";
 import { apply_document_state, replace_document_on_server, serialize_document_state } from "../../src/persistence";
@@ -28,6 +30,10 @@ export type FittedTrunkOptions = {
   on_changed: () => void; // the lines or a message changed: draw
 };
 
+// The man's half of the outline marks. surface_corner_positions: three per triangle.
+export type OutlineSpotOnMan = { mark_name: FigureOutlineMarkName; world_position: V3 };
+export type OutlineSpotsOnMan = { spots: OutlineSpotOnMan[]; surface_corner_positions: V3[] };
+
 export type FittedTrunk = {
   set_shown: (is_shown: boolean) => void;
   // The marks changed: fits again, after the page has drawn the change.
@@ -36,10 +42,13 @@ export type FittedTrunk = {
   load_documents: () => Promise<void>;
   write_trial_document: () => Promise<void>;
   draw: (context: CanvasRenderingContext2D, is_front_view: boolean, canvas_scale: number) => void;
+  // As the last fit found them, a new object after each fit; null while the trunk is not shown.
+  outline_spots_on_man: () => OutlineSpotsOnMan | null;
   messages: () => string[];
 };
 
-type FittedCharacter = { character: TabletDocument; drawn_patches: Patch[]; frame: FigureDrawingFrame; milliseconds: number };
+type DrawnPatches = { of_man: Patch[]; of_character: Patch[] };
+type FittedCharacter = { fit: BodyOntoHeadFit; character: TabletDocument; drawn_patches: DrawnPatches; frame: FigureDrawingFrame; milliseconds: number };
 type PatchesOverDrawing = { front: Path2D; side: Path2D };
 type LinesOverDrawing = { front: V2[][]; side: V2[][] };
 type LoadedDocuments = { man: TabletDocument; head: TabletDocument };
@@ -53,14 +62,38 @@ async function document_from_server(document_name: string): Promise<TabletDocume
 }
 
 // The trunk's skin patches, and the arm and leg patches an outline mark took its edge from.
-function patches_outline_marks_can_show(documents: LoadedDocuments, fit: BodyOntoHeadFit, character: TabletDocument): Patch[] {
+function patches_outline_marks_can_show(documents: LoadedDocuments, fit: BodyOntoHeadFit, character: TabletDocument): DrawnPatches {
   const patch_ids_under_marks = new Set([...fit.outline_marks, ...fit.repeated_outline_marks].map((placed) => placed.edge_point.patch_id));
   const body_patches_of_man = documents.man.patches.filter((patch) => patch.id >= FIRST_BODY_PATCH_ID);
   // NOTE: the character has the head's patches first, then the man's body patches in his order.
   const body_patches_of_character = character.patches.slice(documents.head.patches.length);
-  return body_patches_of_character.filter((patch, index) => {
-    return patch_layer(patch, character) === "skin" || patch_ids_under_marks.has(body_patches_of_man[index].id);
-  });
+  const is_drawn = body_patches_of_man.map((patch) => patch_layer(patch, documents.man) === "skin" || patch_ids_under_marks.has(patch.id));
+  return {
+    of_man: body_patches_of_man.filter((_, index) => is_drawn[index]),
+    of_character: body_patches_of_character.filter((_, index) => is_drawn[index]),
+  };
+}
+
+// Both halves of the man's unwarped surface, and the spot of each outline mark on it.
+function outline_spots_of_fit(man: TabletDocument, fitted: FittedCharacter): OutlineSpotsOnMan {
+  const stored_half: V3[] = [];
+  for (const patch of fitted.drawn_patches.of_man) {
+    const grid = patch_surface_grid(patch, man);
+    if (grid === null) continue;
+    for (let i = 0; i + 1 < grid.positions.length; i++) {
+      for (let j = 0; j + 1 < grid.positions[i].length; j++) {
+        const a = grid.positions[i][j];
+        const b = grid.positions[i][j + 1];
+        const c = grid.positions[i + 1][j + 1];
+        const d = grid.positions[i + 1][j];
+        stored_half.push(a, b, c, a, c, d);
+      }
+    }
+  }
+  return {
+    spots: fitted.fit.outline_marks.map((placed) => ({ mark_name: placed.mark.name, world_position: placed.placed_landmark.template_position })),
+    surface_corner_positions: [...stored_half, ...stored_half.map(mirrored_across_midline)],
+  };
 }
 
 function fitted_character(documents: LoadedDocuments, marks_file: FigureDrawingMarksFile): FittedCharacter {
@@ -68,7 +101,7 @@ function fitted_character(documents: LoadedDocuments, marks_file: FigureDrawingM
   const fit = fit_body_onto_head(documents.man, documents.head, marks_file);
   const character = character_document_from_fit(documents.man, documents.head, fit);
   const drawn_patches = patches_outline_marks_can_show(documents, fit, character);
-  return { character, drawn_patches, frame: fit.frame, milliseconds: performance.now() - started_at };
+  return { fit, character, drawn_patches, frame: fit.frame, milliseconds: performance.now() - started_at };
 }
 
 // Both halves in the front view; in the side view the mirrored half lies on the stored one.
@@ -109,7 +142,7 @@ function add_grid_to_path(path: Path2D, positions: readonly V3[][], pixel_of_wor
 // Both halves in the front view, as for the lines.
 function patches_over_drawing(fitted: FittedCharacter): PatchesOverDrawing {
   const patches: PatchesOverDrawing = { front: new Path2D(), side: new Path2D() };
-  for (const patch of fitted.drawn_patches) {
+  for (const patch of fitted.drawn_patches.of_character) {
     const grid = patch_surface_grid(patch, fitted.character);
     if (grid === null) continue;
     add_grid_to_path(patches.front, grid.positions, (position) => front_pixel_of_world(fitted.frame, position));
@@ -124,6 +157,7 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
   let is_shown = false;
   let lines: LinesOverDrawing | null = null;
   let patches: PatchesOverDrawing | null = null;
+  let outline_spots: OutlineSpotsOnMan | null = null;
   let refit_is_pending = false;
   let document_message = "";
   let fit_message = "";
@@ -134,9 +168,10 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
     return `${what} failed: ${error instanceof Error ? error.message : String(error)}`;
   }
 
-  function show_fitted_character(fitted: FittedCharacter): void {
+  function show_fitted_character(man: TabletDocument, fitted: FittedCharacter): void {
     lines = skin_lines_over_drawing(fitted);
     patches = patches_over_drawing(fitted);
+    outline_spots = outline_spots_of_fit(man, fitted);
     fit_message = `fitted in ${fitted.milliseconds.toFixed(0)} ms`;
     console.log(`${options.page_name}: trunk ${fit_message}`);
   }
@@ -146,10 +181,11 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
     const marks_file = options.marks_file();
     if (!is_shown || documents === null || marks_file === null) return;
     try {
-      show_fitted_character(fitted_character(documents, marks_file));
+      show_fitted_character(documents.man, fitted_character(documents, marks_file));
     } catch (error) {
       lines = null;
       patches = null;
+      outline_spots = null;
       fit_message = log_failure("the fit", error);
     }
     options.on_changed();
@@ -227,6 +263,7 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
     load_documents,
     write_trial_document,
     draw,
+    outline_spots_on_man: () => (is_shown ? outline_spots : null),
     messages: () => [write_message, document_message, fit_message].filter((message) => message !== ""),
   };
 }

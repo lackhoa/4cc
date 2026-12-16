@@ -29,7 +29,7 @@ import { body_landmark_is_turned_limb_point } from "../../src/body_fit";
 import { BODY_LANDMARK_NAMES, BodyLandmarkName } from "../../src/body_landmarks";
 import { add_body_mark_back, remove_body_mark } from "../../src/fit_landmark_editing";
 import { FittedTrunk, create_fitted_trunk } from "./fitted_trunk";
-import { start_model_points_pane } from "./model_points_pane";
+import { LabelledOutlineSpots, start_model_points_pane } from "./model_points_pane";
 import {
   FIGURE_DRAWING_IMAGE, FIGURE_DRAWING_MARKS_NAME, FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, FigureOutlineMark, body_landmark_is_on_midline,
   body_mark_is_drawn_in_view, body_mark_is_front_only, body_mark_is_removed, body_mark_is_side_only, body_mark_world_position, fetch_figure_drawing_marks_file, figure_drawing_frame, figure_height_world, front_pixel_of_world, front_row_of_world_y,
@@ -261,6 +261,7 @@ const fitted_trunk: FittedTrunk = create_fitted_trunk({
   marks_file: () => marks_file,
   on_changed: () => {
     plate_views.draw();
+    model_points_pane.draw();
     update_status();
   },
 });
@@ -527,10 +528,25 @@ function selected_body_landmark_name(): BodyLandmarkName | null {
   return body_mark.name;
 }
 
+// The spots on the man, numbered as their marks are on the drawing.
+function labelled_outline_spots(): LabelledOutlineSpots | null {
+  const spots_on_man = fitted_trunk.outline_spots_on_man();
+  if (spots_on_man === null || marks_file === null) return null;
+  const outline_marks = outline_marks_of_marks_file(marks_file);
+  const selected_mark = selected_mark_index === null ? null : page_marks[selected_mark_index];
+  const spots = spots_on_man.spots.map((spot) => {
+    const outline_mark_index = outline_marks.findIndex((mark) => mark.name === spot.mark_name);
+    const is_selected = selected_mark !== null && selected_mark.kind === "outline" && selected_mark.outline_mark_index === outline_mark_index;
+    return { label: String(outline_mark_index + 1), world_position: spot.world_position, is_selected };
+  });
+  return { spots, surface_corner_positions: spots_on_man.surface_corner_positions };
+}
+
 const model_points_pane = start_model_points_pane(document.getElementById("model_view")!, {
   page_name: PAGE_NAME,
   template_document_name: TEMPLATE_DOCUMENT_NAME,
   selected_point_name: selected_body_landmark_name,
+  outline_spots: labelled_outline_spots,
   on_point_selected: (vertex_name) => {
     if (marks_file === null) return;
     const mark_index = page_marks.findIndex((page_mark) => page_mark.kind === "body" && marks_file!.body_marks[page_mark.body_mark_index].name === vertex_name);

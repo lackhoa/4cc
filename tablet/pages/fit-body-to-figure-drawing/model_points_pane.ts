@@ -11,11 +11,14 @@
 // face to the left of the picture, as the drawing's side view), its z and y. A midline point
 // keeps x = 0; a paired point stays at x >= 0 (its mirror at -x is drawn darker, not
 // pickable).
+// While the page has outline spots to show (the man's half of the outline marks), the man's
+// skin is drawn over the bones, see-through, with the spots on it as numbered blue dots. They
+// are only shown: the fit picks them, so they cannot be tapped or dragged.
 // A drag of a point saves it when it ends, through POST /api/document-named-vertex
 // (vite.config.ts), which changes only that one vertex's position in documents/<template>.json.
 import { BODY_LANDMARK_NAMES, BodyLandmarkName } from "../../src/body_landmarks";
 import { mesh_vertices_of, screen_pixel_of_world } from "../../src/bone_mesh_vertices";
-import { OrbitCamera, camera_distance_for_world_units_per_pixel, camera_drawn_view_projection, default_camera } from "../../src/camera";
+import { OrbitCamera, camera_distance_for_world_units_per_pixel, camera_drawn_view_projection, camera_eye, default_camera } from "../../src/camera";
 import { TabletDocument, Vertex, empty_document, mirrored_across_midline, vertex_world_position } from "../../src/document";
 import { load_body_skeleton_obj_world, load_skull_mandible_teeth_mesh } from "../../src/drawing_page_meshes";
 import { attach_orbit_controls } from "../../src/explainer/orbit_controls";
@@ -24,16 +27,22 @@ import { Marker, marker_triangles_of, translucent_vertices_of } from "../../src/
 import { Mat4, V2, V3, v3 } from "../../src/math";
 import { apply_document_state } from "../../src/persistence";
 import { append_reference_mesh } from "../../src/reference";
-import { TranslucentMesh, create_translucent_mesh, draw_mesh_solid, set_translucent_mesh } from "../../src/render";
+import { TranslucentMesh, create_translucent_mesh, draw_mesh_solid, draw_mesh_translucent, set_translucent_mesh } from "../../src/render";
 import { triangles_hide_points } from "../../src/triangles_hide_points";
 import { TapReach, attach_tap_listener, candidate_under_tap, draw_point_name, size_canvas_to_pane } from "../../src/turnable_model_pane";
 import { Rgb, create_vertex_sink, reset_vertex_sink } from "../../src/vertex_sink";
 import { ModelPointDrag, dragged_model_point_position } from "./model_point_drag";
 
+// `label` is the number the same mark has on the drawing.
+export type LabelledOutlineSpot = { label: string; world_position: V3; is_selected: boolean };
+// surface_corner_positions: three per triangle; the same array as long as the surface is the same.
+export type LabelledOutlineSpots = { spots: LabelledOutlineSpot[]; surface_corner_positions: V3[] };
+
 export type ModelPointsPaneOptions = {
   page_name: string;
   template_document_name: string;
   selected_point_name: () => BodyLandmarkName | null;
+  outline_spots: () => LabelledOutlineSpots | null; // null = none to show
   on_point_selected: (vertex_name: BodyLandmarkName) => void;
   // After the server saved a move made by a drag (not one made by move_point_to).
   on_point_moved: (vertex_name: BodyLandmarkName, position_before: V3) => void;
@@ -65,6 +74,10 @@ const POINT_COLOR: Rgb = { r: 1, g: 0.55, b: 0.1 };
 const SELECTED_POINT_COLOR: Rgb = { r: 1, g: 0.24, b: 0.94 };
 const MIRROR_IMAGE_COLOR: Rgb = { r: 0.45, g: 0.27, b: 0.1 };
 const NAME_COLORS = { name_color: "#ff8c1a", selected_name_color: "#ff3df0" };
+const SKIN_COLOR = v3(0.9, 0.66, 0.58);
+const SKIN_ALPHA = 0.3;
+const OUTLINE_SPOT_STYLE = "#2563eb"; // as the outline marks on the drawing
+const OUTLINE_SPOT_RADIUS_PIXELS = 9;
 const POINT_RADIUS = 0.012; // meters
 const SELECTED_POINT_RADIUS = 0.016;
 // A point this close behind the bone surface in front of it still counts as on it (the
@@ -88,6 +101,8 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
   if (gl === null) console.error(`${options.page_name}: no WebGL, the model pane shows no bones`);
   const bone_mesh: TranslucentMesh | null = gl === null ? null : create_translucent_mesh(gl);
   const marker_mesh: TranslucentMesh | null = gl === null ? null : create_translucent_mesh(gl);
+  const skin_mesh: TranslucentMesh | null = gl === null ? null : create_translucent_mesh(gl);
+  let skin_mesh_corner_positions: V3[] | null = null; // what skin_mesh holds
   const marker_shading = create_vertex_sink(1024);
 
   // The distance at which the orthographic camera shows FITTED_HEIGHT_WORLD over the pane's height.
@@ -152,7 +167,7 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
 
   function draw_bones_and_markers(matrix: Mat4, points: ShownPoint[]): void {
     size_canvas_to_pane(bone_canvas);
-    if (gl === null || bone_mesh === null || marker_mesh === null) return;
+    if (gl === null || bone_mesh === null || marker_mesh === null || skin_mesh === null) return;
     gl.viewport(0, 0, bone_canvas.width, bone_canvas.height);
     gl.clearColor(BACKGROUND_RGB[0], BACKGROUND_RGB[1], BACKGROUND_RGB[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -170,6 +185,36 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
     if (marker_triangles !== null) append_reference_mesh(marker_triangles, camera, marker_shading);
     set_translucent_mesh(marker_mesh, translucent_vertices_of(marker_shading, 1));
     draw_mesh_solid(marker_mesh, matrix);
+    const outline_spots = options.outline_spots();
+    if (outline_spots === null) return;
+    if (skin_mesh_corner_positions !== outline_spots.surface_corner_positions) {
+      skin_mesh_corner_positions = outline_spots.surface_corner_positions;
+      set_translucent_mesh(skin_mesh, mesh_vertices_of([skin_mesh_corner_positions], SKIN_COLOR, SKIN_ALPHA));
+    }
+    draw_mesh_translucent(skin_mesh, matrix, camera_eye(camera));
+  }
+
+  // The number is drawn inside the dot, so it cannot be read as another dot's.
+  function draw_outline_spots(context: CanvasRenderingContext2D, project: (world: V3) => V2): void {
+    const outline_spots = options.outline_spots();
+    if (outline_spots === null) return;
+    context.font = "bold 11px system-ui, sans-serif";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.lineWidth = 1.5;
+    context.strokeStyle = "#ffffff";
+    for (const spot of outline_spots.spots) {
+      const screen = project(spot.world_position);
+      context.beginPath();
+      context.arc(screen.x, screen.y, OUTLINE_SPOT_RADIUS_PIXELS, 0, 2 * Math.PI);
+      context.fillStyle = spot.is_selected ? NAME_COLORS.selected_name_color : OUTLINE_SPOT_STYLE;
+      context.fill();
+      context.stroke();
+      context.fillStyle = "#ffffff";
+      context.fillText(spot.label, screen.x, screen.y);
+    }
+    context.textAlign = "start";
+    context.textBaseline = "alphabetic";
   }
 
   // A ring where a bone hides a point, so a point inside a bone can still be found; the names
@@ -184,6 +229,7 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
     // From here on, coordinates are CSS pixels.
     context.setTransform(device_pixel_ratio, 0, 0, device_pixel_ratio, 0, 0);
     const project = project_to_pane(matrix);
+    draw_outline_spots(context, project);
     const selected_name = options.selected_point_name();
     for (const point of points) {
       if (point.is_mirror_image) continue;
