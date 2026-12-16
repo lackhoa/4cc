@@ -1,21 +1,23 @@
 // The fitted trunk of fit-body-to-figure-drawing: the man's body fitted under the character's
-// head by the page's marks (src/body_onto_head.ts), its skin lines drawn over both views of
-// the drawing, and the whole character written as a trial document.
-// Arm and leg lines are not drawn: the fit keeps the man's pose, so they do not lie on the
-// drawing's limbs.
+// head by the page's marks (src/body_onto_head.ts), its skin lines and patches drawn over both
+// views of the drawing, and the whole character written as a trial document.
+// Of the arms and legs only the patches an outline mark took its edge from are drawn: the fit
+// keeps the man's pose, so the limbs do not lie on the drawing's limbs.
 // A fit takes most of a second, so it runs after an edit, not during a drag, and only while
 // its lines are shown. Writing always reads both documents again and fits anew.
-import { FIRST_BODY_STROKE, character_document_from_fit, fit_body_onto_head } from "../../src/body_onto_head";
+import { FIRST_BODY_PATCH_ID } from "../../src/body_outline_marks";
+import { BodyOntoHeadFit, FIRST_BODY_STROKE, character_document_from_fit, fit_body_onto_head } from "../../src/body_onto_head";
 import { default_camera } from "../../src/camera";
-import { TabletDocument, empty_document } from "../../src/document";
+import { Patch, TabletDocument, empty_document, patch_layer } from "../../src/document";
 import { FigureDrawingFrame, FigureDrawingMarksFile, front_pixel_of_world, side_pixel_of_world } from "../../src/figure_drawing_frame";
-import { V2 } from "../../src/math";
-import { stroke_drawn_polyline_of_side } from "../../src/patch";
+import { V2, V3 } from "../../src/math";
+import { patch_surface_grid, stroke_drawn_polyline_of_side } from "../../src/patch";
 import { apply_document_state, replace_document_on_server, serialize_document_state } from "../../src/persistence";
 
 const CHARACTER_HEAD_DOCUMENT_NAME = "head-corrected";
 const FITTED_BODY_TRIAL_DOCUMENT_NAME = "fitted-body-trial";
 const FITTED_LINE_STYLE = "rgba(220, 38, 38, 0.8)";
+const FITTED_PATCH_STYLE = "rgba(220, 38, 38, 0.18)";
 const FITTED_LINE_WIDTH_CANVAS_PIXELS = 1.2;
 const SAMPLES_PER_LINE = 12;
 
@@ -37,7 +39,8 @@ export type FittedTrunk = {
   messages: () => string[];
 };
 
-type FittedCharacter = { character: TabletDocument; frame: FigureDrawingFrame; milliseconds: number };
+type FittedCharacter = { character: TabletDocument; drawn_patches: Patch[]; frame: FigureDrawingFrame; milliseconds: number };
+type PatchesOverDrawing = { front: Path2D; side: Path2D };
 type LinesOverDrawing = { front: V2[][]; side: V2[][] };
 type LoadedDocuments = { man: TabletDocument; head: TabletDocument };
 
@@ -49,11 +52,23 @@ async function document_from_server(document_name: string): Promise<TabletDocume
   return loaded_document;
 }
 
+// The trunk's skin patches, and the arm and leg patches an outline mark took its edge from.
+function patches_outline_marks_can_show(documents: LoadedDocuments, fit: BodyOntoHeadFit, character: TabletDocument): Patch[] {
+  const patch_ids_under_marks = new Set([...fit.outline_marks, ...fit.repeated_outline_marks].map((placed) => placed.edge_point.patch_id));
+  const body_patches_of_man = documents.man.patches.filter((patch) => patch.id >= FIRST_BODY_PATCH_ID);
+  // NOTE: the character has the head's patches first, then the man's body patches in his order.
+  const body_patches_of_character = character.patches.slice(documents.head.patches.length);
+  return body_patches_of_character.filter((patch, index) => {
+    return patch_layer(patch, character) === "skin" || patch_ids_under_marks.has(body_patches_of_man[index].id);
+  });
+}
+
 function fitted_character(documents: LoadedDocuments, marks_file: FigureDrawingMarksFile): FittedCharacter {
   const started_at = performance.now();
   const fit = fit_body_onto_head(documents.man, documents.head, marks_file);
   const character = character_document_from_fit(documents.man, documents.head, fit);
-  return { character, frame: fit.frame, milliseconds: performance.now() - started_at };
+  const drawn_patches = patches_outline_marks_can_show(documents, fit, character);
+  return { character, drawn_patches, frame: fit.frame, milliseconds: performance.now() - started_at };
 }
 
 // Both halves in the front view; in the side view the mirrored half lies on the stored one.
@@ -71,10 +86,44 @@ function skin_lines_over_drawing(fitted: FittedCharacter): LinesOverDrawing {
   return lines;
 }
 
+// Every cell goes round the same way, so cells that overlap fill once (the nonzero rule)
+// and the whole body gets one even tint.
+function add_cell_to_path(path: Path2D, corners: readonly V2[]): void {
+  const [a, b, c, d] = corners;
+  const doubled_area = (c.x - a.x) * (d.y - b.y) - (d.x - b.x) * (c.y - a.y);
+  const ordered_corners = doubled_area >= 0 ? [a, b, c, d] : [d, c, b, a];
+  path.moveTo(ordered_corners[0].x, ordered_corners[0].y);
+  for (const corner of ordered_corners.slice(1)) path.lineTo(corner.x, corner.y);
+  path.closePath();
+}
+
+function add_grid_to_path(path: Path2D, positions: readonly V3[][], pixel_of_world: (position: V3) => V2): void {
+  const pixels = positions.map((line) => line.map(pixel_of_world));
+  for (let i = 0; i + 1 < pixels.length; i++) {
+    for (let j = 0; j + 1 < pixels[i].length; j++) {
+      add_cell_to_path(path, [pixels[i][j], pixels[i][j + 1], pixels[i + 1][j + 1], pixels[i + 1][j]]);
+    }
+  }
+}
+
+// Both halves in the front view, as for the lines.
+function patches_over_drawing(fitted: FittedCharacter): PatchesOverDrawing {
+  const patches: PatchesOverDrawing = { front: new Path2D(), side: new Path2D() };
+  for (const patch of fitted.drawn_patches) {
+    const grid = patch_surface_grid(patch, fitted.character);
+    if (grid === null) continue;
+    add_grid_to_path(patches.front, grid.positions, (position) => front_pixel_of_world(fitted.frame, position));
+    add_grid_to_path(patches.front, grid.positions, (position) => front_pixel_of_world(fitted.frame, { ...position, x: -position.x }));
+    add_grid_to_path(patches.side, grid.positions, (position) => side_pixel_of_world(fitted.frame, position));
+  }
+  return patches;
+}
+
 export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
   let documents: LoadedDocuments | null = null;
   let is_shown = false;
   let lines: LinesOverDrawing | null = null;
+  let patches: PatchesOverDrawing | null = null;
   let refit_is_pending = false;
   let document_message = "";
   let fit_message = "";
@@ -87,6 +136,7 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
 
   function show_fitted_character(fitted: FittedCharacter): void {
     lines = skin_lines_over_drawing(fitted);
+    patches = patches_over_drawing(fitted);
     fit_message = `fitted in ${fitted.milliseconds.toFixed(0)} ms`;
     console.log(`${options.page_name}: trunk ${fit_message}`);
   }
@@ -99,6 +149,7 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
       show_fitted_character(fitted_character(documents, marks_file));
     } catch (error) {
       lines = null;
+      patches = null;
       fit_message = log_failure("the fit", error);
     }
     options.on_changed();
@@ -152,7 +203,9 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
   }
 
   function draw(context: CanvasRenderingContext2D, is_front_view: boolean, canvas_scale: number): void {
-    if (!is_shown || lines === null) return;
+    if (!is_shown || lines === null || patches === null) return;
+    context.fillStyle = FITTED_PATCH_STYLE;
+    context.fill(is_front_view ? patches.front : patches.side);
     context.strokeStyle = FITTED_LINE_STYLE;
     context.lineWidth = FITTED_LINE_WIDTH_CANVAS_PIXELS / canvas_scale;
     context.beginPath();
