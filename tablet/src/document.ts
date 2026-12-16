@@ -534,7 +534,10 @@ export type LandmarkPair = { template_position: V3; target_position: V3 };
 // put on x = 0, in the order solved) and the stiffness. Solving them again gives the same
 // warp, bit for bit; the warp is solved in the template's world space, which for this
 // fit is the space the document had before it (the previous fit's result).
-export type LandmarkFit = { landmark_pairs: LandmarkPair[]; stiffness: number };
+// `imported_mesh_layers`: the fit moves only the bones of these layers (a body whose arms
+// and trunk were moved by two fits side by side: src/body_onto_head.ts). Absent = the bones
+// of every layer.
+export type LandmarkFit = { landmark_pairs: LandmarkPair[]; stiffness: number; imported_mesh_layers?: Layer[] };
 
 // An imported mesh (plan-bones-as-imported-meshes.md): a triangle mesh that is an object of
 // the model and lives in a reference file; the model keeps only the pointer to it, which

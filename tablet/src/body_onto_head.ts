@@ -6,7 +6,7 @@ import { placed_body_landmarks } from "./body_landmarks";
 import { update_pinned_vertex_positions } from "./patch";
 import { PlacedOutlineMark, body_surface_points, outline_edge_distance_from_mark, placed_outline_marks, surface_points_moved_by_warp } from "./body_outline_marks";
 import {
-  StrokeId, TabletDocument, VertexId, bezier_point, enforce_midline, stroke_by_id, stroke_control_points, vertex_by_id,
+  LandmarkFit, Layer, PatchId, SmoothKnot, Stroke, StrokeId, TabletDocument, Vertex, VertexId, bezier_point, enforce_midline, enforce_smooth_knot, stroke_by_id, stroke_control_points, vertex_by_id,
   vertex_world_position,
 } from "./document";
 import {
@@ -213,4 +213,131 @@ export function man_document_moved_by_fit(man_document: TabletDocument, fit: Bod
   update_pinned_vertex_positions(fitted_document);
   enforce_midline(fitted_document);
   return fitted_document;
+}
+
+// ---- one document ---------------------------------------------------------------------
+
+// The man's document starts with the head the character's was copied from. Everything from
+// these ids up was drawn for the body, after the copy.
+export const FIRST_BODY_STROKE: StrokeId = 239;
+export const FIRST_BODY_PATCH: PatchId = 93;
+
+// Which fit moves the bones of which layer, the same way it moves the layer's lines.
+const IMPORTED_MESH_LAYERS_OF_TRUNK_FIT: readonly Layer[] = ["skull", "leg"];
+const IMPORTED_MESH_LAYERS_OF_ARM_FIT: readonly Layer[] = ["arm"];
+
+// The body's points: the ends of its lines, but not the rim points it shares with the head,
+// and the named points no line uses (landmarks), but not those the head has itself. A point
+// with neither a line nor a name is a leftover and is not a body point.
+function body_vertices(man_document: TabletDocument, head_document: TabletDocument): Vertex[] {
+  const body_line_ends = new Set<VertexId>();
+  const head_line_ends = new Set<VertexId>();
+  for (const stroke of man_document.strokes) {
+    const line_ends = stroke.id >= FIRST_BODY_STROKE ? body_line_ends : head_line_ends;
+    line_ends.add(stroke.p0_vertex);
+    line_ends.add(stroke.p3_vertex);
+  }
+  const head_names = new Set(head_document.vertices.map((vertex) => vertex.name));
+  return man_document.vertices.filter((vertex) => {
+    if (head_line_ends.has(vertex.id)) return false;
+    if (body_line_ends.has(vertex.id)) return true;
+    return vertex.name !== undefined && !head_names.has(vertex.name);
+  });
+}
+
+// The id a piece of the body has in the joined document. A piece the body shares with the
+// head is in both documents under one id and keeps it; it must be there.
+function joined_id(new_ids: ReadonlyMap<number, number>, head_ids: ReadonlySet<number>, id_in_man_document: number, piece_name: string): number {
+  const new_id = new_ids.get(id_in_man_document);
+  if (new_id !== undefined) return new_id;
+  if (!head_ids.has(id_in_man_document)) throw new Error(`body onto head: the body refers to ${piece_name} ${id_in_man_document}, which the head document does not have`);
+  return id_in_man_document;
+}
+
+// A copy of the head document with the man's body added, moved by the fit. The head's own
+// pieces are not changed; the body's points, lines and patches get new ids from the head's
+// counters. The man's bones (imported meshes) come along with the two fits that move them.
+export function character_document_from_fit(man_document: TabletDocument, head_document: TabletDocument, fit: BodyOntoHeadFit): TabletDocument {
+  if (head_document.imported_meshes !== undefined || head_document.landmark_fits !== undefined) throw new Error("body onto head: the head document has bones or a fit of its own already, so it has a body");
+  if (man_document.landmark_fits !== undefined) throw new Error("body onto head: the man's document was fitted before; the two fits start from his own space");
+  const moved_man = man_document_moved_by_fit(man_document, fit);
+  const character: TabletDocument = structuredClone(head_document);
+  const head_vertex_ids = new Set(head_document.vertices.map((vertex) => vertex.id));
+  const head_stroke_ids = new Set(head_document.strokes.map((stroke) => stroke.id));
+
+  const new_vertex_ids = new Map<VertexId, VertexId>();
+  for (const vertex of body_vertices(moved_man, head_document)) {
+    const new_id = character.next_vertex_id++;
+    new_vertex_ids.set(vertex.id, new_id);
+    character.vertices.push({ ...structuredClone(vertex), id: new_id });
+  }
+  const joined_vertex_id = (id: VertexId): VertexId => joined_id(new_vertex_ids, head_vertex_ids, id, "point");
+
+  const body_strokes = moved_man.strokes.filter((stroke) => stroke.id >= FIRST_BODY_STROKE);
+  const new_stroke_ids = new Map<StrokeId, StrokeId>();
+  for (const stroke of body_strokes) new_stroke_ids.set(stroke.id, character.next_stroke_id++);
+  const joined_stroke_id = (id: StrokeId): StrokeId => joined_id(new_stroke_ids, head_stroke_ids, id, "line");
+  for (const stroke of body_strokes) {
+    const joined_stroke: Stroke = {
+      ...structuredClone(stroke),
+      id: joined_stroke_id(stroke.id),
+      p0_vertex: joined_vertex_id(stroke.p0_vertex),
+      p3_vertex: joined_vertex_id(stroke.p3_vertex),
+    };
+    if (stroke.closes_onto_stroke !== undefined) joined_stroke.closes_onto_stroke = joined_stroke_id(stroke.closes_onto_stroke);
+    character.strokes.push(joined_stroke);
+  }
+
+  const new_patch_ids = new Map<PatchId, PatchId>();
+  for (const patch of moved_man.patches) {
+    if (patch.id < FIRST_BODY_PATCH) continue;
+    const new_id = character.next_patch_id++;
+    new_patch_ids.set(patch.id, new_id);
+    character.patches.push({ ...structuredClone(patch), id: new_id, strokes: patch.strokes.map(joined_stroke_id) });
+  }
+
+  for (const pin of moved_man.vertex_pins) {
+    const vertex = new_vertex_ids.get(pin.vertex);
+    if (vertex === undefined) continue;
+    character.vertex_pins.push({ ...pin, vertex, host_stroke: joined_stroke_id(pin.host_stroke) });
+  }
+  for (const pin of moved_man.vertex_surface_pins) {
+    const vertex = new_vertex_ids.get(pin.vertex);
+    if (vertex === undefined) continue;
+    const patch = new_patch_ids.get(pin.patch);
+    if (patch === undefined) throw new Error(`body onto head: body point ${pin.vertex} is pinned to head patch ${pin.patch}`);
+    character.vertex_surface_pins.push({ ...pin, vertex, patch });
+  }
+  for (const knot of moved_man.smooth_knots) {
+    if (!new_stroke_ids.has(knot.stroke_a) && !new_stroke_ids.has(knot.stroke_b)) continue;
+    const joined_knot: SmoothKnot = { vertex: joined_vertex_id(knot.vertex), stroke_a: joined_stroke_id(knot.stroke_a), stroke_b: joined_stroke_id(knot.stroke_b) };
+    character.smooth_knots.push(joined_knot);
+    // Between a head line and a body line the body line turns.
+    if (!new_stroke_ids.has(knot.stroke_a)) enforce_smooth_knot(character, joined_knot, knot.stroke_a);
+    if (!new_stroke_ids.has(knot.stroke_b)) enforce_smooth_knot(character, joined_knot, knot.stroke_b);
+  }
+
+  // A body line that ends on a point of the head, or turned at a knot, is not quite the line
+  // the fit made: the points pinned to it follow. Twice, as in man_document_moved_by_fit.
+  update_pinned_vertex_positions(character);
+  update_pinned_vertex_positions(character);
+
+  character.imported_meshes = structuredClone(man_document.imported_meshes ?? []);
+  character.landmark_fits = [
+    landmark_fit_of_body_fit(fit.trunk_fit, IMPORTED_MESH_LAYERS_OF_TRUNK_FIT),
+    landmark_fit_of_body_fit(fit.arm_fit, IMPORTED_MESH_LAYERS_OF_ARM_FIT),
+  ];
+  return character;
+}
+
+function landmark_fit_of_body_fit(body_fit: BodyFit, imported_mesh_layers: readonly Layer[]): LandmarkFit {
+  return {
+    landmark_pairs: structuredClone(landmark_pairs_of_placed_landmarks(body_fit.placed_landmarks)),
+    stiffness: EXACT_FIT_STIFFNESS,
+    imported_mesh_layers: [...imported_mesh_layers],
+  };
+}
+
+export function character_document_with_fitted_body(man_document: TabletDocument, head_document: TabletDocument, marks_file: FigureDrawingMarksFile): TabletDocument {
+  return character_document_from_fit(man_document, head_document, fit_body_onto_head(man_document, head_document, marks_file));
 }

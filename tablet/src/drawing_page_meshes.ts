@@ -111,7 +111,7 @@ export const MIRRORED_SIDE_OBJECT_SUFFIX = ".r";
 
 // A trunk bone: every bone below the skull except the arms (is_arm_bone_name) and the legs
 // (is_leg_bone_name); the clavicle and the hip bone are in here.
-function is_trunk_bone_name(object_name: string): boolean {
+export function is_trunk_bone_name(object_name: string): boolean {
   if (is_arm_bone_name(object_name)) return false;
   return !is_leg_bone_name(object_name);
 }
@@ -130,15 +130,23 @@ const BODY_SKELETON_FILE_NAME = `${BODY_SKELETON_NAME}.obj`;
 // placed positions (reference_mesh_from_positions), so a warped bone is lit as it lies.
 type ImportedMeshVertexPlacement = (position_in_reference_file: V3) => V3;
 
-// The placement of the last landmark fits asked for, by their JSON: the loads of one
-// document (trunk, arms, legs, each side) solve the warps once between them.
-let imported_mesh_vertex_placement_of_last_landmark_fits: { landmark_fits_json: string; place_vertex: ImportedMeshVertexPlacement } | null = null;
+// The placement of the last landmark fits asked for on each layer, by their JSON: the loads
+// of one document (trunk, arms, legs, each side) solve the warps of a layer once between them.
+type RememberedImportedMeshPlacement = { landmark_fits_json: string; place_vertex: ImportedMeshVertexPlacement };
+const last_imported_mesh_placement_of_layer = new Map<Layer, RememberedImportedMeshPlacement>();
 
-function imported_mesh_vertex_placement(landmark_fits: readonly LandmarkFit[]): ImportedMeshVertexPlacement {
-  const landmark_fits_json = JSON.stringify(landmark_fits);
-  if (imported_mesh_vertex_placement_of_last_landmark_fits?.landmark_fits_json === landmark_fits_json) return imported_mesh_vertex_placement_of_last_landmark_fits.place_vertex;
-  const place_vertex = imported_mesh_vertex_placement_of_landmark_fits(landmark_fits);
-  imported_mesh_vertex_placement_of_last_landmark_fits = { landmark_fits_json: landmark_fits_json, place_vertex: place_vertex };
+// The landmark fits that move the bones of a layer, in their order.
+export function landmark_fits_of_imported_mesh_layer(landmark_fits: readonly LandmarkFit[], layer: Layer): LandmarkFit[] {
+  return landmark_fits.filter((fit) => fit.imported_mesh_layers === undefined || fit.imported_mesh_layers.includes(layer));
+}
+
+export function imported_mesh_vertex_placement_of_layer(landmark_fits: readonly LandmarkFit[], layer: Layer): ImportedMeshVertexPlacement {
+  const landmark_fits_of_layer = landmark_fits_of_imported_mesh_layer(landmark_fits, layer);
+  const landmark_fits_json = JSON.stringify(landmark_fits_of_layer);
+  const remembered = last_imported_mesh_placement_of_layer.get(layer);
+  if (remembered !== undefined && remembered.landmark_fits_json === landmark_fits_json) return remembered.place_vertex;
+  const place_vertex = imported_mesh_vertex_placement_of_landmark_fits(landmark_fits_of_layer);
+  last_imported_mesh_placement_of_layer.set(layer, { landmark_fits_json, place_vertex });
   return place_vertex;
 }
 
@@ -255,7 +263,7 @@ export async function load_imported_meshes_of_layer_and_side(page_name: string, 
   const imported_objects = body_skeleton_imported_objects(page_name, obj_world, imported_meshes);
   const object_names = imported_object_names_of_side(imported_objects.imported_object_names, is_bone_name_of_layer, is_mirrored_side);
   if (object_names.size === 0) return null;
-  return imported_meshes_of_side(obj_world, object_names, is_mirrored_side, imported_mesh_vertex_placement(landmark_fits));
+  return imported_meshes_of_side(obj_world, object_names, is_mirrored_side, imported_mesh_vertex_placement_of_layer(landmark_fits, layer));
 }
 
 // The reference bones of one limb on one side, as one mesh: those that pass

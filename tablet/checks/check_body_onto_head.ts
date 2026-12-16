@@ -5,16 +5,19 @@
 // is written into it.
 
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { default_camera } from "../src/camera";
 import { measure_limb_bones, midline_check } from "../src/body_fit";
 import { BodySurfacePoint, body_surface_points, outline_edge_point, outline_mark_coordinate, surface_points_moved_by_warp } from "../src/body_outline_marks";
 import { TabletDocument, bezier_point, empty_document, stroke_by_id, stroke_control_points, vertex_by_id, vertex_world_position } from "../src/document";
 import { FigureDrawingMarksFile, FigureOutlineMarkName, figure_drawing_frame, figure_height_world, loomis_chin_bottom_row_pixels, side_pixel_of_world, world_y_of_front_row } from "../src/figure_drawing_frame";
-import { BACK_OF_HEAD_RIM_VERTEX, CHIN_VERTEX, DRAWN_BACK_OF_HEAD_COLUMN_PIXELS, DRAWN_CHIN_FRONT_COLUMN_PIXELS, HEAD_RIM_STROKES, figure_drawing_frame_of_head_document, fit_body_onto_head, man_document_moved_by_fit, points_only_arm_lines_use } from "../src/body_onto_head";
-import { thin_plate_warp_point } from "../src/landmark_fit";
-import { is_arm_bone_name } from "../src/limb_bone_names";
+import { BACK_OF_HEAD_RIM_VERTEX, CHIN_VERTEX, DRAWN_BACK_OF_HEAD_COLUMN_PIXELS, DRAWN_CHIN_FRONT_COLUMN_PIXELS, HEAD_RIM_STROKES, character_document_from_fit, figure_drawing_frame_of_head_document, fit_body_onto_head, man_document_moved_by_fit, points_only_arm_lines_use } from "../src/body_onto_head";
+import { document_problems } from "../src/document_commands";
+import { imported_mesh_vertex_placement_of_layer, is_trunk_bone_name } from "../src/drawing_page_meshes";
+import { imported_mesh_vertex_placement_of_landmark_fits, thin_plate_warp_point } from "../src/landmark_fit";
+import { is_arm_bone_name, is_leg_bone_name } from "../src/limb_bone_names";
 import { V3, v3_length, v3_scale, v3_sub } from "../src/math";
-import { apply_document_state } from "../src/persistence";
+import { apply_document_state, serialize_document_state } from "../src/persistence";
 import { frankfurt_coordinates, frankfurt_frame_from_landmarks, parse_landmarks_file, parse_obj_mesh_raw } from "../src/reference";
 import { WORLD_PER_MM } from "../src/reference_skull_view";
 
@@ -191,6 +194,92 @@ function coordinate_of_view(view: "front" | "side", position: V3): number {
   if (view === "front") return position.x;
   return position.z;
 }
+
+// ---- one document -----------------------------------------------------------------------
+
+const character_document = character_document_from_fit(man_document, head_document, fit);
+const saved_character_json = serialize_document_state(character_document, default_camera());
+const loaded_character_document = empty_document();
+if (!apply_document_state(saved_character_json, loaded_character_document, default_camera())) throw new Error("loading the joined document failed");
+
+const is_new_piece_of = (pieces: readonly { id: number }[]): ((piece: { id: number }) => boolean) => {
+  const ids = new Set(pieces.map((piece) => piece.id));
+  return (piece) => !ids.has(piece.id);
+};
+const added_strokes = character_document.strokes.filter(is_new_piece_of(head_document.strokes));
+const added_vertices = character_document.vertices.filter(is_new_piece_of(head_document.vertices));
+const added_patches = character_document.patches.filter(is_new_piece_of(head_document.patches));
+const ends_of_added_strokes = new Set(added_strokes.flatMap((stroke) => [stroke.p0_vertex, stroke.p3_vertex]));
+const added_line_ends = added_vertices.filter((vertex) => ends_of_added_strokes.has(vertex.id));
+const added_points_without_line = added_vertices.filter((vertex) => !ends_of_added_strokes.has(vertex.id));
+const added_pin_count = character_document.vertex_pins.length - head_document.vertex_pins.length;
+const added_knot_count = character_document.smooth_knots.length - head_document.smooth_knots.length;
+console.log(`added to her head: ${added_strokes.length} lines, ${added_line_ends.length} points on lines, ${added_points_without_line.length} points without a line (${added_points_without_line.map((vertex) => vertex.name).join(", ")}), ${added_patches.length} patches, ${added_pin_count} pins, ${added_knot_count} smooth knots, ${character_document.imported_meshes!.length} bones; ${(saved_character_json.length / 1024).toFixed(0)} KB saved`);
+check("every body line is in the joined document", added_strokes.length === man_body_line_count);
+check("every added point without a line has a name", added_points_without_line.every((vertex) => vertex.name !== undefined));
+
+for (const [label, joined] of [["", character_document], [" after save and load", loaded_character_document]] as const) {
+  const changed: string[] = [];
+  for (const key of ["vertices", "strokes", "patches", "vertex_pins", "vertex_surface_pins", "smooth_knots", "spheres", "bones", "animations"] as const) {
+    // The head's pieces come first, in their own order; the body's are added after them.
+    const joined_head_pieces = joined[key].slice(0, head_document[key].length);
+    if (!isDeepStrictEqual(joined_head_pieces, head_document[key])) changed.push(key);
+  }
+  check(`her head is unchanged in the joined document${label}`, changed.length === 0, changed.join(", "));
+}
+const problems_of_head = new Set(document_problems(head_document));
+const added_problems = document_problems(loaded_character_document).filter((problem) => !problems_of_head.has(problem));
+check("the joined document has no problem her head does not have", added_problems.length === 0, added_problems.join("; "));
+
+const FARTHEST_PIN_OFF_ITS_LINE_MM = 0.01;
+const farthest_pin = Math.max(...character_document.vertex_pins.slice(head_document.vertex_pins.length).map((pin) => {
+  const host_control_points = stroke_control_points(stroke_by_id(character_document, pin.host_stroke), character_document);
+  const position = vertex_world_position(character_document, vertex_by_id(character_document, pin.vertex));
+  return v3_length(v3_sub(position, bezier_point(host_control_points, pin.t)));
+}));
+check("every pinned body point is on its line", farthest_pin * MM_PER_METER < FARTHEST_PIN_OFF_ITS_LINE_MM, `farthest ${(farthest_pin * MM_PER_METER).toFixed(4)} mm`);
+
+// ---- the bones in the joined document ---------------------------------------------------
+
+const BONE_VERTICES_PER_LAYER = 200;
+const FARTHEST_BONE_VERTEX_MM = 0.001;
+const BONE_LAYERS = [
+  { layer: "skull", is_bone_name: is_trunk_bone_name, body_fit: fit.trunk_fit },
+  { layer: "arm", is_bone_name: is_arm_bone_name, body_fit: fit.arm_fit },
+  { layer: "leg", is_bone_name: is_leg_bone_name, body_fit: fit.trunk_fit },
+] as const;
+for (const { layer, is_bone_name, body_fit } of BONE_LAYERS) {
+  const positions = man_document.imported_meshes!.filter((mesh) => is_bone_name(mesh.object_name)).flatMap((mesh) => bone_vertices.get(mesh.object_name)!);
+  const sample = Array.from({ length: BONE_VERTICES_PER_LAYER }, (_, place) => positions[Math.floor((place * positions.length) / BONE_VERTICES_PER_LAYER)]);
+  const farthest_between = (place_a: (position: V3) => V3, place_b: (position: V3) => V3): number => Math.max(...sample.map((position) => v3_length(v3_sub(place_a(position), place_b(position)))));
+  const place_in_character = imported_mesh_vertex_placement_of_layer(loaded_character_document.landmark_fits!, layer);
+  const farthest = farthest_between(place_in_character, (position) => thin_plate_warp_point(body_fit.warp, position));
+  check(`${layer} bones are moved by the fit of their layer`, farthest * MM_PER_METER < FARTHEST_BONE_VERTEX_MM, `farthest ${(farthest * MM_PER_METER).toFixed(5)} mm of ${sample.length} places`);
+
+  const fits_without_layers = loaded_character_document.landmark_fits!.map((landmark_fit) => ({ landmark_pairs: landmark_fit.landmark_pairs, stiffness: landmark_fit.stiffness }));
+  const unchanged_without_layers = farthest_between(imported_mesh_vertex_placement_of_layer(fits_without_layers, layer), imported_mesh_vertex_placement_of_landmark_fits(fits_without_layers)) === 0;
+  const unchanged_without_fits = farthest_between(imported_mesh_vertex_placement_of_layer(man_document.landmark_fits ?? [], layer), (position) => position) === 0;
+  check(`${layer} bones of a document without the layers field stay as they were`, unchanged_without_layers && unchanged_without_fits);
+}
+
+function nearest_distance(position: V3, others: readonly V3[]): number {
+  return Math.min(...others.map((other) => v3_length(v3_sub(position, other))));
+}
+const place_bone = (bone_name: string): ((position: V3) => V3) => {
+  const bone_layer = BONE_LAYERS.find(({ is_bone_name }) => is_bone_name(bone_name))!;
+  return (position) => thin_plate_warp_point(bone_layer.body_fit.warp, position);
+};
+function print_gap_between_bones(label: string, bone_name: string, is_other_bone_name: (bone_name: string) => boolean): void {
+  const other_names = [...bone_vertices.keys()].filter(is_other_bone_name);
+  const gap_of = (moves: boolean): number => {
+    const placed = (name: string): V3[] => (moves ? bone_vertices.get(name)!.map(place_bone(name)) : bone_vertices.get(name)!);
+    const others = other_names.flatMap(placed);
+    return Math.min(...placed(bone_name).map((position) => nearest_distance(position, others)));
+  };
+  console.log(`${label}: nearest ${mm(gap_of(false))} mm in the man, ${mm(gap_of(true))} mm fitted`);
+}
+print_gap_between_bones("upper arm bone to shoulder blade", "Humerus.l", (name) => name === "Scapula.l");
+print_gap_between_bones("shoulder blade to ribs", "Scapula.l", (name) => /rib/i.test(name) && name.endsWith(".l"));
 
 console.log(failures === 0 ? "all checks pass" : `${failures} checks FAILED`);
 process.exitCode = failures === 0 ? 0 : 1;
