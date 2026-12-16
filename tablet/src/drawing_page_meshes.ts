@@ -5,7 +5,7 @@ import { FrankfurtFrame, RawObjMesh, ReferenceMesh, TriangleRange, fetch_referen
 import { MANDIBLE_NAME, SKULL_NAME, Skull, WORLD_PER_MM, load_eyeball, load_mandible, load_skull, load_teeth_upper } from "./reference_skull_view";
 import { V3, v3, v3_scale } from "./math";
 import { ImportedMesh, LandmarkFit, Layer } from "./document";
-import { imported_mesh_vertex_placement_of_landmark_fits } from "./landmark_fit";
+import { ThinPlateWarp, imported_mesh_vertex_placement_of_landmark_fits, thin_plate_warps_of_landmark_fits } from "./landmark_fit";
 import { is_arm_skin_region_name, is_leg_skin_region_name } from "./limb_skin_region_names";
 
 export { load_skin_reference_mesh } from "./skin_reference_mesh";
@@ -130,11 +130,11 @@ const BODY_SKELETON_FILE_NAME = `${BODY_SKELETON_NAME}.obj`;
 // placed positions (reference_mesh_from_positions), so a warped bone is lit as it lies.
 type ImportedMeshVertexPlacement = (position_in_reference_file: V3) => V3;
 
-// The placements of the last document asked for, by which of its landmark fits move the
-// bone (their places in the list): the loads of one document (trunk, arms, legs, each side)
+// The warps of the last document asked for, by which of its landmark fits move the bone
+// (their places in the list): the loads of one document (trunk, arms, legs, each side)
 // solve each warp once between them.
-type RememberedImportedMeshPlacements = { landmark_fits_json: string; place_vertex_by_moving_fits: Map<string, ImportedMeshVertexPlacement> };
-let last_imported_mesh_placements: RememberedImportedMeshPlacements | null = null;
+type RememberedLandmarkFitWarps = { landmark_fits_json: string; warps_by_moving_fits: Map<string, ThinPlateWarp[]> };
+let last_landmark_fit_warps: RememberedLandmarkFitWarps | null = null;
 
 // Whether a landmark fit moves a bone: the bone's name decides before its layer does.
 function landmark_fit_moves_imported_mesh(landmark_fit: LandmarkFit, layer: Layer, object_name: string): boolean {
@@ -144,22 +144,24 @@ function landmark_fit_moves_imported_mesh(landmark_fit: LandmarkFit, layer: Laye
 }
 
 // The placement of one bone of a layer (`object_name` is the stored side's): by the landmark
-// fits that move it, in their order.
+// fits that move it, in their order, with their turns of this bone.
 export function imported_mesh_vertex_placement_of_bone(landmark_fits: readonly LandmarkFit[], layer: Layer, object_name: string): ImportedMeshVertexPlacement {
   const landmark_fits_json = JSON.stringify(landmark_fits);
-  if (last_imported_mesh_placements === null || last_imported_mesh_placements.landmark_fits_json !== landmark_fits_json) {
-    last_imported_mesh_placements = { landmark_fits_json, place_vertex_by_moving_fits: new Map() };
+  if (last_landmark_fit_warps === null || last_landmark_fit_warps.landmark_fits_json !== landmark_fits_json) {
+    last_landmark_fit_warps = { landmark_fits_json, warps_by_moving_fits: new Map() };
   }
   const moving_fit_places: number[] = [];
   landmark_fits.forEach((landmark_fit, place) => {
     if (landmark_fit_moves_imported_mesh(landmark_fit, layer, object_name)) moving_fit_places.push(place);
   });
   const moving_fits_key = moving_fit_places.join(",");
-  const known_place_vertex = last_imported_mesh_placements.place_vertex_by_moving_fits.get(moving_fits_key);
-  if (known_place_vertex !== undefined) return known_place_vertex;
-  const place_vertex = imported_mesh_vertex_placement_of_landmark_fits(moving_fit_places.map((place) => landmark_fits[place]));
-  last_imported_mesh_placements.place_vertex_by_moving_fits.set(moving_fits_key, place_vertex);
-  return place_vertex;
+  const moving_fits = moving_fit_places.map((place) => landmark_fits[place]);
+  let warps = last_landmark_fit_warps.warps_by_moving_fits.get(moving_fits_key);
+  if (warps === undefined) {
+    warps = thin_plate_warps_of_landmark_fits(moving_fits);
+    last_landmark_fit_warps.warps_by_moving_fits.set(moving_fits_key, warps);
+  }
+  return imported_mesh_vertex_placement_of_landmark_fits(moving_fits, warps, object_name);
 }
 
 // The other side's object of a stored-side object ("Femur.l" -> "Femur.r"); null for a

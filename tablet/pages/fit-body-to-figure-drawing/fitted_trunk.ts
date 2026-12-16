@@ -1,16 +1,16 @@
-// The fitted trunk of fit-body-to-figure-drawing: the man's body fitted under the character's
-// head by the page's marks (src/body_onto_head.ts), its skin lines and patches drawn over both
-// views of the drawing, and the whole character written as a trial document.
-// Of the arms and legs only the patches a skin mark took its edge from are drawn: the fit
-// keeps the man's pose, so the limbs do not lie on the drawing's limbs.
+// The fitted body of fit-body-to-figure-drawing: the man's body fitted under the character's
+// head by the page's marks and his limbs turned onto the drawing's (src/body_onto_head.ts), the
+// lines and patches of its skin, arms and legs drawn over both views of the drawing, and the
+// whole character written as a trial document.
 // For the model pane it also gives the other half of each skin mark: the spot on the
-// unwarped man that the fit moves onto the mark, with the surface the spots lie on.
+// unwarped man that the fit moves onto the mark, with the surface the spots lie on. Of the arms
+// and legs that surface has only the patches a skin mark took its edge from: marks go on the trunk.
 // A fit takes most of a second, so it runs after an edit, not during a drag, and only while
 // its lines are shown. Writing always reads both documents again and fits anew.
 import { FIRST_BODY_PATCH_ID } from "../../src/body_skin_marks";
 import { BodyOntoHeadFit, FIRST_BODY_STROKE, character_document_from_fit, fit_body_onto_head } from "../../src/body_onto_head";
 import { default_camera } from "../../src/camera";
-import { Patch, TabletDocument, empty_document, mirrored_across_midline, patch_layer } from "../../src/document";
+import { Layer, Patch, TabletDocument, empty_document, mirrored_across_midline, patch_layer } from "../../src/document";
 import { FigureDrawingFrame, FigureDrawingMarksFile, FigureSkinMarkName, front_pixel_of_world, side_pixel_of_world } from "../../src/figure_drawing_frame";
 import { V2, V3 } from "../../src/math";
 import { patch_surface_grid, stroke_drawn_polyline_of_side } from "../../src/patch";
@@ -23,6 +23,10 @@ const FITTED_LINE_STYLE = "rgba(220, 38, 38, 0.8)";
 const FITTED_PATCH_STYLE = "rgba(220, 38, 38, 0.18)";
 const FITTED_LINE_WIDTH_CANVAS_PIXELS = 1.2;
 const SAMPLES_PER_LINE = 12;
+// NOTE: the tint is one path, filled again at every draw; a cell for every cell of the grids (about
+// 170,000 in the front view) blocks the page for many seconds.
+const GRID_STEPS_PER_TINTED_CELL = 4;
+const LAYERS_OVER_DRAWING: readonly Layer[] = ["skin", "arm", "leg"];
 
 export type FittedTrunkOptions = {
   page_name: string;
@@ -43,15 +47,14 @@ export type FittedTrunk = {
   load_documents: () => Promise<void>;
   write_trial_document: () => Promise<void>;
   draw: (context: CanvasRenderingContext2D, is_front_view: boolean, canvas_scale: number) => void;
-  // As the last fit found them, a new object after each fit; null while the trunk is not shown.
+  // As the last fit found them, a new object after each fit; null while the body is not shown.
   skin_spots_on_man: () => SkinSpotsOnMan | null;
   // The last fit, as skin_spots_on_man: also null when it failed.
   fit: () => BodyOntoHeadFit | null;
   messages: () => string[];
 };
 
-type DrawnPatches = { of_man: Patch[]; of_character: Patch[] };
-type FittedCharacter = { fit: BodyOntoHeadFit; character: TabletDocument; drawn_patches: DrawnPatches; frame: FigureDrawingFrame; milliseconds: number };
+type FittedCharacter = { fit: BodyOntoHeadFit; character: TabletDocument; patches_over_drawing: Patch[]; patches_on_man: Patch[]; frame: FigureDrawingFrame; milliseconds: number };
 type PatchesOverDrawing = { front: Path2D; side: Path2D };
 type LinesOverDrawing = { front: V2[][]; side: V2[][] };
 type LoadedDocuments = { man: TabletDocument; head: TabletDocument };
@@ -64,24 +67,25 @@ async function document_from_server(document_name: string): Promise<TabletDocume
   return loaded_document;
 }
 
-// The trunk's skin patches, and the arm and leg patches a skin mark took its edge from.
-function patches_skin_marks_can_show(documents: LoadedDocuments, fit: BodyOntoHeadFit, character: TabletDocument): DrawnPatches {
+// The man's trunk skin patches, and the arm and leg patches a skin mark took its edge from.
+function patches_skin_marks_can_show(man: TabletDocument, fit: BodyOntoHeadFit): Patch[] {
   const patch_ids_under_marks = new Set([...fit.skin_marks, ...fit.repeated_skin_marks].map((placed) => placed.edge_point.patch_id));
-  const body_patches_of_man = documents.man.patches.filter((patch) => patch.id >= FIRST_BODY_PATCH_ID);
-  // NOTE: the character has the head's patches first, then the man's body patches in his order.
-  const body_patches_of_character = character.patches.slice(documents.head.patches.length);
-  const is_drawn = body_patches_of_man.map((patch) => patch_layer(patch, documents.man) === "skin" || patch_ids_under_marks.has(patch.id));
-  return {
-    of_man: body_patches_of_man.filter((_, index) => is_drawn[index]),
-    of_character: body_patches_of_character.filter((_, index) => is_drawn[index]),
-  };
+  const body_patches = man.patches.filter((patch) => patch.id >= FIRST_BODY_PATCH_ID);
+  return body_patches.filter((patch) => patch_layer(patch, man) === "skin" || patch_ids_under_marks.has(patch.id));
+}
+
+// The character's body patches of the layers drawn over the drawing.
+function body_patches_over_drawing(documents: LoadedDocuments, character: TabletDocument): Patch[] {
+  // NOTE: the character has the head's patches first, then the man's body patches.
+  const body_patches = character.patches.slice(documents.head.patches.length);
+  return body_patches.filter((patch) => LAYERS_OVER_DRAWING.includes(patch_layer(patch, character)));
 }
 
 // Both halves of the man's unwarped surface, and the spot of each skin mark on it.
 function skin_spots_of_fit(man: TabletDocument, fitted: FittedCharacter): SkinSpotsOnMan {
   const stored_half: V3[] = [];
   const stored_half_parts: ManPart[] = [];
-  for (const patch of fitted.drawn_patches.of_man) {
+  for (const patch of fitted.patches_on_man) {
     const grid = patch_surface_grid(patch, man);
     if (grid === null) continue;
     const part: ManPart = patch_layer(patch, man) === "skin" ? "trunk" : "limb";
@@ -109,15 +113,21 @@ function fitted_character(documents: LoadedDocuments, marks_file: FigureDrawingM
   const started_at = performance.now();
   const fit = fit_body_onto_head(documents.man, documents.head, marks_file);
   const character = character_document_from_fit(documents.man, documents.head, fit);
-  const drawn_patches = patches_skin_marks_can_show(documents, fit, character);
-  return { fit, character, drawn_patches, frame: fit.frame, milliseconds: performance.now() - started_at };
+  return {
+    fit,
+    character,
+    patches_over_drawing: body_patches_over_drawing(documents, character),
+    patches_on_man: patches_skin_marks_can_show(documents.man, fit),
+    frame: fit.frame,
+    milliseconds: performance.now() - started_at,
+  };
 }
 
 // Both halves in the front view; in the side view the mirrored half lies on the stored one.
-function skin_lines_over_drawing(fitted: FittedCharacter): LinesOverDrawing {
+function lines_over_drawing(fitted: FittedCharacter): LinesOverDrawing {
   const lines: LinesOverDrawing = { front: [], side: [] };
   for (const stroke of fitted.character.strokes) {
-    if (stroke.layer !== "skin") continue;
+    if (!LAYERS_OVER_DRAWING.includes(stroke.layer)) continue;
     const stored_side = stroke_drawn_polyline_of_side(stroke, fitted.character, SAMPLES_PER_LINE, false);
     lines.front.push(stored_side.map((position) => front_pixel_of_world(fitted.frame, position)));
     lines.side.push(stored_side.map((position) => side_pixel_of_world(fitted.frame, position)));
@@ -139,8 +149,12 @@ function add_cell_to_path(path: Path2D, corners: readonly V2[]): void {
   path.closePath();
 }
 
+function every_tinted_step<T>(items: readonly T[]): T[] {
+  return items.filter((_, index) => index % GRID_STEPS_PER_TINTED_CELL === 0 || index === items.length - 1);
+}
+
 function add_grid_to_path(path: Path2D, positions: readonly V3[][], pixel_of_world: (position: V3) => V2): void {
-  const pixels = positions.map((line) => line.map(pixel_of_world));
+  const pixels = every_tinted_step(positions).map((line) => every_tinted_step(line).map(pixel_of_world));
   for (let i = 0; i + 1 < pixels.length; i++) {
     for (let j = 0; j + 1 < pixels[i].length; j++) {
       add_cell_to_path(path, [pixels[i][j], pixels[i][j + 1], pixels[i + 1][j + 1], pixels[i + 1][j]]);
@@ -151,7 +165,7 @@ function add_grid_to_path(path: Path2D, positions: readonly V3[][], pixel_of_wor
 // Both halves in the front view, as for the lines.
 function patches_over_drawing(fitted: FittedCharacter): PatchesOverDrawing {
   const patches: PatchesOverDrawing = { front: new Path2D(), side: new Path2D() };
-  for (const patch of fitted.drawn_patches.of_character) {
+  for (const patch of fitted.patches_over_drawing) {
     const grid = patch_surface_grid(patch, fitted.character);
     if (grid === null) continue;
     add_grid_to_path(patches.front, grid.positions, (position) => front_pixel_of_world(fitted.frame, position));
@@ -179,12 +193,12 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
   }
 
   function show_fitted_character(man: TabletDocument, fitted: FittedCharacter): void {
-    lines = skin_lines_over_drawing(fitted);
+    lines = lines_over_drawing(fitted);
     patches = patches_over_drawing(fitted);
     skin_spots = skin_spots_of_fit(man, fitted);
     last_fit = fitted.fit;
     fit_message = `fitted in ${fitted.milliseconds.toFixed(0)} ms`;
-    console.log(`${options.page_name}: trunk ${fit_message}`);
+    console.log(`${options.page_name}: body ${fit_message}`);
   }
 
   function refit(): void {

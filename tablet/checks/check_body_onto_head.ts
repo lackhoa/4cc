@@ -7,16 +7,19 @@
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { default_camera } from "../src/camera";
+import { template_named_vertex_world_position } from "../src/body_landmarks";
 import { measure_limb_bones, midline_check } from "../src/body_fit";
 import { BodySurfacePoint, body_surface_points, skin_edge_point, skin_mark_coordinate, surface_points_moved_by_warp } from "../src/body_skin_marks";
-import { LandmarkFit, TabletDocument, bezier_point, empty_document, stroke_by_id, stroke_control_points, vertex_by_id, vertex_world_position } from "../src/document";
-import { FigureDrawingMarksFile, FigureSkinMarkName, figure_drawing_frame, figure_height_world, loomis_chin_bottom_row_pixels, side_pixel_of_world, world_y_of_front_row } from "../src/figure_drawing_frame";
-import { BACK_OF_HEAD_RIM_VERTEX, CHIN_VERTEX, DRAWN_BACK_OF_HEAD_COLUMN_PIXELS, DRAWN_CHIN_FRONT_COLUMN_PIXELS, HEAD_RIM_STROKES, character_document_from_fit, figure_drawing_frame_of_head_document, fit_body_onto_head, man_document_moved_by_fit, points_only_arm_lines_use } from "../src/body_onto_head";
+import { LandmarkFit, Layer, TabletDocument, bezier_point, empty_document, patch_layer, stroke_by_id, stroke_control_points, vertex_by_id, vertex_world_position } from "../src/document";
+import { FigureDrawingMarksFile, FigureSkinMarkName, body_landmarks_of_figure_drawing, figure_drawing_frame, figure_height_world, loomis_chin_bottom_row_pixels, side_pixel_of_world, world_y_of_front_row } from "../src/figure_drawing_frame";
+import { BACK_OF_HEAD_RIM_VERTEX, CHIN_VERTEX, DRAWN_BACK_OF_HEAD_COLUMN_PIXELS, DRAWN_CHIN_FRONT_COLUMN_PIXELS, FIRST_BODY_PATCH, HEAD_RIM_STROKES, character_document_from_fit, figure_drawing_frame_of_head_document, fit_body_onto_head, man_document_moved_by_fit, points_only_lines_of_layer_use } from "../src/body_onto_head";
 import { document_problems } from "../src/document_commands";
 import { imported_mesh_vertex_placement_of_bone, is_trunk_bone_name } from "../src/drawing_page_meshes";
-import { imported_mesh_vertex_placement_of_landmark_fits, thin_plate_warp_point } from "../src/landmark_fit";
-import { is_arm_bone_name, is_leg_bone_name } from "../src/limb_bone_names";
-import { V3, v3_length, v3_scale, v3_sub } from "../src/math";
+import { ThinPlateWarp, point_turned_about_joint, thin_plate_warp_point, thin_plate_warps_of_landmark_fits } from "../src/landmark_fit";
+import { is_arm_bone_name, is_leg_bone_name, limb_part_of_bone_name } from "../src/limb_bone_names";
+import { LimbPartTurn } from "../src/limb_turns";
+import { V3, v3_add, v3_dot, v3_length, v3_scale, v3_sub } from "../src/math";
+import { patch_surface_grid } from "../src/patch";
 import { apply_document_state, serialize_document_state } from "../src/persistence";
 import { frankfurt_coordinates, frankfurt_frame_from_landmarks, parse_landmarks_file, parse_obj_mesh_raw } from "../src/reference";
 import { WORLD_PER_MM } from "../src/reference_skull_view";
@@ -143,7 +146,7 @@ function print_distances_between_fits(label: string, positions: readonly V3[]): 
   console.log(`between the fits, ${label}: ${positions.length} places, largest ${mm(Math.max(...distances))} mm, mean ${mm(mean)} mm`);
 }
 const points_of_arm_lines = new Set(man_document.strokes.filter((stroke) => stroke.layer === "arm").flatMap((stroke) => [stroke.p0_vertex, stroke.p3_vertex]));
-const points_only_of_arm_lines = points_only_arm_lines_use(man_document);
+const points_only_of_arm_lines = points_only_lines_of_layer_use(man_document, "arm");
 const shared_point_ids = [...points_of_arm_lines].filter((vertex_id) => !points_only_of_arm_lines.has(vertex_id));
 const man_position = (vertex_id: number): V3 => vertex_world_position(man_document, vertex_by_id(man_document, vertex_id));
 print_distances_between_fits("points arm lines share with other lines", shared_point_ids.map(man_position));
@@ -250,6 +253,14 @@ const BONE_GROUPS = [
   { group_name: "other arm", layer: "arm", is_bone_name: (bone_name: string) => is_arm_bone_name(bone_name) && bone_name !== SHOULDER_BLADE_NAME, body_fit: fit.arm_fit },
   { group_name: "leg", layer: "leg", is_bone_name: is_leg_bone_name, body_fit: fit.trunk_fit },
 ] as const;
+// The whole turns of a bone's limb part, its own first; none for a trunk bone.
+function position_turned_with_bone(bone_name: string, fitted_position: V3): V3 {
+  const part_name = limb_part_of_bone_name(bone_name);
+  const part_turns = [fit.arm_turns, fit.leg_turns].find((turns) => turns.some(({ part }) => part.name === part_name));
+  if (part_turns === undefined) return fitted_position;
+  const place = part_turns.findIndex(({ part }) => part.name === part_name);
+  return part_turns.slice(0, place + 1).reduceRight((turned, { joint_turn }) => point_turned_about_joint(joint_turn, turned), fitted_position);
+}
 type BoneVertex = { bone_name: string; position: V3 };
 type BoneVertexPlacement = (vertex: BoneVertex) => V3;
 for (const { group_name, layer, is_bone_name, body_fit } of BONE_GROUPS) {
@@ -258,34 +269,133 @@ for (const { group_name, layer, is_bone_name, body_fit } of BONE_GROUPS) {
   const sample = Array.from({ length: BONE_VERTICES_PER_GROUP }, (_, place) => vertices[Math.floor((place * vertices.length) / BONE_VERTICES_PER_GROUP)]);
   const farthest_between = (place_a: BoneVertexPlacement, place_b: BoneVertexPlacement): number => Math.max(...sample.map((vertex) => v3_length(v3_sub(place_a(vertex), place_b(vertex)))));
   const placement_by_fits = (landmark_fits: readonly LandmarkFit[]): BoneVertexPlacement => (vertex) => imported_mesh_vertex_placement_of_bone(landmark_fits, layer, vertex.bone_name)(vertex.position);
-  const farthest = farthest_between(placement_by_fits(loaded_character_document.landmark_fits!), (vertex) => thin_plate_warp_point(body_fit.warp, vertex.position));
-  check(`${group_name} bones are moved by their own fit`, farthest * MM_PER_METER < FARTHEST_BONE_VERTEX_MM, `farthest ${(farthest * MM_PER_METER).toFixed(5)} mm of ${sample.length} places`);
+  const farthest = farthest_between(placement_by_fits(loaded_character_document.landmark_fits!), (vertex) => position_turned_with_bone(vertex.bone_name, thin_plate_warp_point(body_fit.warp, vertex.position)));
+  check(`${group_name} bones are moved by their own fit and turned with their limb part`, farthest * MM_PER_METER < FARTHEST_BONE_VERTEX_MM, `farthest ${(farthest * MM_PER_METER).toFixed(5)} mm of ${sample.length} places`);
 
   const fits_without_bone_choice = loaded_character_document.landmark_fits!.map((landmark_fit) => ({ landmark_pairs: landmark_fit.landmark_pairs, stiffness: landmark_fit.stiffness }));
-  const place_by_every_fit = imported_mesh_vertex_placement_of_landmark_fits(fits_without_bone_choice);
-  const unchanged_without_bone_choice = farthest_between(placement_by_fits(fits_without_bone_choice), (vertex) => place_by_every_fit(vertex.position)) === 0;
+  const warps_without_bone_choice = thin_plate_warps_of_landmark_fits(fits_without_bone_choice);
+  const place_by_every_warp = (vertex: BoneVertex): V3 => warps_without_bone_choice.reduce((moved, warp) => thin_plate_warp_point(warp, moved), vertex.position);
+  const unchanged_without_bone_choice = farthest_between(placement_by_fits(fits_without_bone_choice), place_by_every_warp) === 0;
   const unchanged_without_fits = farthest_between(placement_by_fits(man_document.landmark_fits ?? []), (vertex) => vertex.position) === 0;
-  check(`${group_name} bones of a document without the layers and names fields stay as they were`, unchanged_without_bone_choice && unchanged_without_fits);
+  check(`${group_name} bones of a document without the layers, names and turns fields stay as they were`, unchanged_without_bone_choice && unchanged_without_fits);
 }
 
 function nearest_distance(position: V3, others: readonly V3[]): number {
   return Math.min(...others.map((other) => v3_length(v3_sub(position, other))));
 }
-const place_bone = (bone_name: string): ((position: V3) => V3) => {
+const place_bone_by_fit = (bone_name: string): ((position: V3) => V3) => {
   const bone_group = BONE_GROUPS.find(({ is_bone_name }) => is_bone_name(bone_name))!;
   return (position) => thin_plate_warp_point(bone_group.body_fit.warp, position);
 };
+const place_bone = (bone_name: string): ((position: V3) => V3) => {
+  return (position) => position_turned_with_bone(bone_name, place_bone_by_fit(bone_name)(position));
+};
 function print_gap_between_bones(label: string, bone_name: string, is_other_bone_name: (bone_name: string) => boolean): void {
   const other_names = [...bone_vertices.keys()].filter(is_other_bone_name);
-  const gap_of = (moves: boolean): number => {
-    const placed = (name: string): V3[] => (moves ? bone_vertices.get(name)!.map(place_bone(name)) : bone_vertices.get(name)!);
+  const gap_of = (placement: (name: string) => (position: V3) => V3): number => {
+    const placed = (name: string): V3[] => bone_vertices.get(name)!.map(placement(name));
     const others = other_names.flatMap(placed);
     return Math.min(...placed(bone_name).map((position) => nearest_distance(position, others)));
   };
-  console.log(`${label}: nearest ${mm(gap_of(false))} mm in the man, ${mm(gap_of(true))} mm fitted`);
+  const in_the_man = () => (position: V3) => position;
+  console.log(`${label}: nearest ${mm(gap_of(in_the_man))} mm in the man, ${mm(gap_of(place_bone_by_fit))} mm fitted, ${mm(gap_of(place_bone))} mm turned`);
 }
 print_gap_between_bones("upper arm bone to shoulder blade", "Humerus.l", (name) => name === SHOULDER_BLADE_NAME);
 print_gap_between_bones("shoulder blade to ribs", SHOULDER_BLADE_NAME, (name) => /rib/i.test(name) && name.endsWith(".l"));
+
+// ---- limb lines the warp itself bends -----------------------------------------------------
+
+// A straight chord between a line's ends, moved by the line's fit: how far its middle lies off
+// the straight line between its moved ends. The line gets this bow on top of its own.
+const LARGE_ADDED_BOW_MM = 2;
+const WORST_LINES_PRINTED = 6;
+function print_chords_bent_by_warp(layer: Layer, warp: ThinPlateWarp): void {
+  const bows = man_document.strokes.filter((stroke) => stroke.layer === layer).map((stroke) => {
+    const { p0, p3 } = stroke_control_points(stroke, man_document);
+    const moved_middle = thin_plate_warp_point(warp, v3_scale(v3_add(p0, p3), 0.5));
+    const middle_of_moved_ends = v3_scale(v3_add(thin_plate_warp_point(warp, p0), thin_plate_warp_point(warp, p3)), 0.5);
+    return { stroke_id: stroke.id, bow: v3_length(v3_sub(moved_middle, middle_of_moved_ends)) };
+  });
+  bows.sort((a, b) => b.bow - a.bow);
+  const large_bow_count = bows.filter(({ bow }) => bow * MM_PER_METER > LARGE_ADDED_BOW_MM).length;
+  const worst_lines = bows.slice(0, WORST_LINES_PRINTED).map(({ stroke_id, bow }) => `${stroke_id} ${mm(bow)}`);
+  console.log(`${layer} lines a straight chord of which the warp bends by more than ${LARGE_ADDED_BOW_MM} mm: ${large_bow_count} of ${bows.length}; worst ${worst_lines.join(", ")} mm`);
+}
+print_chords_bent_by_warp("arm", fit.arm_fit.warp);
+print_chords_bent_by_warp("leg", fit.trunk_fit.warp);
+
+// ---- the limbs turned onto the drawing ----------------------------------------------------
+
+const FARTHEST_JOINT_OFF_ITS_MARK_MM = 0.5; // the fingertip is held on a curved line, so the fit leaves it a little off
+const LARGEST_BONE_LENGTH_CHANGE_MM = 0.001;
+const CLOSEST_NET_POINTS = 0.001; // nearer ones say nothing about stretch
+
+const fitted_document_before_turns = man_document_moved_by_fit(man_document, { ...fit, arm_turns: [], leg_turns: [] });
+console.log(`turns: ${[...fit.arm_turns, ...fit.leg_turns].map(({ part, joint_turn }) => `${part.name} ${((joint_turn.angle * 180) / Math.PI).toFixed(1)}`).join(", ")} degrees, each against the part before it`);
+
+for (const [bone_name, positions] of bone_vertices) {
+  if (!bone_name.endsWith(".l") || limb_part_of_bone_name(bone_name) === null) continue;
+  const heights = positions.map((position) => position.y);
+  const top = positions[heights.indexOf(Math.max(...heights))];
+  const bottom = positions[heights.indexOf(Math.min(...heights))];
+  const length_of = (place: (position: V3) => V3): number => v3_length(v3_sub(place(top), place(bottom)));
+  const length_fitted = length_of(place_bone_by_fit(bone_name));
+  const length_turned = length_of(imported_mesh_vertex_placement_of_bone(loaded_character_document.landmark_fits!, is_arm_bone_name(bone_name) ? "arm" : "leg", bone_name));
+  check(`${bone_name} keeps its length in the turn`, Math.abs(length_turned - length_fitted) * MM_PER_METER < LARGEST_BONE_LENGTH_CHANGE_MM, `${mm(length_fitted)} -> ${mm(length_turned)} mm`);
+}
+
+// The heel and the big toe get their direction from the turn, not their place: the foot hangs
+// from the ankle.
+for (const { vertex_name, target_position } of body_landmarks_of_figure_drawing(fit.frame, marks_file, man_document)) {
+  const is_turned_limb_point = [...fit.arm_turns, ...fit.leg_turns].some(({ part }) => [part.joint_name, part.direction_from_name, part.direction_to_name].includes(vertex_name));
+  if (!is_turned_limb_point) continue;
+  const off_mark = (document: TabletDocument): number => v3_length(v3_sub(template_named_vertex_world_position(document, vertex_name), target_position));
+  const text = `${mm(off_mark(fitted_document_before_turns))} mm before the turn, ${mm(off_mark(fitted_document))} mm after`;
+  if (vertex_name === "heel" || vertex_name === "big_toe_tip") console.log(`${vertex_name} off its mark: ${text}`);
+  else check(`${vertex_name} on its mark`, off_mark(fitted_document) * MM_PER_METER < FARTHEST_JOINT_OFF_ITS_MARK_MM, text);
+}
+
+// How much the turn stretches the skin's net where each part's turn is spread out.
+function print_stretch_at_joints(layer: Layer, part_turns: readonly LimbPartTurn[]): void {
+  const stretch_by_part = new Map<string, number[]>(part_turns.map(({ part }) => [part.name, []]));
+  for (const patch of man_document.patches) {
+    if (patch.id < FIRST_BODY_PATCH || patch_layer(patch, man_document) !== layer) continue;
+    const before = patch_surface_grid(patch, fitted_document_before_turns)!.positions;
+    const after = patch_surface_grid(patch, fitted_document)!.positions;
+    before.forEach((row, i) => row.forEach((position, j) => {
+      const part_turn = part_turns.find(({ part, joint_turn, spread_direction }) => {
+        const distance = v3_dot(v3_sub(position, joint_turn.joint_position), spread_direction);
+        return distance > part.spread_start_distance && distance < part.spread_end_distance;
+      });
+      if (part_turn === undefined) return;
+      for (const [next_i, next_j] of [[i + 1, j], [i, j + 1]]) {
+        const next_position = before[next_i]?.[next_j];
+        if (next_position === undefined) continue;
+        const length_before = v3_length(v3_sub(next_position, position));
+        if (length_before < CLOSEST_NET_POINTS) continue;
+        stretch_by_part.get(part_turn.part.name)!.push(v3_length(v3_sub(after[next_i][next_j], after[i][j])) / length_before);
+      }
+    }));
+  }
+  for (const [part_name, stretches] of stretch_by_part) console.log(`stretch where the ${part_name}'s turn is spread: ${Math.min(...stretches).toFixed(2)} to ${Math.max(...stretches).toFixed(2)}`);
+}
+print_stretch_at_joints("arm", fit.arm_turns);
+print_stretch_at_joints("leg", fit.leg_turns);
+
+print_gap_between_bones("upper arm bone to ulna", "Humerus.l", (name) => name === "Ulna.l");
+print_gap_between_bones("radius to wrist bones", "Radius.l", (name) => name === "Scaphoid bone.l" || name === "Lunate bone.l");
+print_gap_between_bones("thigh bone to hip bone", "Femur.l", (name) => name === "Hip bone.l");
+print_gap_between_bones("thigh bone to shin bone", "Femur.l", (name) => name === "Tibia.l");
+print_gap_between_bones("kneecap to thigh bone", "Patella.l", (name) => name === "Femur.l");
+print_gap_between_bones("shin bone to ankle bone", "Tibia.l", (name) => name === "Talus.l");
+
+const character_document_without_turns = character_document_from_fit(man_document, head_document, { ...fit, arm_turns: [], leg_turns: [] });
+const is_limb_layer = (layer: Layer): boolean => layer === "arm" || layer === "leg";
+const trunk_strokes = character_document.strokes.filter((stroke) => !is_limb_layer(stroke.layer));
+check("the turn leaves every line that is not on a limb as it was", isDeepStrictEqual(trunk_strokes, character_document_without_turns.strokes.filter((stroke) => !is_limb_layer(stroke.layer))));
+const trunk_points = new Set(trunk_strokes.flatMap((stroke) => [stroke.p0_vertex, stroke.p3_vertex]));
+const farthest_trunk_point = Math.max(...[...trunk_points].map((vertex_id) => v3_length(v3_sub(vertex_by_id(character_document, vertex_id).position, vertex_by_id(character_document_without_turns, vertex_id).position))));
+console.log(`farthest a point of a trunk line moved in the turn: ${mm(farthest_trunk_point)} mm`);
 
 // The skin behind a blade vertex: the rearmost skin or arm surface point of the fitted body
 // within this distance of it, sideways and in height.

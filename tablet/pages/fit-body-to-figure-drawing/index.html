@@ -60,7 +60,7 @@
   Mark the man's 18 body points and the frame (head top and chin in each view, the front midline, the side
   ear canal) on the figure drawing. <a href="../try-body-fit/">try-body-fit</a> warps the man's bones by these marks.
   The ten numbered skin marks say where the drawn edge of the trunk is; with them the man's body is fitted
-  under the character's head ("fitted trunk").
+  under the character's head ("fitted body").
 </p>
 
 <div class="controls" id="mark_bar">
@@ -70,7 +70,7 @@
   <button id="remove_mark_button" disabled>remove</button>
   <button id="reset_marks_button">reset to the starting marks</button>
   <button id="turned_marks_button" data-state="off">show how the marks were turned</button>
-  <label><input type="checkbox" id="fitted_trunk_visible"> fitted trunk</label>
+  <label><input type="checkbox" id="fitted_trunk_visible"> fitted body</label>
   <button id="write_fitted_body_trial_button">write fitted-body-trial</button>
   <a href="/draw/?document=fitted-body-trial">open fitted-body-trial</a>
   <label>drawing <input type="range" id="plate_opacity" min="0" max="1" step="0.05" value="1"></label>
@@ -91,7 +91,7 @@
       The model: the man's own points (orange; dark = the mirrored side; a ring = inside or behind a bone)
       on his unwarped bones. Tap a point to select it, then drag it to move it; it is saved into the
       template document when the drag ends. Any other drag turns the model.
-      With "fitted trunk" ticked: his skin, and a blue dot for each skin mark. The fit moves blue dot 3
+      With "fitted body" ticked: his skin, and a blue dot for each skin mark. The fit moves blue dot 3
       onto blue mark 3 of the drawing. The fit picks the dots itself: the place that sticks out furthest at the mark's height.
       Purple dots are the marks you added (paler = the mirrored side): tap one to select it, then drag it.
     </figcaption>
@@ -101,7 +101,7 @@
   <span class="entry"><svg viewBox="0 0 22 14"><path d="M5 7 H17 M11 1 V13" stroke="#0a9a3a" stroke-width="1.8"/></svg> read from this view</span>
   <span class="entry"><svg viewBox="0 0 22 14"><path d="M5 7 H17 M11 1 V13" stroke="#2563eb" stroke-width="1.8"/></svg> a skin mark: on the drawn edge of the body, in this view only; the dot with the same number on the model is the spot that is moved onto it</span>
   <span class="entry"><svg viewBox="0 0 22 14"><path d="M5 7 H17 M11 1 V13" stroke="#9333ea" stroke-width="1.8"/></svg> a mark you added; the purple dot on the model is the point that is moved onto it</span>
-  <span class="entry"><svg viewBox="0 0 22 14"><path d="M2 12 L20 2" stroke="#dc2626" stroke-width="1.2"/></svg> the fitted trunk and her head; tinted: the trunk's patches, and the arm and leg patches the skin marks pull on</span>
+  <span class="entry"><svg viewBox="0 0 22 14"><path d="M2 12 L20 2" stroke="#dc2626" stroke-width="1.2"/></svg> the fitted body and her head; tinted: the patches of the trunk, arms and legs</span>
   <span class="entry"><svg viewBox="0 0 22 14"><circle cx="11" cy="7" r="4.5" fill="none" stroke="#0a9a3a" stroke-width="1.8"/></svg> a guess (read from neither view); a "front only" or "side only" mark is not drawn in its other view, the man gives that coordinate</span>
   <span class="entry">A midline point has one mark on the front midline: drag it up or down; its depth is the side view's.</span>
   <span class="entry"><svg viewBox="0 0 22 14"><path d="M2 12 L20 2" stroke="#0a9a3a" stroke-width="1.2" stroke-dasharray="3 2"/></svg> the limbs as drawn,</span>
@@ -117,15 +117,15 @@
   Drag the "midline" triangle to move the front midline. The wheel or a pinch zooms, a drag on empty space
   moves the drawing, a double tap fits it again. "Read from" in the table says which views a mark was read
   from; change it when you move a mark by what a view shows. A tap on a table row selects its mark.
-  "add landmark" adds a mark of your own: tick "fitted trunk", press the button, then tap the man's trunk in
+  "add landmark" adds a mark of your own: tick "fitted body", press the button, then tap the man's trunk in
   the model pane (Escape cancels). The mark goes on his skin, or on the bone when the "skin" slider is at 0.
   It starts where the fit puts that point, so nothing moves until you drag it, on the drawing or on the man.
   To rename it, type in the name field and press Enter. Arms, legs and the skull take no marks.
   "remove" deletes a mark you added. A body landmark or a skin mark it takes out of the fit: its marks go, its
   row is greyed, and "add back" in the row puts its mark at the starting place; the model point stays.
   Undo undoes all of these. "reset" also deletes the marks you added.
-  "fitted trunk" draws the skin lines of the fitted character over both views and fits again after every edit
-  (under a second or so); arms and legs are not drawn, they stand in the man's pose. "write fitted-body-trial"
+  "fitted body" draws the fitted character over both views, arms and legs turned as the marks stand, and fits
+  again after every edit (a second or so). "write fitted-body-trial"
   writes the whole fitted character, bones included, into <code>documents/fitted-body-trial.json</code>,
   replacing the last one.
   The model pane (right, dark) moves the man's side of a pair: tap a point to select it, then drag it; it

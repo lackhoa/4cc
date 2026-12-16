@@ -58,6 +58,23 @@ export function is_leg_bone_name(object_name: string): boolean {
   return name_without_side.endsWith("of foot");
 }
 
+// A part of a limb, the piece that turns as a whole about the joint above it (src/limb_turns.ts).
+export type LimbPartName = "upper_arm" | "forearm" | "hand" | "thigh" | "shin" | "foot";
+
+// The limb part a bone belongs to; null for a trunk or head bone and for the scapula, which lies
+// on the trunk. The patella goes with the shin: its ligament ties it to the tibia.
+export function limb_part_of_bone_name(object_name: string): LimbPartName | null {
+  const name_without_side = object_name.replace(/\.[lr]$/, "");
+  if (name_without_side === "Scapula") return null;
+  if (name_without_side === "Humerus") return "upper_arm";
+  if (name_without_side === "Radius" || name_without_side === "Ulna") return "forearm";
+  if (is_arm_bone_name(object_name)) return "hand";
+  if (name_without_side === "Femur") return "thigh";
+  if (name_without_side === "Patella" || name_without_side === "Tibia" || name_without_side === "Fibula") return "shin";
+  if (is_leg_bone_name(object_name)) return "foot";
+  return null;
+}
+
 // A left arm or leg bone (`.l`): the bones whose one-bone page is a window onto the main
 // model (main_model_bone_part.ts).
 export function is_left_limb_bone_name(object_name: string): boolean {

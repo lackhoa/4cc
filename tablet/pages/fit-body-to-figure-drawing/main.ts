@@ -6,7 +6,7 @@
 // mark (head top and chin per view, the side ear canal) or a skin mark (where the drawn
 // edge of the body is, in one view) or a mark the owner added ("add landmark", then a tap on the
 // man in the model pane); the front midline is the views' midline handle.
-// "fitted trunk" draws the man's trunk, fitted under the character's head by these marks, over
+// "fitted body" draws the man's body, fitted under the character's head by these marks, over
 // both views, and "write fitted-body-trial" writes the whole fitted character (fitted_trunk.ts).
 // Every drag is saved to fit-landmarks/figure-drawing-body.json when it ends; nothing is
 // saved until the file (or the starting marks, when the server has none) has loaded.
@@ -611,7 +611,7 @@ function reason_not_to_add_at(tapped: TappedManPoint | null): string | null {
   if (tapped === null) return "the tap met neither the man's skin nor a bone";
   if (tapped.part === "limb") return "that is an arm or a leg; a mark can be added on the trunk only";
   if (tapped.part === "head") return "that is the skull, which this fit does not move; a mark can be added on the trunk only";
-  if (fitted_trunk.fit() === null) return "a new mark starts where the fit puts its point: \"fitted trunk\" must be ticked and the fit must work";
+  if (fitted_trunk.fit() === null) return "a new mark starts where the fit puts its point: \"fitted body\" must be ticked and the fit must work";
   return null;
 }
 

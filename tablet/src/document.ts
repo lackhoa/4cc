@@ -541,13 +541,25 @@ export type LandmarkPair = { template_position: V3; target_position: V3 };
 // their layer, by the object name `imported_meshes` has: the fit moves the added ones
 // although their layer is not in its list, and does not move the left out ones although
 // their layer is (the scapula is an arm bone, but lies on the trunk).
+// `imported_mesh_turns`: after the warp, these bones are turned stiffly, each as a whole
+// (the limbs of a body fitted in another pose than the drawing's: src/limb_turns.ts). A
+// bone is in at most one entry; the names are the stored side's, as above. Absent = no bone
+// is turned.
 export type LandmarkFit = {
   landmark_pairs: LandmarkPair[];
   stiffness: number;
   imported_mesh_layers?: Layer[];
   imported_mesh_names_added?: string[];
   imported_mesh_names_left_out?: string[];
+  imported_mesh_turns?: ImportedMeshTurns[];
 };
+
+// A turn about an axis through a joint: `axis` is a unit direction, `angle` in radians,
+// right-handed about it.
+export type JointTurn = { joint_position: V3; axis: V3; angle: number };
+
+// The stiff turns of some bones: `joint_turns` one after the other, the first first.
+export type ImportedMeshTurns = { imported_mesh_names: string[]; joint_turns: JointTurn[] };
 
 // An imported mesh (plan-bones-as-imported-meshes.md): a triangle mesh that is an object of
 // the model and lives in a reference file; the model keeps only the pointer to it, which

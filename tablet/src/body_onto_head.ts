@@ -2,12 +2,12 @@
 // The head document (head-corrected) is only read: the body goes to it.
 // No DOM here: scripts run this under node.
 import { posed_body_landmarks } from "./body_fit";
-import { placed_body_landmarks } from "./body_landmarks";
+import { BodyLandmarkName, placed_body_landmarks, template_named_vertex_world_position } from "./body_landmarks";
 import { update_pinned_vertex_positions } from "./patch";
 import { PlacedSkinMark, added_skin_mark_landmark, body_surface_points, skin_edge_distance_from_mark, placed_skin_marks, surface_points_moved_by_warp } from "./body_skin_marks";
 import {
-  LandmarkFit, Layer, PatchId, SmoothKnot, Stroke, StrokeId, TabletDocument, Vertex, VertexId, bezier_point, enforce_midline, enforce_smooth_knot, stroke_by_id, stroke_control_points, vertex_by_id,
-  vertex_world_position,
+  LandmarkFit, Layer, PatchId, SmoothKnot, Stroke, StrokeId, TabletDocument, Vertex, VertexId, average_stroke_handle_offsets, bezier_point, enforce_midline, enforce_smooth_knot, stroke_by_id,
+  stroke_control_points, stroke_handles_from_control_points, vertex_by_id, vertex_world_position,
 } from "./document";
 import {
   FigureDrawingFrame, FigureDrawingFrameMarks, FigureDrawingMarksFile, FigureSkinMarkName, added_bone_mark_fit_position, body_landmarks_of_figure_drawing, figure_drawing_frame_of_head,
@@ -16,6 +16,7 @@ import {
 import {
   PlacedLandmark, ThinPlateWarp, fitted_document_from_landmark_pairs, landmark_pairs_of_placed_landmarks, thin_plate_warp_from_landmarks,
 } from "./landmark_fit";
+import { ARM_PARTS, LEG_PARTS, LimbPartTurn, imported_mesh_turns_of_limb, limb_part_turns, limb_point_turned } from "./limb_turns";
 import { V3, v3_length, v3_sub } from "./math";
 
 // Points of the head document, by id (the man has the same points under the same ids).
@@ -114,23 +115,35 @@ const ADDED_MARK_TAKES_OVER_DISTANCE_WORLD = 0.01;
 // The only skin mark the arm's surface is part of.
 const ARM_SKIN_MARK: FigureSkinMarkName = "shoulder_outer_edge";
 
+// The body landmarks below the chest that are not the arm's. The man's forearm hangs right
+// beside his hip: a warp that goes through these as well bends the forearm with the hip.
+const LANDMARKS_LEFT_OUT_OF_ARM_FIT: readonly BodyLandmarkName[] = [
+  "navel_height", "crotch", "coccyx_tip", "lowest_rib_side", "iliac_crest_top", "hip_joint", "knee", "ankle", "heel", "big_toe_tip",
+];
+// An added bone mark goes into the arm fit only when it is above this point of the man.
+const LOWER_END_OF_CHEST: BodyLandmarkName = "breastbone_lower_end";
+
 // One warp with the pairs it goes through.
 export type BodyFit = { placed_landmarks: PlacedLandmark[]; warp: ThinPlateWarp };
 
 // Two fits, both from the man's space: the skin marks of the trunk move the chest in right
-// beside the upper arm, and one smooth warp would bow the upper arm bone with it. The trunk
-// fit goes through every pair of the arm fit too, so the two agree at the joints.
+// beside the upper arm, and one smooth warp would bow the upper arm bone with it. The marks of
+// belly, hip and legs would do the same to the forearm, so the arm fit leaves them out. The
+// trunk fit goes through every pair of the arm fit too, so the two agree at those pairs.
 export type BodyOntoHeadFit = {
   frame: FigureDrawingFrame;
   head_rim_pairs: PlacedLandmark[];
   joint_pairs: PlacedLandmark[];
-  added_bone_pairs: PlacedLandmark[]; // the owner's marks on a bone: in all three fits
+  added_bone_pairs: PlacedLandmark[]; // the owner's marks on a bone: in the joint and trunk fits, those above the chest's lower end in the arm fit too
   added_skin_pairs: PlacedLandmark[]; // the owner's marks on the skin: in the trunk fit only
   skin_marks: PlacedSkinMark[]; // the pair each mark started with
   repeated_skin_marks: PlacedSkinMark[]; // the pairs added where another place became the edge
-  joint_fit: BodyFit; // no marks on the skin
+  joint_fit: BodyFit; // every landmark, no marks on the skin: only the start for finding the skin marks' points
   arm_fit: BodyFit; // moves the arm's lines, patches and bones
   trunk_fit: BodyFit; // moves everything else
+  // The limbs turned onto the drawing after the fits, which leave them in the man's pose.
+  arm_turns: LimbPartTurn[];
+  leg_turns: LimbPartTurn[];
 };
 
 function body_fit_through_placed_landmarks(placed_landmarks: PlacedLandmark[]): BodyFit {
@@ -180,10 +193,19 @@ export function fit_body_onto_head(man_document: TabletDocument, head_document: 
 
   const joint_fit = body_fit_through_placed_landmarks([...rim_pairs, ...joint_pairs, ...added_bone_pairs]);
   const arm_skin_marks = placed_skin_marks(frame, arm_marks, surface_points_moved_by_warp(surface_points, joint_fit.warp));
-  const arm_fit = body_fit_through_placed_landmarks([...joint_fit.placed_landmarks, ...arm_skin_marks.map((placed) => placed.placed_landmark)]);
+  const arm_skin_pairs = arm_skin_marks.map((placed) => placed.placed_landmark);
+  const names_left_out_of_arm_fit = new Set<string>(LANDMARKS_LEFT_OUT_OF_ARM_FIT);
+  const chest_lower_end_height = template_named_vertex_world_position(man_document, LOWER_END_OF_CHEST).y;
+  const arm_fit = body_fit_through_placed_landmarks([
+    ...rim_pairs,
+    ...joint_pairs.filter((placed) => !names_left_out_of_arm_fit.has(placed.name)),
+    ...added_bone_pairs.filter((placed) => placed.template_position.y > chest_lower_end_height),
+    ...arm_skin_pairs,
+  ]);
 
-  const trunk_skin_marks = placed_skin_marks(frame, trunk_marks, surface_points_moved_by_warp(surface_points, arm_fit.warp));
-  let trunk_fit = body_fit_through_placed_landmarks([...arm_fit.placed_landmarks, ...trunk_skin_marks.map((placed) => placed.placed_landmark)]);
+  const fit_without_trunk_marks = body_fit_through_placed_landmarks([...joint_fit.placed_landmarks, ...arm_skin_pairs]);
+  const trunk_skin_marks = placed_skin_marks(frame, trunk_marks, surface_points_moved_by_warp(surface_points, fit_without_trunk_marks.warp));
+  let trunk_fit = body_fit_through_placed_landmarks([...fit_without_trunk_marks.placed_landmarks, ...trunk_skin_marks.map((placed) => placed.placed_landmark)]);
 
   // With its edge point on the mark, a place above or below that point can be the edge: it
   // gets a pair as well, until the edge itself is on every mark.
@@ -211,7 +233,12 @@ export function fit_body_onto_head(man_document: TabletDocument, head_document: 
     });
     trunk_fit = body_fit_through_placed_landmarks([...kept_landmarks, ...added_skin_pairs]);
   }
-  return { frame, head_rim_pairs: rim_pairs, joint_pairs, added_bone_pairs, added_skin_pairs, skin_marks: [...arm_skin_marks, ...trunk_skin_marks], repeated_skin_marks, joint_fit, arm_fit, trunk_fit };
+  const arm_turns = limb_part_turns(man_document, arm_fit.warp, drawn_landmarks, ARM_PARTS);
+  const leg_turns = limb_part_turns(man_document, trunk_fit.warp, drawn_landmarks, LEG_PARTS);
+  return {
+    frame, head_rim_pairs: rim_pairs, joint_pairs, added_bone_pairs, added_skin_pairs, skin_marks: [...arm_skin_marks, ...trunk_skin_marks], repeated_skin_marks,
+    joint_fit, arm_fit, trunk_fit, arm_turns, leg_turns,
+  };
 }
 
 function man_document_moved_by_body_fit(man_document: TabletDocument, body_fit: BodyFit): TabletDocument {
@@ -220,25 +247,51 @@ function man_document_moved_by_body_fit(man_document: TabletDocument, body_fit: 
   return fitted_document;
 }
 
-// The points that lines use, all of them on the arm layer.
-export function points_only_arm_lines_use(tablet_document: TabletDocument): Set<VertexId> {
-  const arm_points = new Set<VertexId>();
+// The points that lines use, all of them on this layer.
+export function points_only_lines_of_layer_use(tablet_document: TabletDocument, layer: Layer): Set<VertexId> {
+  const layer_points = new Set<VertexId>();
   const other_points = new Set<VertexId>();
   for (const stroke of tablet_document.strokes) {
-    const points_of_layer = stroke.layer === "arm" ? arm_points : other_points;
-    points_of_layer.add(stroke.p0_vertex);
-    points_of_layer.add(stroke.p3_vertex);
+    const points = stroke.layer === layer ? layer_points : other_points;
+    points.add(stroke.p0_vertex);
+    points.add(stroke.p3_vertex);
   }
-  for (const vertex_id of other_points) arm_points.delete(vertex_id);
-  return arm_points;
+  for (const vertex_id of other_points) layer_points.delete(vertex_id);
+  return layer_points;
 }
 
-// The whole man moved by the two fits, his head included. A line keeps its handles as offsets
-// from its ends, so an arm line that ends on a point of the trunk follows that point.
+// Turns one limb of the fitted man in place: the points only its lines use, its landmark points
+// without a line, and its lines' handles.
+function turn_limb_lines(fitted_document: TabletDocument, layer: Layer, part_turns: readonly LimbPartTurn[]): void {
+  const limb_strokes = fitted_document.strokes.filter((stroke) => stroke.layer === layer);
+  // Every line's shape is read before any point moves: two lines share each point.
+  const control_points_by_stroke = new Map(limb_strokes.map((stroke) => [stroke.id, stroke_control_points(stroke, fitted_document)]));
+  const points_of_lines = new Set(fitted_document.strokes.flatMap((stroke) => [stroke.p0_vertex, stroke.p3_vertex]));
+  const limb_points = points_only_lines_of_layer_use(fitted_document, layer);
+  const limb_landmark_names = new Set<string>(part_turns.flatMap(({ part }) => [part.joint_name, part.direction_from_name, part.direction_to_name]));
+  for (const vertex of fitted_document.vertices) {
+    const is_landmark_without_line = vertex.name !== undefined && limb_landmark_names.has(vertex.name) && !points_of_lines.has(vertex.id);
+    if (!limb_points.has(vertex.id) && !is_landmark_without_line) continue;
+    // The only bone is the identity, so world space = bone space.
+    vertex.position = limb_point_turned(part_turns, vertex.position);
+  }
+  for (const stroke of limb_strokes) {
+    const { p0, p1, p2, p3 } = control_points_by_stroke.get(stroke.id)!;
+    const turned = (p: V3): V3 => limb_point_turned(part_turns, p);
+    const handles = stroke_handles_from_control_points(turned(p0), turned(p1), turned(p2), turned(p3));
+    stroke.d0 = handles.d0;
+    stroke.d3 = handles.d3;
+    if (stroke.has_one_handle === true) average_stroke_handle_offsets(stroke);
+  }
+}
+
+// The whole man moved by the two fits, his head included, and then his limbs turned. A line
+// keeps its handles as offsets from its ends, so an arm line that ends on a point of the trunk
+// follows that point.
 export function man_document_moved_by_fit(man_document: TabletDocument, fit: BodyOntoHeadFit): TabletDocument {
   const fitted_document = man_document_moved_by_body_fit(man_document, fit.trunk_fit);
   const arm_fitted_document = man_document_moved_by_body_fit(man_document, fit.arm_fit);
-  for (const vertex_id of points_only_arm_lines_use(man_document)) {
+  for (const vertex_id of points_only_lines_of_layer_use(man_document, "arm")) {
     vertex_by_id(fitted_document, vertex_id).position = vertex_by_id(arm_fitted_document, vertex_id).position;
   }
   for (const stroke of fitted_document.strokes) {
@@ -247,6 +300,8 @@ export function man_document_moved_by_fit(man_document: TabletDocument, fit: Bod
     stroke.d0 = arm_fitted_stroke.d0;
     stroke.d3 = arm_fitted_stroke.d3;
   }
+  turn_limb_lines(fitted_document, "arm", fit.arm_turns);
+  turn_limb_lines(fitted_document, "leg", fit.leg_turns);
   // Twice: a pinned vertex can be the endpoint of a stroke that hosts another pin.
   update_pinned_vertex_positions(fitted_document);
   update_pinned_vertex_positions(fitted_document);
@@ -298,7 +353,8 @@ function joined_id(new_ids: ReadonlyMap<number, number>, head_ids: ReadonlySet<n
 
 // A copy of the head document with the man's body added, moved by the fit. The head's own
 // pieces are not changed; the body's points, lines and patches get new ids from the head's
-// counters. The man's bones (imported meshes) come along with the two fits that move them.
+// counters. The man's bones (imported meshes) come along with the two fits that move them and
+// the turns of his limbs.
 export function character_document_from_fit(man_document: TabletDocument, head_document: TabletDocument, fit: BodyOntoHeadFit): TabletDocument {
   if (head_document.imported_meshes !== undefined || head_document.landmark_fits !== undefined) throw new Error("body onto head: the head document has bones or a fit of its own already, so it has a body");
   if (man_document.landmark_fits !== undefined) throw new Error("body onto head: the man's document was fitted before; the two fits start from his own space");
@@ -365,9 +421,18 @@ export function character_document_from_fit(man_document: TabletDocument, head_d
   update_pinned_vertex_positions(character);
 
   character.imported_meshes = structuredClone(man_document.imported_meshes ?? []);
+  const bone_names = character.imported_meshes.map((imported_mesh) => imported_mesh.object_name);
   character.landmark_fits = [
-    { ...landmark_fit_of_body_fit(fit.trunk_fit, IMPORTED_MESH_LAYERS_OF_TRUNK_FIT), imported_mesh_names_added: [...ARM_BONE_NAMES_MOVED_BY_TRUNK_FIT] },
-    { ...landmark_fit_of_body_fit(fit.arm_fit, IMPORTED_MESH_LAYERS_OF_ARM_FIT), imported_mesh_names_left_out: [...ARM_BONE_NAMES_MOVED_BY_TRUNK_FIT] },
+    {
+      ...landmark_fit_of_body_fit(fit.trunk_fit, IMPORTED_MESH_LAYERS_OF_TRUNK_FIT),
+      imported_mesh_names_added: [...ARM_BONE_NAMES_MOVED_BY_TRUNK_FIT],
+      imported_mesh_turns: imported_mesh_turns_of_limb(fit.leg_turns, bone_names),
+    },
+    {
+      ...landmark_fit_of_body_fit(fit.arm_fit, IMPORTED_MESH_LAYERS_OF_ARM_FIT),
+      imported_mesh_names_left_out: [...ARM_BONE_NAMES_MOVED_BY_TRUNK_FIT],
+      imported_mesh_turns: imported_mesh_turns_of_limb(fit.arm_turns, bone_names),
+    },
   ];
   return character;
 }

@@ -15,11 +15,11 @@
 // the draw page solves the warps again from it and moves the imported meshes with them
 // (imported_mesh_vertex_placement_of_landmark_fits).
 import {
-  LandmarkFit, LandmarkPair, StrokeControlPoints, TabletDocument, average_stroke_handle_offsets, bezier_point, enforce_midline, stroke_control_points, stroke_handles_from_control_points,
+  JointTurn, LandmarkFit, LandmarkPair, StrokeControlPoints, TabletDocument, average_stroke_handle_offsets, bezier_point, enforce_midline, stroke_control_points, stroke_handles_from_control_points,
 } from "./document";
 import { update_pinned_vertex_positions } from "./patch";
 import { FitLandmarksFile, fit_landmark_mark_world_position, template_point_world_position, template_position_is_on_midline } from "./loomis_girl_plate";
-import { V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
+import { V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_normalize, v3_rotate_about_axis, v3_scale, v3_sub } from "./math";
 
 // One landmark of a fit (in document.ts, which stores fits). The girl pages build these
 // through fitted_document_from_landmarks.
@@ -265,23 +265,33 @@ export function thin_plate_warps_of_landmark_fits(landmark_fits: readonly Landma
   });
 }
 
-// Where a point of the template lands after every fit, in order: each fit's warp was
-// solved in the space the previous one left.
-export function point_moved_by_thin_plate_warps(warps: readonly ThinPlateWarp[], p: V3): V3 {
-  let moved = p;
-  for (const warp of warps) moved = thin_plate_warp_point(warp, moved);
-  return moved;
+export function point_turned_about_joint(joint_turn: JointTurn, p: V3): V3 {
+  const offset_from_joint = v3_sub(p, joint_turn.joint_position);
+  return v3_add(joint_turn.joint_position, v3_rotate_about_axis(offset_from_joint, joint_turn.axis, joint_turn.angle));
 }
 
-// Where an imported mesh's vertex is drawn in a document with these landmark fits: the
-// point of the reference file moved by every fit's warp, in order (none: where the file has
-// it). The warps are solved here, once; the returned function only applies them.
+// Where a vertex of the imported mesh `object_name` (the stored side's name) is drawn in a
+// document with these landmark fits: the point of the reference file moved by every fit, in
+// order, each fit's warp first and then its stiff turns of this mesh (no fits: where the
+// file has it). Each fit's warp was solved in the space the previous one left. `warps`: the
+// fits' warps (thin_plate_warps_of_landmark_fits), solved once for all meshes.
 // NOTE: the draw page mirrors the placed stored side for the other side. That equals
 // placing the other side's points only because every fit's pairs are mirror-symmetric
-// (mirrored_landmark_pairs), so each warp is: warp(mirror p) = mirror(warp p).
-export function imported_mesh_vertex_placement_of_landmark_fits(landmark_fits: readonly LandmarkFit[]): (position_in_reference_file: V3) => V3 {
-  const warps = thin_plate_warps_of_landmark_fits(landmark_fits);
-  return (position_in_reference_file) => point_moved_by_thin_plate_warps(warps, position_in_reference_file);
+// (mirrored_landmark_pairs), so each warp is: warp(mirror p) = mirror(warp p). A turn is the
+// stored side's; the other side's is its mirror image.
+export function imported_mesh_vertex_placement_of_landmark_fits(landmark_fits: readonly LandmarkFit[], warps: readonly ThinPlateWarp[], object_name: string): (position_in_reference_file: V3) => V3 {
+  const joint_turns_by_fit = landmark_fits.map((fit) => {
+    const turns_of_mesh = fit.imported_mesh_turns?.find((turns) => turns.imported_mesh_names.includes(object_name));
+    return turns_of_mesh?.joint_turns ?? [];
+  });
+  return (position_in_reference_file) => {
+    let moved = position_in_reference_file;
+    warps.forEach((warp, fit_index) => {
+      moved = thin_plate_warp_point(warp, moved);
+      for (const joint_turn of joint_turns_by_fit[fit_index]) moved = point_turned_about_joint(joint_turn, moved);
+    });
+    return moved;
+  };
 }
 
 // The largest distance between a vertex of `a` and the vertex of `b` with the same id, in
