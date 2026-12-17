@@ -4,7 +4,7 @@
   "front_head_top_row_pixels": 111,
   "front_chin_row_pixels": 361,
   "side_head_top_row_pixels": 113,
-  "side_chin_row_pixels": 362,
+  "side_chin_row_pixels": 361,
   "front_midline_column_pixels": 1420,
   "side_ear_canal_column_pixels": 2225,
   "side_ear_canal_row_pixels": 268
@@ -13,8 +13,8 @@
   {
    "name": "pit_of_neck",
    "front_half_width_pixels": 0,
-   "row_pixels": 421,
-   "side_column_pixels": 2135,
+   "row_pixels": 422,
+   "side_column_pixels": 2141,
    "read_from_front": false,
    "read_from_side": true,
    "note": "the drawing's dashed line at the neck's front; the side neck contour turns near row 405 and the front collarbone bars sit at 465-500, so the row is doubtful"
@@ -66,9 +66,9 @@
   },
   {
    "name": "shoulder_joint",
-   "front_half_width_pixels": 127,
-   "row_pixels": 436,
-   "side_column_pixels": 2196,
+   "front_half_width_pixels": 121,
+   "row_pixels": 447,
+   "side_column_pixels": 2210,
    "read_from_front": true,
    "read_from_side": true,
    "note": "the centre of the shoulder ball; the front view gives row 515, the side view 465, the mark is between",
@@ -76,8 +76,8 @@
   },
   {
    "name": "elbow",
-   "front_half_width_pixels": 185,
-   "row_pixels": 690,
+   "front_half_width_pixels": 170,
+   "row_pixels": 656,
    "side_column_pixels": 2210,
    "read_from_front": true,
    "read_from_side": true,
@@ -149,11 +149,11 @@
   },
   {
    "name": "ankle",
-   "front_half_width_pixels": 71,
-   "row_pixels": 1515,
+   "front_half_width_pixels": 70,
+   "row_pixels": 1519,
    "side_column_pixels": 2215,
    "read_from_front": true,
-   "read_from_side": false,
+   "read_from_side": true,
    "note": "the ankle bumps: front view row 1515, side view 1533"
   },
   {
@@ -173,6 +173,128 @@
    "read_from_front": false,
    "read_from_side": true,
    "note": "the toe tip in the side view; the front half width is a guess"
+  }
+ ],
+ "skin_marks": [
+  {
+   "name": "shoulder_outer_edge",
+   "view": "front",
+   "column_pixels": 1590,
+   "row_pixels": 452
+  },
+  {
+   "name": "chest_side_under_armpit",
+   "view": "front",
+   "column_pixels": 1521,
+   "row_pixels": 548
+  },
+  {
+   "name": "waist_side",
+   "view": "front",
+   "column_pixels": 1506,
+   "row_pixels": 665
+  },
+  {
+   "name": "hip_side",
+   "view": "front",
+   "column_pixels": 1565,
+   "row_pixels": 885,
+   "is_removed": true
+  },
+  {
+   "name": "chest_front",
+   "view": "side",
+   "column_pixels": 2080,
+   "row_pixels": 560
+  },
+  {
+   "name": "waist_front",
+   "view": "side",
+   "column_pixels": 2100,
+   "row_pixels": 660
+  },
+  {
+   "name": "belly_front",
+   "view": "side",
+   "column_pixels": 2097,
+   "row_pixels": 770
+  },
+  {
+   "name": "back_at_shoulder_blade",
+   "view": "side",
+   "column_pixels": 2262,
+   "row_pixels": 470
+  },
+  {
+   "name": "back_at_sacrum",
+   "view": "side",
+   "column_pixels": 2253,
+   "row_pixels": 800
+  },
+  {
+   "name": "buttock",
+   "view": "side",
+   "column_pixels": 2275,
+   "row_pixels": 857
+  }
+ ],
+ "added_marks": [
+  {
+   "name": "head-neck-junction",
+   "man_position": {
+    "x": 0,
+    "y": -0.08728684484594566,
+    "z": 0.07491482688887455
+   },
+   "surface": "skin",
+   "front_half_width_pixels": 37.18529748979631,
+   "row_pixels": 347,
+   "side_column_pixels": 2149,
+   "read_from_front": false,
+   "read_from_side": true
+  },
+  {
+   "name": "tricep",
+   "man_position": {
+    "x": 0.14263314183418707,
+    "y": -0.36743980869769266,
+    "z": -0.03592446548753578
+   },
+   "surface": "skin",
+   "front_half_width_pixels": 89.85722751568333,
+   "row_pixels": 560,
+   "side_column_pixels": 2237,
+   "read_from_front": false,
+   "read_from_side": true
+  },
+  {
+   "name": "deltoid-front",
+   "man_position": {
+    "x": 0.19248998195794886,
+    "y": -0.232019325292598,
+    "z": 0.06426664881452282
+   },
+   "surface": "skin",
+   "turns_with": "arm",
+   "front_half_width_pixels": 142.66373033094294,
+   "row_pixels": 469,
+   "side_column_pixels": 2167,
+   "read_from_front": false,
+   "read_from_side": true
+  },
+  {
+   "name": "neck-meets-back",
+   "man_position": {
+    "x": 0,
+    "y": -0.12638101521100414,
+    "z": -0.055408576335525206
+   },
+   "surface": "skin",
+   "front_half_width_pixels": 8.216580548269435e-14,
+   "row_pixels": 387,
+   "side_column_pixels": 2241,
+   "read_from_front": false,
+   "read_from_side": true
   }
  ]
 }
