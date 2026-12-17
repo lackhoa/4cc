@@ -32,8 +32,7 @@ import { body_landmark_is_turned_limb_point } from "../../src/body_fit";
 import { fitted_position_of_added_mark } from "../../src/body_onto_head";
 import { BODY_LANDMARK_NAMES, BodyLandmarkName } from "../../src/body_landmarks";
 import {
-  add_body_mark_back, add_skin_mark_back, attach_landmark_adding_switch, attach_landmark_name_field, first_free_landmark_name,
-  remove_body_mark, remove_skin_mark, update_add_landmark_button, update_landmark_name_field,
+  attach_landmark_adding_switch, attach_landmark_name_field, first_free_landmark_name, update_add_landmark_button, update_landmark_name_field,
 } from "../../src/fit_landmark_editing";
 import { create_save_queue } from "../../src/fit_page_server_files";
 import { FittedTrunk, create_fitted_trunk } from "./fitted_trunk";
@@ -41,9 +40,9 @@ import { TappedManPoint, marked_man_part_of_mark, nearest_man_part, set_man_part
 import { ADDED_MARK_STYLE, AddedPoint, BODY_MARK_STYLE, LabelledSkinSpot, start_model_points_pane } from "./model_points_pane";
 import {
   FIGURE_DRAWING_SETUP, FigureAddedMark, FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, FigureMarkPlace,
-  FigureSkinMark, FigureSkinMarkName, added_mark_is_on_midline, added_mark_man_position, body_landmark_is_on_midline,
+  FigureSkinMark, FigureSkinMarkName, add_body_mark_back, add_skin_mark_back, added_mark_is_on_midline, added_mark_man_position, body_landmark_is_on_midline,
   body_mark_is_drawn_in_view, body_mark_is_front_only, body_mark_is_removed, body_mark_is_side_only, body_mark_world_position, fetch_figure_drawing_marks_file, figure_drawing_frame, figure_height_world, front_pixel_of_world, front_row_of_world_y,
-  loomis_chin_bottom_row_pixels, mark_place_pixels_of_world, move_skin_marks_to_their_own_field, skin_marks_of_marks_file, side_pixel_of_world, world_y_of_front_row,
+  loomis_chin_bottom_row_pixels, mark_place_pixels_of_world, move_skin_marks_to_their_own_field, remove_body_mark, remove_skin_mark, skin_marks_of_marks_file, side_pixel_of_world, world_y_of_front_row,
 } from "../../src/figure_drawing_frame";
 import { empty_document } from "../../src/document";
 import { hotkey_action_of_key_press, keyboard_is_typing_into_a_field } from "../../src/keymap";

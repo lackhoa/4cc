@@ -13,8 +13,6 @@
 // fit-body-to-figure-drawing, which are fixed lists rather than editable ones. That page adds
 // marks of its own too; its file has no `landmarks`, so it uses the parts under "adding and
 // naming" and not the editor.
-import { BodyLandmarkName } from "./body_landmarks";
-import { FIGURE_DRAWING_SETUP, FigureDrawingMarksFile, FigureSkinMarkName, skin_marks_of_marks_file } from "./figure_drawing_frame";
 import { TemplatePoint } from "./loomis_girl_plate";
 
 // ---- adding and naming ---------------------------------------------------------------------
@@ -222,49 +220,4 @@ export function create_fit_landmark_editor<F extends EditableLandmarksFile<Edita
 
   editor.update_bottom_bar();
   return editor;
-}
-
-// ---- the body marks and skin marks of fit-body-to-figure-drawing ---------------------------
-// A body landmark is one of a fixed list (BODY_LANDMARK_NAMES), as a skin mark is, so its mark is not deleted:
-// "remove" keeps it in the marks file, marked removed (the views draw no mark for it, the fit
-// leaves it out), and "add back" puts its mark at the starting place again. The page passes
-// its own undo: remember_for_undo is called before the file changes; the page saves and
-// redraws after.
-
-export function remove_body_mark(marks_file: FigureDrawingMarksFile, name: BodyLandmarkName, remember_for_undo: () => void): void {
-  remember_for_undo();
-  const mark = marks_file.body_marks.find((body_mark) => body_mark.name === name)!;
-  mark.is_removed = true;
-  console.log(`body mark ${name}: removed`);
-}
-
-export function add_body_mark_back(marks_file: FigureDrawingMarksFile, name: BodyLandmarkName, remember_for_undo: () => void): void {
-  remember_for_undo();
-  const mark = marks_file.body_marks.find((body_mark) => body_mark.name === name)!;
-  const starting_mark = FIGURE_DRAWING_SETUP.starting_marks_file().body_marks.find((body_mark) => body_mark.name === name)!;
-  mark.front_half_width_pixels = starting_mark.front_half_width_pixels;
-  mark.row_pixels = starting_mark.row_pixels;
-  mark.side_column_pixels = starting_mark.side_column_pixels;
-  mark.read_from_front = starting_mark.read_from_front;
-  mark.read_from_side = starting_mark.read_from_side;
-  mark.note = starting_mark.note;
-  delete mark.is_removed;
-  console.log(`body mark ${name}: added back at the starting mark (row ${mark.row_pixels}, side column ${mark.side_column_pixels})`);
-}
-
-export function remove_skin_mark(marks_file: FigureDrawingMarksFile, name: FigureSkinMarkName, remember_for_undo: () => void): void {
-  remember_for_undo();
-  const mark = skin_marks_of_marks_file(marks_file).find((skin_mark) => skin_mark.name === name)!;
-  mark.is_removed = true;
-  console.log(`skin mark ${name}: removed`);
-}
-
-export function add_skin_mark_back(marks_file: FigureDrawingMarksFile, name: FigureSkinMarkName, remember_for_undo: () => void): void {
-  remember_for_undo();
-  const mark = skin_marks_of_marks_file(marks_file).find((skin_mark) => skin_mark.name === name)!;
-  const starting_mark = FIGURE_DRAWING_SETUP.starting_skin_marks().find((skin_mark) => skin_mark.name === name)!;
-  mark.column_pixels = starting_mark.column_pixels;
-  mark.row_pixels = starting_mark.row_pixels;
-  delete mark.is_removed;
-  console.log(`skin mark ${name}: added back at the starting mark (column ${mark.column_pixels}, row ${mark.row_pixels})`);
 }
