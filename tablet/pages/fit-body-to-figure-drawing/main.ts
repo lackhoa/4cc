@@ -45,6 +45,7 @@ import {
   loomis_chin_bottom_row_pixels, mark_place_pixels_of_world, move_skin_marks_to_their_own_field, skin_marks_of_marks_file, side_pixel_of_world, starting_figure_drawing_marks_file, world_y_of_front_row,
 } from "../../src/figure_drawing_frame";
 import { empty_document } from "../../src/document";
+import { hotkey_action_of_key_press, keyboard_is_typing_into_a_field } from "../../src/keymap";
 import { LOOMIS_GIRL_FIT_LANDMARKS_NAME, fetch_fit_landmarks_file, save_fit_landmarks_file } from "../../src/loomis_girl_plate";
 import { PlateLandmark, PlateMark, PlateViewsAdapter, PlateViewsLayout, start_plate_views } from "../../src/loomis_girl_plate_views";
 import { V2, V3, v3 } from "../../src/math";
@@ -768,6 +769,15 @@ const model_points_pane = start_model_points_pane(document.getElementById("model
 document.getElementById("model_front_button")!.addEventListener("click", model_points_pane.show_front_view);
 document.getElementById("model_side_button")!.addEventListener("click", model_points_pane.show_side_view);
 model_skin_opacity_slider.addEventListener("input", model_points_pane.draw);
+// Of the drawing editor's hotkeys only `snap_camera` works here, wherever the mouse is.
+window.addEventListener("keydown", (event) => {
+  if (keyboard_is_typing_into_a_field()) return;
+  const action = hotkey_action_of_key_press(event, /* something_is_selected */ false);
+  if (action !== "snap_camera") return;
+  if (event.repeat) return;
+  event.preventDefault();
+  model_points_pane.snap_camera();
+});
 
 // ---- the table ------------------------------------------------------------------------------
 

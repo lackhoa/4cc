@@ -104,6 +104,16 @@ export type CameraSnapState = {
   free_view_before_snap: CameraSnapView | null;
 };
 
+// The earlier views start with profile so the very first snap from frontal has
+// somewhere to go back to.
+export function starting_camera_snap_state(): CameraSnapState {
+  return {
+    earlier_snap_views: [{ yaw: Math.PI / 2, pitch: 0 }],
+    current_snap_view: { yaw: 0, pitch: 0 },
+    free_view_before_snap: null,
+  };
+}
+
 const SNAP_HISTORY_LENGTH = 8;
 
 const QUARTER_TURN = Math.PI / 2;

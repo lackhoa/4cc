@@ -139,6 +139,18 @@ export function hotkey_action_of_key_press(event: KeyboardEvent, something_is_se
   return null;
 }
 
+// True while the focus is in a field the keyboard writes into (a name, a width number):
+// the page's shortcut keys then belong to that field. A slider or a checkbox that still
+// has the focus from the last click does not count.
+export function keyboard_is_typing_into_a_field(): boolean {
+  const active = document.activeElement;
+  if (active instanceof HTMLTextAreaElement) return true;
+  if (!(active instanceof HTMLInputElement)) return false;
+  if (active.type === "range") return false;
+  if (active.type === "checkbox") return false;
+  return true;
+}
+
 // The keys of an action, whichever group it is in.
 function hotkeys_of(action: HotkeyAction): Hotkey[] {
   if (is_selection_action(action)) return selection_keymap[action];

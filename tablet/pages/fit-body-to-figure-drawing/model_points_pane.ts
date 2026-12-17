@@ -23,7 +23,7 @@
 // (vite.config.ts), which changes only that one vertex's position in documents/<template>.json.
 import { BODY_LANDMARK_NAMES, BodyLandmarkName } from "../../src/body_landmarks";
 import { mesh_vertices_of, screen_pixel_of_world } from "../../src/bone_mesh_vertices";
-import { OrbitCamera, camera_distance_for_world_units_per_pixel, camera_drawn_view_projection, camera_eye, camera_orthographic_pen_ray, default_camera } from "../../src/camera";
+import { OrbitCamera, angle_between_views, camera_distance_for_world_units_per_pixel, camera_drawn_view_projection, camera_eye, camera_orthographic_pen_ray, camera_snap_to_axis_view, default_camera, starting_camera_snap_state } from "../../src/camera";
 import { TabletDocument, Vertex, empty_document, mirrored_across_midline, vertex_world_position } from "../../src/document";
 import { load_body_skeleton_obj_world, load_skull_mandible_teeth_mesh } from "../../src/drawing_page_meshes";
 import { attach_orbit_controls } from "../../src/explainer/orbit_controls";
@@ -80,6 +80,8 @@ export type ModelPointsPane = {
   template_document: () => TabletDocument | null;
   show_front_view: () => void;
   show_side_view: () => void;
+  // The drawing editor's `snap_camera`; pan and zoom stay as they are.
+  snap_camera: () => void;
 };
 
 // What a drag moves: a point of the template document, or the man's half of an added mark.
@@ -110,6 +112,7 @@ const SELECTED_POINT_RADIUS = 0.016;
 // A point this close behind the bone surface in front of it still counts as on it (the
 // points are put on the bones by eye).
 const ON_SURFACE_TOLERANCE = 0.01;
+const SAME_VIEW_TOLERANCE = 1e-6; // radians
 // Only the points themselves are hit, not their mirror images (those are not moved).
 const TAP_REACH: TapReach = { radius_pixels: 14, mirror_images_are_hit: false };
 // Little more than the dot itself, so an orange point beside it can still be tapped.
@@ -140,11 +143,22 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
   const fitted_distance = camera_distance_for_world_units_per_pixel(FITTED_HEIGHT_WORLD, 1);
   const camera: OrbitCamera = { pivot: FITTED_CENTRE, yaw: 0, pitch: 0, distance: fitted_distance, is_orthographic: true };
 
+  const camera_snap_state = starting_camera_snap_state();
+
   function show_straight_view(yaw: number): void {
     camera.pivot = FITTED_CENTRE;
     camera.yaw = yaw;
     camera.pitch = 0;
     camera.distance = fitted_distance;
+    // Recorded as the current snap view, else the next `snap_camera` would only snap to the
+    // view already shown. Not when it is the current one: the snap would step away from it.
+    const is_current_snap_view = angle_between_views(camera, camera_snap_state.current_snap_view) < SAME_VIEW_TOLERANCE;
+    if (!is_current_snap_view) camera_snap_to_axis_view(camera, camera_snap_state);
+    draw();
+  }
+
+  function snap_camera(): void {
+    camera_snap_to_axis_view(camera, camera_snap_state);
     draw();
   }
 
@@ -506,5 +520,6 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
     template_document: () => template_document,
     show_front_view: () => show_straight_view(0),
     show_side_view: () => show_straight_view(Math.PI / 2),
+    snap_camera,
   };
 }
