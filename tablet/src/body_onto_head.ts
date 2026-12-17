@@ -10,7 +10,7 @@ import {
   stroke_control_points, stroke_handles_from_control_points, vertex_by_id, vertex_world_position,
 } from "./document";
 import {
-  FigureAddedMark, FigureDrawingFrame, FigureDrawingFrameMarks, FigureDrawingMarksFile, FigureSkinMarkName, added_bone_mark_fit_position, body_landmarks_of_figure_drawing, figure_drawing_frame_of_head,
+  FIGURE_DRAWING_SETUP, FigureAddedMark, FigureDrawingFrame, FigureDrawingFrameMarks, FigureDrawingMarksFile, FigureSkinMarkName, added_bone_mark_fit_position, body_landmarks_of_figure_drawing, figure_drawing_frame_of_head,
   figure_to_man_height_ratio, skin_marks_of_marks_file,
 } from "./figure_drawing_frame";
 import {
@@ -28,16 +28,6 @@ export const BACK_OF_HEAD_RIM_VERTEX = 76; // on the midline, where the head's s
 const EAR_CANAL_VERTEX_NAME = "porion_r";
 const HAIR_STROKE_NAME_START = "hair";
 const SAMPLES_PER_STROKE = 40;
-
-// The drawing's head in the side view, read off it (pixel columns): the front of the chin at
-// the chin row, and the back of the head at the row of BACK_OF_HEAD_RIM_VERTEX.
-export const DRAWN_CHIN_FRONT_COLUMN_PIXELS = 2090;
-export const DRAWN_BACK_OF_HEAD_COLUMN_PIXELS = 2300;
-// How far her ear canal stands from the ear canal column mark, towards the face: with her ear
-// canal on the mark itself, her chin lands 32.5 pixels behind the drawn one and her back of
-// the head 17.7 pixels behind it. This is their mean: the two heads then differ by the same
-// 7 pixels at the chin and at the back.
-const EAR_CANAL_COLUMN_SHIFT_PIXELS = -25;
 
 // The numbers of the character's head the drawing's frame is tied to, in world units.
 export type HeadFrameMeasures = { head_height_world: number; chin_world_y: number; ear_canal_world_z: number };
@@ -65,11 +55,11 @@ export function head_frame_measures(head_document: TabletDocument): HeadFrameMea
 }
 
 // The figure drawing's frame, tied to the character's own head: in height by the skull's top
-// and the chin, in depth by EAR_CANAL_COLUMN_SHIFT_PIXELS.
+// and the chin, in depth by the figure drawing setup's ear_canal_column_shift_pixels.
 export function figure_drawing_frame_of_head_document(frame_marks: FigureDrawingFrameMarks, head_document: TabletDocument): FigureDrawingFrame {
   const measures = head_frame_measures(head_document);
   const frame = figure_drawing_frame_of_head(frame_marks, measures.head_height_world, measures.chin_world_y, measures.ear_canal_world_z);
-  return { ...frame, side_ear_canal_column_pixels: frame.side_ear_canal_column_pixels + EAR_CANAL_COLUMN_SHIFT_PIXELS };
+  return { ...frame, side_ear_canal_column_pixels: frame.side_ear_canal_column_pixels + FIGURE_DRAWING_SETUP.ear_canal_column_shift_pixels };
 }
 
 // ---- the pairs ------------------------------------------------------------------------

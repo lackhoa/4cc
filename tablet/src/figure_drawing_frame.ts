@@ -25,11 +25,58 @@ import { BODY_LANDMARK_NAMES, BodyLandmark, BodyLandmarkName, template_named_ver
 import { TabletDocument, vertex_world_position } from "./document";
 import { read_marks_file_from_server } from "./fit_page_server_files";
 import { LimbName, LimbPartName } from "./limb_bone_names";
-import { FitLandmarksFile, PIXELS_PER_WORLD_UNIT, WORLD_Y_ZERO_ROW_PIXELS } from "./loomis_girl_plate";
+import { FitLandmarksFile, PIXELS_PER_WORLD_UNIT, PlateRegion, WORLD_Y_ZERO_ROW_PIXELS } from "./loomis_girl_plate";
 import { V2, V3, v3 } from "./math";
 
-export const FIGURE_DRAWING_IMAGE = { url: "/figure-front-and-side.jpg", width_pixels: 2379, height_pixels: 2451 };
-export const FIGURE_DRAWING_MARKS_NAME = "figure-drawing-body"; // fit-landmarks/<name>.json
+// ---- the figure drawing setup ---------------------------------------------------------
+
+// Everything that belongs to one figure drawing, read by the body page, the fit
+// (body_onto_head.ts) and checks/check_body_onto_head.ts: another drawing is another record.
+// Rows and columns are pixels of the drawing. What belongs to the character (her head
+// document, the trial document) or to the man (his point and line ids) is not in it.
+export type FigureDrawingSetup = {
+  image: { url: string; width_pixels: number; height_pixels: number }; // a file in public/
+  marks_file_name: string; // fit-landmarks/<name>.json
+  front_region: PlateRegion; // what each view shows when it is fitted
+  side_region: PlateRegion;
+  // Width over height of each view's box on the page.
+  front_view_aspect_ratio: string;
+  side_view_aspect_ratio: string;
+  // NOTE: it only sets the 3D camera of the page's views, which draw no 3D document, so it need
+  // not follow the frame marks.
+  view_camera_pixels_per_world_unit: number;
+  // The marks the page shows while the server has no marks file, and what "reset" goes back to;
+  // a new copy at every call.
+  starting_marks_file: () => FigureDrawingMarksFile;
+  starting_skin_marks: () => FigureSkinMark[];
+  // The drawing's head in the side view, read off it: the front of the chin at the chin row, and
+  // the back of the head at the row of BACK_OF_HEAD_RIM_VERTEX (body_onto_head.ts).
+  drawn_chin_front_column_pixels: number;
+  drawn_back_of_head_column_pixels: number;
+  // How far the character's ear canal stands from the ear canal column mark (minus = towards the
+  // face). It belongs to the drawing together with her head: another head needs another shift.
+  ear_canal_column_shift_pixels: number;
+};
+
+export const FIGURE_DRAWING_SETUP: FigureDrawingSetup = {
+  image: { url: "/figure-front-and-side.jpg", width_pixels: 2379, height_pixels: 2451 },
+  marks_file_name: "figure-drawing-body",
+  // The drawing has the front view around columns 1150-1800 and the side view around
+  // 1950-2379, the figure from row 60 to 1650.
+  front_region: { left: 1150, top: 60, width: 650, height: 1590 },
+  side_region: { left: 1900, top: 60, width: 479, height: 1590 },
+  front_view_aspect_ratio: "650 / 1590",
+  side_view_aspect_ratio: "480 / 1590",
+  view_camera_pixels_per_world_unit: 1175,
+  starting_marks_file: starting_figure_drawing_marks_file,
+  starting_skin_marks,
+  drawn_chin_front_column_pixels: 2090,
+  drawn_back_of_head_column_pixels: 2300,
+  // With her ear canal on the mark itself, her chin lands 32.5 pixels behind the drawn one and
+  // her back of the head 17.7 pixels behind it. This is their mean: the two heads then differ by
+  // the same 7 pixels at the chin and at the back.
+  ear_canal_column_shift_pixels: -25,
+};
 
 // The Loomis plate's box top line, which touches the top of the girl's head, as read off
 // the plate (loomis-girl-front-and-profile.webp: the line slopes from row 40 to 44; row 42
@@ -136,7 +183,7 @@ export function added_mark_is_on_midline(mark: FigureAddedMark): boolean {
 }
 
 export function skin_marks_of_marks_file(marks_file: FigureDrawingMarksFile): FigureSkinMark[] {
-  return marks_file.skin_marks ?? marks_file.outline_marks ?? starting_skin_marks();
+  return marks_file.skin_marks ?? marks_file.outline_marks ?? FIGURE_DRAWING_SETUP.starting_skin_marks();
 }
 
 // Puts the skin marks under their own name, so that the next save writes them there.
@@ -342,7 +389,7 @@ export function figure_to_man_height_ratio(template_document: TabletDocument, fr
 // ---- the starting marks ---------------------------------------------------------------
 
 // The skin marks as Claude read them off the drawing (2026-12-16).
-export function starting_skin_marks(): FigureSkinMark[] {
+function starting_skin_marks(): FigureSkinMark[] {
   return [
     { name: "shoulder_outer_edge", view: "front", column_pixels: 1590, row_pixels: 452 },
     { name: "chest_side_under_armpit", view: "front", column_pixels: 1521, row_pixels: 548 },
@@ -361,7 +408,7 @@ export function starting_skin_marks(): FigureSkinMark[] {
 // while the server has no marks file, and what "reset" goes back to. Rows are front-view
 // rows; the side view's chin is 1 pixel lower, so a row read in the side view differs from
 // its front-view row by that pixel, which is left out.
-export function starting_figure_drawing_marks_file(): FigureDrawingMarksFile {
+function starting_figure_drawing_marks_file(): FigureDrawingMarksFile {
   const mark = (name: BodyLandmarkName, front_half_width_pixels: number, row_pixels: number, side_column_pixels: number, read_from: "both views" | "front only" | "side only" | "guess", note: string): FigureBodyMark => ({
     name,
     front_half_width_pixels,
@@ -412,10 +459,10 @@ export function starting_figure_drawing_marks_file(): FigureDrawingMarksFile {
 // the request failed.
 export async function fetch_figure_drawing_marks_file(): Promise<FigureDrawingMarksFile | null> {
   try {
-    const marks_file = await read_marks_file_from_server(FIGURE_DRAWING_MARKS_NAME);
+    const marks_file = await read_marks_file_from_server(FIGURE_DRAWING_SETUP.marks_file_name);
     if (marks_file === null) {
-      console.log(`figure drawing marks: the server has no ${FIGURE_DRAWING_MARKS_NAME}, using the starting marks`);
-      return starting_figure_drawing_marks_file();
+      console.log(`figure drawing marks: the server has no ${FIGURE_DRAWING_SETUP.marks_file_name}, using the starting marks`);
+      return FIGURE_DRAWING_SETUP.starting_marks_file();
     }
     return marks_file as FigureDrawingMarksFile;
   } catch (error) {

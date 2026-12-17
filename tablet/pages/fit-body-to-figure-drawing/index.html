@@ -10,12 +10,10 @@
      style element and its "main" rule would win. */
   body > main { max-width: 1500px; }
   /* Each view is as tall as the window allows (whole figure in sight at a normal window height),
-     its width from the drawing's region. */
+     its width from the drawing's region (main.ts sets the aspect ratios of the drawing's two). */
   .views { display: flex; gap: 10px; align-items: flex-start; --view_height: clamp(560px, calc(100vh - 40px), 1500px); }
   .views figure { margin: 0; flex: none; }
   .plate_view, .model_view { height: var(--view_height); }
-  figure.front .plate_view { aspect-ratio: 650 / 1590; }
-  figure.profile .plate_view { aspect-ratio: 480 / 1590; }
   .plate_view { position: relative; margin: 10px 0; }
   .plate_view canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; background: transparent; }
   .plate_view canvas:first-child { position: static; }
@@ -77,7 +75,7 @@
   <label>drawing <input type="range" id="plate_opacity" min="0" max="1" step="0.05" value="1"></label>
   <span id="fit_status"></span>
 </div>
-<p id="plate_missing_note" hidden>The drawing (public/figure-front-and-side.jpg) is not there.</p>
+<p id="plate_missing_note" hidden></p>
 <div class="views">
   <figure class="front"><div class="plate_view" id="figure_front_view"></div></figure>
   <figure class="profile"><div class="plate_view" id="figure_side_view"></div></figure>

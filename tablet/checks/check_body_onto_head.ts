@@ -11,9 +11,9 @@ import { template_named_vertex_world_position } from "../src/body_landmarks";
 import { midline_check } from "../src/body_fit";
 import { BodySurfacePoint, added_mark_target_position, body_surface_points, skin_edge_point, skin_mark_coordinate, surface_points_moved_by_warp } from "../src/body_skin_marks";
 import { LandmarkFit, Layer, TabletDocument, bezier_point, empty_document, patch_layer, stroke_by_id, stroke_control_points, vertex_by_id, vertex_world_position } from "../src/document";
-import { FigureDrawingMarksFile, FigureSkinMarkName, body_landmarks_of_figure_drawing, figure_drawing_frame, figure_height_world, loomis_chin_bottom_row_pixels, side_pixel_of_world, world_y_of_front_row } from "../src/figure_drawing_frame";
+import { FIGURE_DRAWING_SETUP, FigureDrawingMarksFile, FigureSkinMarkName, body_landmarks_of_figure_drawing, figure_drawing_frame, figure_height_world, loomis_chin_bottom_row_pixels, side_pixel_of_world, world_y_of_front_row } from "../src/figure_drawing_frame";
 import {
-  BACK_OF_HEAD_RIM_VERTEX, CHIN_VERTEX, DRAWN_BACK_OF_HEAD_COLUMN_PIXELS, DRAWN_CHIN_FRONT_COLUMN_PIXELS, FIRST_BODY_PATCH, HEAD_RIM_STROKES, LARGEST_LIMB_BONE_BEND_WORLD, character_document_from_fit,
+  BACK_OF_HEAD_RIM_VERTEX, CHIN_VERTEX, FIRST_BODY_PATCH, HEAD_RIM_STROKES, LARGEST_LIMB_BONE_BEND_WORLD, character_document_from_fit,
   figure_drawing_frame_of_head_document, fit_body_onto_head, fitted_position_of_added_mark, limb_bones_bent_too_much, man_document_moved_by_fit, measure_fitted_limb_bones, points_only_lines_of_layer_use,
 } from "../src/body_onto_head";
 import { document_problems } from "../src/document_commands";
@@ -51,7 +51,7 @@ function read_fit_landmarks(name: string) {
 
 const man_document = read_document("skull-zanatomy");
 const head_document = read_document("head-corrected-head-only");
-const marks_file: FigureDrawingMarksFile = read_fit_landmarks("figure-drawing-body");
+const marks_file: FigureDrawingMarksFile = read_fit_landmarks(FIGURE_DRAWING_SETUP.marks_file_name);
 const man_body_line_count = man_document.strokes.filter((stroke) => stroke.id >= 239).length;
 console.log(`man: ${man_document.strokes.length} lines, ${man_body_line_count} of the body`);
 
@@ -66,8 +66,8 @@ function distance_behind_drawn_column(vertex_id: number, drawn_column_pixels: nu
   const position = vertex_world_position(head_document, vertex_by_id(head_document, vertex_id));
   return (side_pixel_of_world(frame, position).x - drawn_column_pixels) / frame.pixels_per_world_unit;
 }
-const chin_behind = distance_behind_drawn_column(CHIN_VERTEX, DRAWN_CHIN_FRONT_COLUMN_PIXELS);
-const back_behind = distance_behind_drawn_column(BACK_OF_HEAD_RIM_VERTEX, DRAWN_BACK_OF_HEAD_COLUMN_PIXELS);
+const chin_behind = distance_behind_drawn_column(CHIN_VERTEX, FIGURE_DRAWING_SETUP.drawn_chin_front_column_pixels);
+const back_behind = distance_behind_drawn_column(BACK_OF_HEAD_RIM_VERTEX, FIGURE_DRAWING_SETUP.drawn_back_of_head_column_pixels);
 check("her head is as far off the drawn one at the chin as at the back", Math.abs(chin_behind + back_behind) * MM_PER_METER < 1, `chin ${mm(chin_behind)} mm behind, back ${mm(back_behind)} mm behind`);
 console.log(`Loomis frame: ${JSON.stringify(figure_drawing_frame(marks_file.frame_marks, loomis_chin_bottom_row_pixels(read_fit_landmarks("loomis-school-girl"))))}`);
 

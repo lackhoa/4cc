@@ -16,8 +16,7 @@ import { head_distance_from_head_only_fit, measure_limb_bones, midline_check, po
 import { default_camera } from "../src/camera";
 import { TabletDocument, empty_document } from "../src/document";
 import {
-  FIGURE_DRAWING_MARKS_NAME, FigureDrawingMarksFile, body_landmarks_of_figure_drawing, figure_drawing_frame, figure_height_world, figure_to_man_height_ratio, loomis_chin_bottom_row_pixels,
-  starting_figure_drawing_marks_file,
+  FIGURE_DRAWING_SETUP, FigureDrawingMarksFile, body_landmarks_of_figure_drawing, figure_drawing_frame, figure_height_world, figure_to_man_height_ratio, loomis_chin_bottom_row_pixels,
 } from "../src/figure_drawing_frame";
 import { thin_plate_warp_point } from "../src/landmark_fit";
 import { FitLandmarksFile, template_point_world_position } from "../src/loomis_girl_plate";
@@ -28,7 +27,7 @@ import { WORLD_PER_MM } from "../src/reference_skull_view";
 
 const TABLET_DIRECTORY = `${import.meta.dirname}/..`;
 const LOOMIS_LANDMARKS_PATH = `${TABLET_DIRECTORY}/fit-landmarks/loomis-school-girl.json`;
-const FIGURE_MARKS_PATH = `${TABLET_DIRECTORY}/fit-landmarks/${FIGURE_DRAWING_MARKS_NAME}.json`;
+const FIGURE_MARKS_PATH = `${TABLET_DIRECTORY}/fit-landmarks/${FIGURE_DRAWING_SETUP.marks_file_name}.json`;
 const REFERENCE_MODELS_DIRECTORY = `${TABLET_DIRECTORY}/../data/reference-models`;
 const SKELETON_FILE_PATH = `${REFERENCE_MODELS_DIRECTORY}/z-anatomy-body-skeleton.obj`;
 const SKULL_LANDMARKS_FILE_PATH = `${REFERENCE_MODELS_DIRECTORY}/z-anatomy-head-skull.landmarks.txt`;
@@ -84,10 +83,10 @@ function main(): void {
 
   if (writes_starting_marks) {
     if (existsSync(FIGURE_MARKS_PATH)) throw new Error(`${FIGURE_MARKS_PATH} exists; not overwriting it`);
-    writeFileSync(FIGURE_MARKS_PATH, JSON.stringify(starting_figure_drawing_marks_file(), null, 1));
+    writeFileSync(FIGURE_MARKS_PATH, JSON.stringify(FIGURE_DRAWING_SETUP.starting_marks_file(), null, 1));
     console.log(`wrote the starting marks to ${FIGURE_MARKS_PATH}`);
   }
-  let marks_file: FigureDrawingMarksFile = starting_figure_drawing_marks_file();
+  let marks_file: FigureDrawingMarksFile = FIGURE_DRAWING_SETUP.starting_marks_file();
   if (existsSync(FIGURE_MARKS_PATH)) {
     marks_file = JSON.parse(readFileSync(FIGURE_MARKS_PATH, "utf8")) as FigureDrawingMarksFile;
     console.log(`read ${FIGURE_MARKS_PATH}: ${marks_file.body_marks.length} body marks`);

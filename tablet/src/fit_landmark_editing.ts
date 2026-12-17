@@ -14,7 +14,7 @@
 // marks of its own too; its file has no `landmarks`, so it uses the parts under "adding and
 // naming" and not the editor.
 import { BodyLandmarkName } from "./body_landmarks";
-import { FigureDrawingMarksFile, FigureSkinMarkName, skin_marks_of_marks_file, starting_figure_drawing_marks_file, starting_skin_marks } from "./figure_drawing_frame";
+import { FIGURE_DRAWING_SETUP, FigureDrawingMarksFile, FigureSkinMarkName, skin_marks_of_marks_file } from "./figure_drawing_frame";
 import { TemplatePoint } from "./loomis_girl_plate";
 
 // ---- adding and naming ---------------------------------------------------------------------
@@ -241,7 +241,7 @@ export function remove_body_mark(marks_file: FigureDrawingMarksFile, name: BodyL
 export function add_body_mark_back(marks_file: FigureDrawingMarksFile, name: BodyLandmarkName, remember_for_undo: () => void): void {
   remember_for_undo();
   const mark = marks_file.body_marks.find((body_mark) => body_mark.name === name)!;
-  const starting_mark = starting_figure_drawing_marks_file().body_marks.find((body_mark) => body_mark.name === name)!;
+  const starting_mark = FIGURE_DRAWING_SETUP.starting_marks_file().body_marks.find((body_mark) => body_mark.name === name)!;
   mark.front_half_width_pixels = starting_mark.front_half_width_pixels;
   mark.row_pixels = starting_mark.row_pixels;
   mark.side_column_pixels = starting_mark.side_column_pixels;
@@ -262,7 +262,7 @@ export function remove_skin_mark(marks_file: FigureDrawingMarksFile, name: Figur
 export function add_skin_mark_back(marks_file: FigureDrawingMarksFile, name: FigureSkinMarkName, remember_for_undo: () => void): void {
   remember_for_undo();
   const mark = skin_marks_of_marks_file(marks_file).find((skin_mark) => skin_mark.name === name)!;
-  const starting_mark = starting_skin_marks().find((skin_mark) => skin_mark.name === name)!;
+  const starting_mark = FIGURE_DRAWING_SETUP.starting_skin_marks().find((skin_mark) => skin_mark.name === name)!;
   mark.column_pixels = starting_mark.column_pixels;
   mark.row_pixels = starting_mark.row_pixels;
   delete mark.is_removed;

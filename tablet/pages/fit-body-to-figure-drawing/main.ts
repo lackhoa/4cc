@@ -40,10 +40,10 @@ import { FittedTrunk, create_fitted_trunk } from "./fitted_trunk";
 import { TappedManPoint, marked_man_part_of_mark, nearest_man_part, set_man_part_of_mark } from "./man_tap";
 import { ADDED_MARK_STYLE, AddedPoint, BODY_MARK_STYLE, LabelledSkinSpot, start_model_points_pane } from "./model_points_pane";
 import {
-  FIGURE_DRAWING_IMAGE, FIGURE_DRAWING_MARKS_NAME, FigureAddedMark, FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, FigureMarkPlace,
+  FIGURE_DRAWING_SETUP, FigureAddedMark, FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, FigureMarkPlace,
   FigureSkinMark, FigureSkinMarkName, added_mark_is_on_midline, added_mark_man_position, body_landmark_is_on_midline,
   body_mark_is_drawn_in_view, body_mark_is_front_only, body_mark_is_removed, body_mark_is_side_only, body_mark_world_position, fetch_figure_drawing_marks_file, figure_drawing_frame, figure_height_world, front_pixel_of_world, front_row_of_world_y,
-  loomis_chin_bottom_row_pixels, mark_place_pixels_of_world, move_skin_marks_to_their_own_field, skin_marks_of_marks_file, side_pixel_of_world, starting_figure_drawing_marks_file, world_y_of_front_row,
+  loomis_chin_bottom_row_pixels, mark_place_pixels_of_world, move_skin_marks_to_their_own_field, skin_marks_of_marks_file, side_pixel_of_world, world_y_of_front_row,
 } from "../../src/figure_drawing_frame";
 import { empty_document } from "../../src/document";
 import { hotkey_action_of_key_press, keyboard_is_typing_into_a_field } from "../../src/keymap";
@@ -57,15 +57,11 @@ const PAGE_NAME = "fit-body-to-figure-drawing";
 const MM_PER_METER = 1000;
 const TEMPLATE_DOCUMENT_NAME = new URLSearchParams(window.location.search).get("template") ?? "skull-zanatomy";
 
-// The drawing has the front view around columns 1150-1800 and the side view around
-// 1950-2379, the figure from row 60 to 1650.
 const FIGURE_DRAWING_VIEWS_LAYOUT: PlateViewsLayout = {
-  // NOTE: the views draw no 3D document here (the pairs' shown() is null), so this scale,
-  // which only sets the 3D camera, need not follow the frame marks.
-  pixels_per_world_unit: 1175,
-  front_region: { left: 1150, top: 60, width: 650, height: 1590 },
-  profile_region: { left: 1900, top: 60, width: 479, height: 1590 },
-  plate_image: FIGURE_DRAWING_IMAGE,
+  pixels_per_world_unit: FIGURE_DRAWING_SETUP.view_camera_pixels_per_world_unit,
+  front_region: FIGURE_DRAWING_SETUP.front_region,
+  profile_region: FIGURE_DRAWING_SETUP.side_region,
+  plate_image: FIGURE_DRAWING_SETUP.image,
   background_stroke_color: null,
   paper_style: "#fff",
   label_outline_style: "#ffffff",
@@ -271,7 +267,7 @@ function move_mark_to(is_front_view: boolean, mark: PlateMark): void {
 function frame_for_views(): FigureDrawingFrame {
   const frame = current_frame();
   if (frame !== null) return frame;
-  return figure_drawing_frame(starting_figure_drawing_marks_file().frame_marks, 665.1332);
+  return figure_drawing_frame(FIGURE_DRAWING_SETUP.starting_marks_file().frame_marks, 665.1332);
 }
 
 function camera_pivot_at_image_pixel(is_front_view: boolean, image_pixel: V2): V3 {
@@ -323,7 +319,7 @@ const figure_drawing_adapter: PlateViewsAdapter = {
   mark_is_read_from_view,
   move_mark_to,
   front_midline: {
-    column_pixels: () => marks_file?.frame_marks.front_midline_column_pixels ?? starting_figure_drawing_marks_file().frame_marks.front_midline_column_pixels,
+    column_pixels: () => marks_file?.frame_marks.front_midline_column_pixels ?? FIGURE_DRAWING_SETUP.starting_marks_file().frame_marks.front_midline_column_pixels,
     move_to_column: (column_pixels) => {
       if (marks_file === null) return;
       marks_file.frame_marks.front_midline_column_pixels = Math.round(column_pixels);
@@ -334,7 +330,7 @@ const figure_drawing_adapter: PlateViewsAdapter = {
     fitted_trunk.draw(context, is_front_view, canvas_scale);
     draw_turned_marks(context, is_front_view, canvas_scale);
   },
-  linked_side_row_offset_pixels: () => side_row_offset_pixels(marks_file ?? starting_figure_drawing_marks_file()),
+  linked_side_row_offset_pixels: () => side_row_offset_pixels(marks_file ?? FIGURE_DRAWING_SETUP.starting_marks_file()),
 };
 
 // ---- how the marks were turned ------------------------------------------------------------
@@ -479,12 +475,12 @@ function save_marks_file(): void {
   if (marks_file === null) return;
   const file_to_save = structuredClone(marks_file);
   void save_after_earlier_saves(async () => {
-    const is_saved = await save_fit_landmarks_file(FIGURE_DRAWING_MARKS_NAME, file_to_save);
+    const is_saved = await save_fit_landmarks_file(FIGURE_DRAWING_SETUP.marks_file_name, file_to_save);
     if (is_saved) {
       save_message = `saved ${new Date().toLocaleTimeString()}`;
       failure_message = "";
     } else {
-      failure_message = `saving ${FIGURE_DRAWING_MARKS_NAME} failed (see the console)`;
+      failure_message = `saving ${FIGURE_DRAWING_SETUP.marks_file_name} failed (see the console)`;
     }
     update_status();
   });
@@ -521,7 +517,7 @@ function undo_mark_edit(): void {
 function reset_marks(): void {
   if (marks_file === null) return;
   remember_for_undo();
-  replace_marks_file(starting_figure_drawing_marks_file());
+  replace_marks_file(FIGURE_DRAWING_SETUP.starting_marks_file());
   marks_edited();
 }
 
@@ -712,6 +708,11 @@ function end_drag_of_added_mark_on_man(mark_name: string): void {
   set_man_part_of_mark(added_mark, part);
   marks_edited();
 }
+
+// The views are fitted to their boxes when they start, so the boxes get their shape first.
+document.getElementById("figure_front_view")!.style.aspectRatio = FIGURE_DRAWING_SETUP.front_view_aspect_ratio;
+document.getElementById("figure_side_view")!.style.aspectRatio = FIGURE_DRAWING_SETUP.side_view_aspect_ratio;
+document.getElementById("plate_missing_note")!.textContent = `The drawing (public${FIGURE_DRAWING_SETUP.image.url}) is not there.`;
 
 const plate_views = start_plate_views(
   FIGURE_DRAWING_VIEWS_LAYOUT,
@@ -984,7 +985,7 @@ write_trial_button.addEventListener("click", async () => {
 async function load_marks(): Promise<void> {
   const [loaded_marks_file, loomis_file] = await Promise.all([fetch_figure_drawing_marks_file(), fetch_fit_landmarks_file(LOOMIS_GIRL_FIT_LANDMARKS_NAME)]);
   if (loaded_marks_file === null) {
-    failure_message = `could not load ${FIGURE_DRAWING_MARKS_NAME} (is the server running?); nothing will be saved`;
+    failure_message = `could not load ${FIGURE_DRAWING_SETUP.marks_file_name} (is the server running?); nothing will be saved`;
     update_everything();
     return;
   }
