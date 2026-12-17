@@ -37,7 +37,7 @@ import {
 } from "../../src/fit_landmark_editing";
 import { FittedTrunk, create_fitted_trunk } from "./fitted_trunk";
 import { TappedManPoint, marked_man_part_of_mark, nearest_man_part, set_man_part_of_mark } from "./man_tap";
-import { ADDED_MARK_STYLE, AddedPoint, LabelledSkinSpot, start_model_points_pane } from "./model_points_pane";
+import { ADDED_MARK_STYLE, AddedPoint, BODY_MARK_STYLE, LabelledSkinSpot, start_model_points_pane } from "./model_points_pane";
 import {
   FIGURE_DRAWING_IMAGE, FIGURE_DRAWING_MARKS_NAME, FigureAddedMark, FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, FigureMarkPlace,
   FigureSkinMark, FigureSkinMarkName, added_mark_is_on_midline, added_mark_man_position, body_landmark_is_on_midline,
@@ -70,7 +70,7 @@ const FIGURE_DRAWING_VIEWS_LAYOUT: PlateViewsLayout = {
   label_outline_style: "#ffffff",
   skin_stroke_color: { r: 0.91, g: 0.15, b: 0.16 },
   skull_stroke_color: { r: 0.16, g: 0.38, b: 0.91 },
-  landmark_style: "#0a9a3a",
+  landmark_style: BODY_MARK_STYLE,
   selected_landmark_style: "#d6007f",
   landmark_pin_distance_pixels: 0,
 };
@@ -339,8 +339,8 @@ const figure_drawing_adapter: PlateViewsAdapter = {
 // ---- how the marks were turned ------------------------------------------------------------
 
 const TURN_ANIMATION_MILLISECONDS = 2500;
-const DRAWN_LIMB_STYLE = "#0a9a3a"; // the marks' green
-const TURNED_LIMB_STYLE = "#ff6a00"; // orange, as the man's own points in the model pane
+const DRAWN_LIMB_STYLE = BODY_MARK_STYLE;
+const TURNED_LIMB_STYLE = "#ff6a00"; // orange, to differ from the limbs as drawn
 // NOTE: a segment shorter than this in the picture (seen end on) has no angle worth writing:
 // its direction in the picture is mostly noise.
 const SHORTEST_SEGMENT_WITH_ANGLE_TEXT_PIXELS = 3;

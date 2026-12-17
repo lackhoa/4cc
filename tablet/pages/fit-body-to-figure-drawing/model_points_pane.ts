@@ -15,10 +15,10 @@
 // has skin spots to show (the man's half of the skin marks), they are numbered blue dots on it.
 // A tap on a dot selects its mark; the fit picks the place, so a dot cannot be dragged.
 // The marks the page's owner added are purple dots (paler = the mirrored side), shown with or
-// without the skin. A tap selects one, a drag moves it as it moves an orange point; its place is
+// without the skin. A tap selects one, a drag moves it as it moves a green point; its place is
 // in the page's marks file, not in the template document. While the page is adding a mark, a tap
 // gives the page the place it meets on the man (man_tap.ts), and no point is grabbed.
-// A drag of an orange point saves it when it ends, through POST /api/document-named-vertex
+// A drag of a green point saves it when it ends, through POST /api/document-named-vertex
 // (vite.config.ts), which changes only that one vertex's position in documents/<template>.json.
 import { BODY_LANDMARK_NAMES, BodyLandmarkName } from "../../src/body_landmarks";
 import { mesh_vertices_of, screen_pixel_of_world } from "../../src/bone_mesh_vertices";
@@ -30,7 +30,7 @@ import { FigureSkinMarkName, body_landmark_is_on_midline } from "../../src/figur
 import { Marker, marker_triangles_of, translucent_vertices_of } from "../../src/head_meshes";
 import { Mat4, V2, V3, v3 } from "../../src/math";
 import { apply_document_state } from "../../src/persistence";
-import { append_reference_mesh } from "../../src/reference";
+import { REFERENCE_AMBIENT, append_reference_mesh } from "../../src/reference";
 import { TranslucentMesh, create_translucent_mesh, draw_mesh_solid, draw_mesh_translucent, set_translucent_mesh } from "../../src/render";
 import { triangles_hide_points } from "../../src/triangles_hide_points";
 import { TapReach, attach_tap_listener, candidate_under_tap, draw_point_name, size_canvas_to_pane } from "../../src/turnable_model_pane";
@@ -96,10 +96,15 @@ const FITTED_CENTRE = v3(0, -0.72, 0.11);
 const FITTED_HEIGHT_WORLD = 1.9;
 const BONE_COLOR = v3(0.62, 0.68, 0.8);
 const BACKGROUND_RGB = [0.07, 0.08, 0.1];
-const POINT_COLOR: Rgb = { r: 1, g: 0.55, b: 0.1 };
+export const BODY_MARK_STYLE = "#0a9a3a"; // on the drawing and on the man
+// How bright append_reference_mesh shades a dot's faces in the front and side views, where all
+// of them are turned equally far from the viewer (a dot is an octahedron). The green is divided
+// by it, so that a dot shows as BODY_MARK_STYLE, not darker.
+const DOT_BRIGHTNESS_IN_STRAIGHT_VIEWS = REFERENCE_AMBIENT + (1 - REFERENCE_AMBIENT) / Math.sqrt(3);
+const POINT_COLOR = color_scaled({ r: 10 / 255, g: 154 / 255, b: 58 / 255 }, 1 / DOT_BRIGHTNESS_IN_STRAIGHT_VIEWS);
 const SELECTED_POINT_COLOR: Rgb = { r: 1, g: 0.24, b: 0.94 };
-const MIRROR_IMAGE_COLOR: Rgb = { r: 0.45, g: 0.27, b: 0.1 };
-const NAME_COLORS = { name_color: "#ff8c1a", selected_name_color: "#ff3df0" };
+const MIRROR_IMAGE_COLOR = color_scaled(POINT_COLOR, 0.55);
+const NAME_COLORS = { name_color: BODY_MARK_STYLE, selected_name_color: "#ff3df0" };
 const SKIN_COLOR = v3(0.9, 0.66, 0.58);
 const SKIN_SPOT_STYLE = "#2563eb"; // as the skin marks on the drawing
 const SKIN_SPOT_RADIUS_PIXELS = 9;
@@ -114,8 +119,12 @@ const ON_SURFACE_TOLERANCE = 0.01;
 const SAME_VIEW_TOLERANCE = 1e-6; // radians
 // Only the points themselves are hit, not their mirror images (those are not moved).
 const TAP_REACH: TapReach = { radius_pixels: 14, mirror_images_are_hit: false };
-// Little more than the dot itself, so an orange point beside it can still be tapped.
+// Little more than the dot itself, so a green point beside it can still be tapped.
 const SKIN_SPOT_REACH: TapReach = { radius_pixels: SKIN_SPOT_RADIUS_PIXELS + 2, mirror_images_are_hit: false };
+
+function color_scaled(color: Rgb, factor: number): Rgb {
+  return { r: color.r * factor, g: color.g * factor, b: color.b * factor };
+}
 
 export function start_model_points_pane(container: HTMLElement, options: ModelPointsPaneOptions): ModelPointsPane {
   let template_document: TabletDocument | null = null;
@@ -301,7 +310,7 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
       if (point.is_hidden) {
         context.beginPath();
         context.arc(screen.x, screen.y, 5, 0, 2 * Math.PI);
-        context.strokeStyle = is_selected ? NAME_COLORS.selected_name_color : "rgba(255, 140, 26, 0.6)";
+        context.strokeStyle = is_selected ? NAME_COLORS.selected_name_color : BODY_MARK_STYLE;
         context.lineWidth = 1.5;
         context.stroke();
       }
