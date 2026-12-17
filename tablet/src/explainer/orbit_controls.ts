@@ -1,23 +1,30 @@
 // Pointer/wheel orbit for the explainer pages (pages/*): every canvas in the list
 // drives the same OrbitCamera, so side-by-side views stay comparable. Ported from
-// docs/explainer/explainer.js `attach_orbit`. Left drag = orbit, middle drag = pan
-// (the pivot moves 1:1 with the pointer at its own depth), wheel = zoom.
+// docs/explainer/explainer.js `attach_orbit`. Left drag = orbit, right drag or alt + left
+// drag = pan (the pivot moves 1:1 with the pointer at its own depth), wheel = zoom; the
+// middle button does nothing. The same buttons as the draw view (../gestures.ts).
 
 import { OrbitCamera, camera_orbit, camera_pan, camera_world_units_per_pixel, camera_zoom } from "../camera";
-import { MOUSE_BUTTON_MIDDLE } from "../gestures";
+import { MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT } from "../gestures";
 
-// `claim_press`, when given, is asked first on every press: true = the press is the
-// caller's (a drag of a point, say) and neither orbits nor pans; the caller handles it,
-// pointer capture included.
+// `claim_press`, when given, is asked first on every left press (alt held or not): true =
+// the press is the caller's (a drag of a point, say) and neither orbits nor pans; the caller
+// handles it, pointer capture included.
 export function attach_orbit_controls(canvases: HTMLCanvasElement[], camera: OrbitCamera, on_change: () => void, claim_press?: (event: PointerEvent) => boolean): void {
   for (const canvas of canvases) {
     let last: { x: number; y: number } | null = null;
     let is_panning = false;
+    // The right button pans, so its browser menu never opens on the canvas.
+    canvas.addEventListener("contextmenu", (event) => event.preventDefault());
     canvas.addEventListener("pointerdown", (event) => {
-      if (claim_press !== undefined && claim_press(event)) return;
+      if (event.button === MOUSE_BUTTON_MIDDLE) {
+        event.preventDefault(); // no browser autoscroll on middle button
+        return;
+      }
+      if (event.button === MOUSE_BUTTON_LEFT && claim_press !== undefined && claim_press(event)) return;
       last = { x: event.clientX, y: event.clientY };
-      is_panning = event.button === MOUSE_BUTTON_MIDDLE;
-      if (is_panning) event.preventDefault(); // no browser autoscroll on middle button
+      // Decided at the press: letting go of alt during the drag keeps panning.
+      is_panning = event.altKey || event.button === MOUSE_BUTTON_RIGHT;
       canvas.setPointerCapture(event.pointerId);
     });
     canvas.addEventListener("pointermove", (event) => {
@@ -34,6 +41,7 @@ export function attach_orbit_controls(canvases: HTMLCanvasElement[], camera: Orb
       on_change();
     });
     canvas.addEventListener("pointerup", () => { last = null; });
+    canvas.addEventListener("pointercancel", () => { last = null; });
     canvas.addEventListener("wheel", (event) => {
       event.preventDefault();
       camera_zoom(camera, Math.exp(event.deltaY * 0.001));

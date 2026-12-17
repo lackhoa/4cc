@@ -4,6 +4,7 @@
 // drag. Moved here from test_first_block_on_mesh_page.ts (2026-12-08) when the sections page
 // needed the same view; the first-block page draws exactly as before.
 import { load_body_skeleton_obj_world } from "./drawing_page_meshes";
+import { MOUSE_BUTTON_LEFT } from "./gestures";
 import { V2 } from "./math";
 import { MeshPictureTriangle } from "./mesh_picture";
 import { MeshTriangles } from "./outline_of_mesh";
@@ -56,11 +57,12 @@ export function mesh_triangle_item(triangle: MeshPictureTriangle, canvas_point: 
 
 // Turning by dragging on the canvas, as on test-outline-curves: a trackball (each turn about
 // the picture's own axes), half a turn per canvas width. `can_turn`: false while nothing is
-// shown yet; `turn` gets the turn across and up/down in radians.
+// shown yet; `turn` gets the turn across and up/down in radians. Only the left button turns
+// (the right one pans: attach_right_drag_pan, gestures.ts).
 export function turn_view_by_drag(canvas: HTMLCanvasElement, can_turn: () => boolean, turn: (across_radians: number, up_down_radians: number) => void): void {
   let drag_last: V2 | null = null;
   canvas.addEventListener("pointerdown", (event) => {
-    if (!can_turn()) return;
+    if (event.button !== MOUSE_BUTTON_LEFT || !can_turn()) return;
     canvas.setPointerCapture(event.pointerId);
     drag_last = { x: event.clientX, y: event.clientY };
   });

@@ -225,3 +225,28 @@ export function attach_gestures(
     });
   }
 }
+
+// The right and middle buttons of the draw view, for a canvas that has left-drag code of its
+// own and no OrbitCamera: a right drag calls `on_pan` with each step in CSS pixels, the middle
+// button does nothing, the browser menu never opens. The canvas's own pointerdown must
+// ignore every button but the left.
+export function attach_right_drag_pan(canvas: HTMLCanvasElement, on_pan: (delta_x: number, delta_y: number) => void): void {
+  let last: V2 | null = null; // of the right drag; null when idle
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button === MOUSE_BUTTON_MIDDLE) e.preventDefault(); // no browser autoscroll
+    if (e.button !== MOUSE_BUTTON_RIGHT) return;
+    last = { x: e.clientX, y: e.clientY };
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (last === null) return;
+    const delta_x = e.clientX - last.x;
+    const delta_y = e.clientY - last.y;
+    last = { x: e.clientX, y: e.clientY };
+    on_pan(delta_x, delta_y);
+  });
+  for (const type of ["pointerup", "pointercancel"] as const) {
+    canvas.addEventListener(type, () => { last = null; });
+  }
+}

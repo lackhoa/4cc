@@ -1006,7 +1006,9 @@ function scene_point(scene_canvas, event) {
 // Lets the pointer drag the nearest of `draggable_points()` on a canvas drawn with fit_scene.
 function attach_point_drag(scene_canvas, draggable_points) {
   let dragged = null;
+  scene_canvas.addEventListener("contextmenu", (event) => event.preventDefault());
   scene_canvas.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return; // the left button only
     const p = scene_point(scene_canvas, event);
     let nearest_distance = 18;
     dragged = null;

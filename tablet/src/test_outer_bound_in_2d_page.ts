@@ -4,6 +4,7 @@
 // outer bound's cut search in 2D and took hand cuts). The outlines, the rule and the score are in
 // outer_bound_in_2d.ts; this file only draws and handles the pointer and keys. Picture units: mm,
 // y up.
+import { MOUSE_BUTTON_LEFT, attach_right_drag_pan } from "./gestures";
 import { V2, V3 } from "./math";
 import { MeshTriangles } from "./outline_of_mesh";
 import { load_body_skeleton_obj_world } from "./drawing_page_meshes";
@@ -140,6 +141,8 @@ function save_hand_curves(): void {
 // ---- picture frame ----
 
 type PictureFrame = { scale: number; centre_x: number; centre_y: number };
+// How far right drags have moved the picture, CSS pixels; a newly shown outline starts at 0.
+let pan_pixels: V2 = { x: 0, y: 0 };
 
 // The curve's half diagonal, mm: the size the zoom goes by.
 const half_diagonal_mm = (problem: OuterBoundProblem2d) => Math.hypot(problem.half_width, problem.half_height);
@@ -149,7 +152,7 @@ function picture_frame(problem: OuterBoundProblem2d): PictureFrame {
   // A circle 1.15 half diagonals round the middle, and a margin, fit both ways (the zoom the page
   // had with the cut handles' ring, kept so the picture does not change size).
   const scale = Math.min(width, height) / (2 * 1.15 * half_diagonal_mm(problem) * 1.12);
-  return { scale, centre_x: width / 2, centre_y: height / 2 };
+  return { scale, centre_x: width / 2 + pan_pixels.x, centre_y: height / 2 + pan_pixels.y };
 }
 
 const to_screen = (frame: PictureFrame, point: V2 | V3): V2 => ({ x: frame.centre_x + point.x * frame.scale, y: frame.centre_y - point.y * frame.scale });
@@ -297,6 +300,7 @@ function show_curve(curve: Curve2d): void {
   selected_hand_curve = null;
   adding_hand_curve = false;
   curve_drag = null;
+  pan_pixels = { x: 0, y: 0 };
   set_status(curve_status(state));
   draw();
 }
@@ -473,7 +477,7 @@ function delete_selected_hand_curve(): void {
 }
 
 canvas.addEventListener("pointerdown", (event) => {
-  if (shown === null) return;
+  if (event.button !== MOUSE_BUTTON_LEFT || shown === null) return;
   canvas.focus();
   const frame = picture_frame(shown.problem);
   const point = pointer_mm(event, frame);
@@ -497,6 +501,10 @@ function end_drag(): void {
 }
 canvas.addEventListener("pointerup", end_drag);
 canvas.addEventListener("pointercancel", end_drag);
+attach_right_drag_pan(canvas, (delta_x, delta_y) => {
+  pan_pixels = { x: pan_pixels.x + delta_x, y: pan_pixels.y + delta_y };
+  draw();
+});
 
 document.addEventListener("keydown", (event) => {
   // Not while using another control.

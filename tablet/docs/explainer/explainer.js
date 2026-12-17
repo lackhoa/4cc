@@ -48,7 +48,7 @@ const EX = (() => {
   }
 
   // ---------- camera ----------
-  // `pivot` is the point the camera looks at and orbits around; middle-drag moves it.
+  // `pivot` is the point the camera looks at and orbits around; a right drag moves it.
   const orbit_camera = (theta = 0.55, phi = 0.7, distance = 5.2) => ({ theta, phi, distance, pivot: v3(0, 0, 0) });
   function camera_eye(camera) {
     return add(camera.pivot, v3(
@@ -72,15 +72,21 @@ const EX = (() => {
     return { eye, project };
   }
   // Drag to orbit, wheel to zoom; every canvas in the list drives the same camera.
-  // Left drag = orbit, middle drag = pan (the pivot follows the pointer 1:1 at its own depth).
+  // Left drag = orbit, right drag or alt + left drag = pan (the pivot follows the pointer 1:1 at
+  // its own depth); the middle button does nothing. The same buttons as the app (src/gestures.ts).
+  const MOUSE_BUTTON_MIDDLE = 1, MOUSE_BUTTON_RIGHT = 2; // PointerEvent.button
   function attach_orbit(canvases, camera, on_change) {
     for (const canvas of canvases) {
       let last = null;
       let is_panning = false;
+      canvas.addEventListener("contextmenu", (e) => e.preventDefault());
       canvas.addEventListener("pointerdown", (e) => {
+        if (e.button === MOUSE_BUTTON_MIDDLE) {
+          e.preventDefault(); // no browser autoscroll on middle button
+          return;
+        }
         last = { x: e.clientX, y: e.clientY };
-        is_panning = e.button === 1;
-        if (is_panning) e.preventDefault(); // no browser autoscroll on middle button
+        is_panning = e.altKey || e.button === MOUSE_BUTTON_RIGHT;
         canvas.setPointerCapture(e.pointerId);
       });
       canvas.addEventListener("pointermove", (e) => {
@@ -103,6 +109,7 @@ const EX = (() => {
         on_change();
       });
       canvas.addEventListener("pointerup", () => { last = null; });
+      canvas.addEventListener("pointercancel", () => { last = null; });
       canvas.addEventListener("wheel", (e) => {
         e.preventDefault();
         camera.distance = Math.max(2.5, Math.min(12, camera.distance * Math.exp(e.deltaY * 0.001)));

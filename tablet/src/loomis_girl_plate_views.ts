@@ -28,6 +28,8 @@
 // Gestures, per view: a drag on a mark moves it (pairs with `marks: "editable"`), a drag
 // on the midline handle moves the midline, a drag elsewhere moves the picture, two fingers
 // pinch-zoom, the wheel zooms at the cursor, a double tap on nothing fits the head again.
+// A right drag moves the picture wherever it starts (also on a mark, also while adding), and
+// the middle button does nothing, as in the draw view (gestures.ts).
 //
 // Two gestures only a page's adapter and editing turn on (fit-head-to-native-head):
 //  - adding: while the page has "add landmark" armed, a ring sits on the point of the shown
@@ -38,7 +40,7 @@
 import { OrbitCamera, camera_distance_for_world_units_per_pixel, camera_orthographic_view_projection } from "./camera";
 import { TabletDocument, bezier_point, stroke_control_points, vertex_position } from "./document";
 import { V2, V3, v3 } from "./math";
-import { MOUSE_BUTTON_LEFT } from "./gestures";
+import { MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT } from "./gestures";
 import { stroke_drawn_polyline } from "./patch";
 import { Rgb } from "./vertex_sink";
 import { HeadMeshes, create_head_meshes, draw_head_meshes, update_head_meshes } from "./head_meshes";
@@ -802,9 +804,12 @@ function attach_view_gestures(state: PlateViewsState, view: PlateView): void {
     if (drag.kind === "mark") draw_overlay_layer(state, view); // the pin ring goes
   };
 
+  // The right button pans, so its browser menu never opens on the view.
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
   canvas.addEventListener("pointerdown", (e) => {
-    if (e.button !== MOUSE_BUTTON_LEFT && e.pointerType === "mouse") return;
-    e.preventDefault();
+    e.preventDefault(); // also no browser autoscroll on the middle button
+    if (e.button === MOUSE_BUTTON_MIDDLE) return; // does nothing
     try { canvas.setPointerCapture(e.pointerId); } catch { /* throws for synthetic events */ }
     const canvas_point = canvas_point_of(e);
     view.pointers.set(e.pointerId, canvas_point);
@@ -813,6 +818,13 @@ function attach_view_gestures(state: PlateViewsState, view: PlateView): void {
       // the first finger's touch adds nothing).
       view.add_candidate = null;
       end_drag();
+      view.drag = { kind: "pan", travel_pixels: Infinity };
+      return;
+    }
+    // The right button only pans, whatever is under it, and is never a tap: it adds nothing,
+    // deselects nothing and is no half of a double tap.
+    if (e.button === MOUSE_BUTTON_RIGHT) {
+      view.add_candidate = null;
       view.drag = { kind: "pan", travel_pixels: Infinity };
       return;
     }

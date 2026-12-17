@@ -12,6 +12,7 @@
 //
 // Computed per number of sections when first shown, then kept; the link slider only relinks.
 import { StartBox, start_box_half_diagonal, start_box_of_mesh } from "./first_block_on_mesh";
+import { attach_right_drag_pan } from "./gestures";
 import { V2, V3, v3_add, v3_dot, v3_length, v3_scale, v3_sub } from "./math";
 import { MeshPictureTriangle, mesh_picture_triangles } from "./mesh_picture";
 import { PictureItem, body_skeleton_object_mesh, mesh_triangle_item, turn_view_by_drag } from "./mesh_view_3d";
@@ -139,6 +140,8 @@ const loops_key = document.getElementById("loops_key") as HTMLParagraphElement;
 
 let shown_shape: { mesh: MeshTriangles; start_box: StartBox; mean_edge: number; edges: MeshEdge[] } | null = null;
 let shown_view: SideView | null = null;
+// How far right drags have moved the picture, CSS pixels.
+let pan_pixels: V2 = { x: 0, y: 0 };
 let shown_mesh_triangles: MeshPictureTriangle[] = [];
 // The three directions' sections per number of sections, computed when first shown.
 const sections_by_count = new Map<number, SectionsOfDirection[]>();
@@ -289,7 +292,7 @@ function draw(): void {
   const room = Math.min(canvas.clientWidth, canvas.clientHeight) - 2 * MARGIN_PIXELS;
   if (room <= 0) return;
   const pixels_per_mm = room / (2 * (start_box_half_diagonal(shown_shape.start_box) / WORLD_PER_MM));
-  const canvas_point = (point_mm: V2): V2 => ({ x: canvas.clientWidth / 2 + point_mm.x * pixels_per_mm, y: canvas.clientHeight / 2 - point_mm.y * pixels_per_mm });
+  const canvas_point = (point_mm: V2): V2 => ({ x: canvas.clientWidth / 2 + pan_pixels.x + point_mm.x * pixels_per_mm, y: canvas.clientHeight / 2 + pan_pixels.y - point_mm.y * pixels_per_mm });
   const view = shown_view;
   const canvas_point_of_world = (position: V3): V2 => canvas_point(picture_point_mm(view, position, 1 / WORLD_PER_MM));
   const toward_eye = SECTION_ITEM_TOWARD_EYE_EDGES * shown_shape.mean_edge;
@@ -477,6 +480,10 @@ function turn_shown_view(across_radians: number, up_down_radians: number): void 
 }
 
 turn_view_by_drag(canvas, () => shown_shape !== null, turn_shown_view);
+attach_right_drag_pan(canvas, (delta_x, delta_y) => {
+  pan_pixels = { x: pan_pixels.x + delta_x, y: pan_pixels.y + delta_y };
+  draw();
+});
 window.addEventListener("resize", draw);
 
 // The mean length of the mesh's triangle sides, in world units (for the depth bias).
@@ -520,6 +527,7 @@ async function show_test_shape(): Promise<void> {
   shown_shape = { mesh, start_box, mean_edge: mean_edge_of_mesh(mesh), edges: mesh_edges(mesh, WORLD_PER_MM) };
   const degrees = Math.PI / 180;
   shown_view = side_view_turned({ ...side_view_where_mesh_is_thinnest(mesh), centre: start_box.centre }, FIRST_VIEW_ACROSS_DEGREES * degrees, FIRST_VIEW_UP_DOWN_DEGREES * degrees);
+  pan_pixels = { x: 0, y: 0 };
   shown_mesh_triangles = mesh_picture_triangles(mesh, shown_view, 1 / WORLD_PER_MM);
   show_status(
     `${TEST_SHAPE.label}: start box ${start_box.half_sizes.map((half_size) => ((2 * half_size) / WORLD_PER_MM).toFixed(1)).join(" x ")} mm, ` +

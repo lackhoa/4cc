@@ -9,6 +9,7 @@ import "../../pages.css";
 import { OrbitCamera, camera_eye, camera_pen_ray, camera_view_projection } from "../../src/camera";
 import { V3, v3, v3_scale } from "../../src/math";
 import { attach_orbit_controls, bind_controls } from "../../src/explainer/orbit_controls";
+import { MOUSE_BUTTON_LEFT } from "../../src/gestures";
 import { CanvasView, canvas_view, stroke_polyline } from "../../src/explainer/canvas_view";
 import { TranslucentMesh, create_translucent_mesh, draw_mesh_translucent, set_translucent_mesh } from "../../src/render";
 import { find_landmark, frankfurt_coordinates } from "../../src/reference";
@@ -304,6 +305,7 @@ function attach_pick(): void {
   let down: { x: number; y: number } | null = null;
   pane_canvas.addEventListener("pointerdown", (event) => { down = { x: event.clientX, y: event.clientY }; });
   pane_canvas.addEventListener("pointerup", (event) => {
+    if (event.button !== MOUSE_BUTTON_LEFT) return; // a right drag pans, it never picks
     if (down === null || skull === null || !pick_mode.checked) return;
     const moved = Math.hypot(event.clientX - down.x, event.clientY - down.y);
     down = null;

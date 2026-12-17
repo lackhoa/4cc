@@ -2,7 +2,7 @@
 // (fit-head-to-loomis-girl): the template drawing (document `skull-zanatomy`) as its
 // surfaces and strokes with depth (head_meshes.ts, plan-hairline-reference-plate Q13),
 // with a marker at every landmark's template point, hidden when the head is in front of
-// it (Q14). Drag orbits (middle button pans, wheel zooms); a tap picks: a landmark, or,
+// it (Q14). Drag orbits (a right drag pans, wheel zooms); a tap picks: a landmark, or,
 // while the page is adding a landmark, the template point the new landmark gets. Only
 // what is visible can be picked: a tap on the cheek adds nothing on the far ear.
 //

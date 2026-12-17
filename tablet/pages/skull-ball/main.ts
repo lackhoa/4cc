@@ -6,6 +6,7 @@ import "../../pages.css";
 import { OrbitCamera, camera_eye, camera_pen_ray, camera_view_projection } from "../../src/camera";
 import { V3, v3, v3_length, v3_scale, v3_sub } from "../../src/math";
 import { attach_orbit_controls, bind_controls } from "../../src/explainer/orbit_controls";
+import { MOUSE_BUTTON_LEFT, attach_right_drag_pan } from "../../src/gestures";
 import { CanvasView, canvas_view, stroke_polyline } from "../../src/explainer/canvas_view";
 import { TranslucentMesh, create_translucent_mesh, draw_mesh_translucent, set_translucent_mesh } from "../../src/render";
 import { Landmark, find_landmark, frankfurt_coordinates } from "../../src/reference";
@@ -218,10 +219,17 @@ const PROFILE_FRONT_MIN = -100, PROFILE_FRONT_MAX = 120; // mm shown, up range =
 
 type ProfileMapping = { scale: number; origin_x: number; origin_y: number }; // device px per mm, px of (front 0, up 0)
 
+// How far right drags have moved the profile, CSS pixels.
+let profile_pan_pixels = { x: 0, y: 0 };
+
 function profile_mapping(width: number, height: number, dpr: number): ProfileMapping {
   const pad = 10 * dpr;
   const scale = Math.min((width - 2 * pad) / (PROFILE_FRONT_MAX - PROFILE_FRONT_MIN), (height - 2 * pad) / (SILHOUETTE_UP_MAX - SILHOUETTE_UP_MIN));
-  return { scale, origin_x: pad - PROFILE_FRONT_MIN * scale, origin_y: height - pad + SILHOUETTE_UP_MIN * scale };
+  return {
+    scale,
+    origin_x: pad - PROFILE_FRONT_MIN * scale + profile_pan_pixels.x * dpr,
+    origin_y: height - pad + SILHOUETTE_UP_MIN * scale + profile_pan_pixels.y * dpr,
+  };
 }
 
 function profile_to_px(mapping: ProfileMapping, p: ProfilePoint): { x: number; y: number } {
@@ -287,7 +295,8 @@ function draw_profile(): void {
   ctx.fillText("porion middle", mapping.origin_x + 4 * dpr, mapping.origin_y - 4 * dpr);
 }
 
-// Dragging anywhere in the panel moves the marker to the pointer's height, on the silhouette.
+// A left drag anywhere in the panel moves the marker to the pointer's height, on the silhouette;
+// a right drag moves the picture.
 function attach_profile_drag(): void {
   let dragging = false;
   const move_marker_to = (event: PointerEvent) => {
@@ -299,10 +308,19 @@ function attach_profile_drag(): void {
     const front = silhouette_front_at(profile.segments, up);
     if (front !== null) set_glabella(v3(0, up, front));
   };
-  profile_canvas.addEventListener("pointerdown", (event) => { dragging = true; profile_canvas.setPointerCapture(event.pointerId); move_marker_to(event); });
+  profile_canvas.addEventListener("pointerdown", (event) => {
+    if (event.button !== MOUSE_BUTTON_LEFT) return;
+    dragging = true;
+    profile_canvas.setPointerCapture(event.pointerId);
+    move_marker_to(event);
+  });
   profile_canvas.addEventListener("pointermove", (event) => { if (dragging) move_marker_to(event); });
   profile_canvas.addEventListener("pointerup", () => { dragging = false; });
   profile_canvas.addEventListener("pointercancel", () => { dragging = false; });
+  attach_right_drag_pan(profile_canvas, (delta_x, delta_y) => {
+    profile_pan_pixels = { x: profile_pan_pixels.x + delta_x, y: profile_pan_pixels.y + delta_y };
+    draw_profile();
+  });
 }
 
 // ---- numbers table ------------------------------------------------------------------
@@ -352,6 +370,7 @@ function attach_pick(pane: Pane): void {
   let down: { x: number; y: number } | null = null;
   pane.canvas.addEventListener("pointerdown", (event) => { down = { x: event.clientX, y: event.clientY }; });
   pane.canvas.addEventListener("pointerup", (event) => {
+    if (event.button !== MOUSE_BUTTON_LEFT) return; // a right drag pans, it never picks
     if (down === null || skull === null || !pick_mode.checked) return;
     const moved = Math.hypot(event.clientX - down.x, event.clientY - down.y);
     down = null;

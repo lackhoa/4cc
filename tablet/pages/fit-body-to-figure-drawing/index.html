@@ -90,7 +90,7 @@
     <figcaption>
       The model: the man's own points (orange; dark = the mirrored side; a ring = inside or behind a bone)
       on his unwarped bones. Tap a point to select it, then drag it to move it; it is saved into the
-      template document when the drag ends. Any other drag turns the model.
+      template document when the drag ends. Any other drag turns the model; a right drag moves it.
       With "fitted body" ticked: his skin, and a blue dot for each skin mark. The fit moves blue dot 3
       onto blue mark 3 of the drawing. The fit picks the dots itself: the place that sticks out furthest at the mark's height.
       Purple dots are the marks you added (paler = the mirrored side): tap one to select it, then drag it.
@@ -114,8 +114,8 @@
 </div>
 <p class="hint">
   Drag a mark; every drag is saved to <code>fit-landmarks/figure-drawing-body.json</code> when it ends.
-  Drag the "midline" triangle to move the front midline. The wheel or a pinch zooms, a drag on empty space
-  moves the drawing, a double tap fits it again. "Read from" in the table says which views a mark was read
+  Drag the "midline" triangle to move the front midline. The wheel or a pinch zooms, a right drag
+  moves the drawing (so does a drag on empty space), a double tap fits it again. "Read from" in the table says which views a mark was read
   from; change it when you move a mark by what a view shows. A tap on a table row selects its mark.
   "add landmark" adds a mark of your own: tick "fitted body", press the button, then tap the man's trunk, arm or
   leg in the model pane (Escape cancels). The mark goes on his skin, or on the bone when the "skin" slider is at 0.
@@ -131,7 +131,7 @@
   writes the whole fitted character, bones included, into <code>documents/fitted-body-trial.json</code>,
   replacing the last one.
   The model pane (right, dark) moves the man's side of a pair: tap a point to select it, then drag it; it
-  moves across the screen at its own depth. A drag anywhere else turns the model, the middle button moves
+  moves across the screen at its own depth. A drag anywhere else turns the model, a right drag moves
   it, the wheel zooms; "Front" (a drag moves x, y) and "Side" (depth, y) turn it back to a straight view.
   Each drag of a point is saved into <code>documents/&lt;template&gt;.json</code> (URL parameter
   <code>?template=</code>, default skull-zanatomy), only that one point. Undo undoes it too; reset does not.

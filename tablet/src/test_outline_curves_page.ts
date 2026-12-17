@@ -20,8 +20,8 @@
 // Step 6c: price and turn had sliders; Khoa found their start values (2 and 60°) suit all four
 // shapes, so they are fixed in curves_for_outline.ts and the allowed distance is the one slider.
 // Step 7: a drag on the canvas turns the mesh (side_view_turned); when the pointer is let go the
-// outline and curves are made for the new side. "reset view" and a new shape go back to the
-// first side.
+// outline and curves are made for the new side. A right drag pans. "reset view" and a new shape
+// go back to the first side, not panned.
 import {
   CORNER_ANGLE_DEGREES,
   CURVE_PRICE_FACTOR,
@@ -31,6 +31,7 @@ import {
   first_curves_for_outline,
 } from "./curves_for_outline";
 import { load_body_skeleton_obj_world } from "./drawing_page_meshes";
+import { MOUSE_BUTTON_LEFT, attach_right_drag_pan } from "./gestures";
 import { V2, v3_scale } from "./math";
 import { MeshPictureTriangle, draw_mesh_picture_triangles, mesh_picture_triangles } from "./mesh_picture";
 import { MeshTriangles, Outline, SideView, outline_of_mesh_seen_along, side_view_turned, side_view_where_mesh_is_thinnest } from "./outline_of_mesh";
@@ -110,6 +111,8 @@ let larger_size_mm = 0;
 let shown_shape: { label: string; mesh: MeshTriangles; first_view: SideView } | null = null;
 // The side it is seen from now: the first side, or turned from it by dragging (step 7).
 let shown_view: SideView | null = null;
+// How far right drags have moved the picture, CSS pixels.
+let pan_pixels: V2 = { x: 0, y: 0 };
 // Counts the shape choices, so a computation that a later choice overtook does not show.
 let shape_choice_count = 0;
 // The status line's first part, about the mesh and its outline; the part about the curves
@@ -262,9 +265,9 @@ function draw(): void {
   const room_height = canvas.clientHeight - 2 * MARGIN_PIXELS;
   if (room_width <= 0 || room_height <= 0) return;
   const pixels_per_mm = Math.min(room_width / width_mm, room_height / height_mm);
-  // Centred in the canvas; y up in the outline, down on the canvas.
-  const left = (canvas.clientWidth - width_mm * pixels_per_mm) / 2;
-  const top = (canvas.clientHeight - height_mm * pixels_per_mm) / 2;
+  // Centred in the canvas, then moved by the pan; y up in the outline, down on the canvas.
+  const left = (canvas.clientWidth - width_mm * pixels_per_mm) / 2 + pan_pixels.x;
+  const top = (canvas.clientHeight - height_mm * pixels_per_mm) / 2 + pan_pixels.y;
   const canvas_x = (x_mm: number): number => left + (x_mm - bounds.min_x) * pixels_per_mm;
   const canvas_y = (y_mm: number): number => top + (bounds.max_y - y_mm) * pixels_per_mm;
 
@@ -366,7 +369,8 @@ async function show_shape_of_hash(): Promise<void> {
   if (this_choice !== shape_choice_count) return;
   shown_shape = { label: shape.label, mesh, first_view: side_view_where_mesh_is_thinnest(mesh) };
   shown_view = shown_shape.first_view;
-  const outline = outline_for_shown_view();
+  pan_pixels = { x: 0, y: 0 };
+  const outline =outline_for_shown_view();
   // The slider is set for the first side only and stays while the mesh is turned (step 7): the
   // allowed distance is one number for the shape, and a slider whose range and value moved with
   // every turn would make the curves of two sides hard to compare.
@@ -458,6 +462,7 @@ async function show_outline_and_curves_of_shown_view(): Promise<void> {
 function reset_view(): void {
   if (shown_shape === null || drag_last !== null) return;
   shown_view = shown_shape.first_view;
+  pan_pixels = { x: 0, y: 0 };
   turn_count += 1;
   shown_lines = [];
   shown_mesh_triangles = mesh_picture_triangles(shown_shape.mesh, shown_view, 1 / WORLD_PER_MM);
@@ -474,7 +479,7 @@ function show_outline_and_curves_of_shown_view_reporting_failure(): void {
 
 canvas.addEventListener("pointerdown", (event) => {
   // Not before the shape and its first outline are there (the slider is enabled with them).
-  if (shown_shape === null || allowed_distance_slider.disabled) return;
+  if (event.button !== MOUSE_BUTTON_LEFT || shown_shape === null || allowed_distance_slider.disabled) return;
   canvas.setPointerCapture(event.pointerId);
   drag_last = { x: event.clientX, y: event.clientY };
 });
@@ -494,6 +499,10 @@ function end_drag(): void {
 }
 canvas.addEventListener("pointerup", end_drag);
 canvas.addEventListener("pointercancel", end_drag);
+attach_right_drag_pan(canvas, (delta_x, delta_y) => {
+  pan_pixels = { x: pan_pixels.x + delta_x, y: pan_pixels.y + delta_y };
+  draw();
+});
 reset_view_button.addEventListener("click", reset_view);
 
 function fill_shape_select(): void {

@@ -418,7 +418,9 @@
     const r = canvas.getBoundingClientRect();
     return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
   }
+  canvas.addEventListener("contextmenu", e => e.preventDefault());
   canvas.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return; // the left button only
     const m = eventNorm(e);
     let best = null, bestD = 0.03 * 0.03 * 4;
     for (let c = 0; c < 2; c++) {

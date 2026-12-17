@@ -6,7 +6,7 @@
 // of drawn as a faint ring only, the names on top.
 // A tap on a point selects it. A drag that starts on the selected point moves it in the
 // screen plane, through its own depth (model_point_drag.ts); every other drag turns the model,
-// the middle button pans, the wheel zooms. "Front" and "Side" put the camera back to the two
+// a right drag pans, the wheel zooms. "Front" and "Side" put the camera back to the two
 // straight views: front, a drag moves the point's x and y; side (from the figure's left, the
 // face to the left of the picture, as the drawing's side view), its z and y. A midline point
 // keeps x = 0; a paired point stays at x >= 0 (its mirror at -x is drawn darker, not
