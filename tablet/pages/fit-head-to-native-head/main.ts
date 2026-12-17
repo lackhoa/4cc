@@ -340,6 +340,7 @@ const native_head_views_adapter: PlateViewsAdapter = {
     },
   },
   draw_over_marks: null,
+  linked_side_row_offset_pixels: null,
 };
 
 const plate_views = start_plate_views(

@@ -334,6 +334,7 @@ const figure_drawing_adapter: PlateViewsAdapter = {
     fitted_trunk.draw(context, is_front_view, canvas_scale);
     draw_turned_marks(context, is_front_view, canvas_scale);
   },
+  linked_side_row_offset_pixels: () => side_row_offset_pixels(marks_file ?? starting_figure_drawing_marks_file()),
 };
 
 // ---- how the marks were turned ------------------------------------------------------------
@@ -994,6 +995,7 @@ async function load_marks(): Promise<void> {
     if (loomis_file !== null) loomis_chin_row_pixels = loomis_chin_bottom_row_pixels(loomis_file);
     else failure_message = "could not load the Loomis landmarks: the frame numbers are not shown";
     marks_file = loaded_marks_file;
+    plate_views.fit_and_draw(); // at the loaded marks' row offset between the views
     console.log(`${PAGE_NAME}: ${loaded_marks_file.body_marks.length} body marks loaded`);
   } catch (error) {
     failure_message = String(error);

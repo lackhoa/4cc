@@ -31,6 +31,10 @@
 // A right drag moves the picture wherever it starts (also on a mark, also while adding), and
 // the middle button does nothing, as in the draw view (gestures.ts).
 //
+// A page whose adapter gives `linked_side_row_offset_pixels` has the two views of a pair
+// linked: they keep one scale and show the same height at the same canvas row, whichever of
+// them is moved, zoomed or fitted. Moving sideways stays per view.
+//
 // Two gestures only a page's adapter and editing turn on (fit-head-to-native-head):
 //  - adding: while the page has "add landmark" armed, a ring sits on the point of the shown
 //    document's skin lines that a tap would take, and the tap makes it a new landmark.
@@ -112,7 +116,10 @@ export type PlateLandmarkAdding = {
   on_template_point_picked: (template_point: TemplatePoint) => void;
 };
 
-export type PlateViews = { draw: () => void };
+export type PlateViews = {
+  draw: () => void;
+  fit_and_draw: () => void; // every view shows its whole region again
+};
 
 // What stays the same for all views of a page. The "image pixels" of a view are the
 // plate's pixels, or with no plate any pixels the page's adapter maps the world to.
@@ -171,6 +178,9 @@ export type PlateViewsAdapter = {
   // transform maps image pixels to the canvas; canvas_scale is canvas CSS pixels per image
   // pixel, to keep line widths and text sizes steady when zoomed); null = none.
   draw_over_marks: ((context: CanvasRenderingContext2D, is_front_view: boolean, canvas_scale: number) => void) | null;
+  // Links the two views of a pair in zoom and height: the profile view's image row minus the
+  // front view's row of the same height, as it is now; null = each view moves on its own.
+  linked_side_row_offset_pixels: (() => number) | null;
 };
 
 export type BackgroundVertexPinning = {
@@ -244,14 +254,59 @@ const LOOMIS_GIRL_PLATE_LAYOUT: PlateViewsLayout = {
 };
 
 // A container of zero size leaves the view unfitted (a zero scale would divide by zero).
-function fit_view_to_region(view: PlateView): void {
+function fit_view_to_region(view: PlateView, region: PlateRegion): void {
   const width = view.container.clientWidth;
   const height = view.container.clientHeight;
   view.is_fitted_to_container = width > 0 && height > 0;
   if (!view.is_fitted_to_container) return;
-  const transform = plate_view_transform_showing_region(width, height, view.region);
+  const transform = plate_view_transform_showing_region(width, height, region);
   view.image_pixels_to_canvas_scale = transform.image_pixels_to_canvas_scale;
   view.image_pixel_at_canvas_origin = transform.image_pixel_at_canvas_origin;
+}
+
+// The view that follows `view`, and what to add to a row of `view` to get its row of the
+// same height; null = the page's views are not linked.
+function linked_view_of(state: PlateViewsState, view: PlateView): { view: PlateView; row_offset_pixels: number } | null {
+  if (state.adapter.linked_side_row_offset_pixels === null) return null;
+  const side_row_offset_pixels = state.adapter.linked_side_row_offset_pixels();
+  const other_view = state.views.find((candidate) => candidate.pair === view.pair && candidate !== view)!;
+  return { view: other_view, row_offset_pixels: view.is_front_view ? side_row_offset_pixels : -side_row_offset_pixels };
+}
+
+// Gives the linked view the scale and the height of `view`; the image column at the linked
+// view's canvas centre stays there.
+// NOTE: the row offset is read only here and in the fit, not on every draw: a drag of a mark
+// that changes the offset must not move a view under the pointer.
+function make_linked_view_follow(state: PlateViewsState, view: PlateView): void {
+  const linked = linked_view_of(state, view);
+  if (linked === null) return;
+  const follower = linked.view;
+  const canvas_centre_x = follower.container.clientWidth / 2;
+  const centre_column_pixels = image_pixel_at_canvas_point(follower, { x: canvas_centre_x, y: 0 }).x;
+  follower.image_pixels_to_canvas_scale = view.image_pixels_to_canvas_scale;
+  follower.image_pixel_at_canvas_origin = {
+    x: centre_column_pixels - canvas_centre_x / view.image_pixels_to_canvas_scale,
+    y: view.image_pixel_at_canvas_origin.y + linked.row_offset_pixels,
+  };
+}
+
+// Shows the whole region of `view`. Linked views are fitted together: each to its own
+// columns and the rows of both regions, then both at the smaller of the two scales.
+function fit_view_and_linked_view(state: PlateViewsState, view: PlateView): void {
+  const linked = linked_view_of(state, view);
+  if (linked === null) {
+    fit_view_to_region(view, view.region);
+    return;
+  }
+  const other_view = linked.view;
+  const other_region_top = other_view.region.top - linked.row_offset_pixels; // in rows of `view`
+  const top = Math.min(view.region.top, other_region_top);
+  const bottom = Math.max(view.region.top + view.region.height, other_region_top + other_view.region.height);
+  fit_view_to_region(view, { ...view.region, top, height: bottom - top });
+  fit_view_to_region(other_view, { ...other_view.region, top: top + linked.row_offset_pixels, height: bottom - top });
+  if (!view.is_fitted_to_container || !other_view.is_fitted_to_container) return;
+  const view_with_smaller_scale = view.image_pixels_to_canvas_scale <= other_view.image_pixels_to_canvas_scale ? view : other_view;
+  make_linked_view_follow(state, view_with_smaller_scale);
 }
 
 // Zoom by `factor`, keeping the image pixel under `canvas_point` where it is.
@@ -370,6 +425,7 @@ function loomis_girl_plate_adapter(scene: () => PlateViewsScene): PlateViewsAdap
     },
     background_vertex_pinning: null, // a plate mark is read off the picture: there is no background document
     draw_over_marks: null,
+    linked_side_row_offset_pixels: null,
   };
 }
 
@@ -741,12 +797,18 @@ function draw_overlay_layer(state: PlateViewsState, view: PlateView): void {
 
 function draw_view(state: PlateViewsState, view: PlateView): void {
   if (!view.is_fitted_to_container) {
-    fit_view_to_region(view);
+    fit_view_and_linked_view(state, view);
     if (!view.is_fitted_to_container) return; // no size yet (a closed <details>): drawn when it has one
   }
   draw_plate_layer(state, view);
   draw_head_layer(state, view);
   draw_overlay_layer(state, view);
+}
+
+function draw_view_and_linked_view(state: PlateViewsState, view: PlateView): void {
+  draw_view(state, view);
+  const linked = linked_view_of(state, view);
+  if (linked !== null) draw_view(state, linked.view);
 }
 
 function draw_all_views(state: PlateViewsState): void {
@@ -785,8 +847,8 @@ function attach_view_gestures(state: PlateViewsState, view: PlateView): void {
       // A tap on nothing: deselect; two in a row show the whole head again.
       const now_ms = performance.now();
       if (now_ms - view.last_empty_tap_time_ms < 350) {
-        fit_view_to_region(view);
-        draw_view(state, view);
+        fit_view_and_linked_view(state, view);
+        draw_view_and_linked_view(state, view);
       }
       view.last_empty_tap_time_ms = now_ms;
       if (view.pair.marks === "editable") state.mark_editing?.on_landmark_selected(null);
@@ -878,7 +940,8 @@ function attach_view_gestures(state: PlateViewsState, view: PlateView): void {
         y: view.image_pixel_at_canvas_origin.y - (after.centroid.y - before.centroid.y) / view.image_pixels_to_canvas_scale,
       };
       if (view.pointers.size > 1 && before.spread > 0) zoom_view_at(view, after.centroid, after.spread / before.spread);
-      draw_view(state, view);
+      make_linked_view_follow(state, view);
+      draw_view_and_linked_view(state, view);
       return;
     }
     view.pointers.set(e.pointerId, canvas_point);
@@ -916,7 +979,8 @@ function attach_view_gestures(state: PlateViewsState, view: PlateView): void {
     // is scrolled beside the views.
     e.preventDefault();
     zoom_view_at(view, canvas_point_of(e), Math.exp(-e.deltaY * 0.0015));
-    draw_view(state, view);
+    make_linked_view_follow(state, view);
+    draw_view_and_linked_view(state, view);
   }, { passive: false });
 }
 
@@ -973,10 +1037,11 @@ export function start_plate_views(layout: PlateViewsLayout, pairs: PlateViewPair
     state.views.push(make_view(pair.front_view_id, pair, layout.front_region, true));
     state.views.push(make_view(pair.profile_view_id, pair, layout.profile_region, false));
   }
-  for (const view of state.views) {
-    fit_view_to_region(view);
-    attach_view_gestures(state, view);
-  }
+  for (const view of state.views) attach_view_gestures(state, view);
+  const fit_and_draw_all_views = (): void => {
+    for (const view of state.views) fit_view_and_linked_view(state, view);
+    draw_all_views(state);
+  };
 
   opacity_slider?.addEventListener("input", () => {
     state.plate_opacity = Number(opacity_slider.value);
@@ -995,10 +1060,7 @@ export function start_plate_views(layout: PlateViewsLayout, pairs: PlateViewPair
     draw_all_views(state);
   });
   // The canvases follow the page's width, so the head is fitted to the new size.
-  window.addEventListener("resize", () => {
-    for (const view of state.views) fit_view_to_region(view);
-    draw_all_views(state);
-  });
+  window.addEventListener("resize", fit_and_draw_all_views);
 
   const layout_image = layout.plate_image;
   if (layout_image !== null) {
@@ -1014,6 +1076,6 @@ export function start_plate_views(layout: PlateViewsLayout, pairs: PlateViewPair
     plate_image.src = layout_image.url;
   }
 
-  draw_all_views(state);
-  return { draw: () => draw_all_views(state) };
+  fit_and_draw_all_views();
+  return { draw: () => draw_all_views(state), fit_and_draw: fit_and_draw_all_views };
 }
