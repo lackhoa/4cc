@@ -1867,7 +1867,7 @@ export function move_vertex_continuing_lines(
   leader.d3 = leader_offsets.d3;
   // TOUR keep-line-shape/knot-order
   // ...and only then leads its own knots, so it ends the frame with exactly the shape this
-  // move gave it, and its neighbours follow it. (Found at vertex 1386 of skull-zanatomy,
+  // move gave it, and its neighbours follow it. (Found at vertex 1386 of z-anatomy-man,
   // a chain through lines 2216, 2223 and 2240.)
   for (const knot of touched_knots) {
     if (takes_part(knot)) enforce_smooth_knot(tablet_document, knot, leader.id);

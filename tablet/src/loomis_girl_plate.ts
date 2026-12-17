@@ -1,5 +1,5 @@
 // The Loomis school girl plate as a fit target: where the two views sit in the image, and
-// the landmarks that tie the template head (document `skull-zanatomy`) to it. Shared by
+// the landmarks that tie the template head (document `z-anatomy-man`) to it. Shared by
 // the pages fit-head-to-loomis-girl (edits the landmarks, computes and shows the fit) and
 // fit-hairline-to-loomis-girl (computes the same fit under its sketchpad; reads the
 // landmarks only).

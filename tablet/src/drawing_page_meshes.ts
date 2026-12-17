@@ -103,7 +103,7 @@ export function load_body_skeleton_obj_world(page_name: string): Promise<RawObjM
 // The limb bones come in two meshes, one per side, so the sketchpad can hide the mirrored
 // side's (its "mirror" switch). In the skull's Frankfurt frame the `.l` objects lie at +x,
 // the side a mirrored document stores (checked 2026-12-03: every `.l` object of the file has
-// its mean x > 0, every `.r` one its mean x < 0; the stored side of `skull-zanatomy` is +x,
+// its mean x > 0, every `.r` one its mean x < 0; the stored side of `z-anatomy-man` is +x,
 // where its vertex `porion_r` is, so the bone file and the landmarks name the sides the other
 // way round). Stored side = `.l`, mirrored side = `.r`.
 export const STORED_SIDE_OBJECT_SUFFIX = ".l";

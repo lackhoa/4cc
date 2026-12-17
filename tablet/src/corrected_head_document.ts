@@ -1,8 +1,8 @@
 // The corrected head (plan-native-head-topology, stage 3): a copy of the scan head
-// (skull-zanatomy) with every id unchanged, drawn mirrored, its centre plane closed, and
+// (z-anatomy-man) with every id unchanged, drawn mirrored, its centre plane closed, and
 // warped to the proportions of the native head with the landmark pairs of
 // fit-landmarks/native-head.json. One build for two writers: tmp/make_corrected_head_document.ts
-// and the button "write head-corrected-trial" of the page fit-head-to-native-head, so the
+// and the button "write character-1-trial" of the page fit-head-to-native-head, so the
 // two cannot write different documents from the same pairs.
 // No I/O and no DOM here: the script runs this under node, the page in the browser.
 import { default_camera } from "./camera";

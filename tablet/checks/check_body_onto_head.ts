@@ -49,8 +49,8 @@ function read_fit_landmarks(name: string) {
   return JSON.parse(readFileSync(`${data_folder}/fit-landmarks/${name}.json`, "utf8"));
 }
 
-const man_document = read_document("skull-zanatomy");
-const head_document = read_document("head-corrected-head-only");
+const man_document = read_document("z-anatomy-man");
+const head_document = read_document("character-1-head-only");
 const marks_file: FigureDrawingMarksFile = read_fit_landmarks(FIGURE_DRAWING_SETUP.marks_file_name);
 const man_body_line_count = man_document.strokes.filter((stroke) => stroke.id >= 239).length;
 console.log(`man: ${man_document.strokes.length} lines, ${man_body_line_count} of the body`);

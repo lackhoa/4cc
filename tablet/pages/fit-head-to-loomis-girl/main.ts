@@ -1,5 +1,5 @@
 // Page `fit-head-to-loomis-girl` (plan-loomis-girl-elaboration.md, plan-hairline-on-loomis-girl.md):
-// the fit of the template head (skull and skin drawing, document `skull-zanatomy`) to
+// the fit of the template head (skull and skin drawing, document `z-anatomy-man`) to
 // Loomis's school girl plate, and the place where that fit is tuned.
 // A landmark is one point of the template plus where that point sits on the plate (its
 // "mark" in each view). Top to bottom: the fitted head on the plate with the marks to
@@ -8,7 +8,7 @@
 // each landmark is from its mark.
 // The fitted head is computed here, from the template and the landmark file, every time
 // either changes; it is saved nowhere. Every landmark edit is saved to the fit-landmarks
-// file at once. The template is drawn on other pages (skin-draw, fit-hairline-to-loomis-girl);
+// file at once. The template is drawn on other pages (z-anatomy-man-skin-draw, fit-hairline-to-loomis-girl);
 // this page polls it and refits when it changed.
 import "../../pages.css";
 import { OrbitCamera, camera_view_projection, default_camera } from "../../src/camera";
@@ -29,7 +29,7 @@ import { apply_document_state, list_documents_from_server } from "../../src/pers
 import { Rgb } from "../../src/vertex_sink";
 
 const PAGE_NAME = "fit-head-to-loomis-girl";
-const TEMPLATE_DOCUMENT_NAME = "skull-zanatomy";
+const TEMPLATE_DOCUMENT_NAME = "z-anatomy-man";
 const TEMPLATE_POLL_INTERVAL_MS = 2000;
 const TURNED_SKIN_STROKE_COLOR: Rgb = { r: 1, g: 0.42, b: 0.43 };
 const TURNED_SKULL_STROKE_COLOR: Rgb = { r: 0.5, g: 0.7, b: 1 };

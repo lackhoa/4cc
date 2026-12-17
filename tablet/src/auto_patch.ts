@@ -41,7 +41,7 @@ export function merge_closing_line(tablet_document: TabletDocument, vertex: Vert
   return loose_end_line(tablet_document, vertex) ?? loose_end_line(tablet_document, target_vertex);
 }
 
-// The longest loop searched, closing line included. No patch in skull-zanatomy has more than
+// The longest loop searched, closing line included. No patch in z-anatomy-man has more than
 // 8 parts on its border (facts F6).
 const MAX_LOOP_PARTS = 10;
 
@@ -149,7 +149,7 @@ function mean(points: V3[]): V3 {
 }
 
 // The surface close to `middle`: the mean of the grid points nearest it (a tenth of them,
-// at least four). The whole surface's middle misleads on a folded one: on skull-zanatomy's
+// at least four). The whole surface's middle misleads on a folded one: on z-anatomy-man's
 // skin, four patches each side of a sharp fold have their middles on the same side of the
 // shared line, and the old test refused their loops as lying on top.
 function surface_near(grid: SurfaceGrid, middle: V3): V3 {

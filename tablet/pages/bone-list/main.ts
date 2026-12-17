@@ -14,7 +14,7 @@ import { empty_view_pose, encode_view_link } from "../../src/view_link";
 
 const PAGE_NAME = "bone-list";
 // The drawing page the problem links open the main model on (src/drawing_pages.ts).
-const MAIN_MODEL_DRAWING_PAGE_NAME = "skull-draw";
+const MAIN_MODEL_DRAWING_PAGE_NAME = "z-anatomy-man-skull-draw";
 const MAX_LINKS_PER_PROBLEM_KIND = 30;
 const DOCUMENT_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/; // mirrors is_safe_document_name in vite.config.ts
 // The bone's own page (src/test_bone_shape_cuts_page.ts), a window onto the main model.
@@ -120,7 +120,7 @@ async function start(): Promise<void> {
   show_problems(loaded_document, document_name);
 }
 
-// The drawing on its drawing page: the main model on skull-draw (the page with the arm and leg
+// The drawing on its drawing page: the main model on z-anatomy-man-skull-draw (the page with the arm and leg
 // bones behind the drawing), another drawing on its document link (draw/main.ts).
 function drawing_page_url(document_name: string): string {
   const url = new URL("/draw/", window.location.origin);

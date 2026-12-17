@@ -13,7 +13,7 @@
 // the user left (localStorage `<prefix>_camera_meters` wins over the file's camera).
 //
 // A left-side arm or leg bone (is_left_limb_bone_name, plan-put-a-bone-drawing-into-the-main-model.md
-// Q7) has no file of its own: the page is a window onto the main model (`skull-zanatomy`).
+// Q7) has no file of its own: the page is a window onto the main model (`z-anatomy-man`).
 // The editor opens on the bone's part of it, the lines and patches carrying the bone's name
 // (GET /api/main-model-bone?bone=, vite.config.ts), and every save replaces exactly that part
 // in the main model, on the server (POST, same address; SketchpadSetup.document_url). A bone

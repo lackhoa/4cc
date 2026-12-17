@@ -20,8 +20,8 @@
   #plate_missing_note { color: #e05a5a; }
   #status { font-size: 13px; color: var(--yellow); }
 
-  /* The embedded sketchpad (src/sketchpad.ts): skin-draw's page inside one box. The ids
-     and classes are the sketchpad's (draw/index.html, which skin-draw runs on); the panels are
+  /* The embedded sketchpad (src/sketchpad.ts): z-anatomy-man-skin-draw's page inside one box. The ids
+     and classes are the sketchpad's (draw/index.html, which z-anatomy-man-skin-draw runs on); the panels are
      positioned inside #editor instead of the viewport. */
   #editor { position: relative; height: 70vh; margin: 10px 0; overflow: hidden; background: #111;
             touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
@@ -91,7 +91,7 @@
 
   <section>
     <h2>1. The fitted head on the plate</h2>
-    <p><strong>Where the fitted head comes from:</strong> it is the template <code>skull-zanatomy</code>, the document you draw on below, warped so that the landmarks of the page <a href="/pages/fit-head-to-loomis-girl/">fit-head-to-loomis-girl</a> land on their marks on this plate. It is computed here, after every edit below, and saved nowhere. The landmarks are read once, when this page opens: to <a href="/pages/fit-head-to-loomis-girl/">change the fit</a>, move the marks there, then reload this page.</p>
+    <p><strong>Where the fitted head comes from:</strong> it is the template <code>z-anatomy-man</code>, the document you draw on below, warped so that the landmarks of the page <a href="/pages/fit-head-to-loomis-girl/">fit-head-to-loomis-girl</a> land on their marks on this plate. It is computed here, after every edit below, and saved nowhere. The landmarks are read once, when this page opens: to <a href="/pages/fit-head-to-loomis-girl/">change the fit</a>, move the marks there, then reload this page.</p>
     <div class="controls">
       <label>plate <input type="range" id="plate_opacity" min="0" max="1" step="0.05" value="0.75"></label>
       <label><input type="checkbox" id="plate_surfaces_visible" checked> surfaces</label>
@@ -108,7 +108,7 @@
 
   <section>
     <h2>2. Draw the hairline</h2>
-    <p>The sketchpad of skin-draw, on the same document. Draw a line on the skin layer, select it and press "on surface", and pin its ends to the surface. The plate views above follow as you draw. The undo hotkey works here when the sketchpad was touched last.</p>
+    <p>The sketchpad of z-anatomy-man-skin-draw, on the same document. Draw a line on the skin layer, select it and press "on surface", and pin its ends to the surface. The plate views above follow as you draw. The undo hotkey works here when the sketchpad was touched last.</p>
     <div id="editor">
       <canvas id="canvas"></canvas>
       <div id="toolbar">

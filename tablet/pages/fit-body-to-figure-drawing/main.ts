@@ -27,7 +27,7 @@
 // how the fit's pose turns each limb segment about its joint to the man's direction, and then
 // keeps the turned marks shown until it is pressed again or a mark or model point is edited.
 // It is a picture only: it saves nothing.
-// URL parameter: template=<document> (default skull-zanatomy, the main model; a worktree
+// URL parameter: template=<document> (default z-anatomy-man, the main model; a worktree
 // without the 18 points passes tmp-body-landmarks-with-points).
 import "../../pages.css";
 import { body_landmark_is_turned_limb_point } from "../../src/body_fit";
@@ -56,7 +56,7 @@ import { TurnedMarksOfView, turned_marks_of_figure_drawing } from "./turned_mark
 
 const PAGE_NAME = "fit-body-to-figure-drawing";
 const MM_PER_METER = 1000;
-const TEMPLATE_DOCUMENT_NAME = new URLSearchParams(window.location.search).get("template") ?? "skull-zanatomy";
+const TEMPLATE_DOCUMENT_NAME = new URLSearchParams(window.location.search).get("template") ?? "z-anatomy-man";
 
 const FIGURE_DRAWING_VIEWS_LAYOUT: PlateViewsLayout = {
   // Only to satisfy the views: it sets their 3D camera, and the pairs' shown() is null, so they draw no 3D document.

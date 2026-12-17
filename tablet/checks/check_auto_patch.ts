@@ -2,7 +2,7 @@
 // ~/notes/tasks/autodraw_auto_patch/plan-auto-patch.md step 2). Kept out of tmp/ so it is not
 // lost like tmp/check_patch_close.ts was. Run from tablet/:
 //   node_modules/.bin/esbuild checks/check_auto_patch.ts --bundle --platform=node --format=esm --outfile=tmp/check_auto_patch.mjs && node tmp/check_auto_patch.mjs
-// The last part counts, on a copy of skull-zanatomy in memory, how often the search gives a
+// The last part counts, on a copy of z-anatomy-man in memory, how often the search gives a
 // patch back when one of its lines is taken as the closing line. Those are numbers, not
 // pass or fail.
 
@@ -298,11 +298,11 @@ for (const order of ["loose end into corner", "corner into loose end"] as const)
   check("a loose end's line on another layer makes nothing", merge_then_auto_patch(doc, d2, d).length === 0 && doc.patches.length === 0);
 }
 
-// skull-zanatomy, read-only, in memory: for each patch, take the patch away, name one of its
+// z-anatomy-man, read-only, in memory: for each patch, take the patch away, name one of its
 // lines the closing line, and see whether the search gives the patch back.
 {
   const source = empty_document();
-  if (!apply_document_state(readFileSync("documents/skull-zanatomy.json", "utf8"), source, default_camera())) throw new Error("load failed");
+  if (!apply_document_state(readFileSync("documents/z-anatomy-man.json", "utf8"), source, default_camera())) throw new Error("load failed");
   const counts = { back: 0, other: 0, refused: 0, nothing: 0, no_line: 0 };
   const reasons = new Map<string, number>();
   let slowest = 0;
@@ -328,7 +328,7 @@ for (const order of ["loose end into corner", "corner into loose end"] as const)
       for (const side of sides) if ("reason" in side) reasons.set(side.reason.replace(/\d+/g, "N"), (reasons.get(side.reason.replace(/\d+/g, "N")) ?? 0) + 1);
     } else counts.nothing++;
   }
-  console.log(`skull-zanatomy, ${source.patches.length} patches: given back ${counts.back}, another patch ${counts.other}, refused ${counts.refused}, no loop ${counts.nothing}, no usable line (every line pinned or on another patch) ${counts.no_line}`);
+  console.log(`z-anatomy-man, ${source.patches.length} patches: given back ${counts.back}, another patch ${counts.other}, refused ${counts.refused}, no loop ${counts.nothing}, no usable line (every line pinned or on another patch) ${counts.no_line}`);
   console.log(`  refusals: ${[...reasons].map(([reason, n]) => `${reason} ${n}`).join("; ") || "none"}`);
   console.log(`  slowest search ${slowest.toFixed(1)} ms, all ${(performance.now() - started).toFixed(0)} ms`);
 }

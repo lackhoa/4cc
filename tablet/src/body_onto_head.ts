@@ -1,5 +1,5 @@
 // The man's body fitted under the character's own head and onto the figure drawing.
-// The head document (head-corrected-head-only, the head without a body) is only read: the body goes to it.
+// The head document (character-1-head-only, the head without a body) is only read: the body goes to it.
 // No DOM here: scripts run this under node.
 import { LimbBoneMeasurement, posed_body_landmarks, measure_limb_bones } from "./body_fit";
 import { BodyLandmarkName, placed_body_landmarks, template_named_vertex_world_position } from "./body_landmarks";

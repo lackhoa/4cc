@@ -1,6 +1,6 @@
 {
- "about": "Landmark pairs between the scan head (skull-zanatomy) and the native head (native-head). Read by tmp/make_corrected_head_document.ts. template_point is a vertex or a point along a stroke of skull-zanatomy; target is a vertex of native-head, or a position in the frame of native-head (origin = centre of the Loomis ball, radius 0.092, in meters) where the native head has no vertex.",
- "template_document": "skull-zanatomy",
+ "about": "Landmark pairs between the scan head (z-anatomy-man) and the native head (native-head). Read by tmp/make_corrected_head_document.ts. template_point is a vertex or a point along a stroke of z-anatomy-man; target is a vertex of native-head, or a position in the frame of native-head (origin = centre of the Loomis ball, radius 0.092, in meters) where the native head has no vertex.",
+ "template_document": "z-anatomy-man",
  "target_document": "native-head",
  "stiffness": 0,
  "landmarks": [

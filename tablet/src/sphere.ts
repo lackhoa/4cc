@@ -91,7 +91,7 @@ export function sphere_drawn_grids(sphere: Sphere, tablet_document: TabletDocume
 // only (no outline), so a view ray that goes in through the eye opening and misses the
 // eyeball ends on it instead of going on through the head to the far eye. It is no
 // document data: it is derived from the eyeball sphere each frame.
-// NOTE: the numbers were measured on head-corrected (2026-12-02) by casting rays from the
+// NOTE: the numbers were measured on character-1 (2026-12-02) by casting rays from the
 // eyeball centre (r = 13.2 mm) against the skin layer's patch fills, the ones the picture
 // draws (tmp/eye_inner_corner/bowl/, fit_edges.mjs):
 // - seen from the centre, around a middle 40 degrees toward the ear and 2.5 degrees down
@@ -143,7 +143,7 @@ export function sphere_has_socket_bowl(sphere: Sphere, tablet_document: TabletDo
 // NOTE: the bowl is fixed to the skull, the eyeball bone's parent: its cap faces the same
 // way whatever the eye sliders turn the eyeball bone to. Its centre is the eyeball's drawn
 // centre, which the turn does not move while the centre vertex is at the bone's origin
-// (head-corrected: 1e-9 m off), as the eyeball bone sits at the centre of the eyeball.
+// (character-1: 1e-9 m off), as the eyeball bone sits at the centre of the eyeball.
 export function socket_bowl_drawn_grids(sphere: Sphere, tablet_document: TabletDocument, mirrored_side_drawn: boolean): SurfaceGrid[] {
   const grids: SurfaceGrid[] = [];
   if (!sphere_has_socket_bowl(sphere, tablet_document)) return grids;

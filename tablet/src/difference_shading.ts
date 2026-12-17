@@ -59,8 +59,8 @@ export type DifferenceShadingReferences = {
   layer_imported_meshes_of_stored_side: ReadonlyMap<Layer, ReferenceMesh>;
   layer_imported_meshes_of_mirrored_side: ReadonlyMap<Layer, ReferenceMesh>;
   // Meshes a layer is measured against but that the page never draws
-  // (SketchpadSetup.load_layer_measuring_only_meshes): skin-draw's skull layer is measured
-  // against the skull + mandible + upper teeth, which skull-draw has as its reference mesh, so
+  // (SketchpadSetup.load_layer_measuring_only_meshes): z-anatomy-man-skin-draw's skull layer is measured
+  // against the skull + mandible + upper teeth, which z-anatomy-man-skull-draw has as its reference mesh, so
   // a cranium patch comes out the same on both pages. A layer missing = none (or not loaded yet).
   layer_measuring_only_meshes: ReadonlyMap<Layer, ReferenceMesh>;
 };
@@ -72,7 +72,7 @@ export type DifferenceShadingMeshes = { stored_side: ReferenceMesh[]; mirrored_s
 // Plan Q6: the meshes the page has for the layer. The page's reference and body meshes count
 // on both sides; so do a layer's own meshes, both of them, on both sides: the nearest one
 // wins, and a far one costs little (surface_difference_mm asks the nearest box first).
-// A layer's "stored side" mesh is not always the stored side alone: on skin-draw the skull
+// A layer's "stored side" mesh is not always the stored side alone: on z-anatomy-man-skin-draw the skull
 // layer's stored-side mesh holds the trunk's reference bones of both sides. On a document
 // that is not mirrored the stored side has the patches of both sides anyway. A mesh with no
 // triangles is left out (nothing to measure to).
@@ -317,7 +317,7 @@ type GridDifferenceColors = { meshes: ReferenceMesh[]; point_colors: GridPointDi
 const difference_colors_by_grid = new WeakMap<SurfaceGrid, GridDifferenceColors>();
 
 // How much measuring one frame may do: a page that opens with many shaded patches measures a
-// few of them a frame instead of all of them in its first frame (about 150 ms on skull-draw).
+// few of them a frame instead of all of them in its first frame (about 150 ms on z-anatomy-man-skull-draw).
 // The clock starts at the first patch measured, and that first patch is always measured, so
 // the patch being edited is coloured in the same frame and the rest always move forward.
 // `work_was_left`: a patch was put off for lack of time; the caller draws another frame.

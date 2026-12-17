@@ -1,7 +1,7 @@
 // Page `fit-hairline-to-loomis-girl` (plan-hairline-on-loomis-girl.md): the place where
 // the hairline is drawn. On top, Loomis's school girl plate (front and profile) with the
 // fitted head on it and the hairline in orange; below, the sketchpad (src/sketchpad.ts, as
-// on skin-draw) on the template `skull-zanatomy`.
+// on z-anatomy-man-skin-draw) on the template `z-anatomy-man`.
 //
 // Where the fitted head comes from: it is the template drawn below, warped so that the
 // landmarks of the page fit-head-to-loomis-girl land on their marks on the plate
@@ -86,7 +86,7 @@ function reference_mesh_from_skull_frame_mesh(mesh: Skull): ReferenceMesh {
 }
 
 // The eyeball mesh has no landmarks of its own: the skull is loaded for its Frankfurt
-// frame only (the frame every document vertex was drawn in). As on skin-draw.
+// frame only (the frame every document vertex was drawn in). As on z-anatomy-man-skin-draw.
 async function load_skull_frame_mesh(load: (page_name: string, frame: Skull["frame"]) => Promise<Skull | null>): Promise<ReferenceMesh | null> {
   const skull = await load_skull(PAGE_NAME);
   if (skull === null) return null;
@@ -118,13 +118,13 @@ async function load_landmarks_file(): Promise<void> {
 plate_views.draw();
 void load_landmarks_file();
 
-// As on skin-draw but with its own localStorage keys: the sketchpad owns the document;
+// As on z-anatomy-man-skin-draw but with its own localStorage keys: the sketchpad owns the document;
 // this page reads it after each change.
 start_sketchpad({
   load_reference_mesh: () => load_skin_reference_mesh(PAGE_NAME),
   load_eyeball_mesh: () => load_skull_frame_mesh(load_eyeball),
   reference_mesh_layer: null,
-  default_document_name: "skull-zanatomy",
+  default_document_name: "z-anatomy-man",
   storage_key_prefix: "autodraw_fit_hairline_to_loomis_girl",
   can_switch_documents: false,
   patches_shaded_at_start: false,
