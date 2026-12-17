@@ -15,18 +15,41 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const DOCUMENT_BACKUP_MAX_BYTES = 100 * 1024 * 1024;
 const BACKUP_SLOT_MINUTES = 10;
 const RECENT_BACKUP_COUNT = 6;
 const BACKUP_FOLDER_PATTERN = /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}$/;
 
+const repository_directory_of_this_server = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+// In a git worktree `.git` is a file that points at the main checkout; there it is a folder.
+// Anything else (a missing `.git` too) counts as the main checkout, so a doubt means a backup.
+function directory_is_git_worktree(repository_directory: string): boolean {
+  const git_entry = fs.statSync(path.join(repository_directory, ".git"), { throwIfNoEntry: false });
+  return git_entry !== undefined && git_entry.isFile();
+}
+
+let worktree_was_reported = false;
+
 // A sibling of the C++ app's autodraw-backup, not inside it: each app prunes the oldest
-// folder under its own root and would delete the other's backups. Null when Google Drive
-// is not mounted, so no stray folder appears in the home directory.
-export function default_document_backup_root(): string | null {
+// folder under its own root and would delete the other's backups. Null (no backup, the
+// reason logged) in two cases:
+// - the server runs from a git worktree: its documents are that branch's own copies, and
+//   backing them up would take the slot of the main checkout's documents;
+// - Google Drive is not mounted, so no stray folder appears in the home directory.
+export function default_document_backup_root(repository_directory: string = repository_directory_of_this_server): string | null {
+  if (directory_is_git_worktree(repository_directory)) {
+    if (!worktree_was_reported) console.log("document backup: off, this server runs from a worktree");
+    worktree_was_reported = true;
+    return null;
+  }
   const drive = path.join(os.homedir(), "personal-drive");
-  if (!fs.existsSync(drive)) return null;
+  if (!fs.existsSync(drive)) {
+    console.error("document backup: no backup location (Google Drive not mounted?)");
+    return null;
+  }
   return path.join(drive, "autodraw-tablet-backup");
 }
 
@@ -88,14 +111,12 @@ function json_file_names(directory: string): string[] {
 }
 
 // Copy every documents/*.json and fit-landmarks/*.json into this slot's folder unless the
-// slot already has one, then thin and prune. Never throws: a failed backup must not block
+// slot already has one, then thin and prune. `root` null = no backup
+// (default_document_backup_root has said why). Never throws: a failed backup must not block
 // the save.
 export function document_backup(documents_directory: string, fit_landmarks_directory: string, root: string | null, now: Date = new Date(), max_bytes: number = DOCUMENT_BACKUP_MAX_BYTES): void {
+  if (root === null) return;
   try {
-    if (root === null) {
-      console.error("document backup: no backup location (Google Drive not mounted?)");
-      return;
-    }
     const slot_folder = path.join(root, backup_folder_name(now));
     if (fs.existsSync(slot_folder)) return;
     const file_names = json_file_names(documents_directory);

@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { backup_folder_name, document_backup } from "../document_backup";
+import { backup_folder_name, default_document_backup_root, document_backup } from "../document_backup";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "document-backup-check-"));
 const documents = path.join(scratch, "documents");
@@ -59,7 +59,15 @@ expect("size cap keeps the newest", after_cap[after_cap.length - 1], "2026-10-03
 expect("size cap deleted the oldest", after_cap.includes("2026-10-01_09-00"), false);
 expect("size cap leaves about 3 folders", after_cap.length, 3);
 
-// No Drive: logs, does not throw, makes nothing.
+// Which server backs up: the main checkout does, a worktree does not, a folder without .git does.
+const drive_root = path.join(os.homedir(), "personal-drive", "autodraw-tablet-backup");
+const main_checkout = path.join(os.homedir(), "4ed", "code");
+expect("a worktree: no backup", default_document_backup_root(path.join(os.homedir(), "4ed", "code-worktrees", "merge-patches")), null);
+expect("the main checkout: Drive", default_document_backup_root(main_checkout), drive_root);
+expect("this file's own checkout is the main one: Drive", default_document_backup_root(), drive_root);
+expect("no .git: Drive", default_document_backup_root(scratch), drive_root);
+
+// No root: does not throw, makes nothing.
 document_backup(documents, fit_landmarks,null, at(4, 8, 0));
 expect("no root: nothing created", folders().some((name) => name.startsWith("2026-10-04")), false);
 expect("no .partial left behind", folders().some((name) => name.endsWith(".partial")), false);
