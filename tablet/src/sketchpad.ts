@@ -22,6 +22,7 @@ import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RA
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { add_auto_patches, auto_patch_sides, merge_closing_line } from "./auto_patch";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
+import { create_reference_angle, current_reference_angle_settings, set_reference_angle_shown } from "./reference_angle";
 import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
 import { apply_split_patch } from "./patch_divide";
 import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_merge";
@@ -84,6 +85,13 @@ function contour_camera_keys_equal(a: ContourCameraKey, b: ContourCameraKey): bo
 
 // One patch side's contour ribbons (the stroke sink's floats) and what they were drawn from.
 type KeptContourRibbons = { camera: ContourCameraKey; blend: ContourWidthBlend; color: Rgb; floats: Float32Array };
+
+// One picture of the scene on the page: the main view or the reference angle. `canvas` is
+// the one the user sees it on; its height in CSS pixels sizes the markers and thin lines.
+type DrawnView = { camera: OrbitCamera; canvas: HTMLCanvasElement; kept_contour_ribbons: WeakMap<SurfaceGrid, KeptContourRibbons> };
+
+// What a view was last drawn with.
+type DrawnFrame = { view_projection: Mat4; cross_section: CrossSection | null; eye: V3 };
 
 // One vertex moved by wrap_skull_onto_skin: how it reached the mesh and how far it went.
 type WrapRow = { vertex: VertexId; method: MeshProjectionMethod; push_mm: number };
@@ -401,7 +409,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
   // The meshes' search grids are built in a worker (difference_shading.ts): a grid that
   // arrives lets the waiting patches be measured, in a frame that redraws the surfaces.
-  on_search_grid_ready(() => request_hover_render());
+  on_search_grid_ready(request_difference_shading_render);
   // The reference meshes the page holds now, as difference_shading_meshes_of_layer reads them.
   function difference_shading_references_of_page(): DifferenceShadingReferences {
     return {
@@ -709,6 +717,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       surface_drawn,
       patches_shaded,
       layer_panel_is_folded,
+      reference_angle: current_reference_angle_settings(reference_angle),
     };
   }
   // Called by every change of a view setting: the write goes out a little later
@@ -822,8 +831,24 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // 7f), kept by the side's grid (a changed patch gets a new grid) and drawn again as they
   // are while the camera, the width blend and the color are the ones they were drawn with:
   // on a hover frame all of them, on a drag frame all but the dragged patches'. The chains
-  // are found from the eye, so any camera move draws them all anew.
-  let kept_contour_ribbons = new WeakMap<SurfaceGrid, KeptContourRibbons>();
+  // are found from the eye, so any camera move draws them all anew. Each view keeps its own
+  // (DrawnView kept_contour_ribbons).
+  const main_view: DrawnView = { camera, canvas, kept_contour_ribbons: new WeakMap() };
+  // The second view in the corner (reference_angle.ts, render_reference_angle).
+  const reference_angle = create_reference_angle(canvas, camera, opening_page_view_settings.reference_angle, () => {
+    reference_angle_is_stale = true;
+    schedule_page_view_settings_save();
+    request_camera_render();
+  });
+  const reference_angle_view: DrawnView = { camera: reference_angle.camera, canvas: reference_angle.canvas, kept_contour_ribbons: new WeakMap() };
+  // Something it shows changed since it was drawn: its camera or size, or anything but the
+  // main camera and what is hot (render_now). Every render request but those of the main
+  // camera and the hovering mouse sets it.
+  let reference_angle_is_stale = true;
+  let reference_angle_hover_look = ""; // what was hot when it was drawn (render_now)
+  // The view the camera-facing meshes (the lines, the edit overlay) are built for and drawn
+  // in: the main view, except during render_reference_angle.
+  let drawn_view = main_view;
   // How many patch sides the last frame took from kept_contour_ribbons, and drew anew.
   const kept_contour_ribbon_stats = { kept: 0, drawn: 0 };
   // The outline pull (plan-line-not-hidden-by-own-patch): a line is drawn nearer the camera
@@ -1207,6 +1232,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // The selection, the view mode, the sliders or the camera may have changed.
     schedule_view_state_write();
     next_frame_is_camera_only = false;
+    reference_angle_is_stale = true;
     request_frame();
   }
   // True while every request since the last frame came from request_camera_render: the
@@ -1235,6 +1261,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     next_frame_is_camera_only = false;
     request_frame();
   }
+  // A render request for patches whose difference colors can be measured now: the frame of a
+  // hover request, in which the fills change in every view.
+  function request_difference_shading_render(): void {
+    reference_angle_is_stale = true;
+    request_hover_render();
+  }
   // A render request from a frame of the playing loop alone: only the page's pose changed,
   // never the stored document (set_bone_turns and set_blink_weight keep it beside the
   // document), so the passes that read the pose (midline, pins, patch grids) run as in
@@ -1246,6 +1278,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     timed("request.pins", () => update_pinned_vertex_positions(tablet_document));
     begin_patch_geometry_check_pass(patch_geometry_cache, tablet_document);
     next_frame_is_camera_only = false;
+    reference_angle_is_stale = true;
     request_frame();
   }
   // TOUR pen-stroke-to-ribbon/render-request-to-frame
@@ -1265,6 +1298,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     frame_timings.frame_count++;
     const frame_is_camera_only = next_frame_is_camera_only;
     next_frame_is_camera_only = false;
+    // Not on debug_what_is_drawn_at's frame: the tags are of the main view's meshes.
+    const draws_reference_angle = drawn_thing_tags === null;
+    // NOTE: cleared before the meshes are built: the difference shading asks for the next
+    // frame from inside this one, and that request must outlive it.
+    const reference_angle_was_stale = reference_angle_is_stale;
+    if (draws_reference_angle) reference_angle_is_stale = false;
     // During a camera gesture nothing is hovered on purpose, and the pick (a ray against
     // every patch) was a third of a hovered frame: no hot item until the pen moves again.
     // A cut handle under the mouse comes first, as it does for the mouse-down.
@@ -1279,25 +1318,70 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (!frame_is_camera_only && hot_cut === null) hot_item = timed("frame.hot_item", resolve_hot_item);
     stroke_width_tint = resolve_stroke_width_tint();
     refresh_style_panel_picked_number();
-    // Ribbons are camera-facing (desktop parity) — retessellate every frame.
-    timed("frame.stroke_mesh", () => rebuild_stroke_mesh(edit_state === null ? null : edit_state.stroke_id));
     // See surface_mesh_built_without_hot_patch: a camera-only frame usually keeps the fills.
     if (!frame_is_camera_only || !surface_mesh_built_without_hot_patch) timed("frame.surface_mesh", rebuild_surface_mesh);
-    set_surface_camera_forward(renderer, camera_basis(camera).forward);
     timed("frame.reference_mesh", rebuild_reference_mesh);
     timed("frame.imported_mesh", rebuild_imported_mesh);
-    timed("frame.edit_overlay", rebuild_edit_overlay);
-    const view_projection = camera_view_projection(camera, canvas.width / canvas.height);
-    const eye = camera_eye(camera);
-    last_frame_drawn = { view_projection, cross_section, eye };
     set_only_reference_drawn(renderer, reference_only);
-    timed("frame.draw", () => render_frame(renderer, view_projection, cross_section, () => {
-      draw_reference_model_translucent(renderer, view_projection, eye, cross_section);
-    }));
+    // A move of the main camera changes nothing in the reference angle, and a move of the
+    // mouse only what is hot (with a tool armed, also the tool's own preview), so those
+    // frames mostly leave it as it is: drawing it costs about as much as the main view.
+    const hover_look = JSON.stringify({ hot_item, stroke_width_tint });
+    const tool_preview_may_move = armed_tool !== null && !frame_is_camera_only;
+    const reference_angle_changed = reference_angle_was_stale || hover_look !== reference_angle_hover_look || tool_preview_may_move;
+    if (reference_angle.is_shown && reference_angle_changed && draws_reference_angle) {
+      timed("frame.reference_angle", render_reference_angle);
+      reference_angle_hover_look = hover_look;
+    }
+    // Ribbons are camera-facing (desktop parity) — retessellate every frame.
+    timed("frame.stroke_mesh", () => rebuild_stroke_mesh(edit_state === null ? null : edit_state.stroke_id));
+    timed("frame.edit_overlay", rebuild_edit_overlay);
+    last_frame_drawn = timed("frame.draw", draw_scene_in_drawn_view);
     timed("frame.stroke_labels", rebuild_stroke_labels);
     timed("frame.selection_readout", refresh_selection_readout);
     timed("frame.bone_name_panel", refresh_bone_name_panel);
     add_frame_timing("frame.total", frame_started_ms);
+  }
+
+  // Draws the meshes as they are now through `drawn_view`'s camera, into the GL viewport.
+  function draw_scene_in_drawn_view(): DrawnFrame {
+    const view_camera = drawn_view.camera;
+    const forward = camera_basis(view_camera).forward;
+    set_surface_camera_forward(renderer, forward);
+    set_reference_model_shading(renderer, forward, reference_alpha);
+    set_imported_model_camera_forward(renderer, forward);
+    const view_projection = camera_view_projection(view_camera, drawn_view.canvas.width / drawn_view.canvas.height);
+    const eye = camera_eye(view_camera);
+    render_frame(renderer, view_projection, cross_section, () => {
+      draw_reference_model_translucent(renderer, view_projection, eye, cross_section);
+    });
+    return { view_projection, cross_section, eye };
+  }
+
+  // The reference angle (reference_angle.ts): the scene through its own camera, drawn in the
+  // lower left corner of the main canvas and copied from there to its own.
+  // NOTE: called before the main view is drawn, which clears the canvas and builds the
+  // camera-facing meshes again for its own camera: after a frame everything in the renderer
+  // and the sinks is the main view's.
+  function render_reference_angle(): void {
+    const view_canvas = reference_angle.canvas;
+    const pixel_ratio = canvas.width / canvas.clientWidth;
+    const width = Math.min(canvas.width, Math.round(view_canvas.clientWidth * pixel_ratio));
+    const height = Math.min(canvas.height, Math.round(view_canvas.clientHeight * pixel_ratio));
+    if (width === 0 || height === 0) return; // the page is not laid out
+    if (view_canvas.width !== width || view_canvas.height !== height) {
+      view_canvas.width = width;
+      view_canvas.height = height;
+    }
+    drawn_view = reference_angle_view;
+    rebuild_stroke_mesh(edit_state === null ? null : edit_state.stroke_id);
+    rebuild_edit_overlay();
+    gl!.viewport(0, 0, width, height);
+    draw_scene_in_drawn_view();
+    gl!.viewport(0, 0, canvas.width, canvas.height);
+    drawn_view = main_view;
+    // GL counts rows from the bottom, the 2D canvas from the top.
+    reference_angle.context.drawImage(canvas, 0, canvas.height - height, width, height, 0, 0, width, height);
   }
 
   // Names live in an HTML overlay (no text rendering in WebGL): a named vertex
@@ -1564,7 +1648,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // stroke side the card can draw, kept across frames; the stroke sink gets the rest.
   const card_stroke_ribbons = create_card_stroke_ribbons();
   // What render_now last drew with, for debug_draw_without_lines.
-  let last_frame_drawn: { view_projection: Mat4; cross_section: CrossSection | null; eye: V3 } | null = null;
+  let last_frame_drawn: DrawnFrame | null = null; // the main view's
   // The run of vertices each drawn thing puts in the sinks, kept only while
   // debug_what_is_drawn_at builds its frame (what_is_drawn.ts); null on every other frame.
   let drawn_thing_tags: DrawnThingTag[] | null = null;
@@ -1633,14 +1717,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const hot_item_is_on_mirrored_side = hot_item !== null && hot_item.is_mirrored_side;
     strokes_drawn_on_stored_side.clear();
     strokes_drawn_on_mirrored_side.clear();
-    const eye = camera_eye(camera);
+    const eye = camera_eye(drawn_view.camera);
     // The card draws the stroke sides it can, except on debug_what_is_drawn_at's frame,
     // which tags each line's vertices in the stroke sink: there every stroke goes in it.
     const card_draws_strokes = drawn_thing_tags === null;
     if (card_draws_strokes) begin_card_ribbon_frame(card_stroke_ribbons);
     // The camera every line of this frame is drawn for: it carries the pixel limit, if any.
-    let line_camera = camera;
-    if (!is_picture_view && !style_mode_is_on()) line_camera = camera_with_pixel_limit(camera, EDIT_VIEW_PIXEL_LIMIT, canvas.clientHeight);
+    let line_camera = drawn_view.camera;
+    if (!is_picture_view && !style_mode_is_on()) line_camera = camera_with_pixel_limit(drawn_view.camera, EDIT_VIEW_PIXEL_LIMIT, drawn_view.canvas.clientHeight);
     set_card_ribbon_camera(renderer, ribbon_camera_basis(line_camera), card_draws_strokes);
     add_frame_timing("strokes.setup", setup_started_ms);
     const pull_borders = timed("frame.outline_pull_borders", () => current_outline_pull_borders());
@@ -1649,7 +1733,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // meters). The picture view keeps the default width for a line shown for picking.
     let lowest_drawn_width = EDIT_VIEW_LOWEST_DRAWN_WIDTH;
     if (!is_picture_view && style_mode_is_on()) {
-      const world_units_per_pixel = camera_world_units_per_pixel(camera, canvas.clientHeight);
+      const world_units_per_pixel = camera_world_units_per_pixel(drawn_view.camera, drawn_view.canvas.clientHeight);
       const hairline_width = STYLE_MODE_HAIRLINE_PIXELS * world_units_per_pixel;
       // Never above the default width: seen from far away the hairline is wider than it,
       // and style mode must not draw a thin line wider than the rest of the edit view does.
@@ -1945,6 +2029,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function append_patch_side_contour_ribbons(
     grid: SurfaceGrid, blend: ContourWidthBlend, color: Rgb, eye: V3, line_camera: OrbitCamera, camera_key: ContourCameraKey, vertices: VertexSink,
   ): void {
+    const kept_contour_ribbons = drawn_view.kept_contour_ribbons;
     const kept = drawn_thing_tags === null ? kept_contour_ribbons.get(grid) : undefined;
     if (kept !== undefined && kept.blend === blend && kept.color === color && contour_camera_keys_equal(kept.camera, camera_key)) {
       timed("contours.kept", () => push_vertex_floats(vertices, kept.floats));
@@ -2186,7 +2271,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       }
     });
     // Patches left for lack of time this frame are measured in the next one.
-    if (difference_shading_budget.work_was_left) request_hover_render();
+    if (difference_shading_budget.work_was_left) request_difference_shading_render();
     // The spheres are rebuilt from the document each frame: always written.
     const spheres_start = vertices.length;
     // The socket bowls' runs (render.ts set_inside_only_surface_ranges).
@@ -2299,7 +2384,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     center: V3, half_size_pixels: number, right: V3, up: V3,
     color: { r: number; g: number; b: number }, out: number[],
   ): void {
-    const half_size = half_size_pixels * camera_world_units_per_pixel_at_position(camera, center, canvas.clientHeight);
+    const half_size = half_size_pixels * camera_world_units_per_pixel_at_position(drawn_view.camera, center, drawn_view.canvas.clientHeight);
     const segment_count = 16;
     const rim_point = (index: number) => {
       const angle = (index / segment_count) * Math.PI * 2;
@@ -2359,7 +2444,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       uploaded_reference_meshes = meshes;
       refresh_open_cross_section_slider_ends();
     }
-    set_reference_model_shading(renderer, camera_basis(camera).forward, reference_alpha);
   }
 
   // The document's imported meshes shown now, in draw order. They are part of the drawing:
@@ -2386,11 +2470,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       uploaded_imported_meshes = meshes;
       refresh_open_cross_section_slider_ends();
     }
-    set_imported_model_camera_forward(renderer, camera_basis(camera).forward);
   }
 
+  // The reference angle shows the same markers, but not the two kinds that are there only to
+  // be grabbed in the main view: the move handle and the cut handles.
   function rebuild_edit_overlay(): void {
-    const basis = camera_basis(camera);
+    const grab_handles_are_shown = drawn_view === main_view;
+    const basis = camera_basis(drawn_view.camera);
     const anchor_half_pixels = ANCHOR_SIZE_PIXELS / 2;
     const handle_half_pixels = HANDLE_SIZE_PIXELS / 2;
     // The page's comparison lines first, so the editor's own markers draw over them. Its
@@ -2438,7 +2524,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // or end markers (its own width tint on the line stays).
     if (edit_state === null || style_mode_is_on()) {
       // Empty unless the page has a comparison overlay (no editor line is added above).
-      append_cut_handles(triangle_vertices);
+      if (grab_handles_are_shown) append_cut_handles(triangle_vertices);
       upload_edit_overlay(line_vertices, triangle_vertices);
       return;
     }
@@ -2497,7 +2583,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     // The move handle: a purple dot on a short stem off the middle of the line. Its drag moves
     // the selected lines (Khoa, 2026-12-13: the body no longer does).
-    const move_handle = handles_are_shown
+    const move_handle = handles_are_shown && grab_handles_are_shown
       ? move_handle_position(selected_stroke, tablet_document, camera, canvas, selected_stroke_side_is_mirrored)
       : null;
     if (move_handle !== null) {
@@ -2516,7 +2602,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     };
     push_marker(points.p0, anchor_half_pixels, anchor_color(selected_stroke.p0_vertex), is_hot_vertex(selected_stroke.p0_vertex));
     push_marker(points.p3, anchor_half_pixels, anchor_color(selected_stroke.p3_vertex), is_hot_vertex(selected_stroke.p3_vertex));
-    append_cut_handles(triangle_vertices);
+    if (grab_handles_are_shown) append_cut_handles(triangle_vertices);
     upload_edit_overlay(line_vertices, triangle_vertices);
   }
 
@@ -2528,8 +2614,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   ): void {
     // Short of the near plane (camera.ts NEAR), so no end of the band is clipped away.
     const nearest_depth = 0.01;
-    const eye = camera_eye(camera);
-    const forward = camera_basis(camera).forward;
+    const eye = camera_eye(drawn_view.camera);
+    const forward = camera_basis(drawn_view.camera).forward;
     let a = start;
     let b = end;
     let depth_a = v3_dot(v3_sub(a, eye), forward);
@@ -2548,7 +2634,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const across_length = v3_length(across);
     if (across_length === 0) return; // seen end-on: a point on the screen
     // camera_world_units_per_pixel is at the pivot's depth, the camera's distance.
-    const half_width_per_depth = (width_pixels / 2) * camera_world_units_per_pixel(camera, canvas.clientHeight) / camera.distance;
+    const half_width_per_depth = (width_pixels / 2) * camera_world_units_per_pixel(drawn_view.camera, drawn_view.canvas.clientHeight) / drawn_view.camera.distance;
     const offset_a = v3_scale(across, (half_width_per_depth * depth_a) / across_length);
     const offset_b = v3_scale(across, (half_width_per_depth * depth_b) / across_length);
     const corners = [v3_sub(a, offset_a), v3_add(a, offset_a), v3_add(b, offset_b), v3_sub(b, offset_b)];
@@ -5769,6 +5855,21 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
   picture_button.addEventListener("click", toggle_picture_view);
 
+  // Reference angle on/off (reference_angle.ts): the "angle" button, optional per page, or
+  // its hotkey.
+  const reference_angle_button = document.getElementById("reference_angle_button") as HTMLButtonElement | null;
+  if (reference_angle_button !== null) {
+    reference_angle_button.classList.toggle("armed", reference_angle.is_shown);
+    reference_angle_button.addEventListener("click", toggle_reference_angle);
+  }
+  function toggle_reference_angle(): void {
+    set_reference_angle_shown(reference_angle, !reference_angle.is_shown, camera);
+    reference_angle_is_stale = true;
+    if (reference_angle_button !== null) reference_angle_button.classList.toggle("armed", reference_angle.is_shown);
+    schedule_page_view_settings_save();
+    request_render();
+  }
+
   // Hotkeys: a key press runs the action keymap.ts binds it to. Not here: the keys a text
   // field reads itself, and modifiers held during a drag.
   function unselect_all(): void {
@@ -5946,6 +6047,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     },
     toggle_surfaces: toggle_surface_drawn,
     toggle_picture_view: toggle_picture_view,
+    toggle_reference_angle: toggle_reference_angle,
     toggle_history: () => history_button.click(),
     // The toolbar's buttons and the commands without one, searched by name (a page without
     // the toolbar: nothing).
@@ -6002,6 +6104,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   show_hotkey_on_button(style_button, "toggle_style");
   show_hotkey_on_button(reference_button, "toggle_reference");
   show_hotkey_on_button(picture_button, "toggle_picture_view");
+  if (reference_angle_button !== null) show_hotkey_on_button(reference_angle_button, "toggle_reference_angle");
   show_hotkey_on_button(history_button, "toggle_history");
   show_hotkey_on_button(split_here_button, "split");
   show_hotkey_on_button(split_patches_button, "split");
@@ -6746,7 +6849,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // what is kept (so a check can compare a frame drawn from it with one drawn fresh).
     debug_kept_contour_ribbon_stats: () => ({ ...kept_contour_ribbon_stats }),
     debug_forget_kept_contour_ribbons: () => {
-      kept_contour_ribbons = new WeakMap();
+      main_view.kept_contour_ribbons = new WeakMap();
+      reference_angle_view.kept_contour_ribbons = new WeakMap();
     },
     // The lock buttons find a vertex's patches by resolving every patch's fill, as before
     // step 7g (to compare by hand; tmp/check_corner_patches_7g.ts compares the two walks).
@@ -6845,6 +6949,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // comparison's fills are among them.
   return () => {
     next_frame_is_camera_only = false;
+    reference_angle_is_stale = true;
     request_frame();
   };
 }

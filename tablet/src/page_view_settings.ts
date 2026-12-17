@@ -10,6 +10,8 @@
 // file written before the field existed gets the default; no format version, no migration.
 import { CUT_NAMES, CrossSectionCuts, no_cuts } from "./cross_section";
 import { ALL_LAYERS, Layer } from "./document";
+import { OrbitCamera } from "./camera";
+import { ReferenceAngleSettings, default_reference_angle_settings } from "./reference_angle";
 
 export type PageViewSettings = {
   // The layer new strokes go to; "first_layer_with_strokes" = decided once the document has
@@ -25,6 +27,7 @@ export type PageViewSettings = {
   surface_drawn: boolean; // the "surf" button
   patches_shaded: boolean; // the "shade" button
   layer_panel_is_folded: boolean; // the layer panel's "layers" header
+  reference_angle: ReferenceAngleSettings; // the "angle" button, and that view's size and camera
 };
 
 // What a page opens on before it has saved anything: the page's own first-opening values
@@ -67,6 +70,7 @@ export function default_page_view_settings(first_opening: PageViewSettingsFirstO
     surface_drawn: true,
     patches_shaded: first_opening.patches_shaded_at_start,
     layer_panel_is_folded: false,
+    reference_angle: default_reference_angle_settings(),
   };
 }
 
@@ -76,6 +80,22 @@ function is_layer(value: unknown): value is Layer {
 
 function is_finite_number(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+function is_orbit_camera(value: unknown): value is OrbitCamera {
+  if (typeof value !== "object" || value === null) return false;
+  const { pivot, yaw, pitch, distance } = value as Record<string, unknown>;
+  if (typeof pivot !== "object" || pivot === null) return false;
+  const { x, y, z } = pivot as Record<string, unknown>;
+  return [x, y, z, yaw, pitch, distance].every(is_finite_number);
+}
+
+function is_reference_angle_settings(value: unknown): value is ReferenceAngleSettings {
+  if (typeof value !== "object" || value === null) return false;
+  const { is_shown, width, height, camera } = value as Record<string, unknown>;
+  if (typeof is_shown !== "boolean") return false;
+  if (!is_finite_number(width) || !is_finite_number(height)) return false;
+  return camera === null || is_orbit_camera(camera);
 }
 
 // The saved record (any JSON) field by field over the defaults: a field that is missing or
@@ -113,6 +133,10 @@ export function page_view_settings_over_defaults(name: string, saved: unknown, d
   take_boolean("surface_drawn");
   take_boolean("patches_shaded");
   take_boolean("layer_panel_is_folded");
+  if (fields.reference_angle !== undefined) {
+    if (is_reference_angle_settings(fields.reference_angle)) settings.reference_angle = fields.reference_angle;
+    else ignored_field_names.push("reference_angle");
+  }
   if (fields.reference_alpha !== undefined) {
     if (is_finite_number(fields.reference_alpha)) settings.reference_alpha = fields.reference_alpha;
     else ignored_field_names.push("reference_alpha");

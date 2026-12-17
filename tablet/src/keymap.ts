@@ -34,6 +34,7 @@ export type GlobalHotkeyAction =
   | "toggle_reference_only"
   | "toggle_surfaces"
   | "toggle_picture_view"
+  | "toggle_reference_angle"
   | "toggle_history"
   | "command_palette"
   | NudgeAction;
@@ -82,6 +83,7 @@ export const global_keymap: Record<GlobalHotkeyAction, Hotkey[]> = {
   toggle_reference_only: ["shift+r"], // only the reference, to flip between it and the model (Khoa, 2026-12-14)
   toggle_surfaces: ["s"],
   toggle_picture_view: ["v"],
+  toggle_reference_angle: ["c"], // the small second view with its own camera (reference_angle.ts)
   toggle_history: ["h"], // the history panel (Khoa, 2026-12-13)
   command_palette: [";"], // command_palette.ts (Khoa, 2026-12-15)
 
