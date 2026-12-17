@@ -37,7 +37,7 @@ import {
 } from "../../src/fit_landmark_editing";
 import { FittedTrunk, create_fitted_trunk } from "./fitted_trunk";
 import { TappedManPoint, marked_man_part_of_mark, nearest_man_part, set_man_part_of_mark } from "./man_tap";
-import { ADDED_MARK_STYLE, AddedPoint, LabelledSkinSpots, start_model_points_pane } from "./model_points_pane";
+import { ADDED_MARK_STYLE, AddedPoint, LabelledSkinSpot, start_model_points_pane } from "./model_points_pane";
 import {
   FIGURE_DRAWING_IMAGE, FIGURE_DRAWING_MARKS_NAME, FigureAddedMark, FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, FigureMarkPlace,
   FigureSkinMark, FigureSkinMarkName, added_mark_is_on_midline, added_mark_man_position, body_landmark_is_on_midline,
@@ -736,17 +736,15 @@ function selected_body_landmark_name(): BodyLandmarkName | null {
 }
 
 // The spots on the man, numbered as their marks are on the drawing.
-function labelled_skin_spots(): LabelledSkinSpots | null {
-  const spots_on_man = fitted_trunk.skin_spots_on_man();
-  if (spots_on_man === null || marks_file === null) return null;
+function labelled_skin_spots(): LabelledSkinSpot[] {
+  if (marks_file === null) return [];
   const skin_marks = skin_marks_of_marks_file(marks_file);
   const selected_mark = selected_page_mark();
-  const spots = spots_on_man.spots.map((spot) => {
+  return fitted_trunk.skin_spots_on_man().map((spot) => {
     const skin_mark_index = skin_marks.findIndex((mark) => mark.name === spot.mark_name);
     const is_selected = selected_mark !== null && selected_mark.kind === "skin" && selected_mark.skin_mark_index === skin_mark_index;
     return { mark_name: spot.mark_name, label: String(skin_mark_index + 1), world_position: spot.world_position, is_selected };
   });
-  return { spots, surface: spots_on_man.surface };
 }
 
 const model_skin_opacity_slider = document.getElementById("model_skin_opacity") as HTMLInputElement;
@@ -755,6 +753,7 @@ const model_points_pane = start_model_points_pane(document.getElementById("model
   page_name: PAGE_NAME,
   template_document_name: TEMPLATE_DOCUMENT_NAME,
   selected_point_name: selected_body_landmark_name,
+  man_skin: fitted_trunk.man_skin,
   skin_spots: labelled_skin_spots,
   skin_opacity: () => Number(model_skin_opacity_slider.value),
   on_skin_spot_selected: (mark_name) => {

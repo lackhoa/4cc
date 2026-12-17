@@ -2,9 +2,8 @@
 // head by the page's marks and his limbs turned onto the drawing's (src/body_onto_head.ts), the
 // lines and patches of its skin, arms and legs drawn over both views of the drawing, and the
 // whole character written as a trial document.
-// For the model pane it also gives the other half of each skin mark: the spot on the
-// unwarped man that the fit moves onto the mark, with the surface the spots lie on: the skin of
-// his trunk, arms and legs.
+// For the model pane it also gives the skin of the man's trunk, arms and legs, unwarped, and the
+// other half of each skin mark: the spot on that skin that the fit moves onto the mark.
 // A fit takes most of a second, so it runs after an edit, not during a drag, and only while
 // its lines are shown. Writing always reads both documents again and fits anew.
 import { FIRST_BODY_PATCH_ID } from "../../src/body_skin_marks";
@@ -42,7 +41,6 @@ export type FittedTrunkOptions = {
 
 // The man's half of the skin marks.
 export type SkinSpotOnMan = { mark_name: FigureSkinMarkName; world_position: V3 };
-export type SkinSpotsOnMan = { spots: SkinSpotOnMan[]; surface: ManSurface };
 
 export type FittedTrunk = {
   set_shown: (is_shown: boolean) => void;
@@ -52,11 +50,11 @@ export type FittedTrunk = {
   load_documents: () => Promise<void>;
   write_trial_document: () => Promise<void>;
   draw: (context: CanvasRenderingContext2D, is_front_view: boolean, canvas_scale: number) => void;
-  // As the last fit found them, a new object after each fit; null while the body is not shown.
-  skin_spots_on_man: () => SkinSpotsOnMan | null;
+  // As the last fit found them; none while the body is not shown or when the fit failed.
+  skin_spots_on_man: () => SkinSpotOnMan[];
   // The skin of his trunk, arms and legs, unwarped, also while the body is not shown; null = not loaded.
   man_skin: () => ManSurface | null;
-  // The last fit, as skin_spots_on_man: also null when it failed.
+  // The last fit; null while the body is not shown or when the fit failed.
   fit: () => BodyOntoHeadFit | null;
   messages: () => string[];
 };
@@ -138,9 +136,8 @@ function part_of_skin_layer(layer: Layer): ManPart | null {
   return null;
 }
 
-function skin_spots_of_fit(man_skin: ManSurface, fit: BodyOntoHeadFit): SkinSpotsOnMan {
-  const spots = fit.skin_marks.map((placed) => ({ mark_name: placed.mark.name, world_position: placed.placed_landmark.template_position }));
-  return { spots, surface: man_skin };
+function skin_spots_of_fit(fit: BodyOntoHeadFit): SkinSpotOnMan[] {
+  return fit.skin_marks.map((placed) => ({ mark_name: placed.mark.name, world_position: placed.placed_landmark.template_position }));
 }
 
 function fitted_character(documents: LoadedDocuments, marks_file: FigureDrawingMarksFile): FittedCharacter {
@@ -214,7 +211,7 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
   let is_shown = false;
   let lines: LinesOverDrawing | null = null;
   let patches: PatchesOverDrawing | null = null;
-  let skin_spots: SkinSpotsOnMan | null = null;
+  let skin_spots: SkinSpotOnMan[] = [];
   let last_fit: BodyOntoHeadFit | null = null;
   let refit_is_pending = false;
   let document_message = "";
@@ -227,10 +224,10 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
     return `${what} failed: ${error instanceof Error ? error.message : String(error)}`;
   }
 
-  function show_fitted_character(man_skin: ManSurface, fitted: FittedCharacter): void {
+  function show_fitted_character(fitted: FittedCharacter): void {
     lines = lines_over_drawing(fitted);
     patches = patches_over_drawing(fitted);
-    skin_spots = skin_spots_of_fit(man_skin, fitted.fit);
+    skin_spots = skin_spots_of_fit(fitted.fit);
     last_fit = fitted.fit;
     bone_message = fitted.bent_bones_text;
     fit_message = `fitted in ${fitted.milliseconds.toFixed(0)} ms`;
@@ -242,11 +239,11 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
     const marks_file = options.marks_file();
     if (!is_shown || documents === null || marks_file === null) return;
     try {
-      show_fitted_character(documents.man_skin, fitted_character(documents, marks_file));
+      show_fitted_character(fitted_character(documents, marks_file));
     } catch (error) {
       lines = null;
       patches = null;
-      skin_spots = null;
+      skin_spots = [];
       last_fit = null;
       bone_message = "";
       fit_message = log_failure("the fit", error);
@@ -334,7 +331,7 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
     load_documents,
     write_trial_document,
     draw,
-    skin_spots_on_man: () => (is_shown ? skin_spots : null),
+    skin_spots_on_man: () => (is_shown ? skin_spots : []),
     man_skin: () => documents?.man_skin ?? null,
     fit: () => (is_shown ? last_fit : null),
     messages: () => [bone_message, write_message, document_message, fit_message].filter((message) => message !== ""),

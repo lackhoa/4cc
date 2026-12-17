@@ -11,10 +11,9 @@
 // face to the left of the picture, as the drawing's side view), its z and y. A midline point
 // keeps x = 0; a paired point stays at x >= 0 (its mirror at -x is drawn darker, not
 // pickable).
-// While the page has skin spots to show (the man's half of the skin marks), the man's
-// skin is drawn over the bones, see-through (the page's "skin" slider), with the spots on it as
-// numbered blue dots. A tap on a dot selects its mark; the fit picks the place, so a dot cannot
-// be dragged.
+// The man's skin is drawn over the bones, see-through (the page's "skin" slider). While the page
+// has skin spots to show (the man's half of the skin marks), they are numbered blue dots on it.
+// A tap on a dot selects its mark; the fit picks the place, so a dot cannot be dragged.
 // The marks the page's owner added are purple dots (paler = the mirrored side), shown with or
 // without the skin. A tap selects one, a drag moves it as it moves an orange point; its place is
 // in the page's marks file, not in the template document. While the page is adding a mark, a tap
@@ -41,8 +40,6 @@ import { ModelPointDrag, dragged_model_point_position } from "./model_point_drag
 
 // `label` is the number the same mark has on the drawing.
 export type LabelledSkinSpot = { mark_name: FigureSkinMarkName; label: string; world_position: V3; is_selected: boolean };
-// surface: the same object as long as the surface is the same.
-export type LabelledSkinSpots = { spots: LabelledSkinSpot[]; surface: ManSurface };
 
 // The man's half of a mark the owner added.
 export type AddedPoint = { mark_name: string; world_position: V3; is_on_midline: boolean; is_selected: boolean };
@@ -51,7 +48,8 @@ export type ModelPointsPaneOptions = {
   page_name: string;
   template_document_name: string;
   selected_point_name: () => BodyLandmarkName | null;
-  skin_spots: () => LabelledSkinSpots | null; // null = none to show
+  man_skin: () => ManSurface | null; // null = not loaded; the same object as long as the skin is the same
+  skin_spots: () => LabelledSkinSpot[];
   skin_opacity: () => number; // 0 = the skin is not drawn, its spots still are
   added_points: () => AddedPoint[];
   is_adding_mark: () => boolean;
@@ -231,11 +229,11 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
     if (marker_triangles !== null) append_reference_mesh(marker_triangles, camera, marker_shading);
     set_translucent_mesh(marker_mesh, translucent_vertices_of(marker_shading, 1));
     draw_mesh_solid(marker_mesh, matrix);
-    const skin_spots = options.skin_spots();
+    const man_skin = options.man_skin();
     const skin_opacity = options.skin_opacity();
-    if (skin_spots === null || skin_opacity === 0) return;
-    if (skin_mesh_corner_positions !== skin_spots.surface.corner_positions || skin_mesh_opacity !== skin_opacity) {
-      skin_mesh_corner_positions = skin_spots.surface.corner_positions;
+    if (man_skin === null || skin_opacity === 0) return;
+    if (skin_mesh_corner_positions !== man_skin.corner_positions || skin_mesh_opacity !== skin_opacity) {
+      skin_mesh_corner_positions = man_skin.corner_positions;
       skin_mesh_opacity = skin_opacity;
       set_translucent_mesh(skin_mesh, mesh_vertices_of([skin_mesh_corner_positions], SKIN_COLOR, skin_opacity));
     }
@@ -244,14 +242,12 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
 
   // The number is drawn inside the dot, so it cannot be read as another dot's.
   function draw_skin_spots(context: CanvasRenderingContext2D, project: (world: V3) => V2): void {
-    const skin_spots = options.skin_spots();
-    if (skin_spots === null) return;
     context.font = "bold 11px system-ui, sans-serif";
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.lineWidth = 1.5;
     context.strokeStyle = "#ffffff";
-    for (const spot of skin_spots.spots) {
+    for (const spot of options.skin_spots()) {
       const screen = project(spot.world_position);
       context.beginPath();
       context.arc(screen.x, screen.y, SKIN_SPOT_RADIUS_PIXELS, 0, 2 * Math.PI);
@@ -324,9 +320,8 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
   // ---- editing
 
   function give_page_the_man_point_under_tap(tap_point: V2): void {
-    const skin_spots = options.skin_spots();
     let drawn_skin: ManSurface | null = null;
-    if (skin_spots !== null && options.skin_opacity() > 0) drawn_skin = skin_spots.surface;
+    if (options.skin_opacity() > 0) drawn_skin = options.man_skin();
     const ray = camera_orthographic_pen_ray(camera, tap_point, point_canvas.clientWidth, point_canvas.clientHeight);
     const is_nearer_to_front_view = Math.abs(Math.cos(camera.yaw)) >= Math.abs(Math.sin(camera.yaw));
     options.on_man_tapped_while_adding(tapped_man_point(ray, drawn_skin, bones), is_nearer_to_front_view);
@@ -347,7 +342,7 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
       world_position: point.world_position,
       select: () => options.on_added_point_selected(point.mark_name),
     }));
-    const skin_dots = (options.skin_spots()?.spots ?? []).map((spot) => ({
+    const skin_dots = options.skin_spots().map((spot) => ({
       world_position: spot.world_position,
       select: () => options.on_skin_spot_selected(spot.mark_name),
     }));
