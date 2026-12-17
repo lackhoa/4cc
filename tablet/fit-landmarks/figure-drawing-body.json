@@ -32,7 +32,7 @@
    "name": "navel_height",
    "front_half_width_pixels": 0,
    "row_pixels": 732,
-   "side_column_pixels": 2098,
+   "side_column_pixels": 2125,
    "read_from_front": true,
    "read_from_side": false,
    "note": "row from the dot on the front midline; the side column is a guess inside the belly contour"
@@ -149,7 +149,7 @@
   },
   {
    "name": "ankle",
-   "front_half_width_pixels": 70,
+   "front_half_width_pixels": 68,
    "row_pixels": 1519,
    "side_column_pixels": 2215,
    "read_from_front": true,
@@ -256,16 +256,17 @@
   {
    "name": "tricep",
    "man_position": {
-    "x": 0.14263314183418707,
-    "y": -0.36743980869769266,
-    "z": -0.03592446548753578
+    "x": 0.20739312572055563,
+    "y": -0.3615864085457961,
+    "z": -0.035750489156419436
    },
    "surface": "skin",
    "front_half_width_pixels": 89.85722751568333,
    "row_pixels": 560,
    "side_column_pixels": 2237,
    "read_from_front": false,
-   "read_from_side": true
+   "read_from_side": true,
+   "turns_with": "arm"
   },
   {
    "name": "deltoid-front",
