@@ -57,6 +57,7 @@ const MM_PER_METER = 1000;
 const TEMPLATE_DOCUMENT_NAME = new URLSearchParams(window.location.search).get("template") ?? "skull-zanatomy";
 
 const FIGURE_DRAWING_VIEWS_LAYOUT: PlateViewsLayout = {
+  // Only to satisfy the views: it sets their 3D camera, and the pairs' shown() is null, so they draw no 3D document.
   pixels_per_world_unit: FIGURE_DRAWING_SETUP.view_camera_pixels_per_world_unit,
   front_region: FIGURE_DRAWING_SETUP.front_region,
   profile_region: FIGURE_DRAWING_SETUP.side_region,
@@ -282,9 +283,12 @@ function image_pixel_from_world(is_front_view: boolean, position: V3): V2 {
   return side_pixel_of_world(frame, position);
 }
 
-const template_document = empty_document(); // no template: no mark is "missing"
+// Only to satisfy the views, which ask for a template document: this page's marks hang on no
+// template point. Empty: no mark is "missing".
+const template_document = empty_document();
 
 function plate_landmark_of_page_mark(file: FigureDrawingMarksFile, page_mark: PageMark): PlateLandmark {
+  // template_point: only to satisfy the views, as template_document above.
   const landmark: PlateLandmark = { name: page_mark_name(file, page_mark), template_point: { vertex: -1 } };
   if (page_mark.kind === "skin") {
     landmark.mark_style = SKIN_MARK_STYLE;

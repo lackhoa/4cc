@@ -985,8 +985,8 @@ function attach_view_gestures(state: PlateViewsState, view: PlateView): void {
 }
 
 // The controls are read from the page by id: `plate_opacity`, `plate_surfaces_visible`,
-// `plate_skull_visible`, and `plate_landmarks_visible` when the page has one (a page whose
-// pairs all hide the marks needs none). `plate_missing_note` is shown when the plate image
+// `plate_skull_visible` and `plate_landmarks_visible`. A page that has nothing for a checkbox
+// leaves it out: the surfaces and the skull then count as not shown, the landmarks as shown. `plate_missing_note` is shown when the plate image
 // is not there. `mark_editing` is null on a page with no editable pair.
 export function start_loomis_girl_plate_views(pairs: PlateViewPair[], scene: () => PlateViewsScene, mark_editing: PlateMarkEditing | null): PlateViews {
   return start_plate_views(LOOMIS_GIRL_PLATE_LAYOUT, pairs, loomis_girl_plate_adapter(scene), mark_editing);
@@ -996,8 +996,8 @@ export function start_loomis_girl_plate_views(pairs: PlateViewPair[], scene: () 
 // neither `plate_opacity` nor `plate_missing_note`.
 export function start_plate_views(layout: PlateViewsLayout, pairs: PlateViewPair[], adapter: PlateViewsAdapter, mark_editing: PlateMarkEditing | null): PlateViews {
   const opacity_slider = document.getElementById("plate_opacity") as HTMLInputElement | null;
-  const surfaces_checkbox = document.getElementById("plate_surfaces_visible") as HTMLInputElement;
-  const skull_checkbox = document.getElementById("plate_skull_visible") as HTMLInputElement;
+  const surfaces_checkbox = document.getElementById("plate_surfaces_visible") as HTMLInputElement | null;
+  const skull_checkbox = document.getElementById("plate_skull_visible") as HTMLInputElement | null;
   const landmarks_checkbox = document.getElementById("plate_landmarks_visible") as HTMLInputElement | null;
   const state: PlateViewsState = {
     views: [],
@@ -1006,8 +1006,8 @@ export function start_plate_views(layout: PlateViewsLayout, pairs: PlateViewPair
     mark_editing,
     plate_image: null,
     plate_opacity: opacity_slider === null ? 1 : Number(opacity_slider.value),
-    surfaces_visible: surfaces_checkbox.checked,
-    skull_visible: skull_checkbox.checked,
+    surfaces_visible: surfaces_checkbox !== null && surfaces_checkbox.checked,
+    skull_visible: skull_checkbox !== null && skull_checkbox.checked,
     landmarks_visible: landmarks_checkbox === null || landmarks_checkbox.checked,
   };
   const make_view = (container_id: string, pair: PlateViewPair, region: PlateRegion, is_front_view: boolean): PlateView => {
@@ -1047,11 +1047,11 @@ export function start_plate_views(layout: PlateViewsLayout, pairs: PlateViewPair
     state.plate_opacity = Number(opacity_slider.value);
     draw_all_views(state);
   });
-  surfaces_checkbox.addEventListener("change", () => {
+  surfaces_checkbox?.addEventListener("change", () => {
     state.surfaces_visible = surfaces_checkbox.checked;
     draw_all_views(state);
   });
-  skull_checkbox.addEventListener("change", () => {
+  skull_checkbox?.addEventListener("change", () => {
     state.skull_visible = skull_checkbox.checked;
     draw_all_views(state);
   });
