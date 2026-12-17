@@ -20,3 +20,6 @@ You write the code for one step of an autodraw plan, and you verify it yourself.
   + a verdict per check: passed, failed, or needs Khoa's opinion;
   + for "needs Khoa's opinion": before, after and highlighted pictures as file paths, never the pictures themselves.
 - Do not commit, merge or push unless the brief says so.
+- A file that will not be committed (a trial document, a backup, a one-off script, a picture) goes in `tablet/tmp/`,
+  also when its kind is normally tracked, like a document. If a page can only open it from `tablet/documents/`,
+  add a `.gitignore` line for it in the same change. `git status` must show no undecided file when you are done.

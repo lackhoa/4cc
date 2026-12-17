@@ -17,3 +17,8 @@ documents/*.before-puts-*.json
 tmp/
 # Khoa's figure drawing behind the fit-body-to-figure-drawing page: his own drawing, kept out of the public repo.
 public/figure-front-and-side.jpg
+# What the trial pages write and open again: results to look at, kept out of git. Other scratch documents go to tmp/.
+documents/converted-bone-trial.json
+documents/fitted-body-trial.json
+documents/head-corrected-trial.json
+documents/bone-by-hand-*.json
