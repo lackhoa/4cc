@@ -18,7 +18,8 @@ import { patch_surface_grid, stroke_drawn_polyline_of_side } from "../../src/pat
 import { apply_document_state, replace_document_on_server, serialize_document_state } from "../../src/persistence";
 import { ManPart, ManSurface } from "./man_tap";
 
-const CHARACTER_HEAD_DOCUMENT_NAME = "head-corrected";
+// Her head without a body: `head-corrected` itself already holds the fitted one.
+const CHARACTER_HEAD_DOCUMENT_NAME = "head-corrected-head-only";
 const FITTED_BODY_TRIAL_DOCUMENT_NAME = "fitted-body-trial";
 const FITTED_LINE_STYLE = "rgba(220, 38, 38, 0.8)";
 const FITTED_PATCH_STYLE = "rgba(220, 38, 38, 0.18)";

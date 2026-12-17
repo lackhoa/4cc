@@ -37,12 +37,13 @@ async function fill_drawing_list(list: HTMLUListElement): Promise<void> {
   const entries = await list_documents_from_server();
   if (entries === null) return;
   const document_names_with_a_page = new Set(DRAWING_PAGES.map((page) => page.document_name));
-  // Documents a page writes over as a whole: not for drawing in, so not listed.
-  // `head-corrected-trial` is rewritten by the button of fit-head-to-native-head.
-  const overwritten_document_names = new Set(["head-corrected-trial"]);
+  // Documents that belong to a page: not for drawing in, so not listed.
+  // `head-corrected-trial` is rewritten as a whole by the button of fit-head-to-native-head.
+  // `head-corrected-head-only` is the head that fit-body-to-figure-drawing puts the body under.
+  const document_names_not_for_drawing = new Set(["head-corrected-trial", "head-corrected-head-only"]);
   const document_names = entries
     .map((entry) => entry.name)
-    .filter((name) => !document_names_with_a_page.has(name) && !overwritten_document_names.has(name))
+    .filter((name) => !document_names_with_a_page.has(name) && !document_names_not_for_drawing.has(name))
     .sort();
   for (const name of document_names) list.appendChild(make_document_item(name));
 }

@@ -169,6 +169,8 @@ export const DRAWING_PAGES: DrawingPage[] = [
   // `skull-zanatomy` copied, mirrored, its centre plane closed and warped to the native
   // head's proportions (tmp/make_corrected_head_document.ts), with the native features
   // copied in as loose skin strokes (tmp/copy_native_features_into_corrected_head.ts).
+  // Under the head is her whole body, bones included: the man's, fitted to the figure drawing
+  // (src/body_onto_head.ts).
   // The skin is drawn here; the skull came along unchanged and opens in grey (Q2, Q3); the
   // layer panel switches to it.
   // No scan mesh: the scan's skin no longer matches the warped head.
@@ -188,7 +190,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     layer_measuring_only_meshes: {},
     shows_opacity_slider: false,
     patches_shaded_at_start: false,
-    description_html: "the corrected head, document <code>head-corrected</code>: the scan head warped to the native head's proportions, one side stored and the other mirrored, the skull layer in grey, no reference mesh.",
+    description_html: "the corrected head with her whole fitted body, document <code>head-corrected</code>: the scan head warped to the native head's proportions, the man's body fitted under it to the figure drawing, one side stored and the other mirrored, the skull layer in grey, no reference mesh.",
   },
   // Document `contour-stub-minimal`: two patches that share one thick stroke (width 0.8 mm,
   // the others 0.5 mm) and meet at a small angle along it. In the picture view (key `v`) the

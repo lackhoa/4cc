@@ -50,7 +50,7 @@ function read_fit_landmarks(name: string) {
 }
 
 const man_document = read_document("skull-zanatomy");
-const head_document = read_document("head-corrected");
+const head_document = read_document("head-corrected-head-only");
 const marks_file: FigureDrawingMarksFile = read_fit_landmarks("figure-drawing-body");
 const man_body_line_count = man_document.strokes.filter((stroke) => stroke.id >= 239).length;
 console.log(`man: ${man_document.strokes.length} lines, ${man_body_line_count} of the body`);
