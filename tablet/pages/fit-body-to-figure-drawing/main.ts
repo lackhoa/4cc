@@ -181,12 +181,9 @@ function pixels_of_mark_in_both_views(file: FigureDrawingMarksFile, mark: MarkIn
   if (mark.is_on_midline) {
     return [{ landmark_index, side_sign: 1, image_pixel: { x: frame_marks.front_midline_column_pixels, y: place.row_pixels } }];
   }
-  // x >= 0 (the figure's left) is the right of the picture.
-  return [1, -1].map((side_sign) => ({
-    landmark_index,
-    side_sign,
-    image_pixel: { x: frame_marks.front_midline_column_pixels + side_sign * place.front_half_width_pixels, y: place.row_pixels },
-  }));
+  // A pair shows on the stored side only: the fit mirrors it by itself, so a second mark would
+  // say nothing new. x >= 0 (the figure's left) is the right of the picture.
+  return [{ landmark_index, side_sign: 1, image_pixel: { x: frame_marks.front_midline_column_pixels + place.front_half_width_pixels, y: place.row_pixels } }];
 }
 
 // A frame mark shows in its own view only. The head top and chin marks sit on the front
@@ -247,7 +244,7 @@ function move_mark_to(is_front_view: boolean, mark: PlateMark): void {
       return;
     }
     place.row_pixels = row;
-    if (!both_views_mark.is_on_midline) place.front_half_width_pixels = Math.max(0, (column - frame_marks.front_midline_column_pixels) * mark.side_sign);
+    if (!both_views_mark.is_on_midline) place.front_half_width_pixels = Math.max(0, column - frame_marks.front_midline_column_pixels);
     return;
   }
   if (page_mark.kind === "skin") {

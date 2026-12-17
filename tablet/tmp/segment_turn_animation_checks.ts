@@ -1,5 +1,5 @@
 // Checks of "show how the marks were turned" (pages/fit-body-to-figure-drawing/), numbers only;
-// writes nothing. For each of the three views (front, its figure's left and right; side):
+// writes nothing. For each of the two views (front, side):
 //  1. at t = 0 every mark is where the marks file puts it (read from the file's pixels, not
 //     through the world mapping the animation uses);
 //  2. at t = 1 every mark is posed_body_landmarks' result projected into the view;
@@ -16,7 +16,7 @@ import { default_camera } from "../src/camera";
 import { TabletDocument, empty_document } from "../src/document";
 import { FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, body_landmark_is_on_midline, body_mark_fit_position, body_mark_is_drawn_in_view, body_landmarks_of_figure_drawing, figure_drawing_frame, figure_to_man_height_ratio, front_pixel_of_world, loomis_chin_bottom_row_pixels, side_pixel_of_world } from "../src/figure_drawing_frame";
 import { FitLandmarksFile } from "../src/loomis_girl_plate";
-import { V2, v3 } from "../src/math";
+import { V2 } from "../src/math";
 import { apply_document_state } from "../src/persistence";
 import { segment_marks_at } from "../pages/fit-body-to-figure-drawing/segment_turn_animation";
 import { TurnedMarksOfView, turned_marks_of_figure_drawing } from "../pages/fit-body-to-figure-drawing/turned_marks";
@@ -39,17 +39,16 @@ function pixel_distance(a: V2, b: V2): number {
 
 function view_label(view: TurnedMarksOfView): string {
   if (!view.is_front_view) return "side view";
-  if (view.side_sign > 0) return "front view, figure's left";
-  return "front view, figure's right";
+  return "front view, figure's left";
 }
 
 // The mark's pixel in a view straight from the marks file: the front view's column is the
-// midline plus or minus the half width, the side view's row is shifted by the frame's offset.
+// midline plus the half width, the side view's row is shifted by the frame's offset.
 function file_pixel_of_mark(frame: FigureDrawingFrame, marks_file: FigureDrawingMarksFile, view: TurnedMarksOfView, mark: FigureBodyMark): V2 {
   if (view.is_front_view) {
     let half_width = mark.front_half_width_pixels;
     if (body_landmark_is_on_midline(mark.name)) half_width = 0;
-    return { x: marks_file.frame_marks.front_midline_column_pixels + view.side_sign * half_width, y: mark.row_pixels };
+    return { x: marks_file.frame_marks.front_midline_column_pixels + half_width, y: mark.row_pixels };
   }
   return { x: mark.side_column_pixels, y: mark.row_pixels + frame.side_row_offset_pixels };
 }
@@ -78,9 +77,8 @@ function check_view(frame: FigureDrawingFrame, marks_file: FigureDrawingMarksFil
     let expected = file_pixel_of_mark(frame, marks_file, view, mark);
     if (!body_mark_is_drawn_in_view(mark, view.is_front_view)) {
       const p = body_mark_fit_position(frame, mark, template_document, height_ratio);
-      const on_side = v3(view.side_sign * p.x, p.y, p.z);
-      expected = side_pixel_of_world(frame, on_side);
-      if (view.is_front_view) expected = front_pixel_of_world(frame, on_side);
+      expected = side_pixel_of_world(frame, p);
+      if (view.is_front_view) expected = front_pixel_of_world(frame, p);
     }
     worst_start = Math.max(worst_start, pixel_distance(at_start.get(name)!, expected));
   }
@@ -92,9 +90,8 @@ function check_view(frame: FigureDrawingFrame, marks_file: FigureDrawingMarksFil
   let worst_end = 0;
   for (const name of limb_mark_names) {
     const p = posed.find((landmark) => landmark.vertex_name === name)!.target_position;
-    const on_side = v3(view.side_sign * p.x, p.y, p.z);
-    let expected = side_pixel_of_world(frame, on_side);
-    if (view.is_front_view) expected = front_pixel_of_world(frame, on_side);
+    let expected = side_pixel_of_world(frame, p);
+    if (view.is_front_view) expected = front_pixel_of_world(frame, p);
     worst_end = Math.max(worst_end, pixel_distance(at_end.get(name)!, expected));
   }
   report(worst_end < SAME_PIXEL_TOLERANCE, `${label}, t = 1 is posed_body_landmarks projected`, `worst ${worst_end.toExponential(2)} px`);
