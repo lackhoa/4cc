@@ -35,6 +35,7 @@ import {
   add_body_mark_back, add_skin_mark_back, attach_landmark_adding_switch, attach_landmark_name_field, first_free_landmark_name,
   remove_body_mark, remove_skin_mark, update_add_landmark_button, update_landmark_name_field,
 } from "../../src/fit_landmark_editing";
+import { create_save_queue } from "../../src/fit_page_server_files";
 import { FittedTrunk, create_fitted_trunk } from "./fitted_trunk";
 import { TappedManPoint, marked_man_part_of_mark, nearest_man_part, set_man_part_of_mark } from "./man_tap";
 import { ADDED_MARK_STYLE, AddedPoint, BODY_MARK_STYLE, LabelledSkinSpot, start_model_points_pane } from "./model_points_pane";
@@ -107,8 +108,7 @@ let failure_message = "";
 let save_message = "";
 let adding_message = ""; // why the last tap added nothing, or why a name was refused
 let model_message = ""; // the model pane's last load or save message
-// Saves run one after another, so an older one never lands after a newer one.
-let save_queue: Promise<void> = Promise.resolve();
+const save_after_earlier_saves = create_save_queue();
 
 const fit_status = document.getElementById("fit_status")!;
 const mark_adding = { is_adding_landmark: false }; // "add landmark" is armed
@@ -478,7 +478,7 @@ function remember_for_undo(): void {
 function save_marks_file(): void {
   if (marks_file === null) return;
   const file_to_save = structuredClone(marks_file);
-  save_queue = save_queue.then(async () => {
+  void save_after_earlier_saves(async () => {
     const is_saved = await save_fit_landmarks_file(FIGURE_DRAWING_MARKS_NAME, file_to_save);
     if (is_saved) {
       save_message = `saved ${new Date().toLocaleTimeString()}`;

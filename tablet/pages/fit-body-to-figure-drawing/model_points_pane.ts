@@ -22,14 +22,14 @@
 // (vite.config.ts), which changes only that one vertex's position in documents/<template>.json.
 import { BODY_LANDMARK_NAMES, BodyLandmarkName } from "../../src/body_landmarks";
 import { mesh_vertices_of, screen_pixel_of_world } from "../../src/bone_mesh_vertices";
-import { OrbitCamera, angle_between_views, camera_distance_for_world_units_per_pixel, camera_drawn_view_projection, camera_eye, camera_orthographic_pen_ray, camera_snap_to_axis_view, default_camera, starting_camera_snap_state } from "../../src/camera";
-import { TabletDocument, Vertex, empty_document, mirrored_across_midline, vertex_world_position } from "../../src/document";
+import { OrbitCamera, angle_between_views, camera_distance_for_world_units_per_pixel, camera_drawn_view_projection, camera_eye, camera_orthographic_pen_ray, camera_snap_to_axis_view, starting_camera_snap_state } from "../../src/camera";
+import { TabletDocument, Vertex, mirrored_across_midline, vertex_world_position } from "../../src/document";
 import { load_body_skeleton_obj_world, load_skull_mandible_teeth_mesh } from "../../src/drawing_page_meshes";
 import { attach_orbit_controls } from "../../src/explainer/orbit_controls";
 import { FigureSkinMarkName, body_landmark_is_on_midline } from "../../src/figure_drawing_frame";
+import { create_save_queue, read_document_from_server } from "../../src/fit_page_server_files";
 import { Marker, marker_triangles_of, translucent_vertices_of } from "../../src/head_meshes";
 import { Mat4, V2, V3, v3 } from "../../src/math";
-import { apply_document_state } from "../../src/persistence";
 import { REFERENCE_AMBIENT, append_reference_mesh } from "../../src/reference";
 import { TranslucentMesh, create_translucent_mesh, draw_mesh_solid, draw_mesh_translucent, set_translucent_mesh } from "../../src/render";
 import { triangles_hide_points } from "../../src/triangles_hide_points";
@@ -130,8 +130,7 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
   let template_document: TabletDocument | null = null;
   // For the test of which points the bones hide, and for a tap that adds a mark.
   let bones: ManSurface = { corner_positions: [], triangle_parts: [] };
-  // Saves run one after another, so an older one never lands after a newer one.
-  let save_queue: Promise<void> = Promise.resolve();
+  const save_after_earlier_saves = create_save_queue();
   let drag: (ModelPointDrag & { point: DraggedPoint; has_moved: boolean }) | null = null;
 
   const bone_canvas = container.appendChild(document.createElement("canvas"));
@@ -387,7 +386,7 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
 
   // Queued; on failure the point goes back to `position_if_refused`.
   function save_point(vertex_name: BodyLandmarkName, position: V3, position_if_refused: V3): Promise<boolean> {
-    const saved = save_queue.then(async () => {
+    return save_after_earlier_saves(async () => {
       let saved_position: V3 | null = null;
       try {
         saved_position = await post_point(vertex_name, position);
@@ -399,8 +398,6 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
       draw();
       return saved_position !== null;
     });
-    save_queue = saved.then(() => undefined);
-    return saved;
   }
 
   function move_point_to(vertex_name: BodyLandmarkName, position: V3): Promise<boolean> {
@@ -477,17 +474,16 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
   // ---- loading
 
   async function load(): Promise<void> {
-    const response = await fetch(`/api/documents/${encodeURIComponent(options.template_document_name)}`, { cache: "no-store" });
-    if (!response.ok) {
-      options.on_status(`could not load the template ${options.template_document_name} (status ${response.status}): the model points cannot be moved`);
+    const template = await read_document_from_server(options.template_document_name);
+    if (template.kind === "refused") {
+      options.on_status(`could not load the template ${options.template_document_name} (status ${template.http_status}): the model points cannot be moved`);
       return;
     }
-    const loaded = empty_document();
-    if (!apply_document_state(await response.text(), loaded, default_camera())) {
+    if (template.kind === "unreadable") {
       options.on_status(`the template ${options.template_document_name} is unreadable`);
       return;
     }
-    template_document = loaded;
+    template_document = template.tablet_document;
     try {
       for (const vertex_name of BODY_LANDMARK_NAMES) named_vertex(vertex_name);
     } catch (error) {

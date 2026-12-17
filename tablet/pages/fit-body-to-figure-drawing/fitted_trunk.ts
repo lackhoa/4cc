@@ -9,12 +9,13 @@
 import { FIRST_BODY_PATCH_ID } from "../../src/body_skin_marks";
 import { BodyOntoHeadFit, FIRST_BODY_STROKE, LARGEST_LIMB_BONE_BEND_WORLD, character_document_from_fit, fit_body_onto_head, limb_bones_bent_too_much, measure_fitted_limb_bones } from "../../src/body_onto_head";
 import { default_camera } from "../../src/camera";
-import { Layer, Patch, TabletDocument, empty_document, mirrored_across_midline, patch_layer } from "../../src/document";
+import { Layer, Patch, TabletDocument, mirrored_across_midline, patch_layer } from "../../src/document";
 import { load_body_skeleton_obj_world } from "../../src/drawing_page_meshes";
 import { FigureDrawingFrame, FigureDrawingMarksFile, FigureSkinMarkName, front_pixel_of_world, side_pixel_of_world } from "../../src/figure_drawing_frame";
+import { read_document_from_server } from "../../src/fit_page_server_files";
 import { V2, V3 } from "../../src/math";
 import { patch_surface_grid, stroke_drawn_polyline_of_side } from "../../src/patch";
-import { apply_document_state, replace_document_on_server, serialize_document_state } from "../../src/persistence";
+import { replace_document_on_server, serialize_document_state } from "../../src/persistence";
 import { ManPart, ManSurface } from "./man_tap";
 
 // Her head without a body: `head-corrected` itself already holds the fitted one.
@@ -66,11 +67,10 @@ type LinesOverDrawing = { front: V2[][]; side: V2[][] };
 type LoadedDocuments = { man: TabletDocument; head: TabletDocument; man_skin: ManSurface; bone_vertices: BoneVertices | null };
 
 async function document_from_server(document_name: string): Promise<TabletDocument> {
-  const response = await fetch(`/api/documents/${encodeURIComponent(document_name)}`, { cache: "no-store" });
-  if (!response.ok) throw new Error(`document ${document_name}: HTTP ${response.status}`);
-  const loaded_document = empty_document();
-  if (!apply_document_state(await response.text(), loaded_document, default_camera())) throw new Error(`document ${document_name} is unreadable`);
-  return loaded_document;
+  const answer = await read_document_from_server(document_name);
+  if (answer.kind === "refused") throw new Error(`document ${document_name}: HTTP ${answer.http_status}`);
+  if (answer.kind === "unreadable") throw new Error(`document ${document_name} is unreadable`);
+  return answer.tablet_document;
 }
 
 // Every bone's corners by object name; null when the skeleton could not be read.

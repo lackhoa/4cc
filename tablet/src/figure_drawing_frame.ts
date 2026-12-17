@@ -23,6 +23,7 @@
 // No DOM here: scripts run this under node.
 import { BODY_LANDMARK_NAMES, BodyLandmark, BodyLandmarkName, template_named_vertex_world_position } from "./body_landmarks";
 import { TabletDocument, vertex_world_position } from "./document";
+import { read_marks_file_from_server } from "./fit_page_server_files";
 import { LimbName, LimbPartName } from "./limb_bone_names";
 import { FitLandmarksFile, PIXELS_PER_WORLD_UNIT, WORLD_Y_ZERO_ROW_PIXELS } from "./loomis_girl_plate";
 import { V2, V3, v3 } from "./math";
@@ -411,18 +412,14 @@ export function starting_figure_drawing_marks_file(): FigureDrawingMarksFile {
 // the request failed.
 export async function fetch_figure_drawing_marks_file(): Promise<FigureDrawingMarksFile | null> {
   try {
-    const response = await fetch(`/api/fit-landmarks/${FIGURE_DRAWING_MARKS_NAME}`, { cache: "no-store" });
-    if (response.status === 404) {
+    const marks_file = await read_marks_file_from_server(FIGURE_DRAWING_MARKS_NAME);
+    if (marks_file === null) {
       console.log(`figure drawing marks: the server has no ${FIGURE_DRAWING_MARKS_NAME}, using the starting marks`);
       return starting_figure_drawing_marks_file();
     }
-    if (!response.ok) {
-      console.error(`loading the figure drawing marks failed: status ${response.status}`);
-      return null;
-    }
-    return (await response.json()) as FigureDrawingMarksFile;
+    return marks_file as FigureDrawingMarksFile;
   } catch (error) {
-    console.error("loading the figure drawing marks failed (server unreachable)", error);
+    console.error("loading the figure drawing marks failed", error);
     return null;
   }
 }
