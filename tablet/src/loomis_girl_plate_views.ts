@@ -1,15 +1,20 @@
-// Plate views of the Loomis school girl plate: the plate with a document drawn over it, a
-// front view and a profile view per pair. Used by the pages fit-head-to-loomis-girl (the
-// fitted head with the marks to drag, and the template before the fit) and
-// fit-hairline-to-loomis-girl (the fitted head with the hairline highlighted, no marks).
-// Both views are orthographic, so a world point maps to an image pixel by a scale and an
-// offset (loomis_girl_plate.ts).
+// The drawing views of the fit pages: a picture (the "plate") with a document drawn over it and
+// marks to drag, a front view and a profile view per pair. Both views are orthographic, so a
+// world point maps to an image pixel by a scale and an offset.
 //
-// The same views without the plate: start_plate_views with a layout and an adapter of the
-// page's own, used by fit-head-to-native-head (no plate image; a background document, the
-// native head, drawn in blue strokes with the fitted head; marks at world positions; no
-// midline). start_loomis_girl_plate_views is that call with the plate's layout and the
-// adapter of the plate's landmark file.
+// A new page starts from `start_plate_views`, with a `PlateViewsLayout` (the picture, the
+// regions, the colors) and a `PlateViewsAdapter` (the page's marks, how a drag moves them, how
+// the world maps to pixels) of its own. Two pages do:
+//  - fit-body-to-figure-drawing: the figure drawing with marks of several kinds, no 3D document,
+//    the two views linked in zoom and height;
+//  - fit-head-to-native-head: no plate image; a background document, the native head, drawn in
+//    blue strokes with the fitted head; marks at world positions; no midline.
+//
+// `start_loomis_girl_plate_views` is that call with the layout of the Loomis school girl plate
+// and the adapter of the plate's landmark file (loomis_girl_plate.ts), which are in this file
+// too. Only the two pages of that plate use it: fit-head-to-loomis-girl (the fitted head with
+// the marks to drag, and the template before the fit) and fit-hairline-to-loomis-girl (the
+// fitted head with the hairline highlighted, no marks).
 //
 // A view is three canvases stacked in one container: the plate (2D), the document's
 // surfaces and strokes (WebGL, depth-tested so the surfaces hide the strokes behind them,
@@ -986,8 +991,8 @@ function attach_view_gestures(state: PlateViewsState, view: PlateView): void {
 
 // The controls are read from the page by id: `plate_opacity`, `plate_surfaces_visible`,
 // `plate_skull_visible` and `plate_landmarks_visible`. A page that has nothing for a checkbox
-// leaves it out: the surfaces and the skull then count as not shown, the landmarks as shown. `plate_missing_note` is shown when the plate image
-// is not there. `mark_editing` is null on a page with no editable pair.
+// leaves it out: the surfaces and the skull then count as not shown, the landmarks as shown.
+// `plate_missing_note` is shown when the plate image is not there. `mark_editing` is null on a page with no editable pair.
 export function start_loomis_girl_plate_views(pairs: PlateViewPair[], scene: () => PlateViewsScene, mark_editing: PlateMarkEditing | null): PlateViews {
   return start_plate_views(LOOMIS_GIRL_PLATE_LAYOUT, pairs, loomis_girl_plate_adapter(scene), mark_editing);
 }

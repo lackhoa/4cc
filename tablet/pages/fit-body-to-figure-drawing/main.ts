@@ -1,6 +1,8 @@
 // Page `fit-body-to-figure-drawing` (plan-body-landmarks.md step 6): the marks of the
 // man's 18 body points and of the figure drawing's frame (src/figure_drawing_frame.ts) on
-// the owner's figure drawing, front view and side view, in the generic plate views.
+// the owner's figure drawing, front view and side view, in the generic plate views
+// (src/loomis_girl_plate_views.ts). What belongs to the drawing itself (image, regions, starting
+// marks) is FIGURE_DRAWING_SETUP in src/figure_drawing_frame.ts.
 // The drawing's views show no 3D model: they only place marks. try-body-fit fits the man to them.
 // A mark of the list `page_marks` below is a body mark (one per BODY_LANDMARK_NAMES), a frame
 // mark (head top and chin per view, the side ear canal) or a skin mark (where the drawn
@@ -16,7 +18,7 @@
 // mark), a drag of the selected point saves that one point into documents/<template>.json.
 // Undo covers both kinds of edit; "reset" resets the drawing's marks only.
 // "remove" takes the selected body landmark or skin mark out of the fit (plan-body-landmarks.md
-// Q14, src/fit_landmark_editing.ts): its marks leave both views, its table row is greyed with an
+// Q14, src/figure_drawing_frame.ts): its marks leave both views, its table row is greyed with an
 // "add back" button that puts its mark at the starting place; its model point stays. An added
 // mark is deleted. A tap on a table row selects that mark.
 // Both halves of an added mark are in the marks file, its point on the man too: adding or

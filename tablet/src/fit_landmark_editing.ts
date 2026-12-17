@@ -1,5 +1,5 @@
-// The landmark editing of a page that fits the template to a plate
-// (fit-head-to-loomis-girl): the file as a whole is the unit of undo, with a selected
+// The landmark editing of a fit page whose marks are one list of landmarks
+// (fit-head-to-loomis-girl, fit-head-to-native-head): the file as a whole is the unit of undo, with a selected
 // landmark that can be renamed or removed, "add landmark" that waits for a template point
 // to be picked (where the page says: the head model pane, or the views of
 // fit-head-to-native-head), and reset to the starting file. Written against
@@ -9,10 +9,10 @@
 // The bottom bar's elements are found by fixed ids (one editor per page):
 // add_landmark_button, landmark_name_field, remove_landmark_button,
 // undo_landmark_edit_button, redo_landmark_edit_button, reset_landmarks_button.
-// Also, at the bottom: remove and add back of a body mark and of a skin mark on
-// fit-body-to-figure-drawing, which are fixed lists rather than editable ones. That page adds
-// marks of its own too; its file has no `landmarks`, so it uses the parts under "adding and
-// naming" and not the editor.
+//
+// fit-body-to-figure-drawing has marks of several kinds and no `landmarks` in its file, so it
+// uses the parts under "adding and naming" and not the editor; remove and add back of its marks
+// are in figure_drawing_frame.ts.
 import { TemplatePoint } from "./loomis_girl_plate";
 
 // ---- adding and naming ---------------------------------------------------------------------

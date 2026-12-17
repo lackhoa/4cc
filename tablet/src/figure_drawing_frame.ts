@@ -1,4 +1,5 @@
-// The figure drawing's frame (plan-body-landmarks.md step 5): how a pixel of the owner's
+// The figure drawing: its setup (FIGURE_DRAWING_SETUP), its marks file with remove and add back,
+// and its frame (plan-body-landmarks.md step 5): how a pixel of the owner's
 // figure drawing (public/figure-front-and-side.jpg, a front view and a side view of one
 // figure, side by side) maps into the world frame the Loomis girl head is fitted in
 // (loomis_girl_plate.ts: meters, y up, z towards the face, x >= 0 the figure's left).
