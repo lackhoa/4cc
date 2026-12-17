@@ -28,7 +28,7 @@ import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_me
 import { lines_between_patches, merge_patches_across_lines, merge_patches_refusal_reason, merge_two_patches_refusal_reason } from "./patch_merge";
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
-import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
+import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
@@ -2913,6 +2913,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         refit_on_surface_stroke_control_points(tablet_document, strokes_ending_on_vertex(edit_state.dragging_pin));
       } else if (edit_state.dragging === "p0" || edit_state.dragging === "p3") {
         const dragged_vertex = edit_state.dragging === "p0" ? stroke.p0_vertex : stroke.p3_vertex;
+        // Before the refit: a round after it would undo it.
+        if (edit_state.start_lines !== null) settle_lines_after_vertex_drag(tablet_document, dragged_vertex, edit_state.start_lines, stroke.id);
         refit_on_surface_stroke_control_points(tablet_document, strokes_ending_on_vertex(dragged_vertex));
       } else if (edit_state.dragging !== null) {
         refit_on_surface_stroke_control_points(tablet_document, [stroke.id]);
@@ -4883,8 +4885,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         select_tap_target(pick_tap_target(position), multi);
       } else if (selected_vertex_drag_last_screen !== null) {
         pen_history_label = `move vertex ${selected_vertex}`;
-        // The on-surface lines ending on the dragged vertex are refitted to the surface.
-        if (selected_vertex !== null) refit_on_surface_stroke_control_points(tablet_document, strokes_ending_on_vertex(selected_vertex));
+        if (selected_vertex !== null) {
+          if (selected_vertex_drag_start_lines !== null) settle_lines_after_vertex_drag(tablet_document, selected_vertex, selected_vertex_drag_start_lines, null);
+          // The on-surface lines ending on the dragged vertex are refitted to the surface (after
+          // the settling, which would undo it).
+          refit_on_surface_stroke_control_points(tablet_document, strokes_ending_on_vertex(selected_vertex));
+        }
       }
       pen_down_screen = null;
       pen_orbit_last_screen = null;

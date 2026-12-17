@@ -16,7 +16,7 @@
 
 import { OrbitCamera, camera_basis, camera_eye, camera_screen_projector } from "./camera";
 import { CrossSection, is_cut_away } from "./cross_section";
-import { Layer, Patch, PatchId, SmoothKnot, Stroke, StrokeControlPoints, StrokeId, TabletDocument, VertexId, bezier_point, bezier_tangent, blink_moves_strokes, enforce_smooth_knot, fallback_perpendicular, forget_blinked_vertex_positions, mirrored_across_midline, move_vertex, patch_has_mirrored_picture, patch_layer, pins_on_stroke, set_blinked_vertex_world_position, set_stroke_single_handle_point, set_stroke_world_handle_offsets, smooth_knots_at_vertex, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, surface_pin_by_vertex, unpin_vertices, vertex_by_id, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
+import { Layer, Patch, PatchId, SmoothKnot, StartLine, Stroke, StrokeControlPoints, StrokeId, TabletDocument, VertexId, bezier_point, bezier_tangent, blink_moves_strokes, enforce_midline, enforce_smooth_knot, fallback_perpendicular, forget_blinked_vertex_positions, mirrored_across_midline, move_vertex, move_vertex_continuing_lines, patch_has_mirrored_picture, patch_layer, pins_on_stroke, set_blinked_vertex_world_position, set_stroke_single_handle_point, set_stroke_world_handle_offsets, smooth_knots_at_vertex, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, surface_pin_by_vertex, unpin_vertices, vertex_by_id, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
 import { V2, V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { ray_triangle_distance } from "./reference_skull_view";
 import { SURFACE_AMBIENT } from "./render";
@@ -1152,17 +1152,48 @@ const UNMOVED_PIN_EPSILON = 1e-10;
 // While the blink moves a line (blink_moves_strokes, plan-native-head-blink.md Q4) the same
 // positions are kept beside the document instead (update_blinked_vertex_positions): nothing
 // is written, whatever the weight.
-export function update_pinned_vertex_positions(tablet_document: TabletDocument): void {
+// Returns whether a stored vertex was moved.
+export function update_pinned_vertex_positions(tablet_document: TabletDocument): boolean {
   if (blink_moves_strokes(tablet_document)) {
     update_blinked_vertex_positions(tablet_document);
-    return;
+    return false;
   }
   forget_blinked_vertex_positions(tablet_document, null);
+  let vertex_was_moved = false;
   const move_if_changed = (vertex: VertexId, point: V3): void => {
     if (v3_length(v3_sub(vertex_position(tablet_document, vertex), point)) < UNMOVED_PIN_EPSILON) return;
     move_vertex(tablet_document, vertex, point);
+    vertex_was_moved = true;
   };
   place_pinned_vertices(tablet_document, move_if_changed);
+  return vertex_was_moved;
+}
+
+// More than any drag of the main model needs (29).
+const SETTLE_ROUNDS_AT_MOST = 64;
+
+// The end of a drag made with move_vertex_continuing_lines, called at pen-up with that drag's
+// start lines and leading line, before they are forgotten. A frame shapes the dragged lines
+// first and then moves their pinned far ends along with their hosts, so a line is shaped for
+// where its far end was one frame before. The next frame puts that right, but after the last
+// one there is none: here the last frame is done again, at the place where the vertex is, until
+// the pin pass moves nothing.
+// Does nothing when no far end is pinned (nothing is late then), or when the dragged vertex is
+// itself pinned (it slid on its host, the start lines were not used).
+// Returns whether the lines settled. When they did not, they are left as the last round made
+// them: still good lines, and a throw would lose the drag's history step.
+export function settle_lines_after_vertex_drag(
+  tablet_document: TabletDocument, vertex_id: VertexId, start_lines: readonly StartLine[], leading_stroke: StrokeId | null,
+): boolean {
+  if (vertex_is_pinned(tablet_document, vertex_id)) return true;
+  if (!start_lines.some((line) => vertex_is_pinned(tablet_document, line.staying_vertex))) return true;
+  for (let round = 1; round <= SETTLE_ROUNDS_AT_MOST; round++) {
+    move_vertex_continuing_lines(tablet_document, vertex_id, vertex_position(tablet_document, vertex_id), start_lines, leading_stroke);
+    enforce_midline(tablet_document);
+    if (!update_pinned_vertex_positions(tablet_document)) return true;
+  }
+  console.warn(`the lines on vertex ${vertex_id} did not settle after its drag in ${SETTLE_ROUNDS_AT_MOST} rounds`);
+  return false;
 }
 
 // Each pinned vertex's position from its host, handed to `place` in document order: stroke
