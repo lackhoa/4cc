@@ -1,5 +1,5 @@
 // Page `fit-head-to-native-head` (plan-native-head-topology.md, step 3): the fit of the scan
-// head (document `skull-zanatomy`) onto the native head (document `native-head`) by the
+// head (document `z-anatomy-man`) onto the native head (document `native-head`) by the
 // landmarks of fit-landmarks/native-head.json, and the place where those landmarks are tuned.
 // Works like fit-head-to-loomis-girl, with the native head in place of the plate: a
 // landmark is one point of the scan head plus its target on the native head, a vertex of
@@ -11,7 +11,7 @@
 // the fitted head turned, and how far each landmark is from its target. The views in the fold are drawn when it opens.
 // The fit is the one of tmp/make_corrected_head_document.ts (src/native_head_fit.ts),
 // computed here every time the landmarks or either document change. The button "write
-// head-corrected-trial" in the landmark bar writes the document head-corrected-trial from
+// character-1-trial" in the landmark bar writes the document character-1-trial from
 // the landmarks as they are on the page, built by src/corrected_head_document.ts as the
 // script builds it.
 // Every landmark edit is saved to the fit-landmarks file at once. Both documents are drawn
@@ -35,7 +35,7 @@ import { Rgb } from "../../src/vertex_sink";
 
 const PAGE_NAME = "fit-head-to-native-head";
 const FIT_LANDMARKS_NAME = "native-head";
-const CORRECTED_HEAD_DOCUMENT_NAME = "head-corrected-trial";
+const CORRECTED_HEAD_DOCUMENT_NAME = "character-1-trial";
 const DOCUMENT_POLL_INTERVAL_MS = 2000;
 const TURNED_SKIN_STROKE_COLOR: Rgb = { r: 1, g: 0.42, b: 0.43 };
 const TURNED_SKULL_STROKE_COLOR: Rgb = { r: 0.5, g: 0.7, b: 1 };
@@ -83,7 +83,7 @@ let fit_count = 0; // counts the fits: the revision of `fitted`
 let landmarks_can_be_fitted = true;
 let unplaced_landmark_messages: string[] = [];
 let failure_message = ""; // the last load or save that failed; cleared by the next save that works
-let corrected_head_write_message = ""; // how the last "write head-corrected-trial" went; "" = not pressed yet
+let corrected_head_write_message = ""; // how the last "write character-1-trial" went; "" = not pressed yet
 
 const skull_checkbox = document.getElementById("plate_skull_visible") as HTMLInputElement;
 const stiffness_slider = document.getElementById("fit_stiffness") as HTMLInputElement;
@@ -94,7 +94,7 @@ const write_corrected_head_button = document.getElementById("write_corrected_hea
 // ---- the landmark file --------------------------------------------------------------
 
 function empty_landmarks_file(): NativeHeadLandmarksFile {
-  return { about: "", template_document: "skull-zanatomy", target_document: "native-head", stiffness: 0, landmarks: [] };
+  return { about: "", template_document: "z-anatomy-man", target_document: "native-head", stiffness: 0, landmarks: [] };
 }
 
 // One landmark per line, as the file is written by hand.
@@ -230,9 +230,9 @@ function update_bottom_bar(): void {
   fit_status.textContent = messages.join(" | ");
 }
 
-// ---- writing head-corrected-trial ---------------------------------------------------
+// ---- writing character-1-trial ---------------------------------------------------
 // The corrected head built from the landmarks as they are on the page (also an edit whose
-// save has not finished), written over documents/head-corrected-trial.json. The trial is
+// save has not finished), written over documents/character-1-trial.json. The trial is
 // replaced, not edited: the write is based on whatever revision the server lists right
 // before it.
 

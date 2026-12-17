@@ -59,7 +59,7 @@ export type DrawingPage = {
   // A mesh a layer's shaded patches are measured against (difference_shading.ts) that is
   // never drawn: loaded the first time the layer is shown, with its `layer_reference_meshes`.
   // So a page can measure a layer as another page does without showing that page's
-  // reference (skin-draw's skull layer against skull-draw's skull). Measured on both sides
+  // reference (z-anatomy-man-skin-draw's skull layer against z-anatomy-man-skull-draw's skull). Measured on both sides
   // of the midline. {} = none.
   layer_measuring_only_meshes: Partial<Record<Layer, ReferenceMeshLoader>>;
   shows_opacity_slider: boolean; // the reference opacity slider
@@ -68,15 +68,15 @@ export type DrawingPage = {
 };
 
 export const DRAWING_PAGES: DrawingPage[] = [
-  // Document `skull-zanatomy` (plan-sketchpad-landmarks.md): the sketchpad over the Z-Anatomy
+  // Document `z-anatomy-man` (plan-sketchpad-landmarks.md): the sketchpad over the Z-Anatomy
   // skull + mandible + upper teeth in the Frankfurt frame, whose named vertices are the
   // landmarks imported from the reference `.landmarks.txt` files
   // (`tmp/import_landmarks_into_document.ts`).
   {
-    page_name: "skull-draw",
-    document_name: "skull-zanatomy",
+    page_name: "z-anatomy-man-skull-draw",
+    document_name: "z-anatomy-man",
     active_layer: "skull",
-    // The skin drawing lives in the same document; it belongs to the skin-draw page. The
+    // The skin drawing lives in the same document; it belongs to the z-anatomy-man-skin-draw page. The
     // page opens on the skull alone.
     hidden_layers: ["skin", "arm", "leg"],
     load_reference_mesh: load_skull_mandible_teeth_mesh,
@@ -95,10 +95,10 @@ export const DRAWING_PAGES: DrawingPage[] = [
     layer_measuring_only_meshes: {}, // the skull + mandible is the reference mesh here, drawn
     shows_opacity_slider: false,
     patches_shaded_at_start: true,
-    description_html: "the same drawing view over the Z-Anatomy skull + mandible + upper teeth (Frankfurt frame), document <code>skull-zanatomy</code> with the reference landmarks as named vertices.",
+    description_html: "the same drawing view over the Z-Anatomy skull + mandible + upper teeth (Frankfurt frame), document <code>z-anatomy-man</code> with the reference landmarks as named vertices.",
   },
-  // Page `skin-draw` (plan-skin-over-skull-study.md): the sketchpad drawing the skin over
-  // the finished skull. It opens the SAME document as skull-draw, `skull-zanatomy`: the skull
+  // Page `z-anatomy-man-skin-draw` (plan-skin-over-skull-study.md): the sketchpad drawing the skin over
+  // the finished skull. It opens the SAME document as z-anatomy-man-skull-draw, `z-anatomy-man`: the skull
   // strokes + landmarks live on its `skull` layer (shown in grey while the skin is the active
   // layer; the layer panel switches to it), the skin goes on
   // the `skin` layer. The reference is the Z-Anatomy skin mesh in the skull's Frankfurt frame,
@@ -107,8 +107,8 @@ export const DRAWING_PAGES: DrawingPage[] = [
   // revision of the file is refused (`base_revision`, src/persistence.ts), and an idle page
   // takes over what the other one saved.
   {
-    page_name: "skin-draw",
-    document_name: "skull-zanatomy",
+    page_name: "z-anatomy-man-skin-draw",
+    document_name: "z-anatomy-man",
     // The skull is done: the page opens drawing skin over it, the skull strokes in grey
     // until the layer panel switches to the skull (Q4/Q10).
     active_layer: "skin",
@@ -124,7 +124,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     load_body_mesh: load_body_skin_trunk_mesh,
     layer_body_mesh_parts: { arm: load_body_skin_arms_mesh, leg: load_body_skin_legs_mesh },
     load_eyeball_mesh: load_eyeball_mesh_in_skull_frame,
-    // The skeleton under the skin, each layer's bones shown with that layer as on skull-draw.
+    // The skeleton under the skin, each layer's bones shown with that layer as on z-anatomy-man-skull-draw.
     // The page has no body-skeleton body mesh, so the skull layer brings all the trunk's
     // reference bones, both sides in one mesh. The arm and leg bones are only drawn: those
     // layers are measured against the skin.
@@ -134,13 +134,13 @@ export const DRAWING_PAGES: DrawingPage[] = [
       leg: { stored_side: load_body_skeleton_legs_mesh_of_stored_side, mirrored_side: load_body_skeleton_legs_mesh_of_mirrored_side },
     },
     // The skull layer's cranium and jaw patches are measured against the skull + mandible +
-    // upper teeth, as on skull-draw, where that is the reference mesh: with the trunk bones
+    // upper teeth, as on z-anatomy-man-skull-draw, where that is the reference mesh: with the trunk bones
     // alone they would be measured against far bones and come out in full colour. Not drawn:
     // the page shows the skin over the skull drawing, not the scan skull.
     layer_measuring_only_meshes: { skull: load_skull_mandible_teeth_mesh },
     shows_opacity_slider: true,
     patches_shaded_at_start: false,
-    description_html: "the skin drawn over the finished skull: the same <code>skull-zanatomy</code> document as skull-draw (skull layer in grey) over the Z-Anatomy skin mesh, with opacity slider and eyeballs.",
+    description_html: "the skin drawn over the finished skull: the same <code>z-anatomy-man</code> document as z-anatomy-man-skull-draw (skull layer in grey) over the Z-Anatomy skin mesh, with opacity slider and eyeballs.",
   },
   // Document `native-head`, the head drawing ported from the native C++ editor. The document
   // is stored one-sided and mirrored across the midline (`is_mirrored_across_midline`,
@@ -165,8 +165,8 @@ export const DRAWING_PAGES: DrawingPage[] = [
     patches_shaded_at_start: false,
     description_html: "the same drawing view on document <code>native-head</code>: the head from the native editor, one side stored and the other mirrored.",
   },
-  // Document `head-corrected` (plan-native-head-topology.md, step 5): the scan head
-  // `skull-zanatomy` copied, mirrored, its centre plane closed and warped to the native
+  // Document `character-1` (plan-native-head-topology.md, step 5): the scan head
+  // `z-anatomy-man` copied, mirrored, its centre plane closed and warped to the native
   // head's proportions (tmp/make_corrected_head_document.ts), with the native features
   // copied in as loose skin strokes (tmp/copy_native_features_into_corrected_head.ts).
   // Under the head is her whole body, bones included: the man's, fitted to the figure drawing
@@ -175,8 +175,8 @@ export const DRAWING_PAGES: DrawingPage[] = [
   // layer panel switches to it.
   // No scan mesh: the scan's skin no longer matches the warped head.
   {
-    page_name: "head-corrected-draw",
-    document_name: "head-corrected",
+    page_name: "character-1-draw",
+    document_name: "character-1",
     active_layer: "skin",
     hidden_layers: [],
     load_reference_mesh: null,
@@ -190,7 +190,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     layer_measuring_only_meshes: {},
     shows_opacity_slider: false,
     patches_shaded_at_start: false,
-    description_html: "the corrected head with her whole fitted body, document <code>head-corrected</code>: the scan head warped to the native head's proportions, the man's body fitted under it to the figure drawing, one side stored and the other mirrored, the skull layer in grey, no reference mesh.",
+    description_html: "the corrected head with her whole fitted body, document <code>character-1</code>: the scan head warped to the native head's proportions, the man's body fitted under it to the figure drawing, one side stored and the other mirrored, the skull layer in grey, no reference mesh.",
   },
   // Document `contour-stub-minimal`: two patches that share one thick stroke (width 0.8 mm,
   // the others 0.5 mm) and meet at a small angle along it. In the picture view (key `v`) the
@@ -223,7 +223,7 @@ export function find_drawing_page(page_name: string): DrawingPage | null {
 
 // `autodraw_<page name with - as _>`: each page keeps its own remembered document, camera,
 // and crash buffer. These are the keys the pages had as their own folders
-// (`autodraw_skull_draw`, `autodraw_skin_draw`, `autodraw_native_head_draw`). The prefix
+// (`autodraw_z_anatomy_man_skull_draw`, `autodraw_z_anatomy_man_skin_draw`, `autodraw_native_head_draw`). The prefix
 // also names the page's view settings file on the server (src/page_view_settings.ts).
 export function drawing_page_storage_key_prefix(page: DrawingPage): string {
   return `autodraw_${page.page_name.replace(/-/g, "_")}`;

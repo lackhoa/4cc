@@ -23,7 +23,7 @@ mesh coordinates (picked on the tablet pages, see `tablet/src/reference_skull_vi
 vertices first, faces grouped per region, `.l` / `.r` suffix per side). These are
 Terminologia Anatomica surface regions: they say where on the head, not what the skin
 looks like. There is no lip region: "Oral region" covers both lips and the skin around
-them, and the border of the red lip is not marked. The tablet `skin-draw` page colors
+them, and the border of the red lip is not marked. The tablet `z-anatomy-man-skin-draw` page colors
 the mouth regions.
 
 ## `z-anatomy-head-{skin_head,skull,mandible}.measuring.obj`
@@ -31,7 +31,7 @@ the mouth regions.
 Measuring copies (plan-difference-shading.md step 8): the head skin, skull and mandible
 with the inner walls, rims and cavity walls taken out, every kept triangle wound to face
 out. Same vertex lines as the original (so they sit exactly on it), same frame, `o` lines
-kept. Difference shading on skin-draw and skull-draw measures against these; the pages
+kept. Difference shading on z-anatomy-man-skin-draw and z-anatomy-man-skull-draw measures against these; the pages
 still draw the originals. Made once by `tablet/tmp/make_head_measuring_copies.ts`
 (voxel flood of the outside, see its header); tested by
 `tablet/tmp/measuring_copy_depth_walk_check.ts`. Remake them if an original changes.

@@ -752,7 +752,7 @@ export async function load_current_document_on_startup(
 ): Promise<void> {
   const name = state.current_document_name;
   // NOTE(kv): 2026-09-28 a tab came up empty through a silent branch here, was marked
-  // ready anyway, and its first autosave replaced the 13 KB skull-zanatomy file with an
+  // ready anyway, and its first autosave replaced the 13 KB z-anatomy-man file with an
   // empty document. `ready` (= autosave allowed) is now only set when the document's
   // state is actually known: loaded, or confirmed absent on the server. Otherwise the
   // page stays read-only for this session and says so.

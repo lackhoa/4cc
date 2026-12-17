@@ -11,7 +11,7 @@ import { ON_SURFACE_STROKE_SAMPLES, one_way_handles_through_projected_samples, u
 import { ReferenceMesh } from "./reference";
 
 // How many steps a point on the midline takes towards where the surface crosses the midline
-// (midline_point_near_surface). Measured on skull-zanatomy (317 skull and 649 skin midline
+// (midline_point_near_surface). Measured on z-anatomy-man (317 skull and 649 skin midline
 // points, 2026-12-15), the worst point's distance to the surface after 10 and 20 steps:
 // skin 0.23, 0.19 mm (low on the trunk, y = -817 mm); skull 0.59, 0.42 (on the face, where
 // the steps swing about a spot 0.25 mm off the surface). Each press of F runs the steps
@@ -69,7 +69,7 @@ function nearest_point_of_surface(grids: MeshSearchGrid[], point: V3): V3 {
 //   the surface is the one returned, not the last.
 // - A bone far from x = 0 has no crossing to reach; its point stays off.
 // NOTE: the midline here is world x = 0, the midline of a bone at rest; enforce_midline
-// holds bone x = 0, which is the same on a document whose bones are at rest (skull-zanatomy
+// holds bone x = 0, which is the same on a document whose bones are at rest (z-anatomy-man
 // has one bone, at rest).
 export function midline_point_near_surface(grids: MeshSearchGrid[], point_on_surface: V3): V3 {
   let point = point_on_midline(point_on_surface);

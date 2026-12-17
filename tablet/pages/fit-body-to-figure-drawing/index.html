@@ -71,7 +71,7 @@
   <label><input type="checkbox" id="fitted_trunk_visible"> fitted body</label>
   <button id="write_fitted_body_trial_button">write fitted-body-trial</button>
   <a href="/draw/?document=fitted-body-trial">open fitted-body-trial</a>
-  <a href="/draw/?page=head-corrected-draw">open head-corrected</a>
+  <a href="/draw/?page=character-1-draw">open character-1</a>
   <label>drawing <input type="range" id="plate_opacity" min="0" max="1" step="0.05" value="1"></label>
   <span id="fit_status"></span>
 </div>
@@ -126,14 +126,14 @@
   "fitted body" draws the fitted character over both views, arms and legs turned as the marks stand, and fits
   again after every edit (a second or so). "write fitted-body-trial"
   writes the whole fitted character, bones included, into <code>documents/fitted-body-trial.json</code>,
-  replacing the last one. Her own document, <code>head-corrected</code>, already holds the fitted body;
+  replacing the last one. Her own document, <code>character-1</code>, already holds the fitted body;
   "write fitted-body-trial" does not change it.
   The model pane (right, dark) moves the man's side of a pair: tap a point to select it, then drag it; it
   moves across the screen at its own depth. A drag anywhere else turns the model, a right drag moves
   it, the wheel zooms; "Front" (a drag moves x, y) and "Side" (depth, y) turn it back to a straight view.
   A turns it to a straight view too, as in the editor, but keeps the place and the zoom; A again goes to another one.
   Each drag of a point is saved into <code>documents/&lt;template&gt;.json</code> (URL parameter
-  <code>?template=</code>, default skull-zanatomy), only that one point. Undo undoes it too; reset does not.
+  <code>?template=</code>, default z-anatomy-man), only that one point. Undo undoes it too; reset does not.
   The fit runs in the man's pose: before it, each arm and leg segment (shoulder to elbow to wrist to
   fingertip, hip to knee to ankle, ankle to heel and to big toe) is turned about its joint to the man's
   direction, keeping the drawing's length. "show how the marks were turned" plays that turn on both views

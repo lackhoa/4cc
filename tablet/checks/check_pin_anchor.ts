@@ -1,7 +1,7 @@
 // Node check: a handle drag keeps the points pinned on the line where they are (edit_mode.ts
 // PinAnchor, Khoa 2026-12-14). Run from tablet/:
 //   node_modules/.bin/esbuild checks/check_pin_anchor.ts --bundle --platform=node --format=esm --outfile=tmp/check_pin_anchor.mjs && node tmp/check_pin_anchor.mjs
-// Works on skull-zanatomy in memory (read-only). For every line with a pin and two handles, a
+// Works on z-anatomy-man in memory (read-only). For every line with a pin and two handles, a
 // pen drag of p1 runs five frames out and five back, each followed by the page's pin pass.
 
 import { readFileSync } from "node:fs";
@@ -20,7 +20,7 @@ function check(name: string, ok: boolean, detail = ""): void {
 
 function load(): TabletDocument {
   const doc = empty_document();
-  if (!apply_document_state(readFileSync("documents/skull-zanatomy.json", "utf8"), doc, default_camera())) throw new Error("load failed");
+  if (!apply_document_state(readFileSync("documents/z-anatomy-man.json", "utf8"), doc, default_camera())) throw new Error("load failed");
   enforce_midline(doc);
   update_pinned_vertex_positions(doc);
   return doc;

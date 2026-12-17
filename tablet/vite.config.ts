@@ -10,7 +10,7 @@
 //                                    header X-Base-Revision in, X-Revision out; 409 when
 //                                    the file on disk is not the revision the save is based on
 //   GET|HEAD /api/main-model-bone?bone=<exact bone name> -> the bone's part of the main model
-//                                    (documents/skull-zanatomy.json, src/main_model_bone_part.ts)
+//                                    (documents/z-anatomy-man.json, src/main_model_bone_part.ts)
 //                                    as a document file, header X-Revision (of the part); left
 //                                    arm and leg bones only (src/limb_bone_names.ts). The one-bone
 //                                    page (src/test_bone_shape_cuts_page.ts) loads and polls it.
@@ -121,7 +121,7 @@ const listed_revision_by_document_name = new Map<string, ListedDocumentRevision>
 
 function handle_document_list(response: ServerResponse): void {
   if (!fs.existsSync(documents_directory)) fs.mkdirSync(documents_directory);
-  // Only names a page can open: not the main model's safety copies ("skull-zanatomy.before-puts-<day>").
+  // Only names a page can open: not the main model's safety copies ("z-anatomy-man.before-puts-<day>").
   const entries = fs.readdirSync(documents_directory)
     .filter((file_name) => file_name.endsWith(".json") && is_safe_document_name(file_name.slice(0, -".json".length)))
     .map((file_name) => {

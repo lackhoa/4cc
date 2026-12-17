@@ -17,7 +17,7 @@
 // the bone, as a last check. A vertex can be shared: where two bones meet, one vertex is a
 // point of both (bone_names_by_point), and each bone's part holds it.
 //
-// On the main model's own page (the sketchpad on `skull-zanatomy`), a new line that starts or
+// On the main model's own page (the sketchpad on `z-anatomy-man`), a new line that starts or
 // ends on a point of a bone is named after that bone, and a new patch whose lines are all of
 // one bone after that bone (name_lines_of_edit_after_bones), so what is drawn there onto a
 // bone shows on that bone's page.
@@ -28,7 +28,7 @@
 import type { Patch, Stroke, TabletDocument, Vertex, VertexPin, VertexSurfacePin, SmoothKnot } from "./document";
 
 // The main model: the one whole-body drawing (plan Q3), fixed here.
-export const MAIN_MODEL_DOCUMENT_NAME = "skull-zanatomy";
+export const MAIN_MODEL_DOCUMENT_NAME = "z-anatomy-man";
 
 // The ids and pieces of one bone's part in a document.
 type BonePartIds = {

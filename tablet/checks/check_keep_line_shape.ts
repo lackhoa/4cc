@@ -1,7 +1,7 @@
 // Node check for the end drag that keeps a line's shape (move_vertex_continuing_lines,
 // ~/notes/tasks/autodraw_keep_line_shape/plan-keep-line-shape.md step 4). Run from tablet/:
 //   node_modules/.bin/esbuild checks/check_keep_line_shape.ts --bundle --platform=node --format=esm --outfile=tmp/check_keep_line_shape.mjs && node tmp/check_keep_line_shape.mjs
-// Works on copies of skull-zanatomy in memory (read-only). Each drag frame runs the passes the
+// Works on copies of z-anatomy-man in memory (read-only). Each drag frame runs the passes the
 // page runs after a pen move (enforce_midline, then update_pinned_vertex_positions).
 // The ends are in two groups. Where a line's far end is pinned, that end moves after the line
 // is shaped, so the line is right only once the pen lifts (lift_pen): that is where it is compared.
@@ -24,7 +24,7 @@ function check(name: string, ok: boolean, detail = ""): void {
 }
 
 const source = empty_document();
-if (!apply_document_state(readFileSync("documents/skull-zanatomy.json", "utf8"), source, default_camera())) throw new Error("load failed");
+if (!apply_document_state(readFileSync("documents/z-anatomy-man.json", "utf8"), source, default_camera())) throw new Error("load failed");
 // The passes have run by the time the pen lands in the page.
 enforce_midline(source);
 update_pinned_vertex_positions(source);
@@ -46,7 +46,7 @@ const drag_vertices = [...new Set(source.strokes.flatMap((stroke) => [stroke.p0_
   .filter((vertex) => !vertex_is_pinned(source, vertex));
 const vertices_with_a_pinned_far_end = new Set(drag_vertices.filter((vertex) =>
   start_lines_at_vertex(source, vertex).some((line) => vertex_is_pinned(source, line.staying_vertex))));
-console.log(`skull-zanatomy: ${source.strokes.length} strokes, ${drag_vertices.length} draggable stroke ends, ${vertices_with_a_pinned_far_end.size} with a pinned far end`);
+console.log(`z-anatomy-man: ${source.strokes.length} strokes, ${drag_vertices.length} draggable stroke ends, ${vertices_with_a_pinned_far_end.size} with a pinned far end`);
 
 const reach = (curve: StrokeControlPoints, t: number): number => v3_length(v3_sub(bezier_point(curve, t), curve.p0));
 const going_out = (curve: StrokeControlPoints, t: number): number => v3_dot(v3_sub(bezier_point(curve, t), curve.p0), bezier_tangent(curve, t));

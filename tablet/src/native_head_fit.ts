@@ -1,6 +1,6 @@
-// The fit of the scan head (skull-zanatomy) onto the native head (plan-native-head-topology,
+// The fit of the scan head (z-anatomy-man) onto the native head (plan-native-head-topology,
 // stage 3), by the landmarks of fit-landmarks/native-head.json. One fit for two callers:
-// src/corrected_head_document.ts builds the document head-corrected-trial from it (for
+// src/corrected_head_document.ts builds the document character-1-trial from it (for
 // tmp/make_corrected_head_document.ts and the page's write button), the page
 // fit-head-to-native-head shows it live while the landmarks are edited.
 // No DOM here: the script runs this under node.

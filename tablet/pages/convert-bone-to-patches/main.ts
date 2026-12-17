@@ -5,7 +5,7 @@
 // change of the bone, the ring count or the points per ring. The bone is picked in the bone
 // list beside the picture: 51 rows, arm then leg, each from the body outward, the bones
 // inside a block only as the block. A row is done when the drawing named in the name field
-// (`skull-zanatomy` by default) holds that bone (reference_bone_in_document); the list marks
+// (`z-anatomy-man` by default) holds that bone (reference_bone_in_document); the list marks
 // the done rows and counts them, read from the drawing at the start, after every saved write
 // and when the name field changes. Around the picked bone the picture shows, faint, the rest
 // of the skeleton of the stored side with the midline bones, and the bones the drawing

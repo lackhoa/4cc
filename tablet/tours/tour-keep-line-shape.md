@@ -12,7 +12,7 @@ The stops follow one drag: pen-down, each pen move, pen-up. Most of the work is 
 Within a stop, the code blocks are in file order.
 
 The check is `checks/check_keep_line_shape.ts` (the command to run it is in its header). It
-drags every end of skull-zanatomy, read-only, and checks that:
+drags every end of z-anatomy-man, read-only, and checks that:
 - dragging out and back gives the start line again;
 - the old part keeps its shape and pins keep their spot;
 - one-handle lines stay one-handle;

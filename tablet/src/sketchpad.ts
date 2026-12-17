@@ -11,7 +11,7 @@
 // The whole editor is `start_sketchpad(setup)`: one page calls it with its own
 // reference mesh, document name and localStorage keys (plan-sketchpad-landmarks.md
 // Q66/Q67) — `draw/main.ts` is the plain sketchpad and, with `?page=<name>`, every
-// drawing page of `src/drawing_pages.ts` (skull-draw: the same editor over the
+// drawing page of `src/drawing_pages.ts` (z-anatomy-man-skull-draw: the same editor over the
 // Z-Anatomy skull). The page's HTML supplies the canvas and the toolbar buttons by id.
 
 import { HotkeyAction, hotkey_action_of_key_press, is_nudge_action, keyboard_is_typing_into_a_field, text_with_hotkey } from "./keymap";
@@ -132,8 +132,8 @@ export type SketchpadSetup = {
   // undefined = the page leaves them out.
   load_imported_meshes?: ImportedMeshesLoad;
   // A mesh a layer's shaded patches are measured against (difference_shading.ts) but which
-  // is never drawn (drawing_pages.ts layer_measuring_only_meshes): skin-draw's skull layer
-  // is measured against the skull + mandible, as on skull-draw. Loaded the first time its
+  // is never drawn (drawing_pages.ts layer_measuring_only_meshes): z-anatomy-man-skin-draw's skull layer
+  // is measured against the skull + mandible, as on z-anatomy-man-skull-draw. Loaded the first time its
   // layer is shown, with the layer's `load_layer_reference_meshes`; it takes no imported
   // meshes, so it is loaded once and not again when they change. Undefined = none.
   load_layer_measuring_only_meshes?: Partial<Record<Layer, () => Promise<ReferenceMesh | null>>>;
@@ -148,10 +148,10 @@ export type SketchpadSetup = {
   // of `layers_measured_against_page_meshes_only`. Undefined = null: no layer.
   difference_shading_reference_layer?: Layer | null;
   // The layers whose shaded patches are measured against `load_reference_mesh` and
-  // `load_body_mesh` alone, shown or not, never against the layer's own bones: skin-draw's
+  // `load_body_mesh` alone, shown or not, never against the layer's own bones: z-anatomy-man-skin-draw's
   // skin, arm and leg layers, all drawn skin there. Undefined = none.
   layers_measured_against_page_meshes_only?: readonly Layer[];
-  // The parts of the body mesh that belong to a layer of their own (skin-draw's arm and leg
+  // The parts of the body mesh that belong to a layer of their own (z-anatomy-man-skin-draw's arm and leg
   // skin): drawn with the reference while that layer is shown, both sides whatever the
   // "mirror" switch says. Loaded when the page starts; only drawn, the patches are measured
   // against the meshes above. Undefined = none.
@@ -1138,7 +1138,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
 
   // Whether the document open is the main model at its own file (any page editing
-  // `skull-zanatomy` there edits the main model: skull-draw, skin-draw, /draw/?document=...),
+  // `z-anatomy-man` there edits the main model: z-anatomy-man-skull-draw, z-anatomy-man-skin-draw, /draw/?document=...),
   // not a part of it at another address (the one-bone page, document_address). Asked per edit:
   // the document switcher can change the document under the page.
   function editing_main_model_file(): boolean {
@@ -6693,7 +6693,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
   // First draft of the skin drawing (plan-skin-from-skull-wrap.md): copy the skull layer
   // onto the skin layer, then move each copied vertex outward onto the reference mesh,
-  // which on the skin-draw page is the skin. Endpoints only: move_vertex rotates the
+  // which on the z-anatomy-man-skin-draw page is the skin. Endpoints only: move_vertex rotates the
   // handles with the chord, so every copy keeps its d0/d3/chord plane. Pinned copies are
   // left to update_pinned_vertex_positions. One history step. Returns one row per moved
   // vertex, for checking the result.
@@ -6722,7 +6722,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     request_render();
     return rows;
   }
-  // Only where the reference mesh is the skin (the skin-draw page).
+  // Only where the reference mesh is the skin (the z-anatomy-man-skin-draw page).
   if (setup.active_layer === "skin") {
     (window as unknown as { debug_wrap_skull_onto_skin: unknown }).debug_wrap_skull_onto_skin = wrap_skull_onto_skin;
   }

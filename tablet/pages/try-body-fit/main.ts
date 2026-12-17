@@ -4,7 +4,7 @@
 // long limb bones' lengths and bends, the midline.
 // Writes nothing. "fit again" reads the template, the Loomis landmarks and the figure marks
 // again and solves again.
-// URL parameters: template=<document> (default skull-zanatomy, the main model, which holds the
+// URL parameters: template=<document> (default z-anatomy-man, the main model, which holds the
 // 18 body points; a worktree without them passes tmp-body-landmarks-with-points),
 // view=front|side, unwarped=1.
 // The fit runs in the man's pose: the arms' and the legs' marks are turned to his directions
@@ -31,7 +31,7 @@ import { RawObjMesh } from "../../src/reference";
 const PAGE_NAME = "try-body-fit";
 const MM_PER_METER = 1000;
 const url_parameters = new URLSearchParams(window.location.search);
-const TEMPLATE_DOCUMENT_NAME = url_parameters.get("template") ?? "skull-zanatomy";
+const TEMPLATE_DOCUMENT_NAME = url_parameters.get("template") ?? "z-anatomy-man";
 
 // ---- state --------------------------------------------------------------------------
 
