@@ -36,7 +36,7 @@ import {
   remove_body_mark, remove_skin_mark, update_add_landmark_button, update_landmark_name_field,
 } from "../../src/fit_landmark_editing";
 import { FittedTrunk, create_fitted_trunk } from "./fitted_trunk";
-import { TappedManPoint } from "./man_tap";
+import { TappedManPoint, marked_man_part_of_mark, nearest_man_part, set_man_part_of_mark } from "./man_tap";
 import { ADDED_MARK_STYLE, AddedPoint, LabelledSkinSpots, start_model_points_pane } from "./model_points_pane";
 import {
   FIGURE_DRAWING_IMAGE, FIGURE_DRAWING_MARKS_NAME, FigureAddedMark, FigureBodyMark, FigureDrawingFrame, FigureDrawingMarksFile, FigureMarkPlace,
@@ -631,7 +631,7 @@ function add_mark_at_tapped_place(tapped: TappedManPoint | null, is_nearer_to_fr
   const man_position = added_mark_man_position(tapped.position);
   const is_on_bone = tapped.surface === "bone";
   const place_on_man: Pick<FigureAddedMark, "man_position" | "surface" | "turns_with"> = { man_position, surface: tapped.surface };
-  if (tapped.part !== "trunk") place_on_man.turns_with = tapped.part;
+  set_man_part_of_mark(place_on_man, tapped.part);
   const added_mark: FigureAddedMark = {
     name: first_free_landmark_name(taken_mark_names(marks_file), (marks_file.added_marks ?? []).length),
     ...place_on_man,
@@ -688,9 +688,31 @@ function select_added_mark(mark_name: string): void {
   select_mark(page_marks.findIndex((page_mark) => page_mark.kind === "added" && added_mark_at(file, page_mark.added_mark_index).name === mark_name));
 }
 
+function added_mark_named(mark_name: string): FigureAddedMark {
+  return marks_file!.added_marks!.find((mark) => mark.name === mark_name)!;
+}
+
 function move_added_mark_on_man(mark_name: string, position: V3): void {
-  const added_mark = marks_file!.added_marks!.find((mark) => mark.name === mark_name)!;
-  added_mark.man_position = added_mark_man_position(position);
+  added_mark_named(mark_name).man_position = added_mark_man_position(position);
+}
+
+// The mark may have been dragged onto another part of the man: from now on it is fitted and
+// turned with that part.
+function end_drag_of_added_mark_on_man(mark_name: string): void {
+  const added_mark = added_mark_named(mark_name);
+  const surface = added_mark.surface === "skin" ? fitted_trunk.man_skin() : model_points_pane.man_bones();
+  if (surface === null) {
+    undo_mark_edit();
+    adding_message = `"${mark_name}" put back: the man's ${added_mark.surface} is not loaded, so the part it was moved to is not known`;
+    console.error(`${PAGE_NAME}: ${adding_message}`);
+    update_status();
+    return;
+  }
+  const part_before = marked_man_part_of_mark(added_mark);
+  const part = nearest_man_part(added_mark.man_position, surface, part_before);
+  if (part !== part_before) console.log(`${PAGE_NAME}: added mark "${mark_name}" moved from the man's ${part_before} to his ${part}`);
+  set_man_part_of_mark(added_mark, part);
+  marks_edited();
 }
 
 const plate_views = start_plate_views(
@@ -749,7 +771,7 @@ const model_points_pane = start_model_points_pane(document.getElementById("model
   on_added_point_selected: select_added_mark,
   on_added_point_drag_started: remember_for_undo,
   on_added_point_dragged: move_added_mark_on_man,
-  on_added_point_drag_ended: marks_edited,
+  on_added_point_drag_ended: end_drag_of_added_mark_on_man,
   on_point_selected: (vertex_name) => {
     if (marks_file === null) return;
     const mark_index = page_marks.findIndex((page_mark) => page_mark.kind === "body" && marks_file!.body_marks[page_mark.body_mark_index].name === vertex_name);

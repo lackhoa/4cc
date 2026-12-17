@@ -62,7 +62,7 @@ export type ModelPointsPaneOptions = {
   // The page moves the point: it is in the page's marks file.
   on_added_point_drag_started: () => void;
   on_added_point_dragged: (mark_name: string, position: V3) => void;
-  on_added_point_drag_ended: () => void;
+  on_added_point_drag_ended: (mark_name: string) => void;
   on_point_selected: (vertex_name: BodyLandmarkName) => void;
   on_skin_spot_selected: (mark_name: FigureSkinMarkName) => void;
   // After the server saved a move made by a drag (not one made by move_point_to).
@@ -78,6 +78,7 @@ export type ModelPointsPane = {
   // The template as the pane has it now (model point moves included); null until it is
   // loaded with all 18 body points.
   template_document: () => TabletDocument | null;
+  man_bones: () => ManSurface | null; // null = not loaded
   show_front_view: () => void;
   show_side_view: () => void;
   // The drawing editor's `snap_camera`; pan and zoom stay as they are.
@@ -452,7 +453,7 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
     drag = null;
     if (!ended.has_moved) return;
     if (ended.point.kind === "added mark") {
-      options.on_added_point_drag_ended();
+      options.on_added_point_drag_ended(ended.point.mark_name);
       return;
     }
     const vertex_name = ended.point.vertex_name;
@@ -518,6 +519,7 @@ export function start_model_points_pane(container: HTMLElement, options: ModelPo
     move_point_to,
     is_loaded: () => template_document !== null,
     template_document: () => template_document,
+    man_bones: () => (bones.triangle_parts.length === 0 ? null : bones),
     show_front_view: () => show_straight_view(0),
     show_side_view: () => show_straight_view(Math.PI / 2),
     snap_camera,

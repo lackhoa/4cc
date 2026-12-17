@@ -104,6 +104,7 @@ export type FigureAddedMark = FigureMarkPlace & {
   surface: "skin" | "bone"; // what of the man the point was put on
   // What the mark turns with when it is on an arm or a leg (src/limb_turns.ts): the limb for a
   // mark on the skin, the bone's part for one on a bone. Missing: the mark is not on a limb.
+  // Set again from man_position when the mark has been dragged on the man.
   turns_with?: MarkedLimb;
 };
 export type MarkedLimb = LimbName | LimbPartName;

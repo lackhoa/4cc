@@ -8,7 +8,7 @@ import { ray_triangle_distance } from "./reference_skull_view";
 
 // Closest point to `p` on triangle abc (Ericson, Real-Time Collision Detection 5.1.5:
 // classify `p` against the vertex, edge and face regions).
-function nearest_point_on_triangle(p: V3, a: V3, b: V3, c: V3): V3 {
+export function nearest_point_on_triangle(p: V3, a: V3, b: V3, c: V3): V3 {
   const ab = v3_sub(b, a), ac = v3_sub(c, a), ap = v3_sub(p, a);
   const d1 = v3_dot(ab, ap), d2 = v3_dot(ac, ap);
   if (d1 <= 0 && d2 <= 0) return a;

@@ -54,6 +54,8 @@ export type FittedTrunk = {
   draw: (context: CanvasRenderingContext2D, is_front_view: boolean, canvas_scale: number) => void;
   // As the last fit found them, a new object after each fit; null while the body is not shown.
   skin_spots_on_man: () => SkinSpotsOnMan | null;
+  // The skin of his trunk, arms and legs, unwarped, also while the body is not shown; null = not loaded.
+  man_skin: () => ManSurface | null;
   // The last fit, as skin_spots_on_man: also null when it failed.
   fit: () => BodyOntoHeadFit | null;
   messages: () => string[];
@@ -333,6 +335,7 @@ export function create_fitted_trunk(options: FittedTrunkOptions): FittedTrunk {
     write_trial_document,
     draw,
     skin_spots_on_man: () => (is_shown ? skin_spots : null),
+    man_skin: () => documents?.man_skin ?? null,
     fit: () => (is_shown ? last_fit : null),
     messages: () => [bone_message, write_message, document_message, fit_message].filter((message) => message !== ""),
   };
