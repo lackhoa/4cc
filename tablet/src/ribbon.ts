@@ -922,7 +922,7 @@ export function card_ribbon_shape(stroke: Stroke, tablet_document: TabletDocumen
   return { kind: "cubic", points };
 }
 
-// PROTOTYPE (step 27): fills the CARD_RIBBON_BORDER_SLOTS slots (6 floats each, from `at`) of a
+// Fills the CARD_RIBBON_BORDER_SLOTS slots (6 floats each, from `at`) of a
 // border line side at stroke parameter t with what the card cuts it by (boundary_contour.ts
 // fill_card_cut_slots); false where the card cannot (more than 2 uses there).
 export type CardCutSlots = (t: number, out: Float64Array, at: number) => boolean;
@@ -954,7 +954,7 @@ export function prepare_card_ribbon(
   if (card_border_slots.length < slot_floats * sample_count) card_border_slots = new Float64Array(slot_floats * sample_count);
   card_border_slots.fill(0, 0, slot_floats * sample_count);
   if (cut_slots !== null) {
-    // PROTOTYPE (step 27): a border line side; its slots carry the uses the card cuts it by.
+    // A border line side: its slots carry the uses the card cuts it by, not the outline pull borders.
     const sample_t = evenly_spaced_sample_t(0, 1, sample_count);
     for (let i = 0; i < sample_count; i++) {
       if (!cut_slots(sample_t[i], card_border_slots, slot_floats * i)) return null;

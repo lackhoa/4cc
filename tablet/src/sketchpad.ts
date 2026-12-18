@@ -2060,7 +2060,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         kept_border_pieces = drawn_view.kept_border_pieces;
       }
     }
-    // PROTOTYPE (step 27): border line sides go whole to the graphics card, which cuts them.
+    // Border line sides go whole to the graphics card, which cuts them (CardBorderSide); not on
+    // the frame that keeps the tags, which draws them in JS.
     let card_border_side: CardBorderSide | null = null;
     if (drawn_thing_tags === null && border_pieces_on_card) {
       card_border_side = (stroke, is_mirrored_side, look, uses) => {
@@ -6910,7 +6911,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     debug_what_is_drawn_at,
     // The last frame's card ribbon work (card_stroke_ribbons.ts CardRibbonFrameStats).
     debug_card_ribbon_stats: () => ({ ...card_stroke_ribbons.frame_stats }),
-    // PROTOTYPE (step 27): whether border line sides go to the card (render.ts CARD_RIBBON_FRAGMENT_SHADER cuts them).
+    // Whether border line sides go to the card (render.ts CARD_RIBBON_FRAGMENT_SHADER cuts
+    // them) or are drawn in JS: for timing both in one build, and comparing their pictures.
     debug_set_border_pieces_on_card: (is_on: boolean) => {
       border_pieces_on_card = is_on;
     },

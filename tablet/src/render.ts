@@ -38,8 +38,7 @@ void main() {${CROSS_SECTION_SHADER_DISCARD}
   gl_FragColor = vec4(v_color, 1.0);
 }`;
 
-// PROTOTYPE (plan-character-1-draw-slow step 27): the card ribbons' fragment shader also
-// leaves out the parts of a border line side that are not a contour: v_cut is (g0, g1, is_cut),
+// The card ribbons' fragment shader: FRAGMENT_SHADER that also leaves out the parts of a border line side that are not a contour: v_cut is (g0, g1, is_cut),
 // g of the two patch sides along the line there, linear along the band; drawn where they
 // have the same sign (boundary_contour.ts part_is_drawn with two uses).
 const CARD_RIBBON_FRAGMENT_SHADER = `
@@ -53,7 +52,7 @@ void main() {${CROSS_SECTION_SHADER_DISCARD}
   gl_FragColor = vec4(v_color, 1.0);
 }`;
 // A border slot normal of this length marks a cut border side (sign baked in), as
-// ribbon.ts writes it; the outline chains' full-pull flag is length 2.
+// boundary_contour.ts fill_card_cut_slots writes it; the outline chains' full-pull flag is length 2.
 export const CARD_CUT_BORDER_NORMAL_LENGTH = 3;
 
 // The drawn strokes' ribbons finished on the graphics card (ribbon.ts "Ribbons finished on
@@ -172,7 +171,8 @@ void main() {
   gl_Position = u_view_projection * vec4(position, 1.0);
   v_color = a_color;
   v_world_position = position;
-  // PROTOTYPE: a cut border side (normals of length 3, sign baked in): g of each patch side at the sample.
+  // A cut border side (normals of length 3, sign baked in): g of each patch side at the
+  // sample, for CARD_RIBBON_FRAGMENT_SHADER; one slot = one patch side, drawn whole.
   v_cut = vec3(0.0);
   if (length(a_border_normal_0) > 2.5) {
     float g0 = dot(a_border_normal_0, toward_eye);

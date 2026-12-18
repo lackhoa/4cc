@@ -24,7 +24,7 @@ type CardRibbonSide = {
   samples: V3[] | null;
   widths: Float64Array;
   borders: OutlinePullBorder[];
-  // PROTOTYPE (step 27): the uses a border line side is cut by (null: a stroke side).
+  // The uses a border line side is cut by (null: a stroke side drawn whole).
   cut_uses: BorderUse[] | null;
   // The look: color, fades (has_fades false: none), tint (tint_width_index -1: none).
   color: Rgb;
@@ -46,7 +46,7 @@ type CardRibbonSide = {
 export type CardStrokeRibbons = {
   stored_sides: Map<StrokeId, CardRibbonSide>;
   mirrored_sides: Map<StrokeId, CardRibbonSide>;
-  // PROTOTYPE (step 27): the border line sides (boundary_contour.ts CardBorderSide), cut on the card.
+  // The border line sides (boundary_contour.ts CardBorderSide), cut on the card.
   border_stored_sides: Map<StrokeId, CardRibbonSide>;
   border_mirrored_sides: Map<StrokeId, CardRibbonSide>;
   // Every side's vertices, CARD_RIBBON_FLOATS_PER_VERTEX floats each, and their colors, 3
@@ -124,6 +124,8 @@ export function begin_card_ribbon_frame(card: CardStrokeRibbons): void {
 // Adds the stroke side to the frame's drawn sides, written again first if what it is built
 // from changed (the arguments as append_stroke_ribbon's). Returns false where the card does
 // not draw it (prepare_card_ribbon): the caller draws it with append_stroke_ribbon.
+// `cut_uses` (non-null for a border line side, boundary_contour.ts CardBorderSide): the card
+// draws only the parts that are contours from the eye (fill_card_cut_slots).
 export function add_card_ribbon(
   card: CardStrokeRibbons, stroke: Stroke, tablet_document: TabletDocument, is_mirrored_side: boolean, color: Rgb,
   widths: StrokeWidths, fades: StrokeWidths | null, tint: RibbonTint | null, outline_pull_borders: OutlinePullBorder[] | null,

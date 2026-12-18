@@ -374,7 +374,8 @@ function stroke_widths_equal(a: StrokeWidths | null, b: StrokeWidths | null): bo
 
 // `outline_pull_borders` (outline_pull_borders_of, null = no outline pull) pulls each drawn
 // piece toward the camera where it lies on the outline of a drawn patch. `kept` (null = draw
-// every side anew) as KeptBorderPieces.
+// every side anew) as KeptBorderPieces. `card_side` (null = JS draws every side) takes the
+// sides the graphics card cuts (CardBorderSide).
 export function append_border_contour_ribbons(
   border_contours: BorderContours, tablet_document: TabletDocument, camera: OrbitCamera, look_of: BorderPieceLookOf, out: VertexSink,
   outline_pull_borders: OutlinePullBorders | null = null, kept: KeptBorderPieces | null = null, card_side: CardBorderSide | null = null,
@@ -410,10 +411,11 @@ export function append_border_contour_ribbons(
   }
 }
 
-// PROTOTYPE (plan-character-1-draw-slow step 27): sends a whole border line side to the
-// graphics card, which leaves out the parts that are not a contour (render.ts
-// CARD_RIBBON_FRAGMENT_SHADER); true when the card took it (or there is nothing to draw),
-// false when JS draws it. Midline sides always stay in JS.
+// Sends a whole border line side to the graphics card, kept there while the line is
+// unchanged (card_stroke_ribbons.ts add_card_ribbon with its uses), which leaves out the
+// parts that are not a contour (render.ts CARD_RIBBON_FRAGMENT_SHADER) for any camera; true
+// when the card took it (or there is nothing to draw), false when JS draws it. Midline sides
+// always stay in JS.
 export type CardBorderSide = (stroke: Stroke, is_mirrored_side: boolean, look: BorderPieceLook, uses: BorderUse[]) => boolean;
 
 function side_is_on_card(card_side: CardBorderSide | null, bordered: BorderedStroke, uses: BorderUse[], look: BorderPieceLook, is_mirrored_side: boolean): boolean {
@@ -422,7 +424,7 @@ function side_is_on_card(card_side: CardBorderSide | null, bordered: BorderedStr
   return card_side(bordered.stroke, is_mirrored_side, look, uses);
 }
 
-// PROTOTYPE (step 27): ribbon.ts CardCutSlots for a border line side cut by `uses`: per use
+// ribbon.ts CardCutSlots for a border line side cut by `uses`: per use
 // bordering t (at most 2), the patch's normal with the use's sign baked in, made length
 // CARD_CUT_BORDER_NORMAL_LENGTH (the card's flag), and the direction into the patch. With no
 // use there, two opposite normals: g0 * g1 < 0 for every eye, so the card leaves it out.
