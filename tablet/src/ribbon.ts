@@ -400,7 +400,46 @@ export function stroke_length_fraction_at(stroke: Stroke, tablet_document: Table
 
 // The length fraction (polyline_length_fractions) of each point of the stroke's drawn line
 // (drawn_stroke_points), for a caller that reads it at many t (length_fraction_at).
+// Host measuring is kept per stroke (a pinned end reads its host's fraction thousands of
+// times a frame) and redone when what the drawn line comes from changed: the control points,
+// or for an on-surface stroke the samples array (on_surface_stroke_samples hands back the
+// same array until its own signature changes). Callers must not write into the result.
 export function stroke_length_fractions(stroke: Stroke, tablet_document: TabletDocument): Float64Array {
+  let cache = length_fractions_cache.get(tablet_document);
+  if (cache === undefined) {
+    cache = new Map();
+    length_fractions_cache.set(tablet_document, cache);
+  }
+  const key = length_fractions_key(stroke, tablet_document);
+  const cached = cache.get(stroke.id);
+  if (cached !== undefined && length_fractions_keys_equal(cached.key, key)) return cached.fractions;
+  const fractions = measured_stroke_length_fractions(stroke, tablet_document);
+  cache.set(stroke.id, { key, fractions });
+  return fractions;
+}
+
+// What a stroke's drawn line (drawn_stroke_points) is made from: the projected samples of
+// an on-surface stroke, else the 12 numbers of its control points.
+type LengthFractionsKey = { on_surface_samples: V3[] | null; control_numbers: number[] };
+type LengthFractionsCacheEntry = { key: LengthFractionsKey; fractions: Float64Array };
+// Per document: stroke ids repeat across documents.
+const length_fractions_cache = new WeakMap<TabletDocument, Map<Stroke["id"], LengthFractionsCacheEntry>>();
+
+function length_fractions_key(stroke: Stroke, tablet_document: TabletDocument): LengthFractionsKey {
+  if (stroke.on_surface === true) return { on_surface_samples: on_surface_stroke_samples(stroke, tablet_document), control_numbers: [] };
+  const { p0, p1, p2, p3 } = stroke_control_points(stroke, tablet_document);
+  return { on_surface_samples: null, control_numbers: [p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z] };
+}
+
+function length_fractions_keys_equal(a: LengthFractionsKey, b: LengthFractionsKey): boolean {
+  if (a.on_surface_samples !== b.on_surface_samples) return false;
+  if (a.control_numbers.length !== b.control_numbers.length) return false;
+  for (let i = 0; i < a.control_numbers.length; i++) if (a.control_numbers[i] !== b.control_numbers[i]) return false;
+  return true;
+}
+
+// stroke_length_fractions measured from zero.
+function measured_stroke_length_fractions(stroke: Stroke, tablet_document: TabletDocument): Float64Array {
   const points = drawn_stroke_points(stroke, tablet_document);
   const point_count = points.length / 3;
   const fractions = new Float64Array(point_count);

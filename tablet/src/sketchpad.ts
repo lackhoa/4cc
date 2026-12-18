@@ -2084,9 +2084,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (stroke.is_hidden === true) return null;
     const drawn_strokes = is_mirrored_side ? strokes_drawn_on_mirrored_side : strokes_drawn_on_stored_side;
     if (drawn_strokes.has(stroke.id)) return null;
-    const widths = stroke_width_profile(tablet_document, stroke);
-    const fades = stroke_fade_profile_or_null(tablet_document, stroke);
-    return { color: stroke_own_color(stroke), widths, fades };
+    return {
+      color: stroke_own_color(stroke),
+      profiles: () => ({ widths: stroke_width_profile(tablet_document, stroke), fades: stroke_fade_profile_or_null(tablet_document, stroke) }),
+    };
   }
   function stroke_own_color(stroke: Stroke): Rgb {
     if (stroke.line_color !== undefined) return stroke.line_color;
@@ -5724,7 +5725,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const animation = tablet_document.animations[0];
     const frame = animation_frame_to_show(animation_playback, now_ms, animation.frames_per_second);
     if (frame === null) return;
-    set_pose_values(pose_values_at_animation_frame(animation, frame));
+    const pose_values = pose_values_at_animation_frame(animation, frame);
+    // The loop holds its keys (animation.ts track_value_at_frame), so most frames show the
+    // pose already on screen: those ask for no frame.
+    const pose_is_shown = pose_values.blink_weight === blink_weight
+      && pose_values.eye_yaw_turns === eye_yaw_turns
+      && pose_values.eye_pitch_turns === eye_pitch_turns;
+    if (pose_is_shown) return;
+    set_pose_values(pose_values);
     request_pose_render();
   }
   // NOTE: requestAnimationFrame never fires in a hidden tab, so a hidden page holds its pose

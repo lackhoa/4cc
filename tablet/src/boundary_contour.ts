@@ -70,8 +70,11 @@ export type BorderContours = { bordered_strokes: BorderedStroke[] };
 
 // How a border piece of `stroke` is drawn on one side: its color, width profile and
 // fade, or null when it is not drawn there (the caller already draws the whole stroke
-// on that side).
-export type BorderPieceLook = { color: Rgb; widths: StrokeWidths; fades: StrokeWidths | null };
+// on that side). The width and fade profiles are read through `profiles` only once a piece
+// of the side is drawn: most sides are cut away whole at a given eye, and a profile read
+// is dear (a pinned end measures its host).
+export type BorderPieceLook = { color: Rgb; profiles: () => BorderPieceProfiles };
+export type BorderPieceProfiles = { widths: StrokeWidths; fades: StrokeWidths | null };
 export type BorderPieceLookOf = (stroke: Stroke, is_mirrored_side: boolean) => BorderPieceLook | null;
 
 // Below this a part of a stroke between two cuts is empty, and a drawn part that reaches
@@ -375,14 +378,16 @@ function append_drawn_parts(
   const is_open_edge_drawn = bordered.stroke.midline !== true;
   let run_start = -1;
   let run_end = -1;
+  let profiles: BorderPieceProfiles | null = null; // read at the first drawn run
   const draw_run = (): void => {
     if (run_start < 0) return;
     const stroke = bordered.stroke;
+    if (profiles === null) profiles = look.profiles();
     if (run_start <= STROKE_T_EPSILON && run_end >= 1 - STROKE_T_EPSILON) {
-      append_stroke_ribbon(stroke, tablet_document, camera, look.color, look.widths, look.fades, null, is_mirrored_side, out, outline_pull_borders);
+      append_stroke_ribbon(stroke, tablet_document, camera, look.color, profiles.widths, profiles.fades, null, is_mirrored_side, out, outline_pull_borders);
     } else {
       append_stroke_part_ribbon(
-        stroke, tablet_document, bordered.length_fractions, run_start, run_end, camera, look.color, look.widths, look.fades, is_mirrored_side, out,
+        stroke, tablet_document, bordered.length_fractions, run_start, run_end, camera, look.color, profiles.widths, profiles.fades, is_mirrored_side, out,
         outline_pull_borders,
       );
     }
