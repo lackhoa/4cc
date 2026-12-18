@@ -2,9 +2,9 @@
 
 import { CrossSection } from "./cross_section";
 import { DEFAULT_LINE_HALF_WIDTH, LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES, OUTLINE_LINE_DEPTH_PULL, SURFACE_DEPTH_PUSH_FIXED } from "./line_depth";
-import { Mat4, V3 } from "./math";
+import { Mat4, V3, v3_add, v3_normalize, v3_scale } from "./math";
 import { FLOATS_PER_REFERENCE_VERTEX, REFERENCE_AMBIENT } from "./reference";
-import { FLOATS_PER_SHADED_VERTEX, UNLIT_NORMAL_WITH_DIRECTION_LENGTH } from "./vertex_sink";
+import { FLOATS_PER_SHADED_VERTEX, ONE_LEVEL_SHADED_NORMAL_LENGTH, UNLIT_NORMAL_WITH_DIRECTION_LENGTH } from "./vertex_sink";
 
 // The cross-section (cross_section.ts): fragments outside its box are discarded, in every
 // program that draws geometry (not the edit overlay). WebGL 1 has no gl_ClipDistance, hence
@@ -198,6 +198,23 @@ export const SURFACE_AMBIENT = 0.35;
 // UNLIT_NORMAL_WITH_DIRECTION_LENGTH (flat fill, vertex_sink.ts).
 // Below this squared length a non-zero normal is a lit unit normal.
 const LIT_NORMAL_LENGTH_SQUARED_LIMIT = (1 + UNLIT_NORMAL_WITH_DIRECTION_LENGTH) * (1 + UNLIT_NORMAL_WITH_DIRECTION_LENGTH) / 4;
+// Above this squared length a normal is a one-level shaded fill's
+// (ONE_LEVEL_SHADED_NORMAL_LENGTH), halfway between it and the flat fill's length.
+const ONE_LEVEL_SHADED_NORMAL_LENGTH_SQUARED_LIMIT = (UNLIT_NORMAL_WITH_DIRECTION_LENGTH + ONE_LEVEL_SHADED_NORMAL_LENGTH) * (UNLIT_NORMAL_WITH_DIRECTION_LENGTH + ONE_LEVEL_SHADED_NORMAL_LENGTH) / 4;
+
+// One-level shading (plan-one-level-shading Q2-Q4): the side light, fixed to the screen at
+// the upper left, about 45 degrees to the side of the camera and 45 degrees up, in the
+// camera's own directions (camera.ts camera_basis: right, up, and toward the camera =
+// -forward). Moving the light is changing these three numbers.
+const SIDE_LIGHT_TOWARD_SCREEN_RIGHT = -1;
+const SIDE_LIGHT_TOWARD_SCREEN_UP = 1;
+const SIDE_LIGHT_TOWARD_CAMERA = 1;
+// A pixel is in the shadow shape where dot(unit normal, unit side light) is below this:
+// 0 puts the edge where the surface turns exactly side-on to the light (half a ball in
+// shadow); raise it for more shadow, lower it for less. Hard edge, no blend band (Q4).
+const SIDE_LIGHT_SHADOW_THRESHOLD = 0;
+// The shadow color = the fill color times this (Q3: about half the lit grey's brightness).
+const SHADOW_BRIGHTNESS = 0.5;
 
 // GLSL: the clip position of `world` whose depth is that of `world` moved
 // `distance_toward_camera` world units against u_camera_forward (negative = away from the
@@ -231,8 +248,10 @@ uniform vec3 u_camera_forward;
 uniform float u_depth_push_scale;
 varying vec3 v_color;
 varying vec3 v_world_position;
+varying vec3 v_normal;
 ${CLIP_POSITION_WITH_SHIFTED_DEPTH}
 void main() {
+  v_normal = a_normal;
   float normal_length_squared = dot(a_normal, a_normal);
   bool has_normal = normal_length_squared > 0.0;
   bool is_lit = has_normal && normal_length_squared < ${LIT_NORMAL_LENGTH_SQUARED_LIMIT.toFixed(6)};
@@ -247,6 +266,30 @@ void main() {
   float brightness = is_lit ? ${SURFACE_AMBIENT.toFixed(6)} + ${(1 - SURFACE_AMBIENT).toFixed(6)} * facing : 1.0;
   v_color = a_color * brightness;
   v_world_position = a_position;
+}`;
+
+// The fill program's fragment shader: FRAGMENT_SHADER, plus the one-level shading of a
+// picture-view fill (a normal longer than ONE_LEVEL_SHADED_NORMAL_LENGTH_SQUARED_LIMIT),
+// tested per pixel against u_side_light so the shadow shape's edge does not follow the
+// triangles. Two-sided: a patch may be wound either way, so the normal is first turned to
+// face the camera (the side we see is the side that is lit or not).
+const SURFACE_FRAGMENT_SHADER = `
+precision mediump float;
+varying vec3 v_color;
+varying vec3 v_world_position;
+varying vec3 v_normal;
+// highp: the vertex shader declares it too, and a uniform shared by the two must have one precision.
+uniform highp vec3 u_camera_forward;
+uniform vec3 u_side_light;
+${CROSS_SECTION_SHADER_UNIFORMS}
+void main() {${CROSS_SECTION_SHADER_DISCARD}
+  vec3 color = v_color;
+  if (dot(v_normal, v_normal) > ${ONE_LEVEL_SHADED_NORMAL_LENGTH_SQUARED_LIMIT.toFixed(6)}) {
+    vec3 normal = normalize(v_normal);
+    if (dot(normal, u_camera_forward) > 0.0) normal = -normal;
+    if (dot(normal, u_side_light) < ${SIDE_LIGHT_SHADOW_THRESHOLD.toFixed(6)}) color *= ${SHADOW_BRIGHTNESS.toFixed(6)};
+  }
+  gl_FragColor = vec4(color, 1.0);
 }`;
 
 // Where a program keeps its cross-section (CROSS_SECTION_SHADER_UNIFORMS).
@@ -291,10 +334,13 @@ export type LineRenderer = {
   surface_cross_section_uniforms: CrossSectionUniforms;
   surface_u_camera_forward: WebGLUniformLocation;
   surface_u_depth_push_scale: WebGLUniformLocation;
+  surface_u_side_light: WebGLUniformLocation;
   surface_a_position: number;
   surface_a_color: number;
   surface_a_normal: number;
   surface_camera_forward: V3;
+  // The unit direction toward the side light (set_surface_side_light).
+  surface_side_light: V3;
   surface_buffer: WebGLBuffer;
   surface_buffer_capacity_bytes: number; // see upload_into_growing_buffer
   surface_vertex_count: number;
@@ -388,7 +434,7 @@ function link_program(gl: WebGLRenderingContext, vertex_source: string, fragment
 
 export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
   const program = link_program(gl, VERTEX_SHADER, FRAGMENT_SHADER);
-  const surface_program = link_program(gl, SHADED_SURFACE_VERTEX_SHADER, FRAGMENT_SHADER);
+  const surface_program = link_program(gl, SHADED_SURFACE_VERTEX_SHADER, SURFACE_FRAGMENT_SHADER);
 
   return {
     gl,
@@ -405,10 +451,12 @@ export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
     surface_cross_section_uniforms: cross_section_uniforms_of(gl, surface_program),
     surface_u_camera_forward: gl.getUniformLocation(surface_program, "u_camera_forward")!,
     surface_u_depth_push_scale: gl.getUniformLocation(surface_program, "u_depth_push_scale")!,
+    surface_u_side_light: gl.getUniformLocation(surface_program, "u_side_light")!,
     surface_a_position: gl.getAttribLocation(surface_program, "a_position"),
     surface_a_color: gl.getAttribLocation(surface_program, "a_color"),
     surface_a_normal: gl.getAttribLocation(surface_program, "a_normal"),
     surface_camera_forward: { x: 0, y: 0, z: 1 },
+    surface_side_light: { x: 0, y: 0, z: -1 },
     surface_buffer: gl.createBuffer()!,
     surface_buffer_capacity_bytes: 0,
     surface_vertex_count: 0,
@@ -904,6 +952,13 @@ export function set_surface_camera_forward(renderer: LineRenderer, camera_forwar
   renderer.surface_camera_forward = camera_forward;
 }
 
+// The side light of the picture view's one-level shading, from the camera's directions
+// (camera.ts camera_basis), so it stays at the upper left of the screen as the camera turns.
+export function set_surface_side_light(renderer: LineRenderer, camera_right: V3, camera_up: V3, camera_forward: V3): void {
+  const toward_light = v3_add(v3_add(v3_scale(camera_right, SIDE_LIGHT_TOWARD_SCREEN_RIGHT), v3_scale(camera_up, SIDE_LIGHT_TOWARD_SCREEN_UP)), v3_scale(camera_forward, -SIDE_LIGHT_TOWARD_CAMERA));
+  renderer.surface_side_light = v3_normalize(toward_light);
+}
+
 // vertices: interleaved [x,y,z, r,g,b] line strip; empty array clears the preview.
 export function set_preview_line(renderer: LineRenderer, vertices: Float32Array): void {
   const gl = renderer.gl;
@@ -950,6 +1005,8 @@ function use_shaded_surface_program(renderer: LineRenderer, view_projection: Mat
   gl.uniformMatrix4fv(renderer.surface_u_view_projection, false, view_projection);
   gl.uniform3f(renderer.surface_u_camera_forward, forward.x, forward.y, forward.z);
   gl.uniform1f(renderer.surface_u_depth_push_scale, depth_push_scale);
+  const side_light = renderer.surface_side_light;
+  gl.uniform3f(renderer.surface_u_side_light, side_light.x, side_light.y, side_light.z);
   set_cross_section_uniforms(gl, renderer.surface_cross_section_uniforms, cross_section);
   const stride = FLOATS_PER_SHADED_VERTEX * 4;
   gl.bindBuffer(gl.ARRAY_BUFFER, renderer.surface_buffer);
