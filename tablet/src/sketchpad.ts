@@ -61,7 +61,7 @@ import { SET_BONE_NAMES } from "./limb_bone_names";
 import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
-import { BACKGROUND_COLOR, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_mesh, set_surface_mesh_ranges } from "./render";
+import { BACKGROUND_COLOR, SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_shading_levels, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
 // The camera as the contour ribbons read it (the eye the chains are found from, the screen
 // plane they are widened in, the view rays they are pulled along, the pixel limit of their
@@ -469,6 +469,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let cut_handle_drag: CutHandleDrag | null = null;
   let surface_drawn = opening_page_view_settings.surface_drawn; // "surf" button: off = no fill, the reference shows through everywhere
   let patches_shaded = opening_page_view_settings.patches_shaded; // "shade" button: off = a patch without its own fill color is filled flat in the background color
+  let shading_level_count = opening_page_view_settings.shading_level_count; // "levels" box: the picture view's number of shading levels (render.ts set_surface_shading_levels)
   // "picture" button (plan-head-picture-from-contours-and-chosen-lines Q1): on = draw
   // and pick only the always drawn strokes (stroke_is_always_drawn), plus the computed contours. A view
   // state, never saved in the document. Strokes the eye looks at within their limit are
@@ -724,6 +725,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       cross_section_cuts: { ...cross_section_cuts },
       surface_drawn,
       patches_shaded,
+      shading_level_count,
       layer_panel_is_folded,
       reference_angle: current_reference_angle_settings(reference_angle),
     };
@@ -1370,6 +1372,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const forward = view_camera_basis.forward;
     set_surface_camera_forward(renderer, forward);
     set_surface_side_light(renderer, view_camera_basis.right, view_camera_basis.up, forward);
+    set_surface_shading_levels(renderer, shading_level_count, STROKE_COLOR);
     set_reference_model_shading(renderer, forward, reference_alpha);
     set_imported_model_camera_forward(renderer, forward);
     const view_projection = camera_view_projection(view_camera, drawn_view.canvas.width / drawn_view.canvas.height);
@@ -5932,6 +5935,27 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     clear_selection_after_history_jump();
   }
   picture_button.addEventListener("click", toggle_picture_view);
+
+  // The picture view's number of shading levels: the "levels" box, optional per page. Only
+  // the shader's input changes, so a change redraws without a mesh rebuild. A typed number
+  // out of range is pulled back into it.
+  const shading_levels_input = document.getElementById("shading_levels_input") as HTMLInputElement | null;
+  if (shading_levels_input !== null) {
+    shading_levels_input.min = String(SHADING_LEVEL_COUNT_LOWEST);
+    shading_levels_input.max = String(SHADING_LEVEL_COUNT_HIGHEST);
+    shading_levels_input.value = String(shading_level_count);
+    shading_levels_input.addEventListener("input", () => {
+      if (shading_levels_input.value.trim() === "") return; // mid-typing
+      const typed = Math.round(Number(shading_levels_input.value));
+      if (!Number.isFinite(typed)) return;
+      shading_level_count = Math.min(SHADING_LEVEL_COUNT_HIGHEST, Math.max(SHADING_LEVEL_COUNT_LOWEST, typed));
+      schedule_page_view_settings_save();
+      request_render();
+    });
+    shading_levels_input.addEventListener("change", () => {
+      shading_levels_input.value = String(shading_level_count);
+    });
+  }
 
   // Reference angle on/off (reference_angle.ts): the "angle" button, optional per page, or
   // its hotkey.

@@ -12,6 +12,7 @@ import { CUT_NAMES, CrossSectionCuts, no_cuts } from "./cross_section";
 import { ALL_LAYERS, Layer } from "./document";
 import { OrbitCamera } from "./camera";
 import { ReferenceAngleSettings, default_reference_angle_settings } from "./reference_angle";
+import { SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST } from "./render";
 
 export type PageViewSettings = {
   // The layer new strokes go to; "first_layer_with_strokes" = decided once the document has
@@ -26,6 +27,7 @@ export type PageViewSettings = {
   cross_section_cuts: CrossSectionCuts; // the "cut" panel's six sliders
   surface_drawn: boolean; // the "surf" button
   patches_shaded: boolean; // the "shade" button
+  shading_level_count: number; // the "levels" box: the picture view's number of shading levels
   layer_panel_is_folded: boolean; // the layer panel's "layers" header
   reference_angle: ReferenceAngleSettings; // the "angle" button, and that view's size and camera
 };
@@ -69,6 +71,7 @@ export function default_page_view_settings(first_opening: PageViewSettingsFirstO
     cross_section_cuts: no_cuts(),
     surface_drawn: true,
     patches_shaded: first_opening.patches_shaded_at_start,
+    shading_level_count: SHADING_LEVEL_COUNT_LOWEST,
     layer_panel_is_folded: false,
     reference_angle: default_reference_angle_settings(),
   };
@@ -140,6 +143,11 @@ export function page_view_settings_over_defaults(name: string, saved: unknown, d
   if (fields.reference_alpha !== undefined) {
     if (is_finite_number(fields.reference_alpha)) settings.reference_alpha = fields.reference_alpha;
     else ignored_field_names.push("reference_alpha");
+  }
+  if (fields.shading_level_count !== undefined) {
+    const value = fields.shading_level_count;
+    if (Number.isInteger(value) && (value as number) >= SHADING_LEVEL_COUNT_LOWEST && (value as number) <= SHADING_LEVEL_COUNT_HIGHEST) settings.shading_level_count = value as number;
+    else ignored_field_names.push("shading_level_count");
   }
   take_boolean("cross_section_is_on");
   if (fields.cross_section_cuts !== undefined) {
