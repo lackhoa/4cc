@@ -148,7 +148,7 @@ function head_border_piece_look_of(tablet_document: TabletDocument, eye: V3, opt
     if (stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, is_mirrored_side)) return null;
     if (stroke.layer !== "skin" && !options.skull_visible) return null;
     const color = stroke.layer === "skin" ? options.skin_stroke_color : options.skull_stroke_color;
-    return { color, widths: stroke_width_profile(tablet_document, stroke), fades: null };
+    return { color, profiles: () => ({ widths: stroke_width_profile(tablet_document, stroke), fades: null }) };
   };
 }
 
