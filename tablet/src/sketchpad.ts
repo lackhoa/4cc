@@ -2026,16 +2026,18 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       border_contours = timed("contours.borders.build", () => build_border_contours());
     }
     const built_border_contours = border_contours;
-    // Kept border pieces: a new set when the camera moved; none on the frame that keeps the
-    // tags (debug_what_is_drawn_at), which draws them anew.
+    // Kept border pieces: none on a frame whose camera moved (keeping costs ~5 ms, and while
+    // the camera turns no frame could use them), a new set on the first frame after it stood
+    // still; none on the frame that keeps the tags (debug_what_is_drawn_at), which draws them anew.
     let kept_border_pieces: KeptBorderPieces | null = null;
     if (drawn_thing_tags === null) {
       const kept_camera = drawn_view.kept_border_pieces_camera;
       if (kept_camera === null || !contour_camera_keys_equal(kept_camera, camera_key)) {
         drawn_view.kept_border_pieces = kept_border_pieces_new();
         drawn_view.kept_border_pieces_camera = camera_key;
+      } else {
+        kept_border_pieces = drawn_view.kept_border_pieces;
       }
-      kept_border_pieces = drawn_view.kept_border_pieces;
     }
     timed("contours.borders", () => append_border_contour_ribbons(
       built_border_contours, tablet_document, line_camera, border_piece_look_of, vertices, pull_borders, kept_border_pieces,
