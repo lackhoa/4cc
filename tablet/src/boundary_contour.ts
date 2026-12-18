@@ -312,7 +312,8 @@ type KeptBorderPieceSides = { stored: KeptBorderPieceSide | null; mirrored: Kept
 type KeptBorderPieceSide = {
   uses: BorderUse[]; color: Rgb; pull_borders: OutlinePullBorder[] | null; drawn_line: SideDrawnLineKey;
   profiles: BorderPieceProfiles | null; // null = nothing drawn
-  floats: Float32Array;
+  floats: Float32Array; // the first float_count are the ribbons; the buffer is reused
+  float_count: number;
 };
 
 function border_uses_match(a: BorderUse[], b: BorderUse[]): boolean {
@@ -355,11 +356,14 @@ function side_drawn_line_key(stroke: Stroke, tablet_document: TabletDocument, is
   return { on_surface_samples: null, control_numbers: [p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z] };
 }
 
-function side_drawn_line_keys_equal(a: SideDrawnLineKey, b: SideDrawnLineKey): boolean {
-  if (a.on_surface_samples !== b.on_surface_samples) return false;
-  if (a.control_numbers.length !== b.control_numbers.length) return false;
-  for (let i = 0; i < a.control_numbers.length; i++) if (a.control_numbers[i] !== b.control_numbers[i]) return false;
-  return true;
+// Whether the side's drawn line is still `key`, without making a new key (no arrays every frame).
+function side_drawn_line_matches(key: SideDrawnLineKey, stroke: Stroke, tablet_document: TabletDocument, is_mirrored_side: boolean): boolean {
+  if (stroke.on_surface === true) return key.on_surface_samples === on_surface_stroke_samples(stroke, tablet_document);
+  if (key.on_surface_samples !== null) return false;
+  const { p0, p1, p2, p3 } = stroke_control_points_of_side(stroke, tablet_document, is_mirrored_side);
+  const n = key.control_numbers;
+  return n[0] === p0.x && n[1] === p0.y && n[2] === p0.z && n[3] === p1.x && n[4] === p1.y && n[5] === p1.z
+    && n[6] === p2.x && n[7] === p2.y && n[8] === p2.z && n[9] === p3.x && n[10] === p3.y && n[11] === p3.z;
 }
 
 function stroke_widths_equal(a: StrokeWidths | null, b: StrokeWidths | null): boolean {
@@ -412,19 +416,19 @@ function append_side(
     append_drawn_parts(bordered, uses, eye, look, is_mirrored_side, tablet_document, camera, pull_borders, out);
     return;
   }
-  const drawn_line = side_drawn_line_key(bordered.stroke, tablet_document, is_mirrored_side);
   const side = is_mirrored_side ? kept_sides.mirrored : kept_sides.stored;
   if (
     side !== null && side.color === look.color && border_uses_match(side.uses, uses) && pull_borders_match(side.pull_borders, pull_borders)
-    && side_drawn_line_keys_equal(side.drawn_line, drawn_line)
+    && side_drawn_line_matches(side.drawn_line, bordered.stroke, tablet_document, is_mirrored_side)
   ) {
     if (side.profiles === null) return; // nothing drawn, whatever the profiles
     const profiles = look.profiles();
     if (stroke_widths_equal(profiles.widths, side.profiles.widths) && stroke_widths_equal(profiles.fades, side.profiles.fades)) {
-      push_vertex_floats(out, side.floats);
+      push_vertex_floats(out, side.floats.subarray(0, side.float_count));
       return;
     }
   }
+  const drawn_line = side_drawn_line_key(bordered.stroke, tablet_document, is_mirrored_side);
   let read_profiles: BorderPieceProfiles | null = null;
   const reading_look: BorderPieceLook = {
     color: look.color,
@@ -435,8 +439,17 @@ function append_side(
   };
   const start = out.length;
   append_drawn_parts(bordered, uses, eye, reading_look, is_mirrored_side, tablet_document, camera, pull_borders, out);
-  // A copy: the sink's array is replaced when it grows, and refilled every frame.
-  const made: KeptBorderPieceSide = { uses, color: look.color, pull_borders, drawn_line, profiles: read_profiles, floats: out.data.slice(start, out.length) };
+  // A copy: the sink's array is replaced when it grows, and refilled every frame. Into the
+  // side's earlier buffer when it is big enough: fewer throwaway arrays, less garbage to collect.
+  const float_count = out.length - start;
+  let floats: Float32Array;
+  if (side !== null && side.floats.length >= float_count) {
+    floats = side.floats;
+    floats.set(out.data.subarray(start, out.length));
+  } else {
+    floats = out.data.slice(start, out.length);
+  }
+  const made: KeptBorderPieceSide = { uses, color: look.color, pull_borders, drawn_line, profiles: read_profiles, floats, float_count };
   if (is_mirrored_side) kept_sides.mirrored = made;
   else kept_sides.stored = made;
 }

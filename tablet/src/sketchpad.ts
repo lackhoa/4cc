@@ -1940,9 +1940,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     add_frame_timing("strokes.spheres", spheres_started_ms);
     timed("frame.contours", () => append_contour_ribbons(line_camera, pull_borders, vertices));
     timed("frame.upload", () => {
-      if (card_draws_strokes) finish_card_ribbon_frame(card_stroke_ribbons, renderer);
-      set_stroke_mesh(renderer, vertex_sink_view(vertices));
-      set_eyeball_stroke_meshes(renderer, vertex_sink_view(eyeball_stroke_sink), vertex_sink_view(eyeball_unpulled_stroke_sink));
+      if (card_draws_strokes) timed("frame.upload.card", () => finish_card_ribbon_frame(card_stroke_ribbons, renderer));
+      timed("frame.upload.strokes", () => set_stroke_mesh(renderer, vertex_sink_view(vertices)));
+      timed("frame.upload.eyeball", () => set_eyeball_stroke_meshes(renderer, vertex_sink_view(eyeball_stroke_sink), vertex_sink_view(eyeball_unpulled_stroke_sink)));
     });
   }
 
