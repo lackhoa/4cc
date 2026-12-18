@@ -798,8 +798,33 @@ export const ON_SURFACE_STROKE_SAMPLES = 24;
 // Projected samples per stroke, with the signature of everything they were
 // projected from (Q9: reprojected only when the stroke or its layer's patches
 // change). Per document: ids repeat across documents.
-type OnSurfaceCacheEntry = { signature: string; samples: V3[] };
+// `checked_in_version`: the document's OnSurfaceTrust version the signature was last
+// checked in (null = not while trusted).
+type OnSurfaceCacheEntry = { signature: string; samples: V3[]; checked_in_version: number | null };
 const on_surface_cache = new WeakMap<TabletDocument, Map<StrokeId, OnSurfaceCacheEntry>>();
+
+// Building the signature walks every patch of the layer (~1.3 ms on character-1, 12 calls a
+// frame). While `is_trusted` (the drawing of a frame, set_on_surface_samples_trusted) an
+// entry checked in the current `version` is used without building it again; the version
+// goes up with every patch geometry check pass (begin_patch_geometry_check_pass), which a
+// full or pose request runs after its pin pass, as the patch geometry cache trusts it.
+// Anything read outside a frame (picks, edits, the pin pass) still builds the signature.
+type OnSurfaceTrust = { version: number; is_trusted: boolean };
+const on_surface_trust_by_document = new WeakMap<TabletDocument, OnSurfaceTrust>();
+
+function on_surface_trust(tablet_document: TabletDocument): OnSurfaceTrust {
+  let trust = on_surface_trust_by_document.get(tablet_document);
+  if (trust === undefined) {
+    trust = { version: 0, is_trusted: false };
+    on_surface_trust_by_document.set(tablet_document, trust);
+  }
+  return trust;
+}
+
+// On while a frame is drawn (the document does not change then), off after it.
+export function set_on_surface_samples_trusted(tablet_document: TabletDocument, is_trusted: boolean): void {
+  on_surface_trust(tablet_document).is_trusted = is_trusted;
+}
 
 // The geometry the projection depends on: the stroke's control points, and the
 // strokes + pins + knots of the layer's patches (pins and knots decide where the
@@ -831,14 +856,20 @@ export function on_surface_stroke_samples(stroke: Stroke, tablet_document: Table
     cache = new Map();
     on_surface_cache.set(tablet_document, cache);
   }
-  const signature = on_surface_signature(stroke, tablet_document);
+  const trust = on_surface_trust(tablet_document);
   const cached = cache.get(stroke.id);
-  if (cached !== undefined && cached.signature === signature) return cached.samples;
+  if (trust.is_trusted && cached !== undefined && cached.checked_in_version === trust.version) return cached.samples;
+  const checked_in_version = trust.is_trusted ? trust.version : null;
+  const signature = on_surface_signature(stroke, tablet_document);
+  if (cached !== undefined && cached.signature === signature) {
+    cached.checked_in_version = checked_in_version;
+    return cached.samples;
+  }
   const points = stroke_control_points(stroke, tablet_document);
   const along: V3[] = [];
   for (let i = 0; i <= ON_SURFACE_STROKE_SAMPLES; i++) along.push(bezier_point(points, i / ON_SURFACE_STROKE_SAMPLES));
   const samples = project_onto_surface(tablet_document, along, stroke.layer, stroke.id);
-  cache.set(stroke.id, { signature, samples });
+  cache.set(stroke.id, { signature, samples, checked_in_version });
   return samples;
 }
 
@@ -992,6 +1023,7 @@ export function invalidate_patch_geometry_cache(cache: PatchGeometryCache): void
 // patches no longer in the document are dropped here (the map would otherwise keep them).
 export function begin_patch_geometry_check_pass(cache: PatchGeometryCache, tablet_document: TabletDocument): void {
   cache.pass++;
+  on_surface_trust(tablet_document).version++;
   if (cache.entry_by_patch.size <= tablet_document.patches.length) return;
   const live_patches = new Set(tablet_document.patches);
   for (const patch of [...cache.entry_by_patch.keys()]) if (!live_patches.has(patch)) cache.entry_by_patch.delete(patch);

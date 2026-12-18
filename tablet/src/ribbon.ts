@@ -604,19 +604,26 @@ function srgb_from_linear(value: number): number {
 
 // `color` mixed toward the paper (render.ts BACKGROUND_COLOR) by `fade`, per channel in
 // linear light: 0 = the line color, 1 = the paper. Fade outside 0..1 is clamped.
+// The sRGB -> linear conversions (pow) are done once: the paper's here, the line color's for
+// the last color seen (a ribbon calls this at every sample with the same color object).
+// Same numbers as converting at every call.
 function color_faded_toward_paper(color: Rgb, fade: number): Rgb {
   const amount = Math.max(0, Math.min(1, fade));
-  const faded = (channel: number, paper_channel: number): number => {
-    const linear = linear_from_srgb(channel);
-    const paper_linear = linear_from_srgb(paper_channel);
-    return srgb_from_linear(linear + (paper_linear - linear) * amount);
-  };
+  if (color !== linear_color_of) {
+    linear_color_of = color;
+    linear_color = { r: linear_from_srgb(color.r), g: linear_from_srgb(color.g), b: linear_from_srgb(color.b) };
+  }
+  const line = linear_color;
   return {
-    r: faded(color.r, BACKGROUND_COLOR.r),
-    g: faded(color.g, BACKGROUND_COLOR.g),
-    b: faded(color.b, BACKGROUND_COLOR.b),
+    r: srgb_from_linear(line.r + (PAPER_LINEAR.r - line.r) * amount),
+    g: srgb_from_linear(line.g + (PAPER_LINEAR.g - line.g) * amount),
+    b: srgb_from_linear(line.b + (PAPER_LINEAR.b - line.b) * amount),
   };
 }
+const PAPER_LINEAR: Rgb = { r: linear_from_srgb(BACKGROUND_COLOR.r), g: linear_from_srgb(BACKGROUND_COLOR.g), b: linear_from_srgb(BACKGROUND_COLOR.b) };
+// color_faded_toward_paper's last line color (by object) and its linear-light channels.
+let linear_color_of: Rgb | null = null;
+let linear_color: Rgb = { r: 0, g: 0, b: 0 };
 
 // `color` moved toward `toward` by `amount` (0 = color, 1 = toward), per channel.
 export function mixed_color(color: Rgb, toward: Rgb, amount: number): Rgb {
