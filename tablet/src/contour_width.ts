@@ -22,7 +22,8 @@ import { OrbitCamera } from "./camera";
 import { GridEdgePlace, PlacedContourChain, corner_index } from "./contour";
 import { Stroke, StrokeWidths, TabletDocument, stroke_fade_profile, stroke_width_at, stroke_width_profile } from "./document";
 import { PatchFill, Side, SurfaceGrid, side_piece_at } from "./patch";
-import { append_chain_ribbon_with_knot_values, length_fraction_at, stroke_length_fractions } from "./ribbon";
+import { append_chain_ribbon_with_knot_values, length_fraction_at, prepare_card_chain_ribbon, stroke_length_fractions } from "./ribbon";
+import { OutlineCardRibbons, add_outline_card_ribbon } from "./card_stroke_ribbons";
 import { Rgb, VertexSink } from "./vertex_sink";
 
 // A width (in stroke_width_profile units) and a fade.
@@ -306,4 +307,28 @@ export function append_contour_ribbons_with_blend(
     }
     append_chain_ribbon_with_knot_values(placed.chain, knot_widths, has_fade ? knot_fades : null, camera, color, out, has_outline_pull);
   }
+}
+
+// append_contour_ribbons_with_blend's chains as card ribbons into `outlines` (the outline pull
+// always full, as has_outline_pull), for the graphics card to widen. Returns each chain's sample count.
+export function add_contour_chains_to_card(
+  placed_chains: PlacedContourChain[], blend: ContourWidthBlend, has_fade: boolean, color: Rgb, outlines: OutlineCardRibbons,
+): number[] {
+  const sample_counts: number[] = [];
+  for (const placed of placed_chains) {
+    const knot_count = placed.knot_places.length;
+    if (knot_widths.length < knot_count) {
+      knot_widths = new Float64Array(2 * knot_count);
+      knot_fades = new Float64Array(2 * knot_count);
+    }
+    for (let knot = 0; knot < knot_count; knot++) {
+      const values = contour_knot_values_at(blend, placed.knot_places[knot]);
+      knot_widths[knot] = values.width;
+      knot_fades[knot] = values.fade;
+    }
+    const sample_count = prepare_card_chain_ribbon(placed.chain, knot_widths, has_fade ? knot_fades : null, color);
+    add_outline_card_ribbon(outlines, sample_count);
+    sample_counts.push(sample_count);
+  }
+  return sample_counts;
 }

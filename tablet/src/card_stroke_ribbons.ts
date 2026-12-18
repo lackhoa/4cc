@@ -294,3 +294,74 @@ function sides_are_same(a: CardRibbonSide[], b: CardRibbonSide[]): boolean {
   }
   return true;
 }
+
+// The patch outlines of one frame as card ribbons (ribbon.ts prepare_card_chain_ribbon),
+// uploaded whole every frame (render.ts set_outline_card_ribbons): the contour chains
+// depend on the eye, so a camera move changes all of them anyway. A patch side whose
+// outline did not change (camera, grid, width blend and colour the same) adds its vertices
+// as kept from an earlier frame (KeptOutlineCardRibbons) instead of preparing them again.
+export type OutlineCardRibbons = { geometry: Float32Array; colors: Float32Array; vertex_count: number; indices: Uint32Array; index_count: number };
+
+// One patch side's outline ribbons: the sample count of each chain, and their vertices.
+export type KeptOutlineCardRibbons = { sample_counts: number[]; geometry: Float32Array; colors: Float32Array };
+
+export function create_outline_card_ribbons(): OutlineCardRibbons {
+  return { geometry: new Float32Array(0), colors: new Float32Array(0), vertex_count: 0, indices: new Uint32Array(0), index_count: 0 };
+}
+
+export function begin_outline_card_frame(outlines: OutlineCardRibbons): void {
+  outlines.vertex_count = 0;
+  outlines.index_count = 0;
+}
+
+// Grows the arrays (doubling) until `vertex_count` vertices and `index_count` indices fit.
+function ensure_outline_room(outlines: OutlineCardRibbons, vertex_count: number, index_count: number): void {
+  if (outlines.colors.length < 3 * vertex_count) {
+    const capacity = Math.max(2 * vertex_count, 65536);
+    const geometry = new Float32Array(capacity * CARD_RIBBON_FLOATS_PER_VERTEX);
+    geometry.set(outlines.geometry.subarray(0, outlines.vertex_count * CARD_RIBBON_FLOATS_PER_VERTEX));
+    outlines.geometry = geometry;
+    const colors = new Float32Array(capacity * 3);
+    colors.set(outlines.colors.subarray(0, outlines.vertex_count * 3));
+    outlines.colors = colors;
+  }
+  if (outlines.indices.length < index_count) {
+    const indices = new Uint32Array(Math.max(2 * index_count, 65536));
+    indices.set(outlines.indices.subarray(0, outlines.index_count));
+    outlines.indices = indices;
+  }
+}
+
+// Adds the ribbon prepare_card_chain_ribbon just prepared (`sample_count` samples).
+export function add_outline_card_ribbon(outlines: OutlineCardRibbons, sample_count: number): void {
+  const vertex_count = outlines.vertex_count + card_ribbon_vertex_count(sample_count);
+  ensure_outline_room(outlines, vertex_count, outlines.index_count + card_ribbon_index_count(sample_count));
+  write_card_ribbon_vertices(sample_count, outlines.geometry, outlines.colors, outlines.vertex_count);
+  outlines.index_count = write_card_ribbon_indices(sample_count, outlines.vertex_count, outlines.indices, outlines.index_count);
+  outlines.vertex_count = vertex_count;
+}
+
+// A copy of the ribbons added since vertex `first_vertex`, of chains with `sample_counts`.
+export function kept_outline_card_ribbons_since(outlines: OutlineCardRibbons, first_vertex: number, sample_counts: number[]): KeptOutlineCardRibbons {
+  return {
+    sample_counts,
+    geometry: outlines.geometry.slice(first_vertex * CARD_RIBBON_FLOATS_PER_VERTEX, outlines.vertex_count * CARD_RIBBON_FLOATS_PER_VERTEX),
+    colors: outlines.colors.slice(first_vertex * 3, outlines.vertex_count * 3),
+  };
+}
+
+// Adds ribbons kept from an earlier frame.
+export function add_kept_outline_card_ribbons(outlines: OutlineCardRibbons, kept: KeptOutlineCardRibbons): void {
+  let index_count = outlines.index_count;
+  for (const sample_count of kept.sample_counts) index_count += card_ribbon_index_count(sample_count);
+  const first_vertex = outlines.vertex_count;
+  ensure_outline_room(outlines, first_vertex + kept.colors.length / 3, index_count);
+  outlines.geometry.set(kept.geometry, first_vertex * CARD_RIBBON_FLOATS_PER_VERTEX);
+  outlines.colors.set(kept.colors, first_vertex * 3);
+  let vertex = first_vertex;
+  for (const sample_count of kept.sample_counts) {
+    outlines.index_count = write_card_ribbon_indices(sample_count, vertex, outlines.indices, outlines.index_count);
+    vertex += card_ribbon_vertex_count(sample_count);
+  }
+  outlines.vertex_count = vertex;
+}
