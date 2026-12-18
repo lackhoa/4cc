@@ -33,7 +33,7 @@ import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_m
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
-  BorderContours, BorderPieceLook, BorderSurface, OutlinePullBorders, append_border_contour_ribbons, border_contours_of, outline_pull_borders_of,
+  BorderContours, BorderPieceLook, BorderSurface, KeptBorderPieces, OutlinePullBorders, append_border_contour_ribbons, border_contours_of, kept_border_pieces_new, outline_pull_borders_of,
   outline_pull_borders_of_stroke,
 } from "./boundary_contour";
 import { ContourWidthBlend, append_contour_ribbons_with_blend, cached_contour_width_blend, create_contour_width_blend_cache } from "./contour_width";
@@ -88,7 +88,12 @@ type KeptContourRibbons = { camera: ContourCameraKey; blend: ContourWidthBlend; 
 
 // One picture of the scene on the page: the main view or the reference angle. `canvas` is
 // the one the user sees it on; its height in CSS pixels sizes the markers and thin lines.
-type DrawnView = { camera: OrbitCamera; canvas: HTMLCanvasElement; kept_contour_ribbons: WeakMap<SurfaceGrid, KeptContourRibbons> };
+type DrawnView = {
+  camera: OrbitCamera; canvas: HTMLCanvasElement; kept_contour_ribbons: WeakMap<SurfaceGrid, KeptContourRibbons>;
+  // The border pieces of the last frames (boundary_contour.ts KeptBorderPieces) and the camera
+  // they were drawn at: a new camera starts a new set.
+  kept_border_pieces: KeptBorderPieces; kept_border_pieces_camera: ContourCameraKey | null;
+};
 
 // What a view was last drawn with.
 type DrawnFrame = { view_projection: Mat4; cross_section: CrossSection | null; eye: V3 };
@@ -833,14 +838,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // on a hover frame all of them, on a drag frame all but the dragged patches'. The chains
   // are found from the eye, so any camera move draws them all anew. Each view keeps its own
   // (DrawnView kept_contour_ribbons).
-  const main_view: DrawnView = { camera, canvas, kept_contour_ribbons: new WeakMap() };
+  const main_view: DrawnView = { camera, canvas, kept_contour_ribbons: new WeakMap(), kept_border_pieces: kept_border_pieces_new(), kept_border_pieces_camera: null };
   // The second view in the corner (reference_angle.ts, render_reference_angle).
   const reference_angle = create_reference_angle(canvas, camera, opening_page_view_settings.reference_angle, () => {
     reference_angle_is_stale = true;
     schedule_page_view_settings_save();
     request_camera_render();
   });
-  const reference_angle_view: DrawnView = { camera: reference_angle.camera, canvas: reference_angle.canvas, kept_contour_ribbons: new WeakMap() };
+  const reference_angle_view: DrawnView = {
+    camera: reference_angle.camera, canvas: reference_angle.canvas, kept_contour_ribbons: new WeakMap(), kept_border_pieces: kept_border_pieces_new(), kept_border_pieces_camera: null,
+  };
   // Something it shows changed since it was drawn: its camera or size, or anything but the
   // main camera and what is hot (render_now). Every render request but those of the main
   // camera and the hovering mouse sets it.
@@ -2019,7 +2026,20 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       border_contours = timed("contours.borders.build", () => build_border_contours());
     }
     const built_border_contours = border_contours;
-    timed("contours.borders", () => append_border_contour_ribbons(built_border_contours, tablet_document, line_camera, border_piece_look_of, vertices, pull_borders));
+    // Kept border pieces: a new set when the camera moved; none on the frame that keeps the
+    // tags (debug_what_is_drawn_at), which draws them anew.
+    let kept_border_pieces: KeptBorderPieces | null = null;
+    if (drawn_thing_tags === null) {
+      const kept_camera = drawn_view.kept_border_pieces_camera;
+      if (kept_camera === null || !contour_camera_keys_equal(kept_camera, camera_key)) {
+        drawn_view.kept_border_pieces = kept_border_pieces_new();
+        drawn_view.kept_border_pieces_camera = camera_key;
+      }
+      kept_border_pieces = drawn_view.kept_border_pieces;
+    }
+    timed("contours.borders", () => append_border_contour_ribbons(
+      built_border_contours, tablet_document, line_camera, border_piece_look_of, vertices, pull_borders, kept_border_pieces,
+    ));
     close_border_piece_tag();
   }
   // One patch side's contour chains (from `grid`, seen from `eye`) drawn into `vertices`, or
