@@ -36,7 +36,7 @@ import {
   BorderContours, BorderPieceLook, BorderSurface, KeptBorderPieces, OutlinePullBorders, append_border_contour_ribbons, border_contours_of, kept_border_pieces_new, outline_pull_borders_of,
   outline_pull_borders_of_stroke,
 } from "./boundary_contour";
-import { ContourWidthBlend, append_contour_ribbons_with_blend, cached_contour_width_blend, create_contour_width_blend_cache } from "./contour_width";
+import { ContourWidthBlend, add_contour_chains_to_card, append_contour_ribbons_with_blend, cached_contour_width_blend, create_contour_width_blend_cache } from "./contour_width";
 import { describe_selection } from "./selection_readout";
 import { LinkedSelection, ViewPose, empty_view_pose, encode_view_link, view_pose_has_any_field } from "./view_link";
 import { PageViewSettings, PageViewSettingsWriter, SavedPageViewSettings, create_page_view_settings_writer, default_page_view_settings, flush_page_view_settings_write, schedule_page_view_settings_write } from "./page_view_settings";
@@ -47,7 +47,7 @@ import { Mat4, V2, V3, mat4_transform_point, v3, v3_add, v3_cross, v3_dot, v3_le
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
 import { WORLD_PER_MM } from "./reference_skull_view";
 import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, mixed_color, polyline_length_fractions, ribbon_camera_basis, ribbon_milliseconds, stroke_length_fraction_at } from "./ribbon";
-import { add_card_ribbon, begin_card_ribbon_frame, create_card_stroke_ribbons, finish_card_ribbon_frame } from "./card_stroke_ribbons";
+import { add_card_ribbon, begin_card_ribbon_frame, begin_outline_card_frame, create_card_stroke_ribbons, create_outline_card_ribbons, finish_card_ribbon_frame } from "./card_stroke_ribbons";
 import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, push_vertex_floats, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
 import { fit_strokes, fit_vertex, search_grids_of_reference_meshes } from "./auto_fit";
@@ -58,7 +58,7 @@ import { SET_BONE_NAMES } from "./limb_bone_names";
 import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
-import { BACKGROUND_COLOR, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
+import { BACKGROUND_COLOR, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
 // The camera as the contour ribbons read it (the eye the chains are found from, the screen
 // plane they are widened in, the view rays they are pulled along, the pixel limit of their
@@ -1664,6 +1664,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The drawn strokes' ribbons the graphics card finishes (card_stroke_ribbons.ts): every
   // stroke side the card can draw, kept across frames; the stroke sink gets the rest.
   const card_stroke_ribbons = create_card_stroke_ribbons();
+  // PROTOTYPE (plan-character-1-draw-slow step 20): the patch outlines widened on the card.
+  const OUTLINES_ON_CARD = true;
+  const outline_card_ribbons = create_outline_card_ribbons();
   // What render_now last drew with, for debug_draw_without_lines.
   let last_frame_drawn: DrawnFrame | null = null; // the main view's
   // The run of vertices each drawn thing puts in the sinks, kept only while
@@ -1739,6 +1742,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // which tags each line's vertices in the stroke sink: there every stroke goes in it.
     const card_draws_strokes = drawn_thing_tags === null;
     if (card_draws_strokes) begin_card_ribbon_frame(card_stroke_ribbons);
+    begin_outline_card_frame(outline_card_ribbons);
     // The camera every line of this frame is drawn for: it carries the pixel limit, if any.
     let line_camera = drawn_view.camera;
     if (!is_picture_view && !style_mode_is_on()) line_camera = camera_with_pixel_limit(drawn_view.camera, EDIT_VIEW_PIXEL_LIMIT, drawn_view.canvas.clientHeight);
@@ -1951,6 +1955,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     timed("frame.contours", () => append_contour_ribbons(line_camera, pull_borders, vertices));
     timed("frame.upload", () => {
       if (card_draws_strokes) timed("frame.upload.card", () => finish_card_ribbon_frame(card_stroke_ribbons, renderer));
+      timed("frame.upload.outlines", () => set_outline_card_ribbons(
+        renderer, outline_card_ribbons.geometry, outline_card_ribbons.colors, outline_card_ribbons.vertex_count,
+        outline_card_ribbons.indices, outline_card_ribbons.index_count, OUTLINES_ON_CARD && card_draws_strokes,
+      ));
       timed("frame.upload.strokes", () => set_stroke_mesh(renderer, vertex_sink_view(vertices)));
       timed("frame.upload.eyeball", () => set_eyeball_stroke_meshes(renderer, vertex_sink_view(eyeball_stroke_sink), vertex_sink_view(eyeball_unpulled_stroke_sink)));
     });
@@ -2061,6 +2069,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function append_patch_side_contour_ribbons(
     grid: SurfaceGrid, blend: ContourWidthBlend, color: Rgb, eye: V3, line_camera: OrbitCamera, camera_key: ContourCameraKey, vertices: VertexSink,
   ): void {
+    // PROTOTYPE: the chains go to the card, built again every frame (nothing kept).
+    if (OUTLINES_ON_CARD && drawn_thing_tags === null) {
+      const card_chains = timed("contours.extract", () => extract_placed_contour_chains(grid, eye, cached_surface_partials(grid)));
+      timed("contours.ribbons", () => add_contour_chains_to_card(card_chains, blend, /* has_fade */ true, color, outline_card_ribbons));
+      return;
+    }
     const kept_contour_ribbons = drawn_view.kept_contour_ribbons;
     const kept = drawn_thing_tags === null ? kept_contour_ribbons.get(grid) : undefined;
     if (kept !== undefined && kept.blend === blend && kept.color === color && contour_camera_keys_equal(kept.camera, camera_key)) {

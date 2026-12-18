@@ -135,6 +135,11 @@ void main() {
   float outline_pull = max(0.0, max(
     border_outline_pull(a_border_normal_0, a_border_inward_0, toward_eye, half_width),
     border_outline_pull(a_border_normal_1, a_border_inward_1, toward_eye, half_width)));
+  // PROTOTYPE: a contour chain's samples (ribbon.ts prepare_card_chain_ribbon) flag the full
+  // pull with a first normal of length 2: ribbon.ts outline_line_largest_depth_pull.
+  if (length(a_border_normal_0) > 1.5) {
+    outline_pull = ${glsl_float(OUTLINE_LINE_DEPTH_PULL)} * sqrt(half_width / ${glsl_float(DEFAULT_LINE_HALF_WIDTH)});
+  }
   float depth_pull = max(0.0, half_width - ${glsl_float(DEFAULT_LINE_HALF_WIDTH)}) * ${glsl_float(Math.tan(CARD_STEEPEST_PUSHED_TILT_RADIANS))} + outline_pull;
   if (depth_pull != 0.0) {
     if (u_is_orthographic > 0.5) {
@@ -294,6 +299,8 @@ export type LineRenderer = {
   overlay_triangle_vertex_count: number;
   // The drawn strokes' ribbons finished on the card, drawn right before stroke_buffer.
   card: CardRibbons;
+  // PROTOTYPE: the patch outlines on the card (sketchpad outlines_on_card), uploaded whole every frame.
+  outline_card: CardRibbons;
   // Whether render_frame leaves out every line (the stroke ribbons, the card ribbons, the
   // eyeball lines and the preview): the debug picture without lines (sketchpad
   // debug_draw_without_lines).
@@ -395,6 +402,7 @@ export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
     overlay_triangle_buffer: gl.createBuffer()!,
     overlay_triangle_vertex_count: 0,
     card: create_card_ribbons(gl),
+    outline_card: create_card_ribbons(gl),
     lines_are_hidden: false,
     only_reference_is_drawn: false,
   };
@@ -800,6 +808,29 @@ export function set_card_ribbon_indices(renderer: LineRenderer, indices: Uint32A
 export function set_card_ribbon_camera(renderer: LineRenderer, camera: CardRibbonCamera, is_drawn: boolean): void {
   renderer.card.camera = camera;
   renderer.card.is_drawn = is_drawn;
+  renderer.outline_card.camera = camera;
+}
+
+// PROTOTYPE: the patch outlines' card ribbons for the next render_frame, uploaded whole
+// (`vertex_count` vertices, `index_count` indices); drawn when `is_drawn`.
+export function set_outline_card_ribbons(
+  renderer: LineRenderer, geometry: Float32Array, colors: Float32Array, vertex_count: number, indices: Uint32Array, index_count: number, is_drawn: boolean,
+): void {
+  const gl = renderer.gl;
+  const card = renderer.outline_card;
+  card.is_drawn = is_drawn;
+  card.index_count = is_drawn ? index_count : 0;
+  if (!is_drawn || index_count === 0) return;
+  const all: VertexRange[] = [{ first: 0, count: vertex_count }];
+  card.geometry_capacity_bytes = upload_vertex_ranges_into_growing_buffer(gl, card.geometry_buffer, card.geometry_capacity_bytes, geometry, CARD_RIBBON_FLOATS_PER_VERTEX, vertex_count, all);
+  card.color_capacity_bytes = upload_vertex_ranges_into_growing_buffer(gl, card.color_buffer, card.color_capacity_bytes, colors, 3, vertex_count, all);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, card.index_buffer);
+  const used_bytes = index_count * Uint32Array.BYTES_PER_ELEMENT;
+  if (used_bytes > card.index_capacity_bytes) {
+    card.index_capacity_bytes = Math.max(used_bytes, 2 * card.index_capacity_bytes);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, card.index_capacity_bytes, gl.DYNAMIC_DRAW);
+  }
+  gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, indices.subarray(0, index_count));
 }
 
 // Whether render_frame leaves out every line (LineRenderer lines_are_hidden).
@@ -814,9 +845,8 @@ export function set_only_reference_drawn(renderer: LineRenderer, only_reference_
 
 // The card ribbons, with their program; leaves `program` in use and none of the card's
 // attribute arrays enabled.
-function draw_card_ribbons(renderer: LineRenderer, view_projection: Mat4, cross_section: CrossSection | null): void {
+function draw_card_ribbons(renderer: LineRenderer, view_projection: Mat4, cross_section: CrossSection | null, card: CardRibbons = renderer.card): void {
   const gl = renderer.gl;
-  const card = renderer.card;
   const { right, up, forward, eye } = card.camera;
   gl.useProgram(card.program);
   gl.uniformMatrix4fv(card.u_view_projection, false, view_projection);
@@ -1021,6 +1051,9 @@ export function render_frame(renderer: LineRenderer, view_projection: Mat4, cros
   // the rest of it (the strokes the card cannot draw, the sphere outlines, the contours).
   if (lines_are_drawn && renderer.card.is_drawn && renderer.card.index_count > 0) {
     draw_card_ribbons(renderer, view_projection, cross_section);
+  }
+  if (lines_are_drawn && renderer.outline_card.is_drawn && renderer.outline_card.index_count > 0) {
+    draw_card_ribbons(renderer, view_projection, cross_section, renderer.outline_card);
   }
   if (lines_are_drawn && renderer.stroke_vertex_count > 0) {
     bind_interleaved_buffer(renderer, renderer.stroke_buffer);

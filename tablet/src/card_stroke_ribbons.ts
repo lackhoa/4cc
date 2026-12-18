@@ -294,3 +294,42 @@ function sides_are_same(a: CardRibbonSide[], b: CardRibbonSide[]): boolean {
   }
   return true;
 }
+
+// PROTOTYPE (plan-character-1-draw-slow step 20): the patch outlines of one frame as card
+// ribbons, built from zero every frame (ribbon.ts prepare_card_chain_ribbon) and uploaded
+// whole (render.ts set_outline_card_ribbons).
+export type OutlineCardRibbons = { geometry: Float32Array; colors: Float32Array; vertex_count: number; indices: Uint32Array; index_count: number };
+
+export function create_outline_card_ribbons(): OutlineCardRibbons {
+  return { geometry: new Float32Array(0), colors: new Float32Array(0), vertex_count: 0, indices: new Uint32Array(0), index_count: 0 };
+}
+
+export function begin_outline_card_frame(outlines: OutlineCardRibbons): void {
+  outlines.vertex_count = 0;
+  outlines.index_count = 0;
+}
+
+// Adds the ribbon prepare_card_chain_ribbon just prepared (`sample_count` samples).
+export function add_outline_card_ribbon(outlines: OutlineCardRibbons, sample_count: number): void {
+  const vertex_count = card_ribbon_vertex_count(sample_count);
+  const needed_vertices = outlines.vertex_count + vertex_count;
+  if (outlines.colors.length < 3 * needed_vertices) {
+    const capacity = Math.max(2 * needed_vertices, 65536);
+    const geometry = new Float32Array(capacity * CARD_RIBBON_FLOATS_PER_VERTEX);
+    geometry.set(outlines.geometry.subarray(0, outlines.vertex_count * CARD_RIBBON_FLOATS_PER_VERTEX));
+    outlines.geometry = geometry;
+    const colors = new Float32Array(capacity * 3);
+    colors.set(outlines.colors.subarray(0, outlines.vertex_count * 3));
+    outlines.colors = colors;
+  }
+  write_card_ribbon_vertices(sample_count, outlines.geometry, outlines.colors, outlines.vertex_count);
+  const index_count = card_ribbon_index_count(sample_count);
+  const needed_indices = outlines.index_count + index_count;
+  if (outlines.indices.length < needed_indices) {
+    const indices = new Uint32Array(Math.max(2 * needed_indices, 65536));
+    indices.set(outlines.indices.subarray(0, outlines.index_count));
+    outlines.indices = indices;
+  }
+  outlines.index_count = write_card_ribbon_indices(sample_count, outlines.vertex_count, outlines.indices, outlines.index_count);
+  outlines.vertex_count = needed_vertices;
+}

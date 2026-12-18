@@ -1009,6 +1009,55 @@ export function write_card_ribbon_vertices(sample_count: number, geometry: Float
   write_cap(first_vertex + 2 * sample_count + CARD_RIBBON_CAP_VERTICES, sample_count - 1);
 }
 
+// PROTOTYPE (plan-character-1-draw-slow step 20): a contour chain (append_chain_ribbon_with_knot_values)
+// as one card ribbon. Each cubic is sampled as there (CHAIN_CUBIC_PIECES pieces), width and
+// fade linear in length along the cubic between its knots; the samples of the cubics are
+// joined into one polyline (a join sample takes the later cubic's tangent), caps only at the
+// chain's ends. Every sample's first border slot holds CARD_FULL_OUTLINE_PULL_FLAG as its
+// normal: the shader pulls it by the largest outline pull for its width. Returns the sample count.
+export const CARD_FULL_OUTLINE_PULL_FLAG = 2; // a normal of this length, inward 0
+let chain_centers = new Float64Array(0);
+let chain_tangents = new Float64Array(0);
+let chain_radii = new Float64Array(0);
+let chain_colors: Rgb[] = [];
+const chain_piece_fractions = new Float64Array(CHAIN_CUBIC_PIECES + 1);
+export function prepare_card_chain_ribbon(
+  chain: StrokeControlPoints[], knot_widths: Float64Array, knot_fades: Float64Array | null, color: Rgb,
+): number {
+  const sample_count = CHAIN_CUBIC_PIECES * chain.length + 1;
+  if (chain_radii.length < sample_count) {
+    chain_centers = new Float64Array(3 * 2 * sample_count);
+    chain_tangents = new Float64Array(3 * 2 * sample_count);
+    chain_radii = new Float64Array(2 * sample_count);
+  }
+  chain_colors.length = sample_count;
+  for (let index = 0; index < chain.length; index++) {
+    const widths = linear_profile(knot_widths[index], knot_widths[index + 1], chain_cubic_widths);
+    const fades = knot_fades === null ? null : linear_profile(knot_fades[index], knot_fades[index + 1], chain_cubic_fades);
+    fill_cubic_ribbon_samples(chain[index], CHAIN_CUBIC_PIECES);
+    polyline_length_fractions(ribbon_samples.centers, CHAIN_CUBIC_PIECES + 1, chain_piece_fractions);
+    for (let i = 0; i <= CHAIN_CUBIC_PIECES; i++) {
+      const sample = CHAIN_CUBIC_PIECES * index + i;
+      for (let c = 0; c < 3; c++) {
+        chain_centers[3 * sample + c] = ribbon_samples.centers[3 * i + c];
+        chain_tangents[3 * sample + c] = ribbon_samples.tangents[3 * i + c];
+      }
+      chain_radii[sample] = sample_radius_at(widths, chain_piece_fractions[i]);
+      chain_colors[sample] = sample_color_at(color, fades, null, chain_piece_fractions[i]);
+    }
+  }
+  ensure_ribbon_sample_room(sample_count);
+  ribbon_samples.centers.set(chain_centers.subarray(0, 3 * sample_count));
+  ribbon_samples.tangents.set(chain_tangents.subarray(0, 3 * sample_count));
+  ribbon_samples.radii.set(chain_radii.subarray(0, sample_count));
+  for (let i = 0; i < sample_count; i++) ribbon_samples.colors[i] = chain_colors[i];
+  const slot_floats = 6 * CARD_RIBBON_BORDER_SLOTS;
+  if (card_border_slots.length < slot_floats * sample_count) card_border_slots = new Float64Array(slot_floats * sample_count);
+  card_border_slots.fill(0, 0, slot_floats * sample_count);
+  for (let i = 0; i < sample_count; i++) card_border_slots[slot_floats * i] = CARD_FULL_OUTLINE_PULL_FLAG;
+  return sample_count;
+}
+
 // Writes the triangles of a card ribbon of `sample_count` samples whose vertices start at
 // first_vertex into `indices` from `at`, in append_polyline_ribbon's order: the band's
 // pieces, then the start cap's fan, then the end cap's. Returns the index after the last.
