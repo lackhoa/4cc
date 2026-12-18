@@ -210,8 +210,8 @@ const SIDE_LIGHT_TOWARD_SCREEN_RIGHT = -1;
 const SIDE_LIGHT_TOWARD_SCREEN_UP = 1;
 const SIDE_LIGHT_TOWARD_CAMERA = 1;
 // Shading levels (plan-shading-levels Q1, Q2, Q4): facing = dot(unit normal, unit side
-// light); the lit amount 0..1 is 1 - angle to the light / 90 degrees (equal steps of angle,
-// Q2 B), 0 where the surface is turned away; it is rounded up to one of the N levels, so only
+// light), clamped to 0..1, is the lit amount itself (equal steps of facing, Q2 A since Khoa
+// tried both, 2026-12-18), 0 where the surface is turned away; it is rounded up to one of the N levels, so only
 // the side with no light at all is the darkest level, and each level is a tone from the
 // darkest level color (the brush color, set_surface_shading_levels) to the fill color.
 // With 2 levels the edge is where the surface turns exactly side-on to the light (half a
@@ -219,10 +219,6 @@ const SIDE_LIGHT_TOWARD_CAMERA = 1;
 // The fewest and the most levels the "levels" box allows (sketchpad.ts).
 export const SHADING_LEVEL_COUNT_LOWEST = 2;
 export const SHADING_LEVEL_COUNT_HIGHEST = 8;
-// The shader gives the shadow side (facing 0) a lit amount of exactly 0 with a test, not
-// through acos: the GPU's acos(0) is off by about 4e-5, and rounding up turned that into a
-// whole level from 4 levels on (Khoa saw the darkest tone vanish, 2026-12-18). Which band a
-// pixel exactly on a band edge gets does not show, so the rounding needs no tolerance.
 
 // GLSL: the clip position of `world` whose depth is that of `world` moved
 // `distance_toward_camera` world units against u_camera_forward (negative = away from the
@@ -298,9 +294,8 @@ void main() {${CROSS_SECTION_SHADER_DISCARD}
     vec3 normal = normalize(v_normal);
     if (dot(normal, u_camera_forward) > 0.0) normal = -normal;
     float facing = clamp(dot(normal, u_side_light), 0.0, 1.0);
-    float lit_amount = facing > 0.0 ? 1.0 - acos(facing) / ${(Math.PI / 2).toFixed(8)} : 0.0;
     float steps = u_shading_level_count - 1.0;
-    float banded = ceil(lit_amount * steps) / steps;
+    float banded = ceil(facing * steps) / steps;
     color = mix(u_darkest_level_color, color, clamp(banded, 0.0, 1.0));
   }
   gl_FragColor = vec4(color, 1.0);
