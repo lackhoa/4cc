@@ -33,7 +33,8 @@ import { SurfacePartials, corner_index } from "./contour";
 import { Stroke, StrokeId, StrokeWidths, TabletDocument, stroke_control_points_of_side } from "./document";
 import { V3 } from "./math";
 import { PatchFill, Side, SurfaceGrid, on_surface_stroke_samples } from "./patch";
-import { OutlinePullBorder, append_stroke_part_ribbon, append_stroke_ribbon, stroke_length_fractions } from "./ribbon";
+import { CARD_CUT_BORDER_NORMAL_LENGTH } from "./render";
+import { OutlinePullBorder, append_stroke_part_ribbon, append_stroke_ribbon, border_normal_and_inward_at, stroke_length_fractions } from "./ribbon";
 import { Rgb, VertexSink, push_vertex_floats } from "./vertex_sink";
 
 // One side of one patch whose border is followed: its fill (which strokes its sides run
@@ -47,7 +48,7 @@ export type BorderSurface = { fill: PatchFill; grid: SurfaceGrid; partials: Surf
 // knot_inner_corner_to[k] are the grid corners one step into the patch from those two
 // (the outline pull reads which way the patch runs). knot_values holds g at each knot,
 // written by each frame.
-type BorderUse = {
+export type BorderUse = {
   is_mirrored_side: boolean;
   partials: SurfacePartials;
   sign: number;
@@ -316,7 +317,7 @@ type KeptBorderPieceSide = {
   float_count: number;
 };
 
-function border_uses_match(a: BorderUse[], b: BorderUse[]): boolean {
+export function border_uses_match(a: BorderUse[], b: BorderUse[]): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -376,7 +377,7 @@ function stroke_widths_equal(a: StrokeWidths | null, b: StrokeWidths | null): bo
 // every side anew) as KeptBorderPieces.
 export function append_border_contour_ribbons(
   border_contours: BorderContours, tablet_document: TabletDocument, camera: OrbitCamera, look_of: BorderPieceLookOf, out: VertexSink,
-  outline_pull_borders: OutlinePullBorders | null = null, kept: KeptBorderPieces | null = null,
+  outline_pull_borders: OutlinePullBorders | null = null, kept: KeptBorderPieces | null = null, card_side: CardBorderSide | null = null,
 ): void {
   const eye = camera_eye(camera);
   for (const bordered of border_contours.bordered_strokes) {
@@ -396,13 +397,64 @@ export function append_border_contour_ribbons(
       if (stored_look !== null) append_side(bordered, bordered.uses, eye, stored_look, false, tablet_document, camera, stored_pull_borders, out, kept_sides);
       continue;
     }
-    if (stored_look !== null) append_side(bordered, bordered.stored_uses, eye, stored_look, false, tablet_document, camera, stored_pull_borders, out, kept_sides);
+    if (stored_look !== null && !side_is_on_card(card_side, bordered, bordered.stored_uses, stored_look, false)) {
+      append_side(bordered, bordered.stored_uses, eye, stored_look, false, tablet_document, camera, stored_pull_borders, out, kept_sides);
+    }
     if (stroke.is_one_sided === true) continue;
     if (bordered.mirrored_uses.length === 0) continue;
     const mirrored_look = look_of(stroke, true);
     const mirrored_pull_borders = outline_pull_borders_of_stroke(outline_pull_borders, stroke.id, true);
-    if (mirrored_look !== null) append_side(bordered, bordered.mirrored_uses, eye, mirrored_look, true, tablet_document, camera, mirrored_pull_borders, out, kept_sides);
+    if (mirrored_look !== null && !side_is_on_card(card_side, bordered, bordered.mirrored_uses, mirrored_look, true)) {
+      append_side(bordered, bordered.mirrored_uses, eye, mirrored_look, true, tablet_document, camera, mirrored_pull_borders, out, kept_sides);
+    }
   }
+}
+
+// PROTOTYPE (plan-character-1-draw-slow step 27): sends a whole border line side to the
+// graphics card, which leaves out the parts that are not a contour (render.ts
+// CARD_RIBBON_FRAGMENT_SHADER); true when the card took it (or there is nothing to draw),
+// false when JS draws it. Midline sides always stay in JS.
+export type CardBorderSide = (stroke: Stroke, is_mirrored_side: boolean, look: BorderPieceLook, uses: BorderUse[]) => boolean;
+
+function side_is_on_card(card_side: CardBorderSide | null, bordered: BorderedStroke, uses: BorderUse[], look: BorderPieceLook, is_mirrored_side: boolean): boolean {
+  if (card_side === null) return false;
+  if (uses.length === 0) return true;
+  return card_side(bordered.stroke, is_mirrored_side, look, uses);
+}
+
+// PROTOTYPE (step 27): ribbon.ts CardCutSlots for a border line side cut by `uses`: per use
+// bordering t (at most 2), the patch's normal with the use's sign baked in, made length
+// CARD_CUT_BORDER_NORMAL_LENGTH (the card's flag), and the direction into the patch. With no
+// use there, two opposite normals: g0 * g1 < 0 for every eye, so the card leaves it out.
+const card_cut_borders = new WeakMap<BorderUse, OutlinePullBorder>();
+export function fill_card_cut_slots(uses: BorderUse[], t: number, out: Float64Array, at: number): boolean {
+  let filled = 0;
+  for (const use of uses) {
+    if (t < use.t_low || t > use.t_high) continue;
+    if (filled === 2) return false;
+    let border = card_cut_borders.get(use);
+    if (border === undefined) {
+      border = outline_pull_border_of_use(use);
+      card_cut_borders.set(use, border);
+    }
+    const slot = at + 6 * filled;
+    border_normal_and_inward_at(border, t, out, slot);
+    const length = Math.hypot(out[slot], out[slot + 1], out[slot + 2]);
+    if (length === 0) {
+      out[slot] = 1;
+    } else {
+      out[slot] /= length;
+      out[slot + 1] /= length;
+      out[slot + 2] /= length;
+    }
+    for (let axis = 0; axis < 3; axis++) out[slot + axis] *= CARD_CUT_BORDER_NORMAL_LENGTH * use.sign;
+    filled++;
+  }
+  if (filled === 0) {
+    out[at] = CARD_CUT_BORDER_NORMAL_LENGTH;
+    out[at + 6] = -CARD_CUT_BORDER_NORMAL_LENGTH;
+  }
+  return true;
 }
 
 // append_drawn_parts for one line side, through its kept border pieces when `kept_sides` is

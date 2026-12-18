@@ -38,6 +38,24 @@ void main() {${CROSS_SECTION_SHADER_DISCARD}
   gl_FragColor = vec4(v_color, 1.0);
 }`;
 
+// PROTOTYPE (plan-character-1-draw-slow step 27): the card ribbons' fragment shader also
+// leaves out the parts of a border line side that are not a contour: v_cut is (g0, g1, is_cut),
+// g of the two patch sides along the line there, linear along the band; drawn where they
+// have the same sign (boundary_contour.ts part_is_drawn with two uses).
+const CARD_RIBBON_FRAGMENT_SHADER = `
+precision mediump float;
+varying vec3 v_color;
+varying vec3 v_world_position;
+varying vec3 v_cut;
+${CROSS_SECTION_SHADER_UNIFORMS}
+void main() {${CROSS_SECTION_SHADER_DISCARD}
+  if (v_cut.z > 0.5 && v_cut.x * v_cut.y < 0.0) discard;
+  gl_FragColor = vec4(v_color, 1.0);
+}`;
+// A border slot normal of this length marks a cut border side (sign baked in), as
+// ribbon.ts writes it; the outline chains' full-pull flag is length 2.
+export const CARD_CUT_BORDER_NORMAL_LENGTH = 3;
+
 // The drawn strokes' ribbons finished on the graphics card (ribbon.ts "Ribbons finished on
 // the graphics card" has the vertex layout and the camera-free half; card_stroke_ribbons.ts
 // keeps the buffers' contents per stroke side). Per vertex: the sample's center and tangent,
@@ -90,6 +108,7 @@ uniform float u_is_orthographic;
 uniform float u_line_half_width_limit_per_depth;
 varying vec3 v_color;
 varying vec3 v_world_position;
+varying vec3 v_cut;
 // ribbon.ts outline_line_depth_pull.
 float outline_line_depth_pull(float half_width, float tilt_cosine) {
   if (tilt_cosine >= ${glsl_float(Math.cos(CARD_STEEPEST_PUSHED_TILT_RADIANS))}) return 0.0;
@@ -137,7 +156,7 @@ void main() {
     border_outline_pull(a_border_normal_1, a_border_inward_1, toward_eye, half_width)));
   // A contour chain's samples (ribbon.ts prepare_card_chain_ribbon) flag the full
   // pull with a first normal of length 2: ribbon.ts outline_line_largest_depth_pull.
-  if (length(a_border_normal_0) > 1.5) {
+  if (length(a_border_normal_0) > 1.5 && length(a_border_normal_0) < 2.5) {
     outline_pull = ${glsl_float(OUTLINE_LINE_DEPTH_PULL)} * sqrt(half_width / ${glsl_float(DEFAULT_LINE_HALF_WIDTH)});
   }
   float depth_pull = max(0.0, half_width - ${glsl_float(DEFAULT_LINE_HALF_WIDTH)}) * ${glsl_float(Math.tan(CARD_STEEPEST_PUSHED_TILT_RADIANS))} + outline_pull;
@@ -153,6 +172,13 @@ void main() {
   gl_Position = u_view_projection * vec4(position, 1.0);
   v_color = a_color;
   v_world_position = position;
+  // PROTOTYPE: a cut border side (normals of length 3, sign baked in): g of each patch side at the sample.
+  v_cut = vec3(0.0);
+  if (length(a_border_normal_0) > 2.5) {
+    float g0 = dot(a_border_normal_0, toward_eye);
+    float g1 = length(a_border_normal_1) > 2.5 ? dot(a_border_normal_1, toward_eye) : g0;
+    v_cut = vec3(g0, g1, 1.0);
+  }
 }`;
 
 // Desktop app background: tweaks->background_rgb = gray 0.12 linear -> 0.384 sRGB.
@@ -410,7 +436,7 @@ export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
 
 function create_card_ribbons(gl: WebGLRenderingContext): CardRibbons {
   const attribute_locations = [...CARD_RIBBON_GEOMETRY_ATTRIBUTES.map((attribute) => attribute.name), "a_color"];
-  const program = link_program(gl, CARD_RIBBON_VERTEX_SHADER, FRAGMENT_SHADER, attribute_locations);
+  const program = link_program(gl, CARD_RIBBON_VERTEX_SHADER, CARD_RIBBON_FRAGMENT_SHADER, attribute_locations);
   const uniform = (name: string): WebGLUniformLocation => gl.getUniformLocation(program, name)!;
   return {
     program,

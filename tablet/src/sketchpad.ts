@@ -33,7 +33,7 @@ import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_m
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
-  BorderContours, BorderPieceLook, BorderSurface, KeptBorderPieces, OutlinePullBorders, append_border_contour_ribbons, border_contours_of, kept_border_pieces_new, outline_pull_borders_of,
+  BorderContours, BorderPieceLook, CardBorderSide, BorderSurface, KeptBorderPieces, OutlinePullBorders, append_border_contour_ribbons, border_contours_of, kept_border_pieces_new, outline_pull_borders_of,
   outline_pull_borders_of_stroke,
 } from "./boundary_contour";
 import { ContourWidthBlend, add_contour_chains_to_card, append_contour_ribbons_with_blend, cached_contour_width_blend, create_contour_width_blend_cache } from "./contour_width";
@@ -1667,6 +1667,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The drawn strokes' ribbons the graphics card finishes (card_stroke_ribbons.ts): every
   // stroke side the card can draw, kept across frames; the stroke sink gets the rest.
   const card_stroke_ribbons = create_card_stroke_ribbons();
+  let border_pieces_on_card = true;
   // The patch outlines of the frame, widened on the graphics card (card_stroke_ribbons.ts OutlineCardRibbons).
   const outline_card_ribbons = create_outline_card_ribbons();
   // What render_now last drew with, for debug_draw_without_lines.
@@ -2059,8 +2060,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         kept_border_pieces = drawn_view.kept_border_pieces;
       }
     }
+    // PROTOTYPE (step 27): border line sides go whole to the graphics card, which cuts them.
+    let card_border_side: CardBorderSide | null = null;
+    if (drawn_thing_tags === null && border_pieces_on_card) {
+      card_border_side = (stroke, is_mirrored_side, look, uses) => {
+        const profiles = look.profiles();
+        return add_card_ribbon(card_stroke_ribbons, stroke, tablet_document, is_mirrored_side, look.color, profiles.widths, profiles.fades, null, null, uses);
+      };
+    }
     timed("contours.borders", () => append_border_contour_ribbons(
-      built_border_contours, tablet_document, line_camera, border_piece_look_of, vertices, pull_borders, kept_border_pieces,
+      built_border_contours, tablet_document, line_camera, border_piece_look_of, vertices, pull_borders, kept_border_pieces, card_border_side,
     ));
     close_border_piece_tag();
   }
@@ -6901,6 +6910,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     debug_what_is_drawn_at,
     // The last frame's card ribbon work (card_stroke_ribbons.ts CardRibbonFrameStats).
     debug_card_ribbon_stats: () => ({ ...card_stroke_ribbons.frame_stats }),
+    // PROTOTYPE (step 27): whether border line sides go to the card (render.ts CARD_RIBBON_FRAGMENT_SHADER cuts them).
+    debug_set_border_pieces_on_card: (is_on: boolean) => {
+      border_pieces_on_card = is_on;
+    },
     // The last frame's patch contour sides taken as kept and drawn anew, and a way to drop
     // what is kept (so a check can compare a frame drawn from it with one drawn fresh).
     debug_kept_contour_ribbon_stats: () => ({ ...kept_contour_ribbon_stats }),

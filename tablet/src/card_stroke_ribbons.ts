@@ -6,11 +6,12 @@
 // the index buffer, built again only when that list changes. So a camera move uploads
 // nothing, and a hover or a drag uploads only the sides it changed.
 
+import { BorderUse, border_uses_match, fill_card_cut_slots } from "./boundary_contour";
 import { Stroke, StrokeId, StrokeWidths, TabletDocument } from "./document";
 import { V3 } from "./math";
 import { CARD_RIBBON_FLOATS_PER_VERTEX, LineRenderer, VertexRange, set_card_ribbon_indices, set_card_ribbon_vertices } from "./render";
 import {
-  CardRibbonShape, OutlinePullBorder, RibbonTint, card_ribbon_index_count, card_ribbon_shape, card_ribbon_vertex_count,
+  CardCutSlots, CardRibbonShape, OutlinePullBorder, RibbonTint, card_ribbon_index_count, card_ribbon_shape, card_ribbon_vertex_count,
   prepare_card_ribbon, write_card_ribbon_indices, write_card_ribbon_vertices,
 } from "./ribbon";
 import { Rgb } from "./vertex_sink";
@@ -23,6 +24,8 @@ type CardRibbonSide = {
   samples: V3[] | null;
   widths: Float64Array;
   borders: OutlinePullBorder[];
+  // PROTOTYPE (step 27): the uses a border line side is cut by (null: a stroke side).
+  cut_uses: BorderUse[] | null;
   // The look: color, fades (has_fades false: none), tint (tint_width_index -1: none).
   color: Rgb;
   has_fades: boolean;
@@ -43,6 +46,9 @@ type CardRibbonSide = {
 export type CardStrokeRibbons = {
   stored_sides: Map<StrokeId, CardRibbonSide>;
   mirrored_sides: Map<StrokeId, CardRibbonSide>;
+  // PROTOTYPE (step 27): the border line sides (boundary_contour.ts CardBorderSide), cut on the card.
+  border_stored_sides: Map<StrokeId, CardRibbonSide>;
+  border_mirrored_sides: Map<StrokeId, CardRibbonSide>;
   // Every side's vertices, CARD_RIBBON_FLOATS_PER_VERTEX floats each, and their colors, 3
   // each; the first vertex_count vertices are in use, wasted_vertex_count of them by sides
   // that moved to a place of a different size.
@@ -83,6 +89,8 @@ export function create_card_stroke_ribbons(): CardStrokeRibbons {
   return {
     stored_sides: new Map(),
     mirrored_sides: new Map(),
+    border_stored_sides: new Map(),
+    border_mirrored_sides: new Map(),
     geometry: new Float32Array(0),
     colors: new Float32Array(0),
     vertex_count: 0,
@@ -106,6 +114,8 @@ export function begin_card_ribbon_frame(card: CardStrokeRibbons): void {
   if (!is_mostly_wasted) return;
   card.stored_sides.clear();
   card.mirrored_sides.clear();
+  card.border_stored_sides.clear();
+  card.border_mirrored_sides.clear();
   card.vertex_count = 0;
   card.wasted_vertex_count = 0;
   card.indexed_side_moved = true;
@@ -117,8 +127,10 @@ export function begin_card_ribbon_frame(card: CardStrokeRibbons): void {
 export function add_card_ribbon(
   card: CardStrokeRibbons, stroke: Stroke, tablet_document: TabletDocument, is_mirrored_side: boolean, color: Rgb,
   widths: StrokeWidths, fades: StrokeWidths | null, tint: RibbonTint | null, outline_pull_borders: OutlinePullBorder[] | null,
+  cut_uses: BorderUse[] | null = null,
 ): boolean {
-  const sides = is_mirrored_side ? card.mirrored_sides : card.stored_sides;
+  let sides = is_mirrored_side ? card.mirrored_sides : card.stored_sides;
+  if (cut_uses !== null) sides = is_mirrored_side ? card.border_mirrored_sides : card.border_stored_sides;
   const shape = card_ribbon_shape(stroke, tablet_document, is_mirrored_side);
   const borders = outline_pull_borders ?? NO_BORDERS;
   let side = sides.get(stroke.id);
@@ -126,11 +138,15 @@ export function add_card_ribbon(
     side = new_side();
     sides.set(stroke.id, side);
   }
-  const is_geometry_same = side.is_built && shape_is_same(side, shape) && values_are_same(side.widths, widths) && borders_are_same(side.borders, borders);
+  const is_cut_same = cut_uses === null ? side.cut_uses === null : side.cut_uses !== null && border_uses_match(side.cut_uses, cut_uses);
+  const is_geometry_same = side.is_built && is_cut_same && shape_is_same(side, shape) && values_are_same(side.widths, widths) && borders_are_same(side.borders, borders);
   const is_look_same = is_geometry_same && look_is_same(side, color, fades, tint);
   if (!is_look_same) {
-    const sample_count = prepare_card_ribbon(shape, is_mirrored_side, color, widths, fades, tint, outline_pull_borders);
+    let cut_slots: CardCutSlots | null = null;
+    if (cut_uses !== null) cut_slots = (t, out, at) => fill_card_cut_slots(cut_uses, t, out, at);
+    const sample_count = prepare_card_ribbon(shape, is_mirrored_side, color, widths, fades, tint, outline_pull_borders, cut_slots);
     remember_build(side, shape, widths, borders, color, fades, tint);
+    side.cut_uses = cut_uses;
     side.is_built = true;
     side.is_drawn_by_card = sample_count !== null;
     if (sample_count !== null) {
@@ -155,6 +171,7 @@ function new_side(): CardRibbonSide {
     samples: null,
     widths: new Float64Array(4),
     borders: [],
+    cut_uses: null,
     color: { r: 0, g: 0, b: 0 },
     has_fades: false,
     fades: new Float64Array(4),

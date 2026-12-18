@@ -291,7 +291,7 @@ function outline_pull_of_border_at(
 // The piece's normal and inward direction at stroke parameter t inside its range, linear
 // between the two knots around t, written to out[at .. at + 6) as normal x, y, z, inward x, y, z.
 const border_normal_and_inward = new Float64Array(6);
-function border_normal_and_inward_at(border: OutlinePullBorder, t: number, out: Float64Array | Float32Array, at: number): void {
+export function border_normal_and_inward_at(border: OutlinePullBorder, t: number, out: Float64Array | Float32Array, at: number): void {
   const knot_t = border.knot_t;
   let knot_from = knot_t.length - 2;
   let fraction = 1;
@@ -922,6 +922,11 @@ export function card_ribbon_shape(stroke: Stroke, tablet_document: TabletDocumen
   return { kind: "cubic", points };
 }
 
+// PROTOTYPE (step 27): fills the CARD_RIBBON_BORDER_SLOTS slots (6 floats each, from `at`) of a
+// border line side at stroke parameter t with what the card cuts it by (boundary_contour.ts
+// fill_card_cut_slots); false where the card cannot (more than 2 uses there).
+export type CardCutSlots = (t: number, out: Float64Array, at: number) => boolean;
+
 // The patch sides' normals and inward directions of the samples prepare_card_ribbon
 // prepared, 6 * CARD_RIBBON_BORDER_SLOTS per sample.
 let card_border_slots = new Float64Array(6 * CARD_RIBBON_BORDER_SLOTS * (RIBBON_SAMPLES + 1));
@@ -933,7 +938,7 @@ let card_border_slots = new Float64Array(6 * CARD_RIBBON_BORDER_SLOTS * (RIBBON_
 // sides reach (the caller draws that side with append_stroke_ribbon).
 export function prepare_card_ribbon(
   shape: CardRibbonShape, is_mirrored_side: boolean, color: Rgb, widths: StrokeWidths, fades: StrokeWidths | null,
-  tint: RibbonTint | null, outline_pull_borders: OutlinePullBorder[] | null,
+  tint: RibbonTint | null, outline_pull_borders: OutlinePullBorder[] | null, cut_slots: CardCutSlots | null = null,
 ): number | null {
   let sample_count = RIBBON_SAMPLES + 1;
   if (shape.kind === "sampled") {
@@ -948,7 +953,13 @@ export function prepare_card_ribbon(
   const slot_floats = 6 * CARD_RIBBON_BORDER_SLOTS;
   if (card_border_slots.length < slot_floats * sample_count) card_border_slots = new Float64Array(slot_floats * sample_count);
   card_border_slots.fill(0, 0, slot_floats * sample_count);
-  if (outline_pull_borders !== null && outline_pull_borders.length > 0) {
+  if (cut_slots !== null) {
+    // PROTOTYPE (step 27): a border line side; its slots carry the uses the card cuts it by.
+    const sample_t = evenly_spaced_sample_t(0, 1, sample_count);
+    for (let i = 0; i < sample_count; i++) {
+      if (!cut_slots(sample_t[i], card_border_slots, slot_floats * i)) return null;
+    }
+  } else if (outline_pull_borders !== null && outline_pull_borders.length > 0) {
     const sample_t = evenly_spaced_sample_t(0, 1, sample_count);
     for (let i = 0; i < sample_count; i++) {
       const t = sample_t[i];
