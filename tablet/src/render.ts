@@ -219,8 +219,10 @@ const SIDE_LIGHT_TOWARD_CAMERA = 1;
 // The fewest and the most levels the "levels" box allows (sketchpad.ts).
 export const SHADING_LEVEL_COUNT_LOWEST = 2;
 export const SHADING_LEVEL_COUNT_HIGHEST = 8;
-// Subtracted before rounding up, so a lit amount right on a band edge (0 in shadow) stays in
-// the band below it.
+// Subtracted before rounding up, so a lit amount right on a band edge stays in the band below
+// it. Not for the shadow side: the GPU's acos(0) is off by about 4e-5 of the lit amount, which
+// times 3 or more steps beat this tolerance and lifted the whole shadow one level (Khoa saw
+// the darkest tone vanish going from 3 to 4 levels, 2026-12-18). The shader tests facing > 0.
 const SHADING_BAND_EDGE_TOLERANCE = 1e-4;
 
 // GLSL: the clip position of `world` whose depth is that of `world` moved
@@ -297,7 +299,7 @@ void main() {${CROSS_SECTION_SHADER_DISCARD}
     vec3 normal = normalize(v_normal);
     if (dot(normal, u_camera_forward) > 0.0) normal = -normal;
     float facing = clamp(dot(normal, u_side_light), 0.0, 1.0);
-    float lit_amount = 1.0 - acos(facing) / ${(Math.PI / 2).toFixed(8)};
+    float lit_amount = facing > 0.0 ? 1.0 - acos(facing) / ${(Math.PI / 2).toFixed(8)} : 0.0;
     float steps = u_shading_level_count - 1.0;
     float banded = ceil(lit_amount * steps - ${SHADING_BAND_EDGE_TOLERANCE.toFixed(6)}) / steps;
     color = mix(u_darkest_level_color, color, clamp(banded, 0.0, 1.0));
