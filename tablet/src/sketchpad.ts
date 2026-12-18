@@ -1937,8 +1937,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     for (const sphere of drawn_spheres()) {
       const is_opaque_eyeball = sphere.transparent !== true && sphere_is_on_bone(sphere, tablet_document, EYEBALL_BONE_ID);
       if (is_picture_view && is_opaque_eyeball) continue;
-      let sphere_outline_color = STROKE_COLOR;
-      if (sphere.layer !== active_layer) sphere_outline_color = OTHER_LAYER_STROKE_COLOR;
+      const sphere_outline_color = stroke_color_of_layer(sphere.layer);
       // As append_sphere_outline_ribbons picks its sinks.
       const outline_is_on_eyeball_bone = sphere_is_on_bone(sphere, tablet_document, EYEBALL_BONE_ID);
       let outline_sink = vertices;
@@ -2026,7 +2025,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       frame_contour_geometries[frame_contour_geometries.length - 1] = geometry;
       frame_contour_mirroring[frame_contour_mirroring.length - 1] = is_mirrored;
       const grid = geometry.grid;
-      const color = layer === active_layer ? STROKE_COLOR : OTHER_LAYER_STROKE_COLOR;
+      const color = stroke_color_of_layer(layer);
       // Width and fade from the patch's boundary strokes (plan Q8), the same on both sides.
       const blend = timed("contours.widths", () => cached_contour_width_blend(contour_width_blends, geometry.fill, grid, tablet_document));
       const contour_start = vertices.length;
@@ -2149,7 +2148,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
   function stroke_own_color(stroke: Stroke): Rgb {
     if (stroke.line_color !== undefined) return stroke.line_color;
-    if (stroke.layer !== active_layer) return OTHER_LAYER_STROKE_COLOR;
+    return stroke_color_of_layer(stroke.layer);
+  }
+  // The line color of a layer: other layers draw in their own color while editing, but the
+  // picture view draws every layer's lines alike (Khoa, 2026-12-18: no orange in the picture).
+  function stroke_color_of_layer(layer: Layer): Rgb {
+    if (layer !== active_layer && !is_picture_view) return OTHER_LAYER_STROKE_COLOR;
     return STROKE_COLOR;
   }
   // Keyed on the grid object: invalidating the patch geometry cache makes new grids, so a
