@@ -47,8 +47,11 @@ import { Mat4, V2, V3, mat4_transform_point, v3, v3_add, v3_cross, v3_dot, v3_le
 import { MeshProjectionMethod, project_vertex_onto_mesh } from "./mesh_projection";
 import { WORLD_PER_MM } from "./reference_skull_view";
 import { RibbonTint, append_stroke_ribbon, drawn_stroke_points, mixed_color, polyline_length_fractions, ribbon_camera_basis, ribbon_milliseconds, stroke_length_fraction_at } from "./ribbon";
-import { add_card_ribbon, begin_card_ribbon_frame, begin_outline_card_frame, create_card_stroke_ribbons, create_outline_card_ribbons, finish_card_ribbon_frame } from "./card_stroke_ribbons";
-import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, push_vertex_floats, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
+import {
+  KeptOutlineCardRibbons, add_card_ribbon, add_kept_outline_card_ribbons, begin_card_ribbon_frame, begin_outline_card_frame, create_card_stroke_ribbons,
+  create_outline_card_ribbons, finish_card_ribbon_frame, kept_outline_card_ribbons_since,
+} from "./card_stroke_ribbons";
+import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
 import { fit_strokes, fit_vertex, search_grids_of_reference_meshes } from "./auto_fit";
 import { MeshSearchGrid } from "./mesh_search_grid";
@@ -83,8 +86,8 @@ function contour_camera_keys_equal(a: ContourCameraKey, b: ContourCameraKey): bo
     && a.line_half_width_limit_per_depth === b.line_half_width_limit_per_depth;
 }
 
-// One patch side's contour ribbons (the stroke sink's floats) and what they were drawn from.
-type KeptContourRibbons = { camera: ContourCameraKey; blend: ContourWidthBlend; color: Rgb; floats: Float32Array };
+// One patch side's outline ribbons on the card and what they were drawn from.
+type KeptContourRibbons = { camera: ContourCameraKey; blend: ContourWidthBlend; color: Rgb; ribbons: KeptOutlineCardRibbons };
 
 // One picture of the scene on the page: the main view or the reference angle. `canvas` is
 // the one the user sees it on; its height in CSS pixels sizes the markers and thin lines.
@@ -1664,8 +1667,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The drawn strokes' ribbons the graphics card finishes (card_stroke_ribbons.ts): every
   // stroke side the card can draw, kept across frames; the stroke sink gets the rest.
   const card_stroke_ribbons = create_card_stroke_ribbons();
-  // PROTOTYPE (plan-character-1-draw-slow step 20): the patch outlines widened on the card.
-  const OUTLINES_ON_CARD = true;
+  // The patch outlines of the frame, widened on the graphics card (card_stroke_ribbons.ts OutlineCardRibbons).
   const outline_card_ribbons = create_outline_card_ribbons();
   // What render_now last drew with, for debug_draw_without_lines.
   let last_frame_drawn: DrawnFrame | null = null; // the main view's
@@ -1957,7 +1959,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (card_draws_strokes) timed("frame.upload.card", () => finish_card_ribbon_frame(card_stroke_ribbons, renderer));
       timed("frame.upload.outlines", () => set_outline_card_ribbons(
         renderer, outline_card_ribbons.geometry, outline_card_ribbons.colors, outline_card_ribbons.vertex_count,
-        outline_card_ribbons.indices, outline_card_ribbons.index_count, OUTLINES_ON_CARD && card_draws_strokes,
+        outline_card_ribbons.indices, outline_card_ribbons.index_count, card_draws_strokes,
       ));
       timed("frame.upload.strokes", () => set_stroke_mesh(renderer, vertex_sink_view(vertices)));
       timed("frame.upload.eyeball", () => set_eyeball_stroke_meshes(renderer, vertex_sink_view(eyeball_stroke_sink), vertex_sink_view(eyeball_unpulled_stroke_sink)));
@@ -2062,31 +2064,31 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     ));
     close_border_piece_tag();
   }
-  // One patch side's contour chains (from `grid`, seen from `eye`) drawn into `vertices`, or
-  // its ribbons as kept_contour_ribbons holds them when nothing they come from changed.
-  // The frame that keeps the tags (debug_what_is_drawn_at) draws them anew, so what it reports
-  // is never a kept copy.
+  // One patch side's contour chains (from `grid`, seen from `eye`) as card ribbons into
+  // outline_card_ribbons, for the graphics card to widen, or its ribbons as
+  // kept_contour_ribbons holds them when nothing they come from changed. The frame that keeps
+  // the tags (debug_what_is_drawn_at) draws them anew in JS into `vertices`, so what it
+  // reports is never a kept copy.
   function append_patch_side_contour_ribbons(
     grid: SurfaceGrid, blend: ContourWidthBlend, color: Rgb, eye: V3, line_camera: OrbitCamera, camera_key: ContourCameraKey, vertices: VertexSink,
   ): void {
-    // PROTOTYPE: the chains go to the card, built again every frame (nothing kept).
-    if (OUTLINES_ON_CARD && drawn_thing_tags === null) {
-      const card_chains = timed("contours.extract", () => extract_placed_contour_chains(grid, eye, cached_surface_partials(grid)));
-      timed("contours.ribbons", () => add_contour_chains_to_card(card_chains, blend, /* has_fade */ true, color, outline_card_ribbons));
+    if (drawn_thing_tags !== null) {
+      const tagged_chains = timed("contours.extract", () => extract_placed_contour_chains(grid, eye, cached_surface_partials(grid)));
+      timed("contours.ribbons", () => append_contour_ribbons_with_blend(tagged_chains, blend, /* has_fade */ true, line_camera, color, vertices, /* has_outline_pull */ true));
       return;
     }
     const kept_contour_ribbons = drawn_view.kept_contour_ribbons;
-    const kept = drawn_thing_tags === null ? kept_contour_ribbons.get(grid) : undefined;
+    const kept = kept_contour_ribbons.get(grid);
     if (kept !== undefined && kept.blend === blend && kept.color === color && contour_camera_keys_equal(kept.camera, camera_key)) {
-      timed("contours.kept", () => push_vertex_floats(vertices, kept.floats));
+      timed("contours.kept", () => add_kept_outline_card_ribbons(outline_card_ribbons, kept.ribbons));
       kept_contour_ribbon_stats.kept++;
       return;
     }
     const chains = timed("contours.extract", () => extract_placed_contour_chains(grid, eye, cached_surface_partials(grid)));
-    const start = vertices.length;
-    timed("contours.ribbons", () => append_contour_ribbons_with_blend(chains, blend, /* has_fade */ true, line_camera, color, vertices, /* has_outline_pull */ true));
-    // A copy: the sink's array is replaced when it grows, and refilled every frame.
-    kept_contour_ribbons.set(grid, { camera: camera_key, blend, color, floats: vertices.data.slice(start, vertices.length) });
+    const first_vertex = outline_card_ribbons.vertex_count;
+    const sample_counts = timed("contours.ribbons", () => add_contour_chains_to_card(chains, blend, /* has_fade */ true, color, outline_card_ribbons));
+    const ribbons = kept_outline_card_ribbons_since(outline_card_ribbons, first_vertex, sample_counts);
+    kept_contour_ribbons.set(grid, { camera: camera_key, blend, color, ribbons });
     kept_contour_ribbon_stats.drawn++;
   }
   // Whether this frame's patch geometries and mirroring are the ones a cached build was made from.

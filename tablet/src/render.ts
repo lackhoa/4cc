@@ -135,7 +135,7 @@ void main() {
   float outline_pull = max(0.0, max(
     border_outline_pull(a_border_normal_0, a_border_inward_0, toward_eye, half_width),
     border_outline_pull(a_border_normal_1, a_border_inward_1, toward_eye, half_width)));
-  // PROTOTYPE: a contour chain's samples (ribbon.ts prepare_card_chain_ribbon) flag the full
+  // A contour chain's samples (ribbon.ts prepare_card_chain_ribbon) flag the full
   // pull with a first normal of length 2: ribbon.ts outline_line_largest_depth_pull.
   if (length(a_border_normal_0) > 1.5) {
     outline_pull = ${glsl_float(OUTLINE_LINE_DEPTH_PULL)} * sqrt(half_width / ${glsl_float(DEFAULT_LINE_HALF_WIDTH)});
@@ -299,7 +299,7 @@ export type LineRenderer = {
   overlay_triangle_vertex_count: number;
   // The drawn strokes' ribbons finished on the card, drawn right before stroke_buffer.
   card: CardRibbons;
-  // PROTOTYPE: the patch outlines on the card (sketchpad outlines_on_card), uploaded whole every frame.
+  // The patch outlines on the card (card_stroke_ribbons.ts OutlineCardRibbons), uploaded whole every frame.
   outline_card: CardRibbons;
   // Whether render_frame leaves out every line (the stroke ribbons, the card ribbons, the
   // eyeball lines and the preview): the debug picture without lines (sketchpad
@@ -811,7 +811,7 @@ export function set_card_ribbon_camera(renderer: LineRenderer, camera: CardRibbo
   renderer.outline_card.camera = camera;
 }
 
-// PROTOTYPE: the patch outlines' card ribbons for the next render_frame, uploaded whole
+// The patch outlines' card ribbons for the next render_frame, uploaded whole
 // (`vertex_count` vertices, `index_count` indices); drawn when `is_drawn`.
 export function set_outline_card_ribbons(
   renderer: LineRenderer, geometry: Float32Array, colors: Float32Array, vertex_count: number, indices: Uint32Array, index_count: number, is_drawn: boolean,

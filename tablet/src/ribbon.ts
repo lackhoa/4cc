@@ -1009,7 +1009,7 @@ export function write_card_ribbon_vertices(sample_count: number, geometry: Float
   write_cap(first_vertex + 2 * sample_count + CARD_RIBBON_CAP_VERTICES, sample_count - 1);
 }
 
-// PROTOTYPE (plan-character-1-draw-slow step 20): a contour chain (append_chain_ribbon_with_knot_values)
+// A contour chain (append_chain_ribbon_with_knot_values) for the graphics card to widen
 // as one card ribbon. Each cubic is sampled as there (CHAIN_CUBIC_PIECES pieces), width and
 // fade linear in length along the cubic between its knots; the samples of the cubics are
 // joined into one polyline (a join sample takes the later cubic's tangent), caps only at the

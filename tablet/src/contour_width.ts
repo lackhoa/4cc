@@ -309,11 +309,12 @@ export function append_contour_ribbons_with_blend(
   }
 }
 
-// PROTOTYPE (plan-character-1-draw-slow step 20): append_contour_ribbons_with_blend's chains
-// as card ribbons into `outlines` (the outline pull always full, as has_outline_pull).
+// append_contour_ribbons_with_blend's chains as card ribbons into `outlines` (the outline pull
+// always full, as has_outline_pull), for the graphics card to widen. Returns each chain's sample count.
 export function add_contour_chains_to_card(
   placed_chains: PlacedContourChain[], blend: ContourWidthBlend, has_fade: boolean, color: Rgb, outlines: OutlineCardRibbons,
-): void {
+): number[] {
+  const sample_counts: number[] = [];
   for (const placed of placed_chains) {
     const knot_count = placed.knot_places.length;
     if (knot_widths.length < knot_count) {
@@ -327,5 +328,7 @@ export function add_contour_chains_to_card(
     }
     const sample_count = prepare_card_chain_ribbon(placed.chain, knot_widths, has_fade ? knot_fades : null, color);
     add_outline_card_ribbon(outlines, sample_count);
+    sample_counts.push(sample_count);
   }
+  return sample_counts;
 }
