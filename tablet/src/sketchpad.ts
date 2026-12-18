@@ -470,6 +470,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let surface_drawn = opening_page_view_settings.surface_drawn; // "surf" button: off = no fill, the reference shows through everywhere
   let patches_shaded = opening_page_view_settings.patches_shaded; // "shade" button: off = a patch without its own fill color is filled flat in the background color
   let shading_level_count = opening_page_view_settings.shading_level_count; // "levels" box: the picture view's number of shading levels (render.ts set_surface_shading_levels)
+  let shadow_lightness = opening_page_view_settings.shadow_lightness; // "shadow" slider: the darkest level, 0 = brush color .. 1 = background color
+  function darkest_shading_level_color(): Rgb {
+    const t = shadow_lightness;
+    return { r: STROKE_COLOR.r + (BACKGROUND_COLOR.r - STROKE_COLOR.r) * t, g: STROKE_COLOR.g + (BACKGROUND_COLOR.g - STROKE_COLOR.g) * t, b: STROKE_COLOR.b + (BACKGROUND_COLOR.b - STROKE_COLOR.b) * t };
+  }
   // "picture" button (plan-head-picture-from-contours-and-chosen-lines Q1): on = draw
   // and pick only the always drawn strokes (stroke_is_always_drawn), plus the computed contours. A view
   // state, never saved in the document. Strokes the eye looks at within their limit are
@@ -726,6 +731,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       surface_drawn,
       patches_shaded,
       shading_level_count,
+      shadow_lightness,
       layer_panel_is_folded,
       reference_angle: current_reference_angle_settings(reference_angle),
     };
@@ -1372,7 +1378,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const forward = view_camera_basis.forward;
     set_surface_camera_forward(renderer, forward);
     set_surface_side_light(renderer, view_camera_basis.right, view_camera_basis.up, forward);
-    set_surface_shading_levels(renderer, shading_level_count, STROKE_COLOR);
+    set_surface_shading_levels(renderer, shading_level_count, darkest_shading_level_color());
     set_reference_model_shading(renderer, forward, reference_alpha);
     set_imported_model_camera_forward(renderer, forward);
     const view_projection = camera_view_projection(view_camera, drawn_view.canvas.width / drawn_view.canvas.height);
@@ -5954,6 +5960,17 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     });
     shading_levels_input.addEventListener("change", () => {
       shading_levels_input.value = String(shading_level_count);
+    });
+  }
+  // The picture view's darkest shading level: the "shadow" slider, optional per page, from the
+  // brush color (0) to the background color (1). Redraws without a mesh rebuild, as "levels".
+  const shadow_lightness_slider = document.getElementById("shadow_lightness_slider") as HTMLInputElement | null;
+  if (shadow_lightness_slider !== null) {
+    shadow_lightness_slider.value = String(shadow_lightness);
+    shadow_lightness_slider.addEventListener("input", () => {
+      shadow_lightness = Number(shadow_lightness_slider.value);
+      schedule_page_view_settings_save();
+      request_render();
     });
   }
 

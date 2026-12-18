@@ -28,6 +28,7 @@ export type PageViewSettings = {
   surface_drawn: boolean; // the "surf" button
   patches_shaded: boolean; // the "shade" button
   shading_level_count: number; // the "levels" box: the picture view's number of shading levels
+  shadow_lightness: number; // the "shadow" slider: the darkest level, 0 = brush color .. 1 = background color
   layer_panel_is_folded: boolean; // the layer panel's "layers" header
   reference_angle: ReferenceAngleSettings; // the "angle" button, and that view's size and camera
 };
@@ -72,6 +73,7 @@ export function default_page_view_settings(first_opening: PageViewSettingsFirstO
     surface_drawn: true,
     patches_shaded: first_opening.patches_shaded_at_start,
     shading_level_count: SHADING_LEVEL_COUNT_LOWEST,
+    shadow_lightness: 0,
     layer_panel_is_folded: false,
     reference_angle: default_reference_angle_settings(),
   };
@@ -148,6 +150,11 @@ export function page_view_settings_over_defaults(name: string, saved: unknown, d
     const value = fields.shading_level_count;
     if (Number.isInteger(value) && (value as number) >= SHADING_LEVEL_COUNT_LOWEST && (value as number) <= SHADING_LEVEL_COUNT_HIGHEST) settings.shading_level_count = value as number;
     else ignored_field_names.push("shading_level_count");
+  }
+  if (fields.shadow_lightness !== undefined) {
+    const value = fields.shadow_lightness;
+    if (is_finite_number(value) && value >= 0 && value <= 1) settings.shadow_lightness = value;
+    else ignored_field_names.push("shadow_lightness");
   }
   take_boolean("cross_section_is_on");
   if (fields.cross_section_cuts !== undefined) {
