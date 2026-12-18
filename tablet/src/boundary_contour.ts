@@ -30,11 +30,11 @@
 
 import { OrbitCamera, camera_eye } from "./camera";
 import { SurfacePartials, corner_index } from "./contour";
-import { Stroke, StrokeId, StrokeWidths, TabletDocument } from "./document";
+import { Stroke, StrokeId, StrokeWidths, TabletDocument, stroke_control_points_of_side } from "./document";
 import { V3 } from "./math";
-import { PatchFill, Side, SurfaceGrid } from "./patch";
+import { PatchFill, Side, SurfaceGrid, on_surface_stroke_samples } from "./patch";
 import { OutlinePullBorder, append_stroke_part_ribbon, append_stroke_ribbon, stroke_length_fractions } from "./ribbon";
-import { Rgb, VertexSink } from "./vertex_sink";
+import { Rgb, VertexSink, push_vertex_floats } from "./vertex_sink";
 
 // One side of one patch whose border is followed: its fill (which strokes its sides run
 // along), the grid sampled from it and that grid's surface_partials. On the mirrored side
@@ -300,29 +300,158 @@ function scale_to_unit_length(values: Float64Array, start: number): void {
   values[start + 2] /= length;
 }
 
+// Kept border pieces: each line side's border-piece ribbons (the sink's floats) from an
+// earlier frame, used again while nothing they come from changed. The caller makes a new
+// one (kept_border_pieces_new) when the camera changed. Checked per side, so that a rebuilt
+// BorderContours (a lid frame changes 2 of 416 patches) draws anew only the sides along
+// the changed patches: the uses (same patch surface partials, which are kept per grid, and
+// the same range and sign), the look's color and profiles, the outline pull pieces (by
+// value) and the side's drawn line (side_drawn_line_key).
+export type KeptBorderPieces = { by_stroke: Map<StrokeId, KeptBorderPieceSides> };
+type KeptBorderPieceSides = { stored: KeptBorderPieceSide | null; mirrored: KeptBorderPieceSide | null };
+type KeptBorderPieceSide = {
+  uses: BorderUse[]; color: Rgb; pull_borders: OutlinePullBorder[] | null; drawn_line: SideDrawnLineKey;
+  profiles: BorderPieceProfiles | null; // null = nothing drawn
+  floats: Float32Array; // the first float_count are the ribbons; the buffer is reused
+  float_count: number;
+};
+
+function border_uses_match(a: BorderUse[], b: BorderUse[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].partials !== b[i].partials || a[i].sign !== b[i].sign || a[i].t_low !== b[i].t_low || a[i].t_high !== b[i].t_high) return false;
+  }
+  return true;
+}
+
+function float_arrays_equal(a: Float64Array, b: Float64Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function pull_borders_match(a: OutlinePullBorder[] | null, b: OutlinePullBorder[] | null): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].t_low !== b[i].t_low || a[i].t_high !== b[i].t_high) return false;
+    if (!float_arrays_equal(a[i].knot_t, b[i].knot_t)) return false;
+    if (!float_arrays_equal(a[i].knot_normals, b[i].knot_normals)) return false;
+    if (!float_arrays_equal(a[i].knot_inward_directions, b[i].knot_inward_directions)) return false;
+  }
+  return true;
+}
+// What a side's ribbon is laid along: the side's control points, or for an on-surface
+// stroke its projected samples (the same array while unchanged, patch.ts on_surface_cache).
+type SideDrawnLineKey = { on_surface_samples: V3[] | null; control_numbers: number[] };
+
+export function kept_border_pieces_new(): KeptBorderPieces {
+  return { by_stroke: new Map() };
+}
+
+function side_drawn_line_key(stroke: Stroke, tablet_document: TabletDocument, is_mirrored_side: boolean): SideDrawnLineKey {
+  if (stroke.on_surface === true) return { on_surface_samples: on_surface_stroke_samples(stroke, tablet_document), control_numbers: [] };
+  const { p0, p1, p2, p3 } = stroke_control_points_of_side(stroke, tablet_document, is_mirrored_side);
+  return { on_surface_samples: null, control_numbers: [p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z] };
+}
+
+// Whether the side's drawn line is still `key`, without making a new key (no arrays every frame).
+function side_drawn_line_matches(key: SideDrawnLineKey, stroke: Stroke, tablet_document: TabletDocument, is_mirrored_side: boolean): boolean {
+  if (stroke.on_surface === true) return key.on_surface_samples === on_surface_stroke_samples(stroke, tablet_document);
+  if (key.on_surface_samples !== null) return false;
+  const { p0, p1, p2, p3 } = stroke_control_points_of_side(stroke, tablet_document, is_mirrored_side);
+  const n = key.control_numbers;
+  return n[0] === p0.x && n[1] === p0.y && n[2] === p0.z && n[3] === p1.x && n[4] === p1.y && n[5] === p1.z
+    && n[6] === p2.x && n[7] === p2.y && n[8] === p2.z && n[9] === p3.x && n[10] === p3.y && n[11] === p3.z;
+}
+
+function stroke_widths_equal(a: StrokeWidths | null, b: StrokeWidths | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
+}
+
 // `outline_pull_borders` (outline_pull_borders_of, null = no outline pull) pulls each drawn
-// piece toward the camera where it lies on the outline of a drawn patch.
+// piece toward the camera where it lies on the outline of a drawn patch. `kept` (null = draw
+// every side anew) as KeptBorderPieces.
 export function append_border_contour_ribbons(
   border_contours: BorderContours, tablet_document: TabletDocument, camera: OrbitCamera, look_of: BorderPieceLookOf, out: VertexSink,
-  outline_pull_borders: OutlinePullBorders | null = null,
+  outline_pull_borders: OutlinePullBorders | null = null, kept: KeptBorderPieces | null = null,
 ): void {
   const eye = camera_eye(camera);
   for (const bordered of border_contours.bordered_strokes) {
     const stroke = bordered.stroke;
+    let kept_sides: KeptBorderPieceSides | null = null;
+    if (kept !== null) {
+      kept_sides = kept.by_stroke.get(stroke.id) ?? null;
+      if (kept_sides === null) {
+        kept_sides = { stored: null, mirrored: null };
+        kept.by_stroke.set(stroke.id, kept_sides);
+      }
+    }
     const stored_look = look_of(stroke, false);
     const stored_pull_borders = outline_pull_borders_of_stroke(outline_pull_borders, stroke.id, false);
     if (stroke.midline === true) {
       // The patches on both sides of the head meet at a midline stroke.
-      if (stored_look !== null) append_drawn_parts(bordered, bordered.uses, eye, stored_look, false, tablet_document, camera, stored_pull_borders, out);
+      if (stored_look !== null) append_side(bordered, bordered.uses, eye, stored_look, false, tablet_document, camera, stored_pull_borders, out, kept_sides);
       continue;
     }
-    if (stored_look !== null) append_drawn_parts(bordered, bordered.stored_uses, eye, stored_look, false, tablet_document, camera, stored_pull_borders, out);
+    if (stored_look !== null) append_side(bordered, bordered.stored_uses, eye, stored_look, false, tablet_document, camera, stored_pull_borders, out, kept_sides);
     if (stroke.is_one_sided === true) continue;
     if (bordered.mirrored_uses.length === 0) continue;
     const mirrored_look = look_of(stroke, true);
     const mirrored_pull_borders = outline_pull_borders_of_stroke(outline_pull_borders, stroke.id, true);
-    if (mirrored_look !== null) append_drawn_parts(bordered, bordered.mirrored_uses, eye, mirrored_look, true, tablet_document, camera, mirrored_pull_borders, out);
+    if (mirrored_look !== null) append_side(bordered, bordered.mirrored_uses, eye, mirrored_look, true, tablet_document, camera, mirrored_pull_borders, out, kept_sides);
   }
+}
+
+// append_drawn_parts for one line side, through its kept border pieces when `kept_sides` is
+// given: used again when nothing they come from changed, else drawn anew and kept.
+function append_side(
+  bordered: BorderedStroke, uses: BorderUse[], eye: V3, look: BorderPieceLook, is_mirrored_side: boolean,
+  tablet_document: TabletDocument, camera: OrbitCamera, pull_borders: OutlinePullBorder[] | null, out: VertexSink,
+  kept_sides: KeptBorderPieceSides | null,
+): void {
+  if (kept_sides === null) {
+    append_drawn_parts(bordered, uses, eye, look, is_mirrored_side, tablet_document, camera, pull_borders, out);
+    return;
+  }
+  const side = is_mirrored_side ? kept_sides.mirrored : kept_sides.stored;
+  if (
+    side !== null && side.color === look.color && border_uses_match(side.uses, uses) && pull_borders_match(side.pull_borders, pull_borders)
+    && side_drawn_line_matches(side.drawn_line, bordered.stroke, tablet_document, is_mirrored_side)
+  ) {
+    if (side.profiles === null) return; // nothing drawn, whatever the profiles
+    const profiles = look.profiles();
+    if (stroke_widths_equal(profiles.widths, side.profiles.widths) && stroke_widths_equal(profiles.fades, side.profiles.fades)) {
+      push_vertex_floats(out, side.floats.subarray(0, side.float_count));
+      return;
+    }
+  }
+  const drawn_line = side_drawn_line_key(bordered.stroke, tablet_document, is_mirrored_side);
+  let read_profiles: BorderPieceProfiles | null = null;
+  const reading_look: BorderPieceLook = {
+    color: look.color,
+    profiles: () => {
+      read_profiles = look.profiles();
+      return read_profiles;
+    },
+  };
+  const start = out.length;
+  append_drawn_parts(bordered, uses, eye, reading_look, is_mirrored_side, tablet_document, camera, pull_borders, out);
+  // A copy: the sink's array is replaced when it grows, and refilled every frame. Into the
+  // side's earlier buffer when it is big enough: fewer throwaway arrays, less garbage to collect.
+  const float_count = out.length - start;
+  let floats: Float32Array;
+  if (side !== null && side.floats.length >= float_count) {
+    floats = side.floats;
+    floats.set(out.data.subarray(start, out.length));
+  } else {
+    floats = out.data.slice(start, out.length);
+  }
+  const made: KeptBorderPieceSide = { uses, color: look.color, pull_borders, drawn_line, profiles: read_profiles, floats, float_count };
+  if (is_mirrored_side) kept_sides.mirrored = made;
+  else kept_sides.stored = made;
 }
 
 // g at every knot of `use` for this eye.
