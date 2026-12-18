@@ -20,7 +20,7 @@ import { Layer, Patch, PatchId, SmoothKnot, StartLine, Stroke, StrokeControlPoin
 import { V2, V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { ray_triangle_distance } from "./reference_skull_view";
 import { SURFACE_AMBIENT } from "./render";
-import { UNLIT_NORMAL_WITH_DIRECTION_LENGTH, VertexSink, push_shaded_surface_vertex, push_vertex } from "./vertex_sink";
+import { ONE_LEVEL_SHADED_NORMAL_LENGTH, UNLIT_NORMAL_WITH_DIRECTION_LENGTH, VertexSink, push_shaded_surface_vertex, push_vertex } from "./vertex_sink";
 
 const LOFT_SAMPLES_ALONG_RAILS = 24;
 const LOFT_ROWS_ACROSS = 4;
@@ -487,6 +487,31 @@ export function append_flat_grid_mesh_with_normals(grid: SurfaceGrid, color: Col
       const point_01 = grid.positions[i][j + 1];
       push_triangle(point_00, point_10, point_11);
       push_triangle(point_00, point_11, point_01);
+    }
+  }
+}
+
+// append_flat_grid_mesh_with_normals for the picture view's one-level shading: a normal per
+// grid point (the cross of the grid's two directions there, one-sided at the rims), of length
+// ONE_LEVEL_SHADED_NORMAL_LENGTH, so the shader's light test runs on a normal that turns
+// smoothly across the triangles. Its sign follows the triangles' (b - a) x (c - a).
+export function append_one_level_shaded_grid_mesh(grid: SurfaceGrid, color: Color, out: VertexSink): void {
+  const positions = grid.positions;
+  const normals: V3[][] = [];
+  for (let i = 0; i <= grid.columns; i++) {
+    const column: V3[] = [];
+    for (let j = 0; j <= grid.rows; j++) {
+      const along_i = v3_sub(positions[Math.min(i + 1, grid.columns)][j], positions[Math.max(i - 1, 0)][j]);
+      const along_j = v3_sub(positions[i][Math.min(j + 1, grid.rows)], positions[i][Math.max(j - 1, 0)]);
+      column.push(v3_scale(shading_normal(v3_cross(along_i, along_j)), ONE_LEVEL_SHADED_NORMAL_LENGTH));
+    }
+    normals.push(column);
+  }
+  const push_corner = (i: number, j: number) => push_shaded_surface_vertex(out, positions[i][j], color, normals[i][j]);
+  for (let j = 0; j < grid.rows; j++) {
+    for (let i = 0; i < grid.columns; i++) {
+      push_corner(i, j); push_corner(i + 1, j); push_corner(i + 1, j + 1);
+      push_corner(i, j); push_corner(i + 1, j + 1); push_corner(i, j + 1);
     }
   }
 }

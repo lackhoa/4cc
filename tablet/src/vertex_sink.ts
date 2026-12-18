@@ -74,6 +74,12 @@ export const FLOATS_PER_SHADED_VERTEX = 9;
 // has length 1, so the shaders tell the two apart by the length.
 export const UNLIT_NORMAL_WITH_DIRECTION_LENGTH = 2;
 
+// The length of the normal of a picture-view fill drawn with one-level shading
+// (plan-one-level-shading): its color as is where the surface faces the side light, the
+// shadow color where it is turned away (render.ts SURFACE_FRAGMENT_SHADER). Per grid point,
+// so the shadow shape's edge is smooth inside a patch (patch.ts append_one_level_shaded_grid_mesh).
+export const ONE_LEVEL_SHADED_NORMAL_LENGTH = 4;
+
 export function push_shaded_surface_vertex(sink: VertexSink, position: V3, color: Rgb, normal: V3): void {
   ensure_room_for(sink, FLOATS_PER_SHADED_VERTEX);
   const data = sink.data;

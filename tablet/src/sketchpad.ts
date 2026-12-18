@@ -29,7 +29,7 @@ import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_me
 import { lines_between_patches, merge_patches_across_lines, merge_patches_refusal_reason, merge_two_patches_refusal_reason } from "./patch_merge";
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
-import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted } from "./patch";
+import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
@@ -61,7 +61,7 @@ import { SET_BONE_NAMES } from "./limb_bone_names";
 import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
-import { BACKGROUND_COLOR, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_mesh, set_surface_mesh_ranges } from "./render";
+import { BACKGROUND_COLOR, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
 // The camera as the contour ribbons read it (the eye the chains are found from, the screen
 // plane they are widened in, the view rays they are pulled along, the pixel limit of their
@@ -1366,8 +1366,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // Draws the meshes as they are now through `drawn_view`'s camera, into the GL viewport.
   function draw_scene_in_drawn_view(): DrawnFrame {
     const view_camera = drawn_view.camera;
-    const forward = camera_basis(view_camera).forward;
+    const view_camera_basis = camera_basis(view_camera);
+    const forward = view_camera_basis.forward;
     set_surface_camera_forward(renderer, forward);
+    set_surface_side_light(renderer, view_camera_basis.right, view_camera_basis.up, forward);
     set_reference_model_shading(renderer, forward, reference_alpha);
     set_imported_model_camera_forward(renderer, forward);
     const view_projection = camera_view_projection(view_camera, drawn_view.canvas.width / drawn_view.canvas.height);
@@ -2180,7 +2182,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // mirrored side.
   // `point_colors`: the difference colors per grid point the slice was drawn in
   // (difference_shading.ts, a cached array never changed in place), null = drawn in `color`.
-  type SurfaceSlice = { geometry: PatchGeometry; color: Rgb; is_flat: boolean; is_drawn_on_mirrored_side: boolean; point_colors: GridPointDifferenceColors | null; start: number; end: number };
+  type SurfaceSlice = { geometry: PatchGeometry; color: Rgb; is_flat: boolean; is_one_level_shaded: boolean; is_drawn_on_mirrored_side: boolean; point_colors: GridPointDifferenceColors | null; start: number; end: number };
   // The slices the surface buffer holds now, in mesh order (the sink holds the same
   // floats: only rebuild_surface_mesh writes it); null while the buffer holds no known
   // slices (nothing uploaded yet), so the next upload is whole.
@@ -2214,6 +2216,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // from the same inputs: then its floats are still in the sink and in the buffer.
     // A skin slice (`is_skin`) is also marked as skin.
     const write_slice = (patch: Patch, geometry: PatchGeometry, color: Rgb, is_flat: boolean, is_drawn_on_mirrored_side: boolean, is_skin: boolean, point_colors: GridPointDifferenceColors | null, write: () => void): void => {
+      // A flat fill is written with one-level shading in the picture view when it is the
+      // patch's background-color fill (it has no fill color of its own).
+      const is_one_level_shaded = is_flat && is_picture_view && patch.fill_color === undefined;
       const start = vertices.length;
       const previous = previous_slices === null ? undefined : previous_slices[slices.length];
       const is_unchanged = previous !== undefined
@@ -2221,6 +2226,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         && previous.geometry === geometry
         && previous.color.r === color.r && previous.color.g === color.g && previous.color.b === color.b
         && previous.is_flat === is_flat
+        && previous.is_one_level_shaded === is_one_level_shaded
         && previous.is_drawn_on_mirrored_side === is_drawn_on_mirrored_side
         && previous.point_colors === point_colors;
       if (is_unchanged) {
@@ -2229,7 +2235,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         write();
         mark_changed(start, vertices.length);
       }
-      slices.push({ geometry, color: { r: color.r, g: color.g, b: color.b }, is_flat, is_drawn_on_mirrored_side, point_colors, start, end: vertices.length });
+      slices.push({ geometry, color: { r: color.r, g: color.g, b: color.b }, is_flat, is_one_level_shaded, is_drawn_on_mirrored_side, point_colors, start, end: vertices.length });
       if (is_skin) mark_skin(start, vertices.length);
       if (drawn_thing_tags !== null) drawn_thing_tags.push(drawn_fill_tag("patch_fill", patch.id, is_drawn_on_mirrored_side, is_skin, start));
     };
@@ -2304,7 +2310,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (is_drawn_on_stored_side) {
         if (fill_color !== undefined && stored_side_marked_color === null) {
           write_slice(patch, geometry, fill_color, /* is_flat */ true, /* is_drawn_on_mirrored_side */ false, is_skin, /* point_colors */ null, () => {
-            append_flat_grid_mesh_with_normals(geometry.grid, fill_color, vertices);
+            if (is_picture_view && patch.fill_color === undefined) append_one_level_shaded_grid_mesh(geometry.grid, fill_color, vertices);
+            else append_flat_grid_mesh_with_normals(geometry.grid, fill_color, vertices);
           });
         } else {
           const color = stored_side_marked_color ?? own_shaded_color;
@@ -2319,7 +2326,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (!is_drawn_on_mirrored_side) return;
       if (fill_color !== undefined && mirrored_side_marked_color === null) {
         write_slice(patch, geometry, fill_color, /* is_flat */ true, /* is_drawn_on_mirrored_side */ true, is_skin, /* point_colors */ null, () => {
-          append_flat_grid_mesh_with_normals(cached_mirrored_grid(geometry), fill_color, vertices);
+          if (is_picture_view && patch.fill_color === undefined) append_one_level_shaded_grid_mesh(cached_mirrored_grid(geometry), fill_color, vertices);
+          else append_flat_grid_mesh_with_normals(cached_mirrored_grid(geometry), fill_color, vertices);
         });
       } else {
         const color = mirrored_side_marked_color ?? own_shaded_color;
