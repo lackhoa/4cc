@@ -6881,6 +6881,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     debug_forget_kept_contour_ribbons: () => {
       main_view.kept_contour_ribbons = new WeakMap();
       reference_angle_view.kept_contour_ribbons = new WeakMap();
+      main_view.kept_border_pieces_camera = null;
+      reference_angle_view.kept_border_pieces_camera = null;
     },
     // The lock buttons find a vertex's patches by resolving every patch's fill, as before
     // step 7g (to compare by hand; tmp/check_corner_patches_7g.ts compares the two walks).
