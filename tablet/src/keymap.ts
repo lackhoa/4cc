@@ -153,6 +153,22 @@ export function keyboard_is_typing_into_a_field(): boolean {
   return true;
 }
 
+// The editor's rule for every field (what keyboard_is_typing_into_a_field counts): Escape or
+// Enter leaves it, as a click elsewhere would, so the typed text applies (the blur fires the
+// field's change) and the page's keys work again. A field needs no key code of its own for
+// this. The key press ends there: the page's own Escape (dropping the selection) does not
+// also fire. Listens on the document while bubbling, so a field's own handler runs first and
+// one that stops the key (the command palette's search) keeps it.
+export function leave_field_on_escape_or_enter(): void {
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" && event.key !== "Enter") return;
+    if (!keyboard_is_typing_into_a_field()) return;
+    if (event.key === "Enter" && document.activeElement instanceof HTMLTextAreaElement) return; // a new line there
+    event.stopPropagation(); // the page's key handlers listen on the window, after the document
+    (document.activeElement as HTMLElement).blur();
+  });
+}
+
 // The keys of an action, whichever group it is in.
 function hotkeys_of(action: HotkeyAction): Hotkey[] {
   if (is_selection_action(action)) return selection_keymap[action];
