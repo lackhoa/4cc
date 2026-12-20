@@ -316,30 +316,148 @@ function append_loft_mesh_from_rails(rails: LoftRails, camera: OrbitCamera, colo
 // A patch surface sampled on a regular (u, v) grid: positions[i][j] is the
 // point at u = i / columns, v = j / rows. Shared by the mesh and the contour
 // extraction (contour.ts), so both see the exact same surface.
-export type SurfaceGrid = { columns: number; rows: number; positions: V3[][] };
+// `border_normals` (Coons patches of strokes only, plan-shading-seams Q10): the surface's own
+// normal at the points of the grid's outer ring, null inside and where it is undefined (a
+// collapsed corner). Its sign is arbitrary; the picture view's shading reads it in place of
+// the one-sided difference there, so two patches that meet smoothly shade the same at
+// their seam.
+export type SurfaceGrid = { columns: number; rows: number; positions: V3[][]; border_normals?: (V3 | null)[][] };
 
-// Bilinearly blended Coons surface over four sides in loop order. Sample-based
-// (no bicubic fit): each side is presampled on the grid resolution and blended
-// directly, so the patch hugs the drawn boundaries exactly at the rims. Sides
-// share their corner vertices (chained by id), so the corners are exact.
+// Cubically blended Coons surface over four sides in loop order (plan-shading-seams: the
+// cubic blend). Sample-based: each side is presampled on the grid resolution and blended
+// directly, so the patch hugs the drawn boundaries exactly at the borders. Sides share
+// their corner vertices (chained by id), so the corners are exact.
 // Three sides: the left side is a constant point at the bottom-left corner,
 // which the blend degenerates into a triangle fan there (zero-area cells,
 // normal falls back to flat shading).
 function coons_surface_grid(sides: Side[], tablet_document: TabletDocument): SurfaceGrid {
   // Loop traversal order: bottom (s 0→1), right (t 0→1), top and left run
   // backwards along the loop, so index from the far end when reading them.
-  const positions = (side: Side): V3[] => sample_side(side, tablet_document, COONS_GRID).map((sample) => sample.position);
-  const bottom = positions(sides[0]);
-  const right = positions(sides[1]);
-  const top_backwards = positions(sides[2]);
-  const left_backwards = sides.length === 4 ? positions(sides[3]) : new Array<V3>(COONS_GRID + 1).fill(bottom[0]);
-  return coons_grid_from_side_samples(bottom, right, top_backwards, left_backwards, COONS_GRID);
+  const samples = (side: Side) => sample_side(side, tablet_document, COONS_GRID);
+  const bottom = samples(sides[0]);
+  const right = samples(sides[1]);
+  const top_backwards = samples(sides[2]);
+  const left_backwards = sides.length === 4 ? samples(sides[3]) : null;
+  const frame = coons_frame(sides, tablet_document);
+  const cells = COONS_GRID;
+  const left_position = (j: number): V3 => (left_backwards === null ? frame.corner_00 : left_backwards[cells - j].position);
+  const positions: V3[][] = [];
+  for (let i = 0; i <= cells; i++) {
+    const column: V3[] = [];
+    for (let j = 0; j <= cells; j++) {
+      column.push(cubic_coons_point(frame, bottom[i].position, top_backwards[cells - i].position, left_position(j), right[j].position, i / cells, j / cells));
+    }
+    positions.push(column);
+  }
+  // The normal at the border: the side's own direction there crossed with the direction in
+  // which the surface leaves it (exactly `leaving`, see cubic_coons_point).
+  const d = frame.derivatives;
+  const normal = (along: V3, across: V3): V3 | null => {
+    const cross = v3_cross(along, across);
+    return v3_length(cross) < 1e-11 ? null : cross;
+  };
+  const border_normals: (V3 | null)[][] = [];
+  for (let i = 0; i <= cells; i++) {
+    const column: (V3 | null)[] = new Array<V3 | null>(cells + 1).fill(null);
+    const u = i / cells;
+    column[0] = normal(bottom[i].tangent, leaving(d.left_start, d.right_start, u));
+    column[cells] = normal(top_backwards[cells - i].tangent, leaving(d.left_end, d.right_end, u));
+    border_normals.push(column);
+  }
+  for (let j = 1; j < cells; j++) {
+    const v = j / cells;
+    border_normals[0][j] = left_backwards === null ? null : normal(leaving(d.bottom_start, d.top_start, v), left_backwards[cells - j].tangent);
+    border_normals[cells][j] = normal(leaving(d.bottom_end, d.top_end, v), right[j].tangent);
+  }
+  return { columns: cells, rows: cells, positions, border_normals };
+}
+
+// What the cubic blend reads besides the sides' positions: the four corners, and the
+// derivative d/du of each side at its two ends, in the blend's directions (bottom and top run
+// with u, left and right with v).
+type CoonsFrame = {
+  corner_00: V3; corner_10: V3; corner_11: V3; corner_01: V3;
+  derivatives: {
+    bottom_start: V3; bottom_end: V3; top_start: V3; top_end: V3;
+    left_start: V3; left_end: V3; right_start: V3; right_end: V3;
+  };
+};
+
+function coons_frame(sides: Side[], tablet_document: TabletDocument): CoonsFrame {
+  const at_start = (side: Side): V3 => side_derivative(side, tablet_document, true);
+  const at_end = (side: Side): V3 => side_derivative(side, tablet_document, false);
+  const zero = v3(0, 0, 0);
+  // Top and left run backwards along the loop, hence their swapped ends and minus signs.
+  const derivatives = {
+    bottom_start: at_start(sides[0]), bottom_end: at_end(sides[0]),
+    right_start: at_start(sides[1]), right_end: at_end(sides[1]),
+    top_start: v3_scale(at_end(sides[2]), -1), top_end: v3_scale(at_start(sides[2]), -1),
+    left_start: sides.length === 4 ? v3_scale(at_end(sides[3]), -1) : zero,
+    left_end: sides.length === 4 ? v3_scale(at_start(sides[3]), -1) : zero,
+  };
+  const corner = (side: Side, at_side_start: boolean): V3 => side_point(side, tablet_document, at_side_start ? 0 : 1).position;
+  return { corner_00: corner(sides[0], true), corner_10: corner(sides[0], false), corner_11: corner(sides[1], false), corner_01: corner(sides[2], false), derivatives };
+}
+
+// d/du of a side at its start (u = 0) or end (u = 1), in the side's own parameter: each piece
+// takes 1 / side.length of u (side_piece_at), so the stroke's dB/dt is multiplied by the
+// piece's t range and by the piece count (facts F14 of plan-shading-seams).
+function side_derivative(side: Side, tablet_document: TabletDocument, at_side_start: boolean): V3 {
+  const oriented = at_side_start ? side[0] : side[side.length - 1];
+  const points = stroke_control_points(oriented.stroke, tablet_document);
+  const t = at_side_start ? oriented.start.t : oriented.end.t;
+  return v3_scale(bezier_tangent(points, t), (oriented.end.t - oriented.start.t) * side.length);
+}
+
+// The cubic (Hermite) weights of a point and a direction at each end, at t in [0, 1].
+function hermite_weights(t: number): { p0: number; p1: number; d0: number; d1: number } {
+  return { p0: 2 * t * t * t - 3 * t * t + 1, p1: -2 * t * t * t + 3 * t * t, d0: t * t * t - 2 * t * t + t, d1: t * t * t - t * t };
+}
+
+// The direction in which the surface leaves one side, at parameter t along that side: the two
+// corners' directions (unit vectors) and their lengths, each mixed with the cubic weights. Mixed
+// apart so that two patches whose crossing strokes are G1 continuous agree on the line,
+// whatever the handle lengths.
+function leaving(direction_at_start: V3, direction_at_end: V3, t: number): V3 {
+  const weights = hermite_weights(t);
+  const unit = (a: V3): V3 => (v3_length(a) === 0 ? a : v3_scale(a, 1 / v3_length(a)));
+  const direction = v3_add(v3_scale(unit(direction_at_start), weights.p0), v3_scale(unit(direction_at_end), weights.p1));
+  const size = v3_length(direction_at_start) * weights.p0 + v3_length(direction_at_end) * weights.p1;
+  return v3_scale(direction, size);
+}
+
+// The cubic blend at (u, v), from the four sides' points there: a Coons patch with cubic
+// blending and no twist at the corners (cubic_blend in
+// ~/notes/tasks/autodraw_shading_seams/figure-seam-new-blend.html). The one blend of a patch:
+// the grid and fill_surface_function both call it. At the bottom border its derivative across
+// is exactly leaving(left_start, right_start, u), and likewise at the other three.
+function cubic_coons_point(frame: CoonsFrame, bottom: V3, top: V3, left: V3, right: V3, u: number, v: number): V3 {
+  const d = frame.derivatives;
+  const hu = hermite_weights(u), hv = hermite_weights(v);
+  const combine = (a: V3, wa: number, b: V3, wb: number, c: V3, wc: number, e: V3, we: number): V3 =>
+    v3_add(v3_add(v3_scale(a, wa), v3_scale(b, wb)), v3_add(v3_scale(c, wc), v3_scale(e, we)));
+  // Across u: between the left and the right side.
+  const across_u = combine(left, hu.p0, right, hu.p1, leaving(d.bottom_start, d.top_start, v), hu.d0, leaving(d.bottom_end, d.top_end, v), hu.d1);
+  // Across v: between the bottom and the top side.
+  const across_v = combine(bottom, hv.p0, top, hv.p1, leaving(d.left_start, d.right_start, u), hv.d0, leaving(d.left_end, d.right_end, u), hv.d1);
+  // What the two have in common, taken off once: the corners and their directions.
+  const column = (corner_low: V3, corner_high: V3, along_low: V3, along_high: V3): V3 =>
+    combine(corner_low, hv.p0, corner_high, hv.p1, along_low, hv.d0, along_high, hv.d1);
+  const common = combine(
+    column(frame.corner_00, frame.corner_01, d.left_start, d.left_end), hu.p0,
+    column(frame.corner_10, frame.corner_11, d.right_start, d.right_end), hu.p1,
+    v3_add(v3_scale(d.bottom_start, hv.p0), v3_scale(d.top_start, hv.p1)), hu.d0,
+    v3_add(v3_scale(d.bottom_end, hv.p0), v3_scale(d.top_end, hv.p1)), hu.d1,
+  );
+  return v3_sub(v3_add(across_u, across_v), common);
 }
 
 // The blend of coons_surface_grid from its four sides already sampled at `cells` + 1 points
 // each, in loop order (bottom, right, top backwards, left backwards). Split out of
 // coons_surface_grid unchanged (2026-12-07) so first_block_on_mesh.ts fills its block's patches
 // the same way from curves that are not strokes of a document.
+// Since plan-shading-seams (2026-12-20) this is the straight (bilinear) blend, kept only for
+// first_block_on_mesh.ts: its curves have no strokes to take the directions of the cubic blend from.
 export function coons_grid_from_side_samples(bottom: V3[], right: V3[], top_backwards: V3[], left_backwards: V3[], cells: number): SurfaceGrid {
   const top = (i: number): V3 => top_backwards[cells - i];
   const left = (j: number): V3 => left_backwards[cells - j];
@@ -503,7 +621,11 @@ export function append_one_level_shaded_grid_mesh(grid: SurfaceGrid, color: Colo
     for (let j = 0; j <= grid.rows; j++) {
       const along_i = v3_sub(positions[Math.min(i + 1, grid.columns)][j], positions[Math.max(i - 1, 0)][j]);
       const along_j = v3_sub(positions[i][Math.min(j + 1, grid.rows)], positions[i][Math.max(j - 1, 0)]);
-      column.push(v3_scale(shading_normal(v3_cross(along_i, along_j)), ONE_LEVEL_SHADED_NORMAL_LENGTH));
+      const from_grid = v3_cross(along_i, along_j);
+      // At the border the surface's own normal, turned to the grid's side (plan-shading-seams Q10).
+      const exact = grid.border_normals?.[i][j] ?? null;
+      const cross = exact === null ? from_grid : v3_dot(exact, from_grid) < 0 ? v3_scale(exact, -1) : exact;
+      column.push(v3_scale(shading_normal(cross), ONE_LEVEL_SHADED_NORMAL_LENGTH));
     }
     normals.push(column);
   }
@@ -593,23 +715,14 @@ function fill_surface_function(fill: PatchFill, tablet_document: TabletDocument)
   };
   const at = (side: Side, u: number): V3 => side_point(side, tablet_document, u, points_of).position;
   if (fill.kind === "loft") return (u, v) => v3_lerp(at(fill.side_a, u), at(fill.side_b, u), v);
+  // The same cubic blend as coons_surface_grid, at any (s, t).
   const sides = fill.sides;
+  const frame = coons_frame(sides, tablet_document);
   const bottom = (s: number): V3 => at(sides[0], s);
   const right = (t: number): V3 => at(sides[1], t);
   const top = (s: number): V3 => at(sides[2], 1 - s);
-  const corner_00 = bottom(0);
-  const left = sides.length === 4 ? (t: number): V3 => at(sides[3], 1 - t) : (): V3 => corner_00;
-  const corner_10 = bottom(1);
-  const corner_11 = right(1);
-  const corner_01 = top(0);
-  return (s, t) => {
-    const ruled = v3_add(v3_lerp(bottom(s), top(s), t), v3_lerp(left(t), right(t), s));
-    const bilinear = v3_add(
-      v3_add(v3_scale(corner_00, (1 - s) * (1 - t)), v3_scale(corner_10, s * (1 - t))),
-      v3_add(v3_scale(corner_01, (1 - s) * t), v3_scale(corner_11, s * t)),
-    );
-    return v3_sub(ruled, bilinear);
-  };
+  const left = sides.length === 4 ? (t: number): V3 => at(sides[3], 1 - t) : (): V3 => frame.corner_00;
+  return (s, t) => cubic_coons_point(frame, bottom(s), top(s), left(t), right(t), s, t);
 }
 
 // The point at (u, v) on the patch's current surface (plan-hairline-drawn-on-surface
@@ -949,7 +1062,8 @@ export function append_patch_mesh(patch: Patch, tablet_document: TabletDocument,
 // The grid's mirror image across the midline (x negated).
 export function mirrored_surface_grid(grid: SurfaceGrid): SurfaceGrid {
   const positions = grid.positions.map((column) => column.map((position) => v3(-position.x, position.y, position.z)));
-  return { columns: grid.columns, rows: grid.rows, positions };
+  const border_normals = grid.border_normals?.map((column) => column.map((normal) => (normal === null ? null : v3(-normal.x, normal.y, normal.z))));
+  return { columns: grid.columns, rows: grid.rows, positions, border_normals };
 }
 
 // The patch's fill in one flat color: no headlight shading (a patch with `fill_color`).
