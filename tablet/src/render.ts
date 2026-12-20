@@ -216,9 +216,11 @@ const SIDE_LIGHT_TOWARD_CAMERA = 1;
 // darkest level color (the brush color, set_surface_shading_levels) to the fill color.
 // With 2 levels the edge is where the surface turns exactly side-on to the light (half a
 // ball in shadow). Hard edges, no blend band.
-// The fewest and the most levels the "levels" box allows (sketchpad.ts).
-export const SHADING_LEVEL_COUNT_LOWEST = 2;
+// 1 level = no shading at all: every pixel is the fill color (Khoa, 2026-12-21).
+// The fewest and the most levels the "levels" box allows (sketchpad.ts), and a new page's count.
+export const SHADING_LEVEL_COUNT_LOWEST = 1;
 export const SHADING_LEVEL_COUNT_HIGHEST = 8;
+export const SHADING_LEVEL_COUNT_DEFAULT = 2;
 
 // GLSL: the clip position of `world` whose depth is that of `world` moved
 // `distance_toward_camera` world units against u_camera_forward (negative = away from the
@@ -295,7 +297,7 @@ void main() {${CROSS_SECTION_SHADER_DISCARD}
     if (dot(normal, u_camera_forward) > 0.0) normal = -normal;
     float facing = clamp(dot(normal, u_side_light), 0.0, 1.0);
     float steps = u_shading_level_count - 1.0;
-    float banded = ceil(facing * steps) / steps;
+    float banded = steps > 0.0 ? ceil(facing * steps) / steps : 1.0; // 1 level: no shading
     color = mix(u_darkest_level_color, color, clamp(banded, 0.0, 1.0));
   }
   gl_FragColor = vec4(color, 1.0);
@@ -474,7 +476,7 @@ export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
     surface_a_normal: gl.getAttribLocation(surface_program, "a_normal"),
     surface_camera_forward: { x: 0, y: 0, z: 1 },
     surface_side_light: { x: 0, y: 0, z: -1 },
-    surface_shading_level_count: SHADING_LEVEL_COUNT_LOWEST,
+    surface_shading_level_count: SHADING_LEVEL_COUNT_DEFAULT,
     surface_darkest_level_color: { r: 0, g: 0, b: 0 },
     surface_buffer: gl.createBuffer()!,
     surface_buffer_capacity_bytes: 0,

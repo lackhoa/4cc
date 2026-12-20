@@ -12,7 +12,7 @@ import { CUT_NAMES, CrossSectionCuts, no_cuts } from "./cross_section";
 import { ALL_LAYERS, Layer } from "./document";
 import { OrbitCamera } from "./camera";
 import { ReferenceAngleSettings, default_reference_angle_settings } from "./reference_angle";
-import { SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST } from "./render";
+import { SHADING_LEVEL_COUNT_DEFAULT, SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST } from "./render";
 
 export type PageViewSettings = {
   // The layer new strokes go to; "first_layer_with_strokes" = decided once the document has
@@ -72,7 +72,7 @@ export function default_page_view_settings(first_opening: PageViewSettingsFirstO
     cross_section_cuts: no_cuts(),
     surface_drawn: true,
     patches_shaded: first_opening.patches_shaded_at_start,
-    shading_level_count: SHADING_LEVEL_COUNT_LOWEST,
+    shading_level_count: SHADING_LEVEL_COUNT_DEFAULT,
     shadow_lightness: 0,
     layer_panel_is_folded: false,
     reference_angle: default_reference_angle_settings(),
