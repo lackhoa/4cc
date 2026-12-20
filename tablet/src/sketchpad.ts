@@ -17,7 +17,7 @@
 import { HotkeyAction, hotkey_action_of_key_press, is_nudge_action, keyboard_is_typing_into_a_field, leave_field_on_escape_or_enter, text_with_hotkey } from "./keymap";
 import { open_command_palette, toolbar_button_commands } from "./command_palette";
 import { OrbitCamera, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_with_pixel_limit, camera_world_units_per_pixel, camera_world_units_per_pixel_at_position, default_camera, starting_camera_snap_state } from "./camera";
-import { ALL_LAYERS, EYEBALL_BONE_ID, nearest_point_on_stroke_world, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, vertex_ends_midline_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, move_vertex_continuing_lines, StartLine, start_lines_at_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { ALL_LAYERS, EYEBALL_BONE_ID, nearest_point_on_stroke_world, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, vertex_ends_midline_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, move_vertex_continuing_lines, StartLine, start_lines_at_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, patch_is_on_bone, sphere_is_on_bone, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, move_handle_position, pen_is_on_move_handle, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { add_auto_patches, auto_patch_sides, merge_closing_line } from "./auto_patch";
@@ -4225,10 +4225,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     } else {
       facing_within_readout.textContent = "off";
     }
-    if (active !== width_slider) {
-      const clamped = Math.min(Math.max(width, WIDTH_SLIDER_MIN), WIDTH_SLIDER_MAX);
-      width_slider.value = String(Math.log(clamped / WIDTH_SLIDER_MIN) / Math.log(WIDTH_SLIDER_MAX / WIDTH_SLIDER_MIN));
-    }
+    if (active !== width_slider) width_slider.value = String(width_slider_position_of(width));
     width_readout.textContent = `${shown_profile_number_text("width", width)} mm`;
     const preset_index = TAPER_PRESETS.findIndex((preset) => width > 0 && widths_equal(widths, preset.widths.map((r) => r * width) as StrokeWidths));
     taper_select.selectedIndex = preset_index >= 0 ? preset_index : TAPER_PRESETS.length;
@@ -4303,6 +4300,40 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (index === 0 || index === 3) return `set junction ${kind} vertex ${stroke_end_vertex(stroke, index)}`;
     return `set ${kind} stroke ${stroke.id}`;
   }
+  // The slider's position (0 to 1, log scale) for a width.
+  function width_slider_position_of(width: number): number {
+    const clamped = Math.min(Math.max(width, WIDTH_SLIDER_MIN), WIDTH_SLIDER_MAX);
+    return Math.log(clamped / WIDTH_SLIDER_MIN) / Math.log(WIDTH_SLIDER_MAX / WIDTH_SLIDER_MIN);
+  }
+  // A pinned end has its host's width there (vertex_junction_value), which this line cannot
+  // set, so the line is never thinner than its widest pinned end. A slider edit asking for
+  // less would only thin the free end and the middles while the shown width stays put.
+  // Instead the line goes down to the held width, or, already there, stays as it is; either
+  // way a notice names the end and its host, and the slider shows the true width. Returns
+  // the width to apply, or null when nothing changes.
+  function width_held_by_pinned_ends(stroke: Stroke, new_width: number): number | null {
+    const ends = [{ name: "start", vertex: stroke.p0_vertex }, { name: "end", vertex: stroke.p3_vertex }];
+    const pinned_ends = ends.flatMap((end) => {
+      const pin = pin_by_vertex(tablet_document, end.vertex);
+      if (pin === null) return [];
+      return [{ name: end.name, host: pin.host_stroke, width: vertex_junction_value(tablet_document, end.vertex, "width") }];
+    });
+    if (pinned_ends.length === 0) return new_width;
+    const holding = pinned_ends.reduce((widest, end) => (end.width > widest.width ? end : widest));
+    if (new_width >= holding.width) return new_width;
+    const held_text = `width held at ${shown_profile_number_text("width", holding.width)} mm by the pinned ${holding.name} (from line ${holding.host})`;
+    const other = pinned_ends.find((end) => end !== holding);
+    const other_text = other === undefined ? "" : `; the ${other.name} is pinned too (from line ${other.host})`;
+    const unpin_text = other === undefined ? "unpin the end" : `unpin the ${holding.name}`;
+    show_change_notice(`${held_text}${other_text}: thin line ${holding.host} there, or ${unpin_text}`);
+    width_slider.value = String(width_slider_position_of(holding.width));
+    // NOTE: a line brought down to the held width has its free end scaled there, with float
+    // dust, so a width a hair off the held one is at it. An inhibited line (shown width 0)
+    // is not at it: it comes back at it.
+    const is_at_held_width = Math.abs(shown_width_of(stroke) - holding.width) <= holding.width * 1e-9;
+    if (!stroke_is_inhibited(stroke) && is_at_held_width) return null;
+    return holding.width;
+  }
   // The width at the slider's position (0 to 1, log scale), keeping the stroke's taper.
   function apply_width_slider_position(position: number): void {
     if (edit_state === null) return;
@@ -4315,7 +4346,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       request_render();
       return;
     }
-    const new_width = WIDTH_SLIDER_MIN * Math.pow(WIDTH_SLIDER_MAX / WIDTH_SLIDER_MIN, position);
+    const asked_width = WIDTH_SLIDER_MIN * Math.pow(WIDTH_SLIDER_MAX / WIDTH_SLIDER_MIN, position);
+    const new_width = width_held_by_pinned_ends(stroke, asked_width);
+    if (new_width === null) return;
     // An inhibited line (shown width 0) comes back flat at the new width.
     const width = shown_width_of(stroke);
     const widths = stroke_width_profile(tablet_document, stroke);
