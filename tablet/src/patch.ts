@@ -384,9 +384,12 @@ type CoonsFrame = {
   };
 };
 
-function coons_frame(sides: Side[], tablet_document: TabletDocument): CoonsFrame {
-  const at_start = (side: Side): V3 => side_derivative(side, tablet_document, true);
-  const at_end = (side: Side): V3 => side_derivative(side, tablet_document, false);
+function coons_frame(
+  sides: Side[], tablet_document: TabletDocument,
+  points_of: (stroke: Stroke) => StrokeControlPoints = (stroke) => stroke_control_points(stroke, tablet_document),
+): CoonsFrame {
+  const at_start = (side: Side): V3 => side_derivative(side, points_of, true);
+  const at_end = (side: Side): V3 => side_derivative(side, points_of, false);
   const zero = v3(0, 0, 0);
   // Top and left run backwards along the loop, hence their swapped ends and minus signs.
   const derivatives = {
@@ -396,16 +399,16 @@ function coons_frame(sides: Side[], tablet_document: TabletDocument): CoonsFrame
     left_start: sides.length === 4 ? v3_scale(at_end(sides[3]), -1) : zero,
     left_end: sides.length === 4 ? v3_scale(at_start(sides[3]), -1) : zero,
   };
-  const corner = (side: Side, at_side_start: boolean): V3 => side_point(side, tablet_document, at_side_start ? 0 : 1).position;
+  const corner = (side: Side, at_side_start: boolean): V3 => side_point(side, tablet_document, at_side_start ? 0 : 1, points_of).position;
   return { corner_00: corner(sides[0], true), corner_10: corner(sides[0], false), corner_11: corner(sides[1], false), corner_01: corner(sides[2], false), derivatives };
 }
 
 // d/du of a side at its start (u = 0) or end (u = 1), in the side's own parameter: each piece
 // takes 1 / side.length of u (side_piece_at), so the stroke's dB/dt is multiplied by the
 // piece's t range and by the piece count (facts F14 of plan-shading-seams).
-function side_derivative(side: Side, tablet_document: TabletDocument, at_side_start: boolean): V3 {
+function side_derivative(side: Side, points_of: (stroke: Stroke) => StrokeControlPoints, at_side_start: boolean): V3 {
   const oriented = at_side_start ? side[0] : side[side.length - 1];
-  const points = stroke_control_points(oriented.stroke, tablet_document);
+  const points = points_of(oriented.stroke);
   const t = at_side_start ? oriented.start.t : oriented.end.t;
   return v3_scale(bezier_tangent(points, t), (oriented.end.t - oriented.start.t) * side.length);
 }
@@ -737,13 +740,16 @@ function fill_surface_function(fill: PatchFill, tablet_document: TabletDocument)
   const at = (side: Side, u: number): V3 => side_point(side, tablet_document, u, points_of).position;
   if (fill.kind === "loft") return (u, v) => v3_lerp(at(fill.side_a, u), at(fill.side_b, u), v);
   // The same cubic blend as coons_surface_grid, at any (s, t).
+  // The frame is made at the first call, not here: layer_surfaces makes this function for
+  // every patch of a layer and project_onto_surface calls only a few of them.
   const sides = fill.sides;
-  const frame = coons_frame(sides, tablet_document);
+  let frame_made: CoonsFrame | null = null;
+  const frame = (): CoonsFrame => (frame_made ??= coons_frame(sides, tablet_document, points_of));
   const bottom = (s: number): V3 => at(sides[0], s);
   const right = (t: number): V3 => at(sides[1], t);
   const top = (s: number): V3 => at(sides[2], 1 - s);
-  const left = sides.length === 4 ? (t: number): V3 => at(sides[3], 1 - t) : (): V3 => frame.corner_00;
-  return (s, t) => cubic_coons_point(frame, bottom(s), top(s), left(t), right(t), leaving_at_u(frame, s), leaving_at_v(frame, t), s, t);
+  const left = sides.length === 4 ? (t: number): V3 => at(sides[3], 1 - t) : (): V3 => frame().corner_00;
+  return (s, t) => cubic_coons_point(frame(), bottom(s), top(s), left(t), right(t), leaving_at_u(frame(), s), leaving_at_v(frame(), t), s, t);
 }
 
 // The point at (u, v) on the patch's current surface (plan-hairline-drawn-on-surface
