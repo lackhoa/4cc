@@ -341,17 +341,20 @@ function coons_surface_grid(sides: Side[], tablet_document: TabletDocument): Sur
   const frame = coons_frame(sides, tablet_document);
   const cells = COONS_GRID;
   const left_position = (j: number): V3 => (left_backwards === null ? frame.corner_00 : left_backwards[cells - j].position);
+  // The leaving directions depend on u only (bottom and top) or on v only (left and right):
+  // computed once per column and row, not at every grid point.
+  const across_bottom_top = Array.from({ length: cells + 1 }, (_, i) => leaving_at_u(frame, i / cells));
+  const across_left_right = Array.from({ length: cells + 1 }, (_, j) => leaving_at_v(frame, j / cells));
   const positions: V3[][] = [];
   for (let i = 0; i <= cells; i++) {
     const column: V3[] = [];
     for (let j = 0; j <= cells; j++) {
-      column.push(cubic_coons_point(frame, bottom[i].position, top_backwards[cells - i].position, left_position(j), right[j].position, i / cells, j / cells));
+      column.push(cubic_coons_point(frame, bottom[i].position, top_backwards[cells - i].position, left_position(j), right[j].position, across_bottom_top[i], across_left_right[j], i / cells, j / cells));
     }
     positions.push(column);
   }
   // The normal at the border: the side's own direction there crossed with the direction in
   // which the surface leaves it (exactly `leaving`, see cubic_coons_point).
-  const d = frame.derivatives;
   const normal = (along: V3, across: V3): V3 | null => {
     const cross = v3_cross(along, across);
     return v3_length(cross) < 1e-11 ? null : cross;
@@ -359,15 +362,13 @@ function coons_surface_grid(sides: Side[], tablet_document: TabletDocument): Sur
   const border_normals: (V3 | null)[][] = [];
   for (let i = 0; i <= cells; i++) {
     const column: (V3 | null)[] = new Array<V3 | null>(cells + 1).fill(null);
-    const u = i / cells;
-    column[0] = normal(bottom[i].tangent, leaving(d.left_start, d.right_start, u));
-    column[cells] = normal(top_backwards[cells - i].tangent, leaving(d.left_end, d.right_end, u));
+    column[0] = normal(bottom[i].tangent, across_bottom_top[i].bottom);
+    column[cells] = normal(top_backwards[cells - i].tangent, across_bottom_top[i].top);
     border_normals.push(column);
   }
   for (let j = 1; j < cells; j++) {
-    const v = j / cells;
-    border_normals[0][j] = left_backwards === null ? null : normal(leaving(d.bottom_start, d.top_start, v), left_backwards[cells - j].tangent);
-    border_normals[cells][j] = normal(leaving(d.bottom_end, d.top_end, v), right[j].tangent);
+    border_normals[0][j] = left_backwards === null ? null : normal(across_left_right[j].left, left_backwards[cells - j].tangent);
+    border_normals[cells][j] = normal(across_left_right[j].right, right[j].tangent);
   }
   return { columns: cells, rows: cells, positions, border_normals };
 }
@@ -426,20 +427,40 @@ function leaving(direction_at_start: V3, direction_at_end: V3, t: number): V3 {
   return v3_scale(direction, size);
 }
 
+// The directions in which the surface leaves its bottom and top side at u (they depend on u
+// only), and its left and right side at v (on v only).
+type LeavingAtU = { bottom: V3; top: V3 };
+type LeavingAtV = { left: V3; right: V3 };
+
+function leaving_at_u(frame: CoonsFrame, u: number): LeavingAtU {
+  const d = frame.derivatives;
+  return { bottom: leaving(d.left_start, d.right_start, u), top: leaving(d.left_end, d.right_end, u) };
+}
+
+function leaving_at_v(frame: CoonsFrame, v: number): LeavingAtV {
+  const d = frame.derivatives;
+  return { left: leaving(d.bottom_start, d.top_start, v), right: leaving(d.bottom_end, d.top_end, v) };
+}
+
 // The cubic blend at (u, v), from the four sides' points there: a Coons patch with cubic
 // blending and no twist at the corners (cubic_blend in
 // ~/notes/tasks/autodraw_shading_seams/figure-seam-new-blend.html). The one blend of a patch:
 // the grid and fill_surface_function both call it. At the bottom border its derivative across
 // is exactly leaving(left_start, right_start, u), and likewise at the other three.
-function cubic_coons_point(frame: CoonsFrame, bottom: V3, top: V3, left: V3, right: V3, u: number, v: number): V3 {
+// The four leaving directions come in from the caller (leaving_at_u, leaving_at_v), so the grid
+// computes them once per column and row.
+function cubic_coons_point(
+  frame: CoonsFrame, bottom: V3, top: V3, left: V3, right: V3,
+  across_bottom_top: LeavingAtU, across_left_right: LeavingAtV, u: number, v: number,
+): V3 {
   const d = frame.derivatives;
   const hu = hermite_weights(u), hv = hermite_weights(v);
   const combine = (a: V3, wa: number, b: V3, wb: number, c: V3, wc: number, e: V3, we: number): V3 =>
     v3_add(v3_add(v3_scale(a, wa), v3_scale(b, wb)), v3_add(v3_scale(c, wc), v3_scale(e, we)));
   // Across u: between the left and the right side.
-  const across_u = combine(left, hu.p0, right, hu.p1, leaving(d.bottom_start, d.top_start, v), hu.d0, leaving(d.bottom_end, d.top_end, v), hu.d1);
+  const across_u = combine(left, hu.p0, right, hu.p1, across_left_right.left, hu.d0, across_left_right.right, hu.d1);
   // Across v: between the bottom and the top side.
-  const across_v = combine(bottom, hv.p0, top, hv.p1, leaving(d.left_start, d.right_start, u), hv.d0, leaving(d.left_end, d.right_end, u), hv.d1);
+  const across_v = combine(bottom, hv.p0, top, hv.p1, across_bottom_top.bottom, hv.d0, across_bottom_top.top, hv.d1);
   // What the two have in common, taken off once: the corners and their directions.
   const column = (corner_low: V3, corner_high: V3, along_low: V3, along_high: V3): V3 =>
     combine(corner_low, hv.p0, corner_high, hv.p1, along_low, hv.d0, along_high, hv.d1);
@@ -722,7 +743,7 @@ function fill_surface_function(fill: PatchFill, tablet_document: TabletDocument)
   const right = (t: number): V3 => at(sides[1], t);
   const top = (s: number): V3 => at(sides[2], 1 - s);
   const left = sides.length === 4 ? (t: number): V3 => at(sides[3], 1 - t) : (): V3 => frame.corner_00;
-  return (s, t) => cubic_coons_point(frame, bottom(s), top(s), left(t), right(t), s, t);
+  return (s, t) => cubic_coons_point(frame, bottom(s), top(s), left(t), right(t), leaving_at_u(frame, s), leaving_at_v(frame, t), s, t);
 }
 
 // The point at (u, v) on the patch's current surface (plan-hairline-drawn-on-surface
