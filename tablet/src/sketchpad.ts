@@ -4116,8 +4116,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   facing_within_slider.title = "the line is drawn whole when the eye is within this angle of the line's plane normal (1 turn = 360°)";
   const facing_within_readout = document.createElement("span");
   const facing_within_row = labelled_row("facing within", facing_within_slider, facing_within_readout);
+  // What a pinned end of the line reads, and from which line (pinned_ends_text).
+  const pinned_ends_line = document.createElement("div");
   style_panel_controls.append(
     labelled_row("width", width_slider, width_readout),
+    pinned_ends_line,
     labelled_row("taper", taper_select),
     labelled_row("raw", ...raw_numbers),
     fade_row,
@@ -4225,8 +4228,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     } else {
       facing_within_readout.textContent = "off";
     }
-    if (active !== width_slider) width_slider.value = String(width_slider_position_of(width));
-    width_readout.textContent = `${shown_profile_number_text("width", width)} mm`;
+    const slider_width = slider_width_of(stroke);
+    width_slider.disabled = pinned_ends_of(stroke).length === 2;
+    if (active !== width_slider) width_slider.value = String(width_slider_position_of(slider_width));
+    width_readout.textContent = `${shown_profile_number_text("width", slider_width)} mm`;
+    pinned_ends_line.textContent = pinned_ends_text(stroke);
+    pinned_ends_line.style.display = pinned_ends_line.textContent === "" ? "none" : "";
     const preset_index = TAPER_PRESETS.findIndex((preset) => width > 0 && widths_equal(widths, preset.widths.map((r) => r * width) as StrokeWidths));
     taper_select.selectedIndex = preset_index >= 0 ? preset_index : TAPER_PRESETS.length;
     const fades = stroke_fade_profile(tablet_document, stroke);
@@ -4305,39 +4312,42 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const clamped = Math.min(Math.max(width, WIDTH_SLIDER_MIN), WIDTH_SLIDER_MAX);
     return Math.log(clamped / WIDTH_SLIDER_MIN) / Math.log(WIDTH_SLIDER_MAX / WIDTH_SLIDER_MIN);
   }
-  // A pinned end has its host's width there (vertex_junction_value), which this line cannot
-  // set, so the line is never thinner than its widest pinned end. A slider edit asking for
-  // less would only thin the free end and the middles while the shown width stays put.
-  // Instead the line goes down to the held width, or, already there, stays as it is; either
-  // way a notice names the end and its host, and the slider shows the true width. Returns
-  // the width to apply, or null when nothing changes.
-  function width_held_by_pinned_ends(stroke: Stroke, new_width: number): number | null {
-    const ends = [{ name: "start", vertex: stroke.p0_vertex }, { name: "end", vertex: stroke.p3_vertex }];
-    const pinned_ends = ends.flatMap((end) => {
+  // The line's ends pinned to another line (pin_by_vertex), with the width each reads from
+  // its host there (vertex_junction_value). A vertex pinned to a surface keeps its own
+  // width, so it is not one of them.
+  type PinnedEnd = { name: "start" | "end"; index: 0 | 3; host: StrokeId; width: number };
+  function pinned_ends_of(stroke: Stroke): PinnedEnd[] {
+    const ends = [{ name: "start", index: 0, vertex: stroke.p0_vertex }, { name: "end", index: 3, vertex: stroke.p3_vertex }] as const;
+    return ends.flatMap((end) => {
       const pin = pin_by_vertex(tablet_document, end.vertex);
       if (pin === null) return [];
-      return [{ name: end.name, host: pin.host_stroke, width: vertex_junction_value(tablet_document, end.vertex, "width") }];
+      return [{ name: end.name, index: end.index, host: pin.host_stroke, width: vertex_junction_value(tablet_document, end.vertex, "width") }];
     });
-    if (pinned_ends.length === 0) return new_width;
-    const holding = pinned_ends.reduce((widest, end) => (end.width > widest.width ? end : widest));
-    if (new_width >= holding.width) return new_width;
-    const held_text = `width held at ${shown_profile_number_text("width", holding.width)} mm by the pinned ${holding.name} (from line ${holding.host})`;
-    const other = pinned_ends.find((end) => end !== holding);
-    const other_text = other === undefined ? "" : `; the ${other.name} is pinned too (from line ${other.host})`;
-    const unpin_text = other === undefined ? "unpin the end" : `unpin the ${holding.name}`;
-    show_change_notice(`${held_text}${other_text}: thin line ${holding.host} there, or ${unpin_text}`);
-    width_slider.value = String(width_slider_position_of(holding.width));
-    // NOTE: a line brought down to the held width has its free end scaled there, with float
-    // dust, so a width a hair off the held one is at it. An inhibited line (shown width 0)
-    // is not at it: it comes back at it.
-    const is_at_held_width = Math.abs(shown_width_of(stroke) - holding.width) <= holding.width * 1e-9;
-    if (!stroke_is_inhibited(stroke) && is_at_held_width) return null;
-    return holding.width;
+  }
+  // The width the slider shows and scales. A pinned end has its host's width, which this
+  // line cannot set, so on a line with one pinned end the slider is the free end's width:
+  // it scales the free end and the middles, and the free end may go thinner or wider than
+  // the pinned one. Otherwise it is the largest of the four (shown_width_of). With both ends
+  // pinned the slider is disabled (refresh_style_panel), as no end width is this line's.
+  function slider_width_of(stroke: Stroke): number {
+    const pinned_ends = pinned_ends_of(stroke);
+    if (pinned_ends.length !== 1 || stroke_is_inhibited(stroke)) return shown_width_of(stroke);
+    const free_index = pinned_ends[0].index === 0 ? 3 : 0;
+    return stroke_width_profile(tablet_document, stroke)[free_index];
+  }
+  // The panel line under the width row: what a pinned end reads and from which line. Empty
+  // on a line with no end pinned to a line.
+  function pinned_ends_text(stroke: Stroke): string {
+    const pinned_ends = pinned_ends_of(stroke);
+    if (pinned_ends.length === 2) return `both ends pinned: width comes from line ${pinned_ends[0].host} and line ${pinned_ends[1].host}`;
+    return pinned_ends.map((end) => `${end.name}: ${shown_profile_number_text("width", end.width)} mm, pinned to line ${end.host}`).join("");
   }
   // The width at the slider's position (0 to 1, log scale), keeping the stroke's taper.
   function apply_width_slider_position(position: number): void {
     if (edit_state === null) return;
     const stroke = stroke_by_id(tablet_document, edit_state.stroke_id);
+    // NOTE: a disabled slider can still get a wheel event.
+    if (pinned_ends_of(stroke).length === 2) return;
     // The far left end, below the log scale, inhibits the line (stroke_is_inhibited); its
     // ends are junctions and stay.
     if (position <= 0) {
@@ -4346,11 +4356,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       request_render();
       return;
     }
-    const asked_width = WIDTH_SLIDER_MIN * Math.pow(WIDTH_SLIDER_MAX / WIDTH_SLIDER_MIN, position);
-    const new_width = width_held_by_pinned_ends(stroke, asked_width);
-    if (new_width === null) return;
-    // An inhibited line (shown width 0) comes back flat at the new width.
-    const width = shown_width_of(stroke);
+    const new_width = WIDTH_SLIDER_MIN * Math.pow(WIDTH_SLIDER_MAX / WIDTH_SLIDER_MIN, position);
+    // An inhibited line (shown width 0) comes back flat at the new width (a pinned end
+    // keeps its host's). So does a line whose free end is at 0, which has no factor.
+    const width = slider_width_of(stroke);
     const widths = stroke_width_profile(tablet_document, stroke);
     const scaled = width > 0 ? widths.map((r) => r * new_width / width) : [1, 1, 1, 1].map((r) => r * new_width);
     // An untouched line (no width middle offsets; an inhibited one has none) stays
