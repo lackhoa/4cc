@@ -22,6 +22,7 @@ import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RA
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { add_auto_patches, auto_patch_sides, merge_closing_line } from "./auto_patch";
 import { ORBIT_RADIANS_PER_PIXEL, attach_gestures } from "./gestures";
+import { PaintLayer, create_paint_layer, paint_pen_down, paint_pen_move, paint_pen_up, set_paint_layer_shown } from "./paint_layer";
 import { create_reference_angle, current_reference_angle_settings, set_reference_angle_shown } from "./reference_angle";
 import { LineToolState, line_pen_down, line_pen_move, line_pen_up } from "./line_tool";
 import { apply_split_patch } from "./patch_divide";
@@ -4858,7 +4859,19 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let pen_history_label = "edit";
   let pen_history_merge = false; // true = a repeat of the previous gesture extends its entry
 
+  // Painting by hand over the picture view: the "paint" button, optional per page. No
+  // button = no paint layer. The button is wired with the picture button below.
+  const paint_button = document.getElementById("paint_button") as HTMLButtonElement | null;
+  let paint_layer: PaintLayer | null = null;
+  if (paint_button !== null) paint_layer = create_paint_layer(canvas);
+
   attach_gestures(canvas, camera, {
+    paint: {
+      paint_mode_is_on: () => paint_layer !== null && paint_layer.is_shown,
+      on_paint_pen_down: (event) => paint_pen_down(paint_layer!, event),
+      on_paint_pen_move: (event) => paint_pen_move(paint_layer!, event),
+      on_paint_pen_up: (event) => paint_pen_up(paint_layer!, event),
+    },
     // TOUR pen-stroke-to-ribbon/pen-down-picks-mode
     // Pen down opens the history step before anything can change the document,
     // so its snapshot is the state before the gesture. Then it decides what the
@@ -5970,8 +5983,23 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     is_picture_view = !is_picture_view;
     picture_button.classList.toggle("armed", is_picture_view);
     clear_selection_after_history_jump();
+    // Paint mode exists only in the picture view: leaving it turns paint mode off.
+    if (paint_layer !== null && !is_picture_view) set_paint_mode(paint_layer, false);
+    if (paint_button !== null) paint_button.disabled = !is_picture_view;
   }
   picture_button.addEventListener("click", toggle_picture_view);
+
+  // Paint mode on/off: shows the paint layer, where the pen paints and fingers do nothing.
+  function set_paint_mode(layer: PaintLayer, is_on: boolean): void {
+    set_paint_layer_shown(layer, is_on);
+    paint_button!.classList.toggle("armed", is_on);
+  }
+  if (paint_button !== null) {
+    paint_button.disabled = !is_picture_view;
+    paint_button.addEventListener("click", () => {
+      set_paint_mode(paint_layer!, !paint_layer!.is_shown);
+    });
+  }
 
   // The picture view's number of shading levels: the "levels" box, optional per page. Only
   // the shader's input changes, so a change redraws without a mesh rebuild. A typed number

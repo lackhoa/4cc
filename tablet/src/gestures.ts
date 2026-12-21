@@ -2,6 +2,7 @@
 // tablet is a viewer: pen and fingers only move the view
 // (plan-tablet-app-drop-pen-and-touch-editing.md).
 // Pen and finger: 1-pointer drag = orbit, 2-pointer drag = pan, pinch = zoom.
+// Except in paint mode (`PenHandlers.paint`): there the pen paints and fingers do nothing.
 // Mouse events are forwarded to the caller's handlers (named "pen" for history:
 // "pen" here now means the mouse). Mouse wheel = zoom, eased toward a target
 // distance over about 80 ms so notched wheels feel smooth; alt+drag or
@@ -38,6 +39,17 @@ export type PenHandlers = {
   // Mouse moving with no button down; null when it leaves the canvas. Drives the
   // "hot" item so the user sees what a click hits.
   on_pen_hover: (position: V2 | null) => void;
+  // Painting by hand, only on a page that has it. While paint mode is on, a real pen
+  // (pointerType "pen") paints through these, and a finger or a palm does nothing: the
+  // view is locked. The mouse is not affected.
+  paint?: PaintHandlers;
+};
+
+export type PaintHandlers = {
+  paint_mode_is_on: () => boolean;
+  on_paint_pen_down: (event: PointerEvent) => void;
+  on_paint_pen_move: (event: PointerEvent) => void;
+  on_paint_pen_up: (event: PointerEvent) => void;
 };
 
 // Only the mouse edits (drags on empty space still orbit, via the caller's pen
@@ -70,6 +82,10 @@ export function attach_gestures(
   // and kept here, so it never reaches a tool (also not one waiting for its drag,
   // like extrude).
   let alt_pan_last_position: V2 | null = null;
+
+  function paint_mode_is_on(): boolean {
+    return pen.paint !== undefined && pen.paint.paint_mode_is_on();
+  }
 
   // Every position handed out is in CSS pixels from the canvas's top left corner,
   // the same origin the caller projects into (camera_world_to_screen). The
@@ -105,6 +121,8 @@ export function attach_gestures(
       }
       if (e.button === MOUSE_BUTTON_MIDDLE) return; // does nothing
       pen.on_pen_down(position, e);
+    } else if (paint_mode_is_on()) {
+      if (e.pointerType === "pen") pen.paint!.on_paint_pen_down(e);
     } else {
       touch_positions.set(e.pointerId, position);
     }
@@ -139,6 +157,10 @@ export function attach_gestures(
       const held_buttons_except_middle = e.buttons & ~MOUSE_BUTTONS_MASK_MIDDLE; // the middle button is ignored
       if (held_buttons_except_middle !== 0) pen.on_pen_move(position, e);
       else pen.on_pen_hover(position);
+      return;
+    }
+    if (paint_mode_is_on()) {
+      if (e.pointerType === "pen") pen.paint!.on_paint_pen_move(e);
       return;
     }
     // A hovering pen (no contact) is not in touch_positions and moves nothing.
@@ -220,7 +242,9 @@ export function attach_gestures(
         if (e.button === MOUSE_BUTTON_MIDDLE) return; // does nothing
         pen.on_pen_up(position, e);
       } else {
+        // Also a finger that went down before paint mode came on: it leaves here.
         touch_positions.delete(e.pointerId);
+        if (paint_mode_is_on() && e.pointerType === "pen") pen.paint!.on_paint_pen_up(e);
       }
     });
   }
