@@ -5966,12 +5966,63 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // Picture view on/off: the "picture" button, or its hotkey. It drops the selection, like
   // a layer toggle: the selected line or vertex may just have stopped being drawn and picked.
   const picture_button = document.getElementById("picture_button") as HTMLButtonElement;
+  // The "Paint over" button (below), optional per page, works in the picture view only.
+  const paint_over_button = document.getElementById("paint_over_button") as HTMLButtonElement | null;
   function toggle_picture_view(): void {
     is_picture_view = !is_picture_view;
     picture_button.classList.toggle("armed", is_picture_view);
+    if (paint_over_button !== null) paint_over_button.disabled = !is_picture_view;
     clear_selection_after_history_jump();
   }
   picture_button.addEventListener("click", toggle_picture_view);
+
+  // "Paint over": the picture as a PNG, and the view it was drawn at, into a new paint-over
+  // folder on the server (POST /api/paintovers, vite.config.ts), for painting over it in
+  // Procreate on the iPad. Optional per page; only in the picture view.
+  if (paint_over_button !== null) {
+    paint_over_button.disabled = !is_picture_view;
+    paint_over_button.addEventListener("click", () => void save_paint_over(paint_over_button));
+  }
+  async function save_paint_over(button: HTMLButtonElement): Promise<void> {
+    // NOTE: the WebGL context keeps no drawing buffer after a frame is shown, so the frame is
+    // drawn and read in the same task.
+    render_now();
+    const render_png_data_url = canvas.toDataURL("image/png");
+    const page_name = setup.view_state?.page_name ?? null;
+    const document_name = persistence.current_document_name;
+    const view = {
+      page_name,
+      document_name,
+      canvas_css_size: { width: canvas.clientWidth, height: canvas.clientHeight },
+      canvas_device_pixel_size: { width: canvas.width, height: canvas.height },
+      view_pose: current_view_pose(),
+      page_view_settings: current_page_view_settings(),
+    };
+    const name = page_name ?? document_name;
+    const button_text = button.textContent;
+    let response: Response;
+    try {
+      response = await fetch("/api/paintovers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, render_png_data_url, view }),
+      });
+    } catch (error) {
+      console.error("paint over: the render could not be sent", error);
+      window.alert(`Paint over failed: the render could not be sent (${error}).`);
+      return;
+    }
+    if (!response.ok) {
+      const response_text = await response.text();
+      console.error(`paint over: the server answered ${response.status}: ${response_text}`);
+      window.alert(`Paint over failed: the server answered ${response.status}: ${response_text}`);
+      return;
+    }
+    const { folder_name } = await response.json() as { folder_name: string };
+    console.log(`paint over: saved as tmp/paintovers/${folder_name}`);
+    button.textContent = "saved";
+    window.setTimeout(() => { button.textContent = button_text; }, 1500);
+  }
 
   // The picture view's number of shading levels: the "levels" box, optional per page. Only
   // the shader's input changes, so a change redraws without a mesh rebuild. A typed number

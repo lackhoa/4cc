@@ -36,6 +36,17 @@
 //   POST /api/bone-merge-remarks  -> write body (one send of the test-bone-merge-rules page) to
 //                                    bone_merge_remarks/<date and time>-<bone>.json; answers
 //                                    { file_name }
+//   POST /api/paintovers          -> body = { name, render_png_data_url, view } (the drawing page's
+//                                    "Paint over" button); makes a new paint-over folder
+//                                    tmp/paintovers/<YYYY-MM-DD-HHMMSS>-<name>/ with render.png and
+//                                    view.json; answers { folder_name }
+//   GET  /api/paintovers/latest   -> { folder_name } of the newest paint-over folder (the last by
+//                                    name), 404 when there is none
+//   GET  /api/paintovers/latest/render.png -> the newest folder's render (the paint-over page)
+//   POST /api/paintovers/latest/painting -> body = the bytes of a PNG (the iPad Shortcut "Send to
+//                                    autodraw"); written as paintover.png in the newest folder, or
+//                                    paintover-2.png, -3, ... (never overwrites); answers plain text
+//                                    "Saved on the PC: <folder_name>/<file name>"
 // A document's `revision` is the SHA-256 of its file's bytes: computed here only, never
 // written to disk, and compared for equality only. A bone part's revision is the SHA-256 of
 // the part's document as JSON (the camera left out: the main model's camera is not the page's).
@@ -66,6 +77,9 @@ const page_view_settings_directory = path.join(path.dirname(fileURLToPath(import
 // Not git-tracked (.gitignore): the remarks sent from the test-bone-merge-rules page, one
 // file per send.
 const bone_merge_remarks_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "bone_merge_remarks");
+// Not git-tracked (tmp/ is in .gitignore): one folder per press of "Paint over", holding the
+// render, its view and the paintings sent back from the iPad.
+const paintovers_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "tmp", "paintovers");
 
 // Document names come from URLs — restrict to a safe charset so they can never
 // escape the documents directory.
@@ -644,11 +658,182 @@ function handle_bone_merge_remarks_save(request: IncomingMessage, response: Serv
   });
 }
 
+// ---- paint-over folders (POST /api/paintovers, /api/paintovers/latest...) --------------------
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function is_png_bytes(bytes: Buffer): boolean {
+  return bytes.length > PNG_SIGNATURE.length && bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE);
+}
+
+function send_plain_text(response: ServerResponse, status: number, text: string): void {
+  response.statusCode = status;
+  response.setHeader("Content-Type", "text/plain; charset=utf-8");
+  response.end(text);
+}
+
+// The newest paint-over folder: the last by name (names start with the local date and time).
+// A folder still being made has a name starting with "." and is never the newest.
+function newest_paintover_folder_name(): string | null {
+  if (!fs.existsSync(paintovers_directory)) return null;
+  const folder_names = fs.readdirSync(paintovers_directory, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+    .map((entry) => entry.name)
+    .sort();
+  if (folder_names.length === 0) return null;
+  return folder_names[folder_names.length - 1];
+}
+
+// "2026-12-21-181200": the local date and time, which sorts as it reads.
+function local_time_for_folder_name(time: Date): string {
+  const two_digits = (value: number): string => value.toString().padStart(2, "0");
+  const day_text = `${time.getFullYear()}-${two_digits(time.getMonth() + 1)}-${two_digits(time.getDate())}`;
+  return `${day_text}-${two_digits(time.getHours())}${two_digits(time.getMinutes())}${two_digits(time.getSeconds())}`;
+}
+
+// The folder is made under a name starting with "." and renamed once render.png and view.json
+// are in it, so the paint-over page never sees a folder without its render.
+function handle_paintover_create(request: IncomingMessage, response: ServerResponse): void {
+  const chunks: Buffer[] = [];
+  request.on("data", (chunk: Buffer) => chunks.push(chunk));
+  request.on("end", () => {
+    let body: { name?: unknown; render_png_data_url?: unknown; view?: unknown };
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch (error) {
+      console.error("refused paint-over: body is not valid JSON", error);
+      send_json(response, 400, { error: "body is not valid JSON" });
+      return;
+    }
+    if (typeof body.name !== "string" || !is_safe_document_name(body.name)) {
+      console.error(`refused paint-over: bad name ${JSON.stringify(body.name)}`);
+      send_json(response, 400, { error: "bad name (letters, digits, - and _)" });
+      return;
+    }
+    const data_url_prefix = "data:image/png;base64,";
+    if (typeof body.render_png_data_url !== "string" || !body.render_png_data_url.startsWith(data_url_prefix)) {
+      console.error("refused paint-over: render_png_data_url is not a PNG data URL");
+      send_json(response, 400, { error: "render_png_data_url is not a PNG data URL" });
+      return;
+    }
+    const render_bytes = Buffer.from(body.render_png_data_url.slice(data_url_prefix.length), "base64");
+    if (!is_png_bytes(render_bytes)) {
+      console.error("refused paint-over: the render's bytes are not a PNG");
+      send_json(response, 400, { error: "the render's bytes are not a PNG" });
+      return;
+    }
+    const base_folder_name = `${local_time_for_folder_name(new Date())}-${body.name}`;
+    let folder_name = base_folder_name;
+    let copy_number = 2;
+    while (fs.existsSync(path.join(paintovers_directory, folder_name))) {
+      folder_name = `${base_folder_name}-${copy_number}`;
+      copy_number++;
+    }
+    const folder_path = path.join(paintovers_directory, folder_name);
+    const temporary_folder_path = path.join(paintovers_directory, `.${folder_name}.tmp-${process.pid}`);
+    try {
+      fs.mkdirSync(temporary_folder_path, { recursive: true });
+      fs.writeFileSync(path.join(temporary_folder_path, "render.png"), render_bytes);
+      fs.writeFileSync(path.join(temporary_folder_path, "view.json"), JSON.stringify(body.view, null, 2));
+      fs.renameSync(temporary_folder_path, folder_path);
+    } catch (error) {
+      console.error(`making paint-over folder ${folder_name} failed`, error);
+      send_json(response, 500, { error: `making paint-over folder ${folder_name} failed: ${error}` });
+      return;
+    }
+    console.log(`made paint-over folder ${folder_name} (render ${render_bytes.length} bytes)`);
+    send_json(response, 200, { folder_name });
+  });
+}
+
+function handle_paintover_latest(response: ServerResponse): void {
+  const folder_name = newest_paintover_folder_name();
+  if (folder_name === null) {
+    send_json(response, 404, { error: "no paint-over folder yet" });
+    return;
+  }
+  response.setHeader("Cache-Control", "no-store");
+  send_json(response, 200, { folder_name });
+}
+
+function handle_paintover_latest_render(response: ServerResponse): void {
+  const folder_name = newest_paintover_folder_name();
+  if (folder_name === null) {
+    send_plain_text(response, 404, "no paint-over folder yet");
+    return;
+  }
+  response.setHeader("Content-Type", "image/png");
+  response.setHeader("Cache-Control", "no-store");
+  response.end(fs.readFileSync(path.join(paintovers_directory, folder_name, "render.png")));
+}
+
+// The body is the PNG itself, whatever the Content-Type says: the iPad Shortcut sends the file
+// as the request body. Answers plain text, which the Shortcut shows in a notification.
+function handle_paintover_painting_save(request: IncomingMessage, response: ServerResponse): void {
+  const chunks: Buffer[] = [];
+  request.on("data", (chunk: Buffer) => chunks.push(chunk));
+  request.on("end", () => {
+    const painting_bytes = Buffer.concat(chunks);
+    if (!is_png_bytes(painting_bytes)) {
+      console.error(`refused paint-over painting: ${painting_bytes.length} bytes that are not a PNG (Content-Type ${request.headers["content-type"]})`);
+      send_plain_text(response, 400, `Not saved: the ${painting_bytes.length} bytes sent are not a PNG. Share the painting as PNG.`);
+      return;
+    }
+    const folder_name = newest_paintover_folder_name();
+    if (folder_name === null) {
+      console.error("refused paint-over painting: no paint-over folder yet");
+      send_plain_text(response, 404, "Not saved: no paint-over folder yet. Press \"Paint over\" on the PC first.");
+      return;
+    }
+    const folder_path = path.join(paintovers_directory, folder_name);
+    let file_name = "paintover.png";
+    let copy_number = 2;
+    while (fs.existsSync(path.join(folder_path, file_name))) {
+      file_name = `paintover-${copy_number}.png`;
+      copy_number++;
+    }
+    const file_path = path.join(folder_path, file_name);
+    // Temp file + rename: a reader never sees a half-written file.
+    const temporary_path = `${file_path}.tmp-${process.pid}`;
+    try {
+      fs.writeFileSync(temporary_path, painting_bytes);
+      fs.renameSync(temporary_path, file_path);
+    } catch (error) {
+      console.error(`writing paint-over painting ${folder_name}/${file_name} failed`, error);
+      send_plain_text(response, 500, `Not saved: writing ${folder_name}/${file_name} failed: ${error}`);
+      return;
+    }
+    console.log(`saved paint-over painting ${folder_name}/${file_name} (${painting_bytes.length} bytes)`);
+    send_plain_text(response, 200, `Saved on the PC: ${folder_name}/${file_name}`);
+  });
+}
+
 function tablet_api_middleware(request: IncomingMessage, response: ServerResponse, next: () => void): void {
   const url = request.url ?? "";
   if (url === "/api/bone-merge-remarks" && request.method === "POST") {
     handle_bone_merge_remarks_save(request, response);
     return;
+  }
+  // Parsed as a URL: the paint-over page asks for the render with a query string, so the
+  // browser does not show an older one from its cache.
+  if (url.startsWith("/api/paintovers")) {
+    const paintover_path = new URL(url, "http://localhost").pathname;
+    if (paintover_path === "/api/paintovers" && request.method === "POST") {
+      handle_paintover_create(request, response);
+      return;
+    }
+    if (paintover_path === "/api/paintovers/latest" && request.method === "GET") {
+      handle_paintover_latest(response);
+      return;
+    }
+    if (paintover_path === "/api/paintovers/latest/render.png" && request.method === "GET") {
+      handle_paintover_latest_render(response);
+      return;
+    }
+    if (paintover_path === "/api/paintovers/latest/painting" && request.method === "POST") {
+      handle_paintover_painting_save(request, response);
+      return;
+    }
   }
   if (url.startsWith("/api/page-view-settings/")) {
     const page_name = decodeURIComponent(url.slice("/api/page-view-settings/".length));
