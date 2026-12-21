@@ -341,10 +341,10 @@ function coons_surface_grid(sides: Side[], tablet_document: TabletDocument): Sur
   const frame = coons_frame(sides, tablet_document);
   const cells = COONS_GRID;
   const left_position = (j: number): V3 => (left_backwards === null ? frame.corner_00 : left_backwards[cells - j].position);
-  // The leaving directions depend on u only (bottom and top) or on v only (left and right):
+  // The crossing directions depend on u only (bottom and top) or on v only (left and right):
   // computed once per column and row, not at every grid point.
-  const across_bottom_top = Array.from({ length: cells + 1 }, (_, i) => leaving_at_u(frame, i / cells));
-  const across_left_right = Array.from({ length: cells + 1 }, (_, j) => leaving_at_v(frame, j / cells));
+  const across_bottom_top = Array.from({ length: cells + 1 }, (_, i) => crossing_direction_at_u(frame, i / cells));
+  const across_left_right = Array.from({ length: cells + 1 }, (_, j) => crossing_direction_at_v(frame, j / cells));
   const positions: V3[][] = [];
   for (let i = 0; i <= cells; i++) {
     const column: V3[] = [];
@@ -354,7 +354,7 @@ function coons_surface_grid(sides: Side[], tablet_document: TabletDocument): Sur
     positions.push(column);
   }
   // The normal at the border: the side's own direction there crossed with the direction in
-  // which the surface leaves it (exactly `leaving`, see cubic_coons_point).
+  // which the surface crosses it (exactly `crossing_direction`, see cubic_coons_point).
   const normal = (along: V3, across: V3): V3 | null => {
     const cross = v3_cross(along, across);
     return v3_length(cross) < 1e-11 ? null : cross;
@@ -418,11 +418,11 @@ function hermite_weights(t: number): { p0: number; p1: number; d0: number; d1: n
   return { p0: 2 * t * t * t - 3 * t * t + 1, p1: -2 * t * t * t + 3 * t * t, d0: t * t * t - 2 * t * t + t, d1: t * t * t - t * t };
 }
 
-// The direction in which the surface leaves one side, at parameter t along that side: the two
+// The direction in which the surface crosses one side, at parameter t along that side: the two
 // corners' directions (unit vectors) and their lengths, each mixed with the cubic weights. Mixed
 // apart so that two patches whose crossing strokes are G1 continuous agree on the line,
 // whatever the handle lengths.
-function leaving(direction_at_start: V3, direction_at_end: V3, t: number): V3 {
+function crossing_direction(direction_at_start: V3, direction_at_end: V3, t: number): V3 {
   const weights = hermite_weights(t);
   const unit = (a: V3): V3 => (v3_length(a) === 0 ? a : v3_scale(a, 1 / v3_length(a)));
   const direction = v3_add(v3_scale(unit(direction_at_start), weights.p0), v3_scale(unit(direction_at_end), weights.p1));
@@ -430,31 +430,31 @@ function leaving(direction_at_start: V3, direction_at_end: V3, t: number): V3 {
   return v3_scale(direction, size);
 }
 
-// The directions in which the surface leaves its bottom and top side at u (they depend on u
+// The directions in which the surface crosses its bottom and top side at u (they depend on u
 // only), and its left and right side at v (on v only).
-type LeavingAtU = { bottom: V3; top: V3 };
-type LeavingAtV = { left: V3; right: V3 };
+type CrossingDirectionAtU = { bottom: V3; top: V3 };
+type CrossingDirectionAtV = { left: V3; right: V3 };
 
-function leaving_at_u(frame: CoonsFrame, u: number): LeavingAtU {
+function crossing_direction_at_u(frame: CoonsFrame, u: number): CrossingDirectionAtU {
   const d = frame.derivatives;
-  return { bottom: leaving(d.left_start, d.right_start, u), top: leaving(d.left_end, d.right_end, u) };
+  return { bottom: crossing_direction(d.left_start, d.right_start, u), top: crossing_direction(d.left_end, d.right_end, u) };
 }
 
-function leaving_at_v(frame: CoonsFrame, v: number): LeavingAtV {
+function crossing_direction_at_v(frame: CoonsFrame, v: number): CrossingDirectionAtV {
   const d = frame.derivatives;
-  return { left: leaving(d.bottom_start, d.top_start, v), right: leaving(d.bottom_end, d.top_end, v) };
+  return { left: crossing_direction(d.bottom_start, d.top_start, v), right: crossing_direction(d.bottom_end, d.top_end, v) };
 }
 
 // The cubic blend at (u, v), from the four sides' points there: a Coons patch with cubic
 // blending and no twist at the corners (cubic_blend in
 // ~/notes/tasks/autodraw_shading_seams/figure-seam-new-blend.html). The one blend of a patch:
 // the grid and fill_surface_function both call it. At the bottom border its derivative across
-// is exactly leaving(left_start, right_start, u), and likewise at the other three.
-// The four leaving directions come in from the caller (leaving_at_u, leaving_at_v), so the grid
-// computes them once per column and row.
+// is exactly crossing_direction(left_start, right_start, u), and likewise at the other three.
+// The four crossing directions come in from the caller (crossing_direction_at_u,
+// crossing_direction_at_v), so the grid computes them once per column and row.
 function cubic_coons_point(
   frame: CoonsFrame, bottom: V3, top: V3, left: V3, right: V3,
-  across_bottom_top: LeavingAtU, across_left_right: LeavingAtV, u: number, v: number,
+  across_bottom_top: CrossingDirectionAtU, across_left_right: CrossingDirectionAtV, u: number, v: number,
 ): V3 {
   const d = frame.derivatives;
   const hu = hermite_weights(u), hv = hermite_weights(v);
@@ -749,7 +749,7 @@ function fill_surface_function(fill: PatchFill, tablet_document: TabletDocument)
   const right = (t: number): V3 => at(sides[1], t);
   const top = (s: number): V3 => at(sides[2], 1 - s);
   const left = sides.length === 4 ? (t: number): V3 => at(sides[3], 1 - t) : (): V3 => frame().corner_00;
-  return (s, t) => cubic_coons_point(frame(), bottom(s), top(s), left(t), right(t), leaving_at_u(frame(), s), leaving_at_v(frame(), t), s, t);
+  return (s, t) => cubic_coons_point(frame(), bottom(s), top(s), left(t), right(t), crossing_direction_at_u(frame(), s), crossing_direction_at_v(frame(), t), s, t);
 }
 
 // The point at (u, v) on the patch's current surface (plan-hairline-drawn-on-surface
