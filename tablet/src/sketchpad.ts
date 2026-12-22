@@ -914,7 +914,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // resolved every frame (the camera can move under a still pen) with the same
   // picks and priority as the tap (pick_tap_target), and drawn in
   // HOT_COLOR so the user knows before committing. In style mode only lines are hot
-  // (what the pen-down grabs), drawn tinted (resolve_stroke_width_tint).
+  // (what the pen-down grabs), drawn tinted (resolve_picked_profile_number).
   // `is_mirrored_side`: the hit was on the mirrored picture, and the item lights up there,
   // on the side under the pen, whatever side the selection is on.
   type HotItem =
@@ -930,15 +930,20 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The cut handle under the hovering mouse, or the one being dragged (cut_handle_at). It is
   // asked before everything else, so while one is hot `hot_item` is null.
   let hot_cut: CutName | null = null;
-  // The running width drag (stroke_width_drag_begin), and the line and number the tint
-  // shows this frame (resolve_stroke_width_tint).
+  // The running width drag (stroke_width_drag_begin).
   let stroke_width_drag: StrokeWidthDrag | null = null;
-  type StrokeWidthTint = { stroke_id: StrokeId; width_index: number };
-  let stroke_width_tint: StrokeWidthTint | null = null;
-  // The style panel's `raw` number under the pointer, and the one whose field has the
-  // focus: its place on the panel's line is tinted (resolve_stroke_width_tint).
-  let hovered_raw_number_index: number | null = null;
-  let focused_raw_number_index: number | null = null;
+  // One of the style panel's `raw` (width) or `fade` numbers.
+  type ProfileNumber = { kind: StrokeProfileKind; index: number };
+  // The line and number hovered or being changed this frame (resolve_picked_profile_number).
+  // Hovered: its place on the line is tinted. Being changed: no tint, and no selection color
+  // either, so the line shows the width and fade it is getting.
+  type PickedProfileNumber = { stroke_id: StrokeId; number: ProfileNumber; is_being_changed: boolean };
+  let picked_profile_number: PickedProfileNumber | null = null;
+  // The style panel's number under the pointer, and the one whose field has the focus.
+  let hovered_profile_number: ProfileNumber | null = null;
+  let focused_profile_number: ProfileNumber | null = null;
+  // The hovered number was clicked into, typed into or wheeled since the pointer came onto it.
+  let hovered_profile_number_is_being_changed = false;
 
   // What a tap at a screen position selects. One order whatever is selected
   // (plan-sketchpad-selection-revamp.md Q1): a handle of the selected stroke,
@@ -1344,7 +1349,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (handle_under_mouse !== null) hot_cut = handle_under_mouse.cut;
     }
     if (!frame_is_camera_only && hot_cut === null) hot_item = timed("frame.hot_item", resolve_hot_item);
-    stroke_width_tint = resolve_stroke_width_tint();
+    picked_profile_number = resolve_picked_profile_number();
     refresh_style_panel_picked_number();
     // See surface_mesh_built_without_hot_patch: a camera-only frame usually keeps the fills.
     if (!frame_is_camera_only || !surface_mesh_built_without_hot_patch) timed("frame.surface_mesh", rebuild_surface_mesh);
@@ -1354,7 +1359,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // A move of the main camera changes nothing in the reference angle, and a move of the
     // mouse only what is hot (with a tool armed, also the tool's own preview), so those
     // frames mostly leave it as it is: drawing it costs about as much as the main view.
-    const hover_look = JSON.stringify({ hot_item, stroke_width_tint });
+    const hover_look = JSON.stringify({ hot_item, picked_profile_number });
     const tool_preview_may_move = armed_tool !== null && !frame_is_camera_only;
     const reference_angle_changed = reference_angle_was_stale || hover_look !== reference_angle_hover_look || tool_preview_may_move;
     if (reference_angle.is_shown && reference_angle_changed && draws_reference_angle) {
@@ -1824,9 +1829,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         is_in_picture_on_stored_side = stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ false);
         is_in_picture_on_mirrored_side = stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ true);
       }
-      // The width tint is the style-mode width drag's, which works on the stored side.
-      const is_width_tinted = stroke_width_tint !== null && stroke_width_tint.stroke_id === stroke.id;
-      const is_shown_for_picking_on_stored_side = is_hot_on_stored_side || is_highlighted_on_stored_side || is_width_tinted;
+      // The picked number is style mode's, which works on the stored side.
+      const has_picked_number = picked_profile_number !== null && picked_profile_number.stroke_id === stroke.id;
+      const is_shown_for_picking_on_stored_side = is_hot_on_stored_side || is_highlighted_on_stored_side || has_picked_number;
       const is_shown_for_picking_on_mirrored_side = is_hot_on_mirrored_side || is_highlighted_on_mirrored_side;
       const is_drawn_on_stored_side = is_in_picture_on_stored_side || is_shown_for_picking_on_stored_side;
       const is_drawn_on_mirrored_side = has_mirrored_picture && (is_in_picture_on_mirrored_side || is_shown_for_picking_on_mirrored_side);
@@ -1858,11 +1863,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       let stored_side_fades = own_fades;
       let mirrored_side_color = own_color;
       let mirrored_side_fades = own_fades;
-      // The line a width drag changes, or a hovering pen in style mode would grab: its own
-      // color on both sides, with HOT_COLOR mixed in where the picked number acts.
+      // The line with the picked number: its own color on both sides, with HOT_COLOR mixed in
+      // where the number acts while it is only hovered (a fade number acts along the line as
+      // the width number of the same index does).
       let tint: RibbonTint | null = null;
-      if (stroke_width_tint !== null && is_width_tinted) {
-        tint = { color: HOT_COLOR, width_index: stroke_width_tint.width_index };
+      if (picked_profile_number !== null && has_picked_number) {
+        if (!picked_profile_number.is_being_changed) tint = { color: HOT_COLOR, width_index: picked_profile_number.number.index };
       } else {
         if (is_hot_on_stored_side) {
           stored_side_color = HOT_COLOR;
@@ -4041,8 +4047,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // "raw radii") for the selected stroke. `width` scales the stroke's own profile
   // (keeps its taper), `taper` picks a preset end shape at that width, `raw`
   // shows the four multipliers (read only; a width drag on the line changes one of
-  // them, and the one it changes or would change is highlighted; hovering a number tints its
-  // place on the line), `fade` the four fade numbers the same way (no drag sets them),
+  // them, and the one it would change is highlighted; hovering a number tints its
+  // place on the line, until it starts to change), `fade` the four fade numbers the same way
+  // (no drag sets them),
   // "make untouched again" drops the line's own middle offsets (make_stroke_untouched),
   // `facing within` the stroke's drawn_whole_facing_within_turns. The wheel
   // steps the control under the pointer. One history entry per
@@ -4089,8 +4096,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
   const raw_numbers = profile_number_fields();
   // The four fade numbers, the same way (the junctions' Vertex.fade, this line's fade middle
-  // offsets), each 0 (the line's color) to 1 (the paper); no canvas drag sets them, and they
-  // tint nothing.
+  // offsets), each 0 (the line's color) to 1 (the paper); no canvas drag sets them.
   const fade_numbers = profile_number_fields();
   function profile_numbers_of(kind: StrokeProfileKind): HTMLInputElement[] {
     if (kind === "width") return raw_numbers;
@@ -4205,7 +4211,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     style_panel_controls.style.display = has_stroke ? "" : "none";
     if (!has_stroke) {
       // NOTE: a hidden number gets no pointerleave, so its hover would tint the next selected line.
-      hovered_raw_number_index = null;
+      hovered_profile_number = null;
       return;
     }
     transfer_style_button.disabled = extra_selection.length === 0;
@@ -4247,17 +4253,17 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     make_untouched_button.disabled = !stroke_is_touched(stroke);
   }
-  // Highlights the number a width drag changes, or a hovering pen would grab, when that
+  // Highlights the number hovered, or the one a hovering pen would grab, when that
   // line is the one the panel shows (another line's number is not in the row). Every
   // frame, since a hover frame does not refresh the rest of the panel.
   function refresh_style_panel_picked_number(): void {
-    let picked_index = -1;
-    if (stroke_width_tint !== null && edit_state !== null && stroke_width_tint.stroke_id === edit_state.stroke_id) {
-      picked_index = stroke_width_tint.width_index;
+    let highlighted_field: HTMLInputElement | null = null;
+    if (picked_profile_number !== null && !picked_profile_number.is_being_changed
+      && edit_state !== null && picked_profile_number.stroke_id === edit_state.stroke_id) {
+      const { kind, index } = picked_profile_number.number;
+      highlighted_field = profile_numbers_of(kind)[index];
     }
-    raw_numbers.forEach((number, index) => {
-      number.classList.toggle("picked", index === picked_index);
-    });
+    for (const field of [...raw_numbers, ...fade_numbers]) field.classList.toggle("picked", field === highlighted_field);
   }
   // A slider drag is many `input` events and one `change`; the step opens on
   // the first input and closes on the change.
@@ -4502,27 +4508,31 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     profile_numbers_of(kind).forEach((number, index) => {
       number.addEventListener("focus", () => {
         raw_number_typed_for = edit_state === null ? null : edit_state.stroke_id;
-        if (kind === "width") focused_raw_number_index = index;
-        request_frame(); // the tint only, nothing changed
+        focused_profile_number = { kind, index };
+        hovered_profile_number_is_being_changed = true;
+        request_frame(); // the line's look only, nothing changed
       });
       number.addEventListener("blur", () => {
-        if (kind === "width") focused_raw_number_index = null;
+        focused_profile_number = null;
         request_frame();
       });
-      // Only a width number tints its place on the line.
-      if (kind === "width") {
-        number.addEventListener("pointerenter", () => {
-          hovered_raw_number_index = index;
-          request_frame();
-        });
-        number.addEventListener("pointerleave", () => {
-          hovered_raw_number_index = null;
-          request_frame();
-        });
-      }
+      number.addEventListener("pointerenter", () => {
+        hovered_profile_number = { kind, index };
+        hovered_profile_number_is_being_changed = false;
+        request_frame();
+      });
+      number.addEventListener("pointerleave", () => {
+        hovered_profile_number = null;
+        request_frame();
+      });
+      number.addEventListener("input", () => {
+        hovered_profile_number_is_being_changed = true;
+        request_frame();
+      });
       number.addEventListener("wheel", (event) => {
         event.preventDefault();
         if (edit_state === null || !selected_stroke_number_is_editable(kind, index)) return;
+        hovered_profile_number_is_being_changed = true;
         const stored = selected_stroke_profile(kind);
         // Stepped in the shown number (0.1 mm for a width), with the same bounds as a
         // typed number.
@@ -4710,20 +4720,24 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     return label;
   }
 
-  // What the tint along a line shows this frame: the number a running width drag changes,
-  // or the `raw` number hovered or focused in the style panel, or in style mode the number
-  // a pen-down at the hovering pen would grab; null otherwise.
-  function resolve_stroke_width_tint(): StrokeWidthTint | null {
-    if (stroke_width_drag !== null) return { stroke_id: stroke_width_drag.stroke_id, width_index: stroke_width_drag.width_index };
-    const panel_width_index = hovered_raw_number_index ?? focused_raw_number_index;
-    if (panel_width_index !== null && edit_state !== null && style_mode_is_on()) {
-      return { stroke_id: edit_state.stroke_id, width_index: panel_width_index };
+  // The number picked this frame: the one a running width drag changes, or the one hovered
+  // or focused in the style panel, or in style mode the one a pen-down at the hovering pen
+  // would grab; null otherwise.
+  function resolve_picked_profile_number(): PickedProfileNumber | null {
+    if (stroke_width_drag !== null) {
+      return { stroke_id: stroke_width_drag.stroke_id, number: { kind: "width", index: stroke_width_drag.width_index }, is_being_changed: true };
+    }
+    if (edit_state !== null && style_mode_is_on()) {
+      const stroke_id = edit_state.stroke_id;
+      if (hovered_profile_number !== null) return { stroke_id, number: hovered_profile_number, is_being_changed: hovered_profile_number_is_being_changed };
+      if (focused_profile_number !== null) return { stroke_id, number: focused_profile_number, is_being_changed: true };
     }
     if (!style_mode_is_on() || armed_tool !== null || hover_screen === null) return null;
     if (hot_item === null || hot_item.kind !== "stroke") return null;
     const spot = stroke_width_grabbed_spot(hot_item.stroke_id, hover_screen);
     if (spot === null) return null;
-    return { stroke_id: hot_item.stroke_id, width_index: strongest_stroke_width_index_at(spot.length_fraction) };
+    const index = strongest_stroke_width_index_at(spot.length_fraction);
+    return { stroke_id: hot_item.stroke_id, number: { kind: "width", index }, is_being_changed: false };
   }
 
   // Keyboard nudge of the selected vertex (plan-sketchpad-vertex-nudge-link.md
