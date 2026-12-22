@@ -264,7 +264,7 @@ const INHIBITED_STROKE_COLOR = { r: 0.33, g: 0.33, b: 0.33 };
 // lines, which keep their own color. A slate blue, between STROKE_COLOR and
 // INHIBITED_STROKE_COLOR in darkness.
 const UNTOUCHED_STROKE_COLOR = { r: 0.2, g: 0.27, b: 0.42 };
-// The edit view, and a hot or selected line in the picture view, draw no line thinner than
+// The edit view outside style mode draws no line thinner than
 // this (the default width), so a thin or inhibited line can be seen and tapped. The four
 // width numbers of `widths` are raised one by one, which raises the whole width curve
 // between them.
@@ -275,10 +275,12 @@ const EDIT_VIEW_LOWEST_DRAWN_WIDTH = DEFAULT_JUNCTION_WIDTH;
 const EDIT_VIEW_PIXEL_LIMIT = 3;
 // Style mode in the edit view draws the real widths instead, so bringing a width below the
 // default shows on screen (plan-native-head-blink.md Q9); only a line thinner than this many CSS
-// pixels across is drawn this wide, so a width of 0 still shows as a hairline. Measured at
+// pixels across is drawn this wide, so a width of 0 still shows as a hairline. The same for a
+// hot or selected line in the picture view, so it keeps its width when it is picked
+// (plan-selected-line-keeps-its-width.md Q1). Measured at
 // the camera's orbit distance (camera_world_units_per_pixel): a line nearer the eye is drawn
 // a little wider, a farther one a little thinner.
-const STYLE_MODE_HAIRLINE_PIXELS = 1;
+const HAIRLINE_PIXELS = 1;
 
 // The cross-section's sliders go this far past everything the page can show, at each end, as
 // a fraction of its size in that direction.
@@ -1768,15 +1770,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_card_ribbon_camera(renderer, ribbon_camera_basis(line_camera), card_draws_strokes);
     add_frame_timing("strokes.setup", setup_started_ms);
     const pull_borders = timed("frame.outline_pull_borders", () => current_outline_pull_borders());
-    // The lowest width the edit view draws: the default width, or in style mode the width
-    // that is STYLE_MODE_HAIRLINE_PIXELS across (a drawn line is its width across, in
-    // meters). The picture view keeps the default width for a line shown for picking.
+    // The lowest width drawn, of every line in the edit view and of a line shown for picking
+    // in the picture view: the default width in the edit view outside style mode, else the
+    // width that is HAIRLINE_PIXELS across (a drawn line is its width across, in meters).
     let lowest_drawn_width = EDIT_VIEW_LOWEST_DRAWN_WIDTH;
-    if (!is_picture_view && style_mode_is_on()) {
+    if (is_picture_view || style_mode_is_on()) {
       const world_units_per_pixel = camera_world_units_per_pixel(drawn_view.camera, drawn_view.canvas.clientHeight);
-      const hairline_width = STYLE_MODE_HAIRLINE_PIXELS * world_units_per_pixel;
+      const hairline_width = HAIRLINE_PIXELS * world_units_per_pixel;
       // Never above the default width: seen from far away the hairline is wider than it,
-      // and style mode must not draw a thin line wider than the rest of the edit view does.
+      // and a thin line must not be drawn wider than the edit view outside style mode does.
       lowest_drawn_width = Math.min(EDIT_VIEW_LOWEST_DRAWN_WIDTH, hairline_width);
     }
     // Where the loop's time goes (debug_frame_timings `strokes.*`): performance.now() stamps
@@ -1853,7 +1855,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         own_color = UNTOUCHED_STROKE_COLOR;
         own_fades = null;
       }
-      // The picture view draws the real widths, except on a line shown for picking.
+      // The picture view draws the real widths, with a hairline at least on a line shown for picking.
       const own_widths = stroke_width_profile(tablet_document, stroke);
       let stored_side_widths = own_widths;
       let mirrored_side_widths = own_widths;
