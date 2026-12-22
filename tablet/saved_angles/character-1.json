@@ -1,10 +1,60 @@
 {
   "document_name": "character-1",
   "angles": [
-    { "name": "painted", "link": "http://localhost:5174/draw/?document=character-1&pivot=0.05108,-0.0616,-0.03429&yaw=0.252&pitch=0.489&dist=0.4517&eye_yaw=0.065&eye_pitch=0&blink=0&view=picture" },
-    { "name": "from below", "link": "http://localhost:5174/draw/?document=character-1&pivot=0.06578,-0.03912,0.02&yaw=0.319&pitch=-0.6932&dist=0.282&eye_yaw=0&eye_pitch=0&blink=0&view=picture" },
-    { "name": "front", "link": "http://localhost:5174/draw/?document=character-1&pivot=0,-0.07,0.02&yaw=0&pitch=0&dist=0.5&eye_yaw=0&eye_pitch=0&blink=0&view=picture" },
-    { "name": "three-quarter", "link": "http://localhost:5174/draw/?document=character-1&pivot=0,-0.07,0.02&yaw=0.79&pitch=0&dist=0.5&eye_yaw=0&eye_pitch=0&blink=0&view=picture" },
-    { "name": "side", "link": "http://localhost:5174/draw/?document=character-1&pivot=0,-0.07,0&yaw=1.57&pitch=0&dist=0.5&eye_yaw=0&eye_pitch=0&blink=0&view=picture" }
+    {
+      "name": "painted",
+      "link": "http://localhost:5174/draw/?document=character-1&pivot=0.05108,-0.0616,-0.03429&yaw=0.252&pitch=0.489&dist=0.4517&eye_yaw=0.065&eye_pitch=0&blink=0&view=picture"
+    },
+    {
+      "name": "from below",
+      "link": "http://localhost:5174/draw/?document=character-1&pivot=0.06578,-0.03912,0.02&yaw=0.319&pitch=-0.6932&dist=0.282&eye_yaw=0&eye_pitch=0&blink=0&view=picture"
+    },
+    {
+      "name": "front",
+      "link": "http://localhost:5174/draw/?document=character-1&pivot=0,-0.07,0.02&yaw=0&pitch=0&dist=0.5&eye_yaw=0&eye_pitch=0&blink=0&view=picture"
+    },
+    {
+      "name": "three-quarter",
+      "link": "http://localhost:5174/draw/?document=character-1&pivot=0,-0.07,0.02&yaw=0.79&pitch=0&dist=0.5&eye_yaw=0&eye_pitch=0&blink=0&view=picture"
+    },
+    {
+      "name": "side",
+      "link": "http://localhost:5174/draw/?document=character-1&pivot=0,-0.07,0&yaw=1.57&pitch=0&dist=0.5&eye_yaw=0&eye_pitch=0&blink=0&view=picture"
+    }
+  ],
+  "bad_examples": [
+    {
+      "words": "this angle is then too fat",
+      "said_on": "2026-12-21",
+      "angle": "from below",
+      "measure": "fatter",
+      "rows": {
+        "first": 850,
+        "step": 17,
+        "count": 24
+      },
+      "patches_above_y": -0.15,
+      "patches_in_front_of_z": 0,
+      "pixels_per_mm": 8.2,
+      "rejected_at": 4.1,
+      "accepted_at": 2.8,
+      "outline_before": [502.5, 498.3, 494.9, 492.2, 490, 488.1, 486.4, 485, 483.7, 482.5, 482, 481.7, 481.9, 482.4, 483.2, 484.3, 485.7, 487.2, 489, 490.9, 492.9, 494.7, 491.3, 488]
+    },
+    {
+      "words": "the little wobble",
+      "said_on": "2026-12-22",
+      "angle": "painted",
+      "measure": "wobble",
+      "rows": {
+        "first": 1004,
+        "step": 8,
+        "count": 35
+      },
+      "patches_above_y": -0.15,
+      "patches_in_front_of_z": 0,
+      "neighbour_rows": 3,
+      "rejected_at": 2.5,
+      "accepted_at": 0.5
+    }
   ]
 }
