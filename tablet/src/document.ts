@@ -1099,7 +1099,8 @@ const SPLIT_MIN_T_FROM_ENDS = 0.02;
 // Exact: de Casteljau subdivision reproduces the original curve. The original
 // stroke keeps the [0, t] half; patches bounded by it gain the other half;
 // the new stroke takes [t, 1]. Pins on the original re-parameterize to
-// whichever half they land on. The knot is a new vertex, unless the cut is
+// whichever half they land on, and a smooth knot at an end goes with the half that
+// ends there. The knot is a new vertex, unless the cut is
 // at a vertex pinned to this stroke: then that vertex becomes the knot (its
 // pin dropped — it's now a real junction), so a chain merged there stays
 // merged. Returns the knot vertex, or null for a cut too close to an end.
@@ -1188,6 +1189,15 @@ export function split_stroke(
   // A patch bounded by the split stroke is now bounded by both halves.
   for (const patch of tablet_document.patches) {
     if (patch.strokes.includes(stroke_id)) patch.strokes.push(second_stroke);
+  }
+  // The stroke's smooth knots at its far end are the new half's now: the original no longer
+  // ends there. On a closed stroke the original still does, with the p0 end such a knot aims.
+  if (far_vertex !== stroke.p0_vertex) {
+    for (const smooth_knot of tablet_document.smooth_knots) {
+      if (smooth_knot.vertex !== far_vertex) continue;
+      if (smooth_knot.stroke_a === stroke_id) smooth_knot.stroke_a = second_stroke;
+      if (smooth_knot.stroke_b === stroke_id) smooth_knot.stroke_b = second_stroke;
+    }
   }
   return knot_vertex;
 }
