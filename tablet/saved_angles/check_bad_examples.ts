@@ -1,11 +1,12 @@
 // Does a version of a character go as far as something Khoa rejected before? Run from tablet/:
 //   node node_modules/esbuild/bin/esbuild saved_angles/check_bad_examples.ts --bundle --platform=node --format=esm --outfile=tmp/check_bad_examples.mjs && node tmp/check_bad_examples.mjs <character> <document name or file.json> ...
-// Prints a table: a row per version, a column per bad example. Exit code 1 when a version is as
-// bad as a rejected one. Only reads; needs no server.
+// Reports like a compiler: an error for each complaint that is back (as bad as the version he
+// rejected, or worse), a warning when it is between what he accepted and what he rejected.
+// Exit code 1 when there is an error. Only reads; needs no server.
 //
 // The bad examples are in saved_angles/<character>.json (`bad_examples`), each at one of the
 // saved angles there. Everything they do not name may change freely.
-// Design: ~/notes/tasks/autodraw_ai_authored_drawing/docs-how-the-cheek-was-matched-to-a-painting.md, Q2.
+// Design: ~/notes/tasks/autodraw_ai_authored_drawing/plan-paint-over-fitting.md, Q8.
 //
 // An outline is measured as numbers, not from a picture: at each picture row, the leftmost x of
 // the skin patches that form it.
@@ -13,7 +14,9 @@
 //   measure "wobble"  how far a point of the outline is off the straight line between its
 //                     neighbours `neighbour_rows` rows away, at most, in picture pixels
 // `rejected_at` and `accepted_at` are that number for the version he rejected and the one he
-// accepted. Between the two nobody knows what he thinks: the table says "look".
+// accepted. Between the two nobody knows what he thinks: that is the warning.
+// A new example has to give an error on the version he rejected and nothing on the one he
+// accepted. A complaint neither measure fits needs a new `measure` here.
 
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
@@ -109,11 +112,11 @@ function measured(outline: number[], example: BadExample): number {
 }
 
 // Both limits are rounded to one decimal in the file, so the number is too.
-function verdict(value: number, example: BadExample): "still bad" | "fine" | "look" {
+function verdict(value: number, example: BadExample): "error" | "warning" | "fine" {
   const rounded = Number(value.toFixed(1));
-  if (rounded >= example.rejected_at) return "still bad";
+  if (rounded >= example.rejected_at) return "error";
   if (rounded <= example.accepted_at) return "fine";
-  return "look";
+  return "warning";
 }
 
 const [character, ...versions] = process.argv.slice(2);
@@ -125,17 +128,27 @@ if (process.env.PRINT_OUTLINE !== undefined) {
   console.log(JSON.stringify(left_outline(load_document(versions[0]), camera_of_angle(saved, example.angle), example).map((x) => Number(x.toFixed(1)))));
   process.exit(0);
 }
-let is_any_bad = false;
-console.log(`| Version | ${saved.bad_examples.map((example) => `"${example.words}" (${example.angle})`).join(" | ")} |`);
-console.log(`|---|${saved.bad_examples.map(() => "---|").join("")}`);
+let total_error_count = 0;
 for (const version of versions) {
   const doc = load_document(version);
-  const cells = saved.bad_examples.map((example) => {
+  console.log(`${character}, ${basename(version, ".json")}`);
+  let error_count = 0;
+  let warning_count = 0;
+  for (const example of saved.bad_examples) {
     const value = measured(left_outline(doc, camera_of_angle(saved, example.angle), example), example);
+    const unit = example.measure === "fatter" ? "mm" : "px";
+    const complaint = `"${example.words}" (${example.angle}): ${value.toFixed(1)} ${unit}`;
     const says = verdict(value, example);
-    if (says === "still bad") is_any_bad = true;
-    return `${says}: ${value.toFixed(1)} ${example.measure === "fatter" ? "mm" : "px"}`;
-  });
-  console.log(`| ${basename(version, ".json")} | ${cells.join(" | ")} |`);
+    if (says === "error") {
+      error_count++;
+      console.log(`  error:   ${complaint}, you rejected ${example.rejected_at} ${unit}`);
+    }
+    if (says === "warning") {
+      warning_count++;
+      console.log(`  warning: ${complaint}, you accepted ${example.accepted_at} and rejected ${example.rejected_at}`);
+    }
+  }
+  console.log(`  ${error_count} errors, ${warning_count} warnings, ${saved.bad_examples.length} bad examples checked`);
+  total_error_count += error_count;
 }
-if (is_any_bad) process.exit(1);
+if (total_error_count > 0) process.exit(1);
