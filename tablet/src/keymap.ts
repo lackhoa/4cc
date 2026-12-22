@@ -35,6 +35,7 @@ export type GlobalHotkeyAction =
   | "toggle_surfaces"
   | "toggle_picture_view"
   | "toggle_reference_angle"
+  | "copy_camera_angle"
   | "toggle_history"
   | "command_palette"
   | NudgeAction;
@@ -84,6 +85,7 @@ export const global_keymap: Record<GlobalHotkeyAction, Hotkey[]> = {
   toggle_surfaces: ["s"],
   toggle_picture_view: ["v"],
   toggle_reference_angle: ["c"], // the small second view with its own camera (reference_angle.ts)
+  copy_camera_angle: ["shift+c"], // a link to the view the page shows, onto the clipboard (Khoa, 2026-12-22)
   toggle_history: ["h"], // the history panel (Khoa, 2026-12-13)
   command_palette: [";"], // command_palette.ts (Khoa, 2026-12-15)
 

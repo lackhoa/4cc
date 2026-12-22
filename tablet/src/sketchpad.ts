@@ -5963,6 +5963,42 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     });
   }
 
+  // "Copy camera angle": the view link (current_view_link) onto the clipboard. Optional per
+  // page: only a page that reads the link when it opens (draw/main.ts) has the button.
+  const copy_camera_angle_button = document.getElementById("copy_camera_angle_button") as HTMLButtonElement | null;
+  copy_camera_angle_button?.addEventListener("click", () => void copy_camera_angle());
+  async function copy_camera_angle(): Promise<void> {
+    document.getElementById("view_link_bar")?.remove(); // one left open from an earlier view
+    const view_link = current_view_link();
+    // navigator.clipboard only exists on https and localhost: absent on the tablet over plain http.
+    if (navigator.clipboard === undefined) {
+      show_view_link_to_copy_by_hand(view_link);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(view_link);
+    } catch (error) {
+      console.error("copy camera angle: the clipboard refused the link", error);
+      show_view_link_to_copy_by_hand(view_link);
+      return;
+    }
+    show_change_notice("Camera angle copied");
+  }
+  // The link in a selected field, for a page that cannot write to the clipboard. The bar goes
+  // when the field loses the focus.
+  function show_view_link_to_copy_by_hand(view_link: string): void {
+    const view_link_bar = document.createElement("div");
+    view_link_bar.id = "view_link_bar";
+    const view_link_field = document.createElement("input");
+    view_link_field.readOnly = true;
+    view_link_field.value = view_link;
+    view_link_field.addEventListener("blur", () => view_link_bar.remove());
+    view_link_bar.append("Not copied: no clipboard access here. Copy this link:", view_link_field);
+    document.body.append(view_link_bar);
+    view_link_field.focus();
+    view_link_field.select();
+  }
+
   // Picture view on/off: the "picture" button, or its hotkey. It drops the selection, like
   // a layer toggle: the selected line or vertex may just have stopped being drawn and picked.
   const picture_button = document.getElementById("picture_button") as HTMLButtonElement;
@@ -6249,6 +6285,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     toggle_surfaces: toggle_surface_drawn,
     toggle_picture_view: toggle_picture_view,
     toggle_reference_angle: toggle_reference_angle,
+    copy_camera_angle: () => copy_camera_angle_button?.click(), // a page without the button: nothing
     toggle_history: () => history_button.click(),
     // The toolbar's buttons and the commands without one, searched by name (a page without
     // the toolbar: nothing).
@@ -6307,14 +6344,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   show_hotkey_on_button(reference_button, "toggle_reference");
   show_hotkey_on_button(picture_button, "toggle_picture_view");
   if (reference_angle_button !== null) show_hotkey_on_button(reference_angle_button, "toggle_reference_angle");
+  show_hotkey_on_button(copy_camera_angle_button, "copy_camera_angle");
   show_hotkey_on_button(history_button, "toggle_history");
   show_hotkey_on_button(split_here_button, "split");
   show_hotkey_on_button(split_patches_button, "split");
 
   // The view the page shows (src/view_link.ts): camera, eye sliders, picture or edit view,
-  // the one selected stroke. window.debug_view_link() writes it as a link to this page, and
-  // the saved view (setup.view_state) writes it into this user's entry; apply_view_pose
-  // below applies either one.
+  // the one selected stroke. "Copy camera angle" and window.debug_view_link() write it as a
+  // link to this page, and the saved view (setup.view_state) writes it into this user's
+  // entry; apply_view_pose below applies either one.
   function current_view_pose(): ViewPose {
     const view_pose = empty_view_pose();
     view_pose.camera_pivot = { x: camera.pivot.x, y: camera.pivot.y, z: camera.pivot.z };
@@ -6742,13 +6780,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const change_style = document.createElement("style");
   change_style.textContent = `
     #save_status.conflict { color: #e05a5a; font-weight: bold; }
-    #conflict_bar, #change_notice {
+    #conflict_bar, #change_notice, #view_link_bar {
       position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 30;
       display: none; gap: 10px; align-items: center; padding: 8px 12px; border-radius: 8px;
       font: 14px sans-serif; color: #fff;
     }
     #conflict_bar { background: #7a2a2a; }
     #change_notice { background: #33485e; }
+    #view_link_bar { display: flex; background: #7a2a2a; }
+    #view_link_bar input { font: inherit; width: min(420px, 50vw); }
     #conflict_bar button { font: inherit; padding: 6px 12px; }`;
   document.head.appendChild(change_style);
   const conflict_bar = document.createElement("div");

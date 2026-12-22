@@ -8,7 +8,8 @@
 //                                           layers shown in grey; without `layer`, new strokes go
 //                                           to the first layer that has strokes.
 // Any of the three can also carry a view (camera, eye sliders, picture or edit view, the
-// selected stroke): the parameters of src/view_link.ts, written by window.debug_view_link().
+// selected stroke): the parameters of src/view_link.ts, written by the "Copy camera
+// angle" button and window.debug_view_link().
 // A drawing page also saves its view on the server per user (src/view_state.ts):
 // `?user=<name>` names the user, `default` without it. A view in the URL wins over the
 // saved one. The plain sketchpad and the document links keep only the camera remembered in

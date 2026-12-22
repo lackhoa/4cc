@@ -1,8 +1,8 @@
 // A view link: the page's URL plus the view the page shows, so a link opens on the same
-// picture. `window.debug_view_link()` of the sketchpad writes one (encode_view_link), and
-// draw/main.ts reads one when the page opens (parse_view_pose); the sketchpad applies it
-// after the document has loaded. Nothing here is saved in the document. The saved view of
-// a page per user (src/view_state.ts) carries the same ViewPose fields.
+// picture. The sketchpad's "Copy camera angle" button and `window.debug_view_link()` write one
+// (encode_view_link), and draw/main.ts reads one when the page opens (parse_view_pose); the
+// sketchpad applies it after the document has loaded. Nothing here is saved in the document.
+// The saved view of a page per user (src/view_state.ts) carries the same ViewPose fields.
 //
 // The query parameters, each optional (absent = the page's own default):
 //   pivot=x,y,z     camera pivot, meters
