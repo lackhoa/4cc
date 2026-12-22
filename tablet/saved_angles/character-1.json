@@ -1,0 +1,10 @@
+{
+  "document_name": "character-1",
+  "angles": [
+    { "name": "painted", "link": "http://localhost:5174/draw/?document=character-1&pivot=0.05108,-0.0616,-0.03429&yaw=0.252&pitch=0.489&dist=0.4517&eye_yaw=0.065&eye_pitch=0&blink=0&view=picture" },
+    { "name": "from below", "link": "http://localhost:5174/draw/?document=character-1&pivot=0.06578,-0.03912,0.02&yaw=0.319&pitch=-0.6932&dist=0.282&eye_yaw=0&eye_pitch=0&blink=0&view=picture" },
+    { "name": "front", "link": "http://localhost:5174/draw/?document=character-1&pivot=0,-0.07,0.02&yaw=0&pitch=0&dist=0.5&eye_yaw=0&eye_pitch=0&blink=0&view=picture" },
+    { "name": "three-quarter", "link": "http://localhost:5174/draw/?document=character-1&pivot=0,-0.07,0.02&yaw=0.79&pitch=0&dist=0.5&eye_yaw=0&eye_pitch=0&blink=0&view=picture" },
+    { "name": "side", "link": "http://localhost:5174/draw/?document=character-1&pivot=0,-0.07,0&yaw=1.57&pitch=0&dist=0.5&eye_yaw=0&eye_pitch=0&blink=0&view=picture" }
+  ]
+}
