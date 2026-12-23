@@ -1,4 +1,4 @@
-// Stored loops over the page's pose values (the eye turns and the blink), kept in the
+// Stored loops over the page's pose values (the eye turns, the blink and the moved shape's mix), kept in the
 // document's `animations` list and saved, loaded and undone with it. A loop is key frames:
 // a value holds from its key until the next key of its track, then jumps, as the native
 // head's loops do (game/driver/driver_animate.kc, game/game_anime.cpp shot_go).
@@ -8,11 +8,12 @@ export type AnimationKey = { frame: number; value: number };
 
 // The key frames of one pose value, sorted by frame.
 export type AnimationTrack = {
-  pose_value: "blink_weight" | "eye_yaw_turns" | "eye_pitch_turns";
+  pose_value: keyof AnimationPoseValues;
   keys: AnimationKey[];
 };
 
-// One loop. `frame_count` is its length in frames: the last key holds until the loop ends,
+// One loop. A document's loops all play at the same time, each at its own length and speed.
+// `frame_count` is its length in frames: the last key holds until the loop ends,
 // then the loop starts again at frame 0.
 export type DocumentAnimation = {
   name: string;
@@ -21,7 +22,7 @@ export type DocumentAnimation = {
   tracks: AnimationTrack[];
 };
 
-export type AnimationPoseValues = { blink_weight: number; eye_yaw_turns: number; eye_pitch_turns: number };
+export type AnimationPoseValues = { blink_weight: number; eye_yaw_turns: number; eye_pitch_turns: number; moved_shape_mix: number };
 
 // The value of the last key at or before `frame`; 0 before the first key.
 function track_value_at_frame(track: AnimationTrack, frame: number): number {
@@ -33,19 +34,29 @@ function track_value_at_frame(track: AnimationTrack, frame: number): number {
   return value;
 }
 
-// The three pose values of a loop at a frame number (0 or more). The frame wraps by `frame_count`
-// (frame 29 of a 29-frame loop is frame 0). A pose value with no track is 0.
-export function pose_values_at_animation_frame(animation: DocumentAnimation, frame: number): AnimationPoseValues {
-  const frame_in_loop = frame % animation.frame_count;
-  const pose_values: AnimationPoseValues = { blink_weight: 0, eye_yaw_turns: 0, eye_pitch_turns: 0 };
-  for (const track of animation.tracks) {
-    pose_values[track.pose_value] = track_value_at_frame(track, frame_in_loop);
+// The pose values of all loops together, `seconds_playing` after they started. Each loop is at
+// frame floor(seconds_playing * frames_per_second), wrapped by its own `frame_count` (frame 29
+// of a 29-frame loop is frame 0). A pose value with no track is 0; of two loops with a track
+// for the same pose value the later one counts.
+export function pose_values_of_animations(animations: readonly DocumentAnimation[], seconds_playing: number): AnimationPoseValues {
+  const pose_values: AnimationPoseValues = { blink_weight: 0, eye_yaw_turns: 0, eye_pitch_turns: 0, moved_shape_mix: 0 };
+  for (const animation of animations) {
+    const frame_in_loop = Math.floor(seconds_playing * animation.frames_per_second) % animation.frame_count;
+    for (const track of animation.tracks) {
+      pose_values[track.pose_value] = track_value_at_frame(track, frame_in_loop);
+    }
   }
   return pose_values;
 }
 
-// Playing: the page plays its document's first loop from the moment the document is loaded,
-// pauses it for an edit and plays it again from frame 0 once the pen (or a pose slider) has
+// Whether a loop sets the moved shape's mix. In a document where none does, the mix stays
+// where its slider put it while the loops play.
+export function animations_set_moved_shape_mix(animations: readonly DocumentAnimation[]): boolean {
+  return animations.some((animation) => animation.tracks.some((track) => track.pose_value === "moved_shape_mix"));
+}
+
+// Playing: the page plays all its document's loops from the moment the document is loaded,
+// pauses them for an edit and plays them again from frame 0 once the pen (or a pose slider) has
 // been let go for this long. Only the decision lives here, as plain data and functions of a
 // time in milliseconds; the page's display-frame callback only passes the time in.
 export const ANIMATION_RESUME_DELAY_MS = 2000;
@@ -60,11 +71,8 @@ export type AnimationPlayback = {
   // When the paused loop plays again: the last release plus ANIMATION_RESUME_DELAY_MS. Null
   // while the pen or slider is still held (or nothing is paused).
   resume_at_ms: number | null;
-  // When frame 0 of the playing loop was shown.
+  // When the playing loops were at frame 0, all of them.
   loop_started_at_ms: number;
-  // The frame last handed out by animation_frame_to_show; null = none since the loop
-  // (re)started, so its first frame is handed out whatever it is.
-  shown_frame: number | null;
 };
 
 // Playing, with nothing shown yet; animation_playback_play gives the loop its start time.
@@ -75,7 +83,6 @@ export function create_animation_playback(): AnimationPlayback {
     loop_is_paused_for_edit: false,
     resume_at_ms: null,
     loop_started_at_ms: 0,
-    shown_frame: null,
   };
 }
 
@@ -85,7 +92,6 @@ export function animation_playback_play(playback: AnimationPlayback, now_ms: num
   playback.loop_is_paused_for_edit = false;
   playback.resume_at_ms = null;
   playback.loop_started_at_ms = now_ms;
-  playback.shown_frame = null;
 }
 
 // The stop button: no frame until play, and no resume after an edit.
@@ -93,7 +99,6 @@ export function animation_playback_stop(playback: AnimationPlayback): void {
   playback.animation_play_is_on = false;
   playback.loop_is_paused_for_edit = false;
   playback.resume_at_ms = null;
-  playback.shown_frame = null;
 }
 
 // The pen touches the canvas, or a pose slider is grabbed. Not an edit by itself (an orbit
@@ -117,7 +122,6 @@ export function animation_playback_pen_or_slider_up(playback: AnimationPlayback,
 export function animation_playback_edit_started(playback: AnimationPlayback, now_ms: number): void {
   if (!playback.animation_play_is_on) return;
   playback.loop_is_paused_for_edit = true;
-  playback.shown_frame = null;
   if (playback.pen_or_slider_is_held) {
     playback.resume_at_ms = null;
   } else {
@@ -125,11 +129,11 @@ export function animation_playback_edit_started(playback: AnimationPlayback, now
   }
 }
 
-// The frame to show at `now_ms`, or null when nothing is to be shown: stopped, paused, or the
-// same frame as last time. A paused loop whose wait is over plays again from frame 0, counted
-// from the moment the wait ended. frame = floor(seconds playing * frames_per_second); the
-// frame is not wrapped here (pose_values_at_animation_frame wraps it).
-export function animation_frame_to_show(playback: AnimationPlayback, now_ms: number, frames_per_second: number): number | null {
+// How long the loops have played at `now_ms`, in seconds, or null when they do not play:
+// stopped or paused. Paused loops whose wait is over play again from frame 0, counted from
+// the moment the wait ended. One clock for all loops; pose_values_of_animations wraps each at
+// its own length.
+export function animation_seconds_playing(playback: AnimationPlayback, now_ms: number): number | null {
   if (!playback.animation_play_is_on) return null;
   if (playback.loop_is_paused_for_edit) {
     if (playback.resume_at_ms === null) return null;
@@ -137,11 +141,7 @@ export function animation_frame_to_show(playback: AnimationPlayback, now_ms: num
     playback.loop_is_paused_for_edit = false;
     playback.loop_started_at_ms = playback.resume_at_ms;
     playback.resume_at_ms = null;
-    playback.shown_frame = null;
   }
-  const seconds_playing = (now_ms - playback.loop_started_at_ms) / 1000;
-  const frame = Math.floor(seconds_playing * frames_per_second);
-  if (frame === playback.shown_frame) return null;
-  playback.shown_frame = frame;
-  return frame;
+  // A display frame's time can lie just before the start: never below 0.
+  return Math.max(0, now_ms - playback.loop_started_at_ms) / 1000;
 }

@@ -1,20 +1,22 @@
 // Checks the loop's play / pause / resume decision (src/animation.ts, plan-native-head-animation.md
 // steps 4-6) as a function of events and times in milliseconds, the way the sketchpad feeds it:
 // pen or pose slider down / up, an edit starting, play, stop, and a display frame asking which
-// frame to show. With a document path, also checks that every frame of the document's first
-// loop, applied as the page applies it (eye turns and blink, then the per-request passes),
+// frame to show. With a document path, also checks that every pose of the document's loops,
+// applied as the page applies it (the pose values, then the per-request passes),
 // leaves the document's text (history snapshot and saved file) unchanged.
 // Prints each check; exits 1 when one fails.
 //   npx tsx tmp/check_animation_playback.ts [documents/animation-check.json]
 import { readFileSync } from "node:fs";
 import {
-  ANIMATION_RESUME_DELAY_MS, AnimationPlayback, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down,
-  animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame,
+  ANIMATION_RESUME_DELAY_MS, AnimationPlayback, animation_seconds_playing, animation_playback_edit_started, animation_playback_pen_or_slider_down,
+  animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_of_animations,
 } from "../src/animation";
 import { default_camera } from "../src/camera";
-import { EYEBALL_BONE_ID, empty_document, enforce_midline, set_blink_weight, set_bone_turns } from "../src/document";
+import { EYEBALL_BONE_ID, empty_document, enforce_midline, set_blink_weight, set_bone_turns, set_moved_shape_mix } from "../src/document";
 import { begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, update_pinned_vertex_positions } from "../src/patch";
 import { apply_document_state, serialize_document_state } from "../src/persistence";
+import { DocumentAnimation } from "../src/animation";
+import { native_blink_animation } from "./native_blink_animation";
 
 const FRAMES_PER_SECOND = 12;
 const FRAME_MS = 1000 / FRAMES_PER_SECOND;
@@ -35,24 +37,30 @@ function playing_from(start_ms: number): AnimationPlayback {
   return playback;
 }
 
-// The frames a display-frame callback every `step_ms` from `from_ms` to `to_ms` would show.
+// The frame a loop of `frames_per_second` is at, not wrapped; null while the loops do not play.
+function animation_frame_to_show(playback: AnimationPlayback, now_ms: number, frames_per_second: number): number | null {
+  const seconds_playing = animation_seconds_playing(playback, now_ms);
+  return seconds_playing === null ? null : Math.floor(seconds_playing * frames_per_second);
+}
+
+// The different frames a display-frame callback every `step_ms` from `from_ms` to `to_ms` would show.
 function frames_shown(playback: AnimationPlayback, from_ms: number, to_ms: number, step_ms: number): { time_ms: number; frame: number }[] {
   const shown: { time_ms: number; frame: number }[] = [];
   for (let time_ms = from_ms; time_ms <= to_ms; time_ms += step_ms) {
     const frame = animation_frame_to_show(playback, time_ms, FRAMES_PER_SECOND);
-    if (frame !== null) shown.push({ time_ms, frame });
+    if (frame !== null && frame !== shown.at(-1)?.frame) shown.push({ time_ms, frame });
   }
   return shown;
 }
 
-// Playing: stepped frames from elapsed time, each handed out once.
+// Playing: stepped frames from elapsed time.
 {
   const playback = playing_from(1000);
   const shown = frames_shown(playback, 1000, 2000, 5);
   const frames = shown.map((entry) => entry.frame);
   check(frames.length === 13 && frames.every((frame, index) => frame === index), `200 display frames a second for 1 s (both ends included) show frames 0..12 once each (got ${frames.join(",")})`);
   check(shown.every((entry) => entry.frame === Math.floor(((entry.time_ms - 1000) / 1000) * FRAMES_PER_SECOND)), "each frame is floor(seconds playing * frames per second)");
-  check(animation_frame_to_show(playback, 2000, FRAMES_PER_SECOND) === null, "asking again at the same time shows nothing new");
+  check(animation_seconds_playing(playback, 990) === 0, "a display frame timed just before the start is at 0 s");
   check(animation_frame_to_show(playback, 1000 + 40 * FRAME_MS + 1, FRAMES_PER_SECOND) === 40, "a long gap jumps straight to the frame for the time (no wrap here: 40)");
 }
 
@@ -164,17 +172,40 @@ if (document_path !== undefined) {
   };
   per_request_pass();
   const text_at_rest = JSON.stringify(tablet_document) + "\n" + serialize_document_state(tablet_document, default_camera());
-  const animation = tablet_document.animations[0];
+  // The moments at which any loop jumps to a new key, over the first turn of every loop.
+  const key_seconds = new Set<number>();
+  for (const animation of tablet_document.animations) {
+    for (const track of animation.tracks) for (const key of track.keys) key_seconds.add((key.frame + 0.5) / animation.frames_per_second);
+  }
   let changed_frame_count = 0;
-  for (let frame = 0; frame < animation.frame_count; frame++) {
-    const pose_values = pose_values_at_animation_frame(animation, frame);
+  for (const seconds of key_seconds) {
+    const pose_values = pose_values_of_animations(tablet_document.animations, seconds);
     set_blink_weight(tablet_document, pose_values.blink_weight);
+    set_moved_shape_mix(tablet_document, pose_values.moved_shape_mix);
     set_bone_turns(tablet_document, [{ bone_id: EYEBALL_BONE_ID, yaw_turns: pose_values.eye_yaw_turns, pitch_turns: pose_values.eye_pitch_turns }]);
     per_request_pass();
     const text = JSON.stringify(tablet_document) + "\n" + serialize_document_state(tablet_document, default_camera());
     if (text !== text_at_rest) changed_frame_count++;
   }
-  check(changed_frame_count === 0, `every one of the ${animation.frame_count} frames of "${animation.name}" leaves the document text unchanged (${changed_frame_count} changed it)`);
+  check(changed_frame_count === 0, `the pose at each of the ${key_seconds.size} key times of ${tablet_document.animations.map((animation) => animation.name).join(" + ")} leaves the document text unchanged (${changed_frame_count} changed it)`);
+}
+
+// Two loops of different length and speed side by side: at every moment each gives what it
+// gives alone, also over the points where one of them starts over.
+{
+  const blink = native_blink_animation();
+  const hair: DocumentAnimation = {
+    name: "hair", frames_per_second: 100, frame_count: 550,
+    tracks: [{ pose_value: "moved_shape_mix", keys: [{ frame: 0, value: 0 }, { frame: 15, value: -0.3 }, { frame: 31, value: 1.2 }, { frame: 260, value: 0 }] }],
+  };
+  let wrong_count = 0;
+  for (let ms = 0; ms < 60000; ms += 7) {
+    const both = pose_values_of_animations([blink, hair], ms / 1000);
+    const blink_alone = pose_values_of_animations([blink], ms / 1000);
+    const hair_alone = pose_values_of_animations([hair], (ms % 5500) / 1000);
+    if (JSON.stringify(both) !== JSON.stringify({ ...blink_alone, moved_shape_mix: hair_alone.moved_shape_mix })) wrong_count++;
+  }
+  check(wrong_count === 0, `two loops over 60 s: each plays as it does alone (${wrong_count} moments differ)`);
 }
 
 console.log(failure_count === 0 ? "all checks passed" : `${failure_count} check(s) failed`);

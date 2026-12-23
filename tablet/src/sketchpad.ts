@@ -60,7 +60,7 @@ import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main
 import { SET_BONE_NAMES } from "./limb_bone_names";
 import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
-import { AnimationPoseValues, animation_frame_to_show, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_at_animation_frame } from "./animation";
+import { AnimationPoseValues, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_of_animations } from "./animation";
 import { BACKGROUND_COLOR, SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_shading_levels, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
 // The camera as the contour ribbons read it (the eye the chains are found from, the screen
@@ -539,13 +539,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const eye_button = document.getElementById("eye_button") as HTMLButtonElement | null;
   let eye_sliders_shown = false;
   // The loop (plan-native-head-animation.md steps 4-6): a document with at least one entry in
-  // `animations` plays the first one, setting the three pose values above (and their sliders)
-  // frame by frame. When to show which frame is decided by animation.ts
-  // (animation_frame_to_show); apply_animation_frame_at_time applies it. Not saved: every
+  // `animations` plays all of them side by side, each at its own length, setting the pose
+  // values above (and their sliders) frame by frame. "The loop" below means all of them: they
+  // start, pause and stop together. Whether they play, and since when, is decided by animation.ts
+  // (animation_seconds_playing); apply_animation_frame_at_time applies it. Not saved: every
   // document that gains a loop (a load, a reload, an undo) starts playing it.
   const animation_playback = create_animation_playback();
   let document_had_animation = false; // what refresh_animation_playback saw last
-  let pose_slider_is_held = false; // one of the three pose sliders is grabbed by the pointer
+  let pose_slider_is_held = false; // one of the pose sliders is grabbed by the pointer
   // The saved view (setup.view_state, src/view_state.ts). Writes start once the view the page
   // opens on is applied (view_state_writes_are_on), so the default camera of a tab still
   // loading never replaces the saved one. A write waits until VIEW_STATE_WRITE_INTERVAL_MS
@@ -5838,26 +5839,29 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // back at their stored places before the edit reads them.
     request_render();
   }
-  // The three pose values at once, their sliders moved along, applied to the document. The
+  // The pose values at once, their sliders moved along, applied to the document. The
   // caller requests the render.
   function set_pose_values(pose_values: AnimationPoseValues): void {
     blink_weight = pose_values.blink_weight;
     eye_yaw_turns = pose_values.eye_yaw_turns;
     eye_pitch_turns = pose_values.eye_pitch_turns;
+    moved_shape_mix = pose_values.moved_shape_mix;
     if (blink_slider !== null) blink_slider.value = String(blink_weight);
     if (eye_yaw_slider !== null) eye_yaw_slider.value = String(eye_yaw_turns);
     if (eye_pitch_slider !== null) eye_pitch_slider.value = String(eye_pitch_turns);
+    if (moved_shape_slider !== null) moved_shape_slider.value = String(moved_shape_mix);
     set_blink_weight(tablet_document, blink_weight);
+    set_moved_shape_mix(tablet_document, moved_shape_mix);
     apply_eye_turns();
   }
-  // All three pose values back to 0; returns whether any of them changed.
+  // All pose values back to 0; returns whether any of them changed.
   function set_pose_to_rest(): boolean {
-    if (blink_weight === 0 && eye_yaw_turns === 0 && eye_pitch_turns === 0) return false;
-    set_pose_values({ blink_weight: 0, eye_yaw_turns: 0, eye_pitch_turns: 0 });
+    if (blink_weight === 0 && eye_yaw_turns === 0 && eye_pitch_turns === 0 && moved_shape_mix === 0) return false;
+    set_pose_values({ blink_weight: 0, eye_yaw_turns: 0, eye_pitch_turns: 0, moved_shape_mix: 0 });
     return true;
   }
   // Step 5: an edit while the loop plays (or waits to play again) pauses it and puts the head
-  // at rest, all three values, so the edit reads the stored shape. With no loop in the
+  // at rest, all pose values, so the edit reads the stored shape. With no loop in the
   // document, or the loop stopped, it does nothing: the edit opens the blink alone
   // (reset_pose_before_edit) and the eye turns stay where their sliders put them.
   function pause_animation_for_edit(): void {
@@ -5869,20 +5873,21 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // Its passes run now, as in reset_pose_before_edit.
     request_render();
   }
-  // Shows the frame of the playing loop for `now_ms` (performance.now() milliseconds), when
-  // animation_frame_to_show says a new one is due. The display-frame loop below calls it, and
+  // Shows the pose of the playing loops for `now_ms` (performance.now() milliseconds), when it
+  // is not the one on screen. The display-frame loop below calls it, and
   // the debug hook `window.debug_apply_animation_frame_at_time` for a check in a hidden tab.
   function apply_animation_frame_at_time(now_ms: number): void {
     if (tablet_document.animations.length === 0) return;
-    const animation = tablet_document.animations[0];
-    const frame = animation_frame_to_show(animation_playback, now_ms, animation.frames_per_second);
-    if (frame === null) return;
-    const pose_values = pose_values_at_animation_frame(animation, frame);
+    const seconds_playing = animation_seconds_playing(animation_playback, now_ms);
+    if (seconds_playing === null) return;
+    const pose_values = pose_values_of_animations(tablet_document.animations, seconds_playing);
+    if (!animations_set_moved_shape_mix(tablet_document.animations)) pose_values.moved_shape_mix = moved_shape_mix;
     // The loop holds its keys (animation.ts track_value_at_frame), so most frames show the
     // pose already on screen: those ask for no frame.
     const pose_is_shown = pose_values.blink_weight === blink_weight
       && pose_values.eye_yaw_turns === eye_yaw_turns
-      && pose_values.eye_pitch_turns === eye_pitch_turns;
+      && pose_values.eye_pitch_turns === eye_pitch_turns
+      && pose_values.moved_shape_mix === moved_shape_mix;
     if (pose_is_shown) return;
     set_pose_values(pose_values);
     request_pose_render();
@@ -5935,9 +5940,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // rest), and the wait starts when it is let go. The release is listened for on the window:
   // the pointer may leave the slider before it is lifted. A slider moved without the pointer
   // (keys) pauses in its input handler, with the wait starting at once.
-  for (const slider of [blink_slider, eye_yaw_slider, eye_pitch_slider]) {
+  // The moved shape's slider does so only when a loop sets the mix.
+  for (const slider of [blink_slider, eye_yaw_slider, eye_pitch_slider, moved_shape_slider]) {
     if (slider === null) continue;
     slider.addEventListener("pointerdown", () => {
+      if (slider === moved_shape_slider && !animations_set_moved_shape_mix(tablet_document.animations)) return;
       pose_slider_is_held = true;
       animation_playback_pen_or_slider_down(animation_playback);
       animation_playback_edit_started(animation_playback, performance.now());
@@ -5959,10 +5966,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       request_render();
     });
   }
-  // The loop does not set the mix, so this slider does not pause it.
   if (moved_shape_slider !== null) {
     moved_shape_slider.value = "0";
     moved_shape_slider.addEventListener("input", () => {
+      if (animations_set_moved_shape_mix(tablet_document.animations)) animation_playback_edit_started(animation_playback, performance.now());
       moved_shape_mix = Number(moved_shape_slider.value);
       set_moved_shape_mix(tablet_document, moved_shape_mix);
       request_render();
@@ -6539,6 +6546,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         blink_weight: view_pose.blink_weight ?? blink_weight,
         eye_yaw_turns: view_pose.eye_yaw_turns ?? eye_yaw_turns,
         eye_pitch_turns: view_pose.eye_pitch_turns ?? eye_pitch_turns,
+        moved_shape_mix: 0, // neither carries the mix: the moved shape is at rest
       });
       // Shown, so the pose the link set is in sight and can be moved on from. A saved view
       // shows them only when its pose is off rest: a page without a loop saves the eye values
