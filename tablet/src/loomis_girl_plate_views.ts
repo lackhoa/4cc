@@ -47,7 +47,7 @@
 //    background document is pinned to that vertex (Alt held: never); a ring shows that
 //    vertex during the drag, and a pinned landmark is drawn as a square.
 import { OrbitCamera, camera_distance_for_world_units_per_pixel, camera_orthographic_view_projection } from "./camera";
-import { TabletDocument, bezier_point, stroke_control_points, vertex_position } from "./document";
+import { TabletDocument, bezier_point, layer_is_bone, stroke_control_points, vertex_position } from "./document";
 import { V2, V3, v3 } from "./math";
 import { MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT } from "./gestures";
 import { stroke_drawn_polyline } from "./patch";
@@ -552,7 +552,7 @@ function background_vertex_to_pin_near_mark(state: PlateViewsState, view: PlateV
   const vertex_ids = new Set<number>();
   for (const stroke of background_document.strokes) {
     if (stroke.is_hidden === true) continue;
-    if (stroke.layer !== "skin" && !state.skull_visible) continue;
+    if (layer_is_bone(stroke.layer) && !state.skull_visible) continue;
     vertex_ids.add(stroke.p0_vertex);
     vertex_ids.add(stroke.p3_vertex);
   }

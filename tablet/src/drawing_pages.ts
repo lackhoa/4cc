@@ -78,7 +78,7 @@ export const DRAWING_PAGES: DrawingPage[] = [
     active_layer: "skull",
     // The skin drawing lives in the same document; it belongs to the z-anatomy-man-skin-draw page. The
     // page opens on the skull alone.
-    hidden_layers: ["skin", "arm", "leg"],
+    hidden_layers: ["skin", "arm", "leg", "hair"],
     load_reference_mesh: load_skull_mandible_teeth_mesh,
     reference_mesh_layer: "skull", // the skull and the trunk bones go with the skull layer
     difference_shading_reference_layer: "skull",

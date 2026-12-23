@@ -724,6 +724,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     return {
       active_layer: saved_active_layer,
       layers_with_eye_on: ALL_LAYERS.filter((layer) => layers_with_eye_on.has(layer)),
+      layers_when_saved: [...ALL_LAYERS],
       mirrored_side_is_shown,
       reference_visible,
       eyeball_visible,

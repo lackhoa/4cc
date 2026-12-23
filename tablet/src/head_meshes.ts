@@ -3,7 +3,7 @@
 // Shading follows the camera, so the meshes are shaded again when it turns. The document
 // holds one side of the head; `mirrored` adds the other side.
 import { OrbitCamera, camera_eye } from "./camera";
-import { TabletDocument, patch_layer, stroke_control_points, stroke_is_drawn_whole_in_picture, stroke_width_profile } from "./document";
+import { TabletDocument, layer_is_bone, patch_layer, stroke_control_points, stroke_is_drawn_whole_in_picture, stroke_width_profile } from "./document";
 import { Mat4, V3, v3, v3_length, v3_normalize, v3_sub } from "./math";
 import { extract_placed_contour_chains, surface_partials } from "./contour";
 import { ContourWidthBlend, append_contour_ribbons_with_blend, contour_width_blend_of } from "./contour_width";
@@ -81,9 +81,10 @@ const WHOLE_STROKE: TaperWindow = { start: 0, end: 1 };
 function surface_triangles_of(tablet_document: TabletDocument, options: HeadMeshOptions): ReferenceMesh {
   const positions: V3[] = [];
   for (const patch of tablet_document.patches) {
-    if (patch_layer(patch, tablet_document) !== "skin" && !options.skull_visible) continue;
+    if (layer_is_bone(patch_layer(patch, tablet_document)) && !options.skull_visible) continue;
     const grid = patch_surface_grid(patch, tablet_document);
     if (grid === null) continue;
+    const is_drawn_mirrored = options.mirrored && patch.is_one_sided !== true;
     for (let j = 0; j < grid.rows; j++) {
       for (let i = 0; i < grid.columns; i++) {
         const point_00 = grid.positions[i][j];
@@ -92,13 +93,13 @@ function surface_triangles_of(tablet_document: TabletDocument, options: HeadMesh
         const point_01 = grid.positions[i][j + 1];
         const cell_triangles = [point_00, point_10, point_11, point_00, point_11, point_01];
         positions.push(...cell_triangles);
-        if (options.mirrored) positions.push(...cell_triangles.map(mirror));
+        if (is_drawn_mirrored) positions.push(...cell_triangles.map(mirror));
       }
     }
   }
   const triangle_colors = Array.from({ length: positions.length / 3 }, () => SURFACE_COLOR);
   for (const sphere of tablet_document.spheres) {
-    if (sphere.layer !== "skin" && !options.skull_visible) continue;
+    if (layer_is_bone(sphere.layer) && !options.skull_visible) continue;
     for (const grid of sphere_drawn_grids(sphere, tablet_document, options.mirrored)) {
       for (let j = 0; j < grid.rows; j++) {
         for (let i = 0; i < grid.columns; i++) {
@@ -121,13 +122,13 @@ function contour_surfaces_of(tablet_document: TabletDocument, options: HeadMeshO
   if (!options.is_picture_view) return contour_surfaces;
   for (const patch of tablet_document.patches) {
     const layer = patch_layer(patch, tablet_document);
-    if (layer !== "skin" && !options.skull_visible) continue;
+    if (layer_is_bone(layer) && !options.skull_visible) continue;
     // A flat fill has no shape to turn away from the eye: no contour line.
     if (patch.fill_color !== undefined) continue;
     const fill = resolve_patch_fill(patch, tablet_document);
     const grid = patch_surface_grid(patch, tablet_document);
     if (fill === null || grid === null) continue;
-    const color = layer === "skin" ? options.skin_stroke_color : options.skull_stroke_color;
+    const color = layer_is_bone(layer) ? options.skull_stroke_color : options.skin_stroke_color;
     const width_blend = contour_width_blend_of(fill, grid, tablet_document);
     contour_surfaces.push({ fill, grid, partials: surface_partials(grid), color, width_blend, is_mirrored_side: false });
     if (options.mirrored && patch.is_one_sided !== true) {
@@ -146,8 +147,8 @@ function head_border_piece_look_of(tablet_document: TabletDocument, eye: V3, opt
   return (stroke, is_mirrored_side) => {
     if (stroke.is_hidden === true) return null;
     if (stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, is_mirrored_side)) return null;
-    if (stroke.layer !== "skin" && !options.skull_visible) return null;
-    const color = stroke.layer === "skin" ? options.skin_stroke_color : options.skull_stroke_color;
+    if (layer_is_bone(stroke.layer) && !options.skull_visible) return null;
+    const color = layer_is_bone(stroke.layer) ? options.skull_stroke_color : options.skin_stroke_color;
     return { color, profiles: () => ({ widths: stroke_width_profile(tablet_document, stroke), fades: null }) };
   };
 }
@@ -211,19 +212,19 @@ export function update_head_meshes(meshes: HeadMeshes, tablet_document: TabletDo
   reset_vertex_sink(meshes.shaded_vertices);
   if (options.strokes_visible) {
     for (const stroke of tablet_document.strokes) {
-      if (stroke.layer !== "skin" && !options.skull_visible) continue;
+      if (layer_is_bone(stroke.layer) && !options.skull_visible) continue;
       if (stroke.is_hidden === true) continue;
       // The picture view draws a stroke whole on each side on its own: always drawn, or the
       // eye within its limit on that side (stroke_is_drawn_whole_in_picture); elsewhere
       // only its border pieces below. The other views draw every stroke.
       let is_drawn_on_stored_side = true;
-      let is_drawn_on_mirrored_side = options.mirrored;
+      let is_drawn_on_mirrored_side = options.mirrored && stroke.is_one_sided !== true;
       if (options.is_picture_view) {
         is_drawn_on_stored_side = stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ false);
-        is_drawn_on_mirrored_side = options.mirrored && stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ true);
+        is_drawn_on_mirrored_side = is_drawn_on_mirrored_side && stroke_is_drawn_whole_in_picture(stroke, tablet_document, eye, /* is_mirrored_side */ true);
       }
       if (!is_drawn_on_stored_side && !is_drawn_on_mirrored_side) continue;
-      const color = stroke.layer === "skin" ? options.skin_stroke_color : options.skull_stroke_color;
+      const color = layer_is_bone(stroke.layer) ? options.skull_stroke_color : options.skin_stroke_color;
       const widths = stroke_width_profile(tablet_document, stroke);
       if (stroke.on_surface === true) {
         // Drawn through its samples projected onto the surface: the chord between its

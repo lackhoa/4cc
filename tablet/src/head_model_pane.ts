@@ -9,7 +9,7 @@
 // Two canvases stacked: WebGL for the head and the markers, 2D on top for the names (the
 // parts shared with the body model pane are in turnable_model_pane.ts).
 import { OrbitCamera, camera_eye, camera_screen_projector, camera_view_projection } from "./camera";
-import { TabletDocument, bezier_point, mirrored_across_midline, stroke_control_points, vertex_world_position } from "./document";
+import { TabletDocument, bezier_point, layer_is_bone, mirrored_across_midline, stroke_control_points, vertex_world_position } from "./document";
 import { attach_orbit_controls } from "./explainer/orbit_controls";
 import { EditableLandmark } from "./fit_landmark_editing";
 import { HeadMeshes, create_head_meshes, draw_head_meshes, head_surface_hides_point, update_head_meshes } from "./head_meshes";
@@ -72,7 +72,7 @@ export function start_head_model_pane(
   // Whether the head hides `position` from the camera (false before the meshes are built).
   const is_hidden = (position: V3): boolean => head_meshes !== null && head_surface_hides_point(head_meshes, camera_eye(camera), position, ON_SURFACE_TOLERANCE);
 
-  const visible_strokes = (scene: HeadModelScene) => scene.template_document.strokes.filter((stroke) => stroke.layer === "skin" || scene.skull_visible);
+  const visible_strokes = (scene: HeadModelScene) => scene.template_document.strokes.filter((stroke) => !layer_is_bone(stroke.layer) || scene.skull_visible);
 
   // The points a new landmark can sit on: the endpoints of the visible strokes.
   const vertex_candidates = (scene: HeadModelScene): PickCandidate[] => {

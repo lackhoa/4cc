@@ -19,6 +19,9 @@ export type PageViewSettings = {
   // loaded.
   active_layer: Layer | "first_layer_with_strokes";
   layers_with_eye_on: Layer[]; // the layer panel's eye switches that are on
+  // Every layer the app had when the settings were saved. A layer that is not in it is newer
+  // than the file: missing from layers_with_eye_on then does not mean it was switched off.
+  layers_when_saved: Layer[];
   mirrored_side_is_shown: boolean; // the "mirror" switch
   reference_visible: boolean; // the "ref" button
   eyeball_visible: boolean; // the "eyes" button
@@ -50,6 +53,9 @@ export type SavedPageViewSettings = {
   saves_are_on: boolean;
 };
 
+// The layers of the app when settings files had no `layers_when_saved` yet.
+const LAYERS_BEFORE_LAYERS_WHEN_SAVED: readonly Layer[] = ["skull", "skin", "arm", "leg"];
+
 // The POST waits this long after the last change, so a slider drag writes once.
 const PAGE_VIEW_SETTINGS_SAVE_DELAY_MS = 500;
 // A server that does not answer within this long counts as a failed load: the page opens
@@ -64,6 +70,7 @@ export function default_page_view_settings(first_opening: PageViewSettingsFirstO
   return {
     active_layer: first_opening.active_layer,
     layers_with_eye_on: ALL_LAYERS.filter((layer) => !first_opening.hidden_layers.includes(layer)),
+    layers_when_saved: [...ALL_LAYERS],
     mirrored_side_is_shown: true,
     reference_visible: true,
     eyeball_visible: false,
@@ -126,7 +133,13 @@ export function page_view_settings_over_defaults(name: string, saved: unknown, d
   }
   if (fields.layers_with_eye_on !== undefined) {
     if (Array.isArray(fields.layers_with_eye_on)) {
-      settings.layers_with_eye_on = ALL_LAYERS.filter((layer) => (fields.layers_with_eye_on as unknown[]).includes(layer));
+      const saved_layers_with_eye_on: unknown[] = fields.layers_with_eye_on;
+      let layers_when_saved: readonly unknown[] = LAYERS_BEFORE_LAYERS_WHEN_SAVED;
+      if (Array.isArray(fields.layers_when_saved)) layers_when_saved = fields.layers_when_saved;
+      settings.layers_with_eye_on = ALL_LAYERS.filter((layer) => {
+        if (!layers_when_saved.includes(layer)) return defaults.layers_with_eye_on.includes(layer);
+        return saved_layers_with_eye_on.includes(layer);
+      });
       if (fields.layers_with_eye_on.some((value) => !is_layer(value))) ignored_field_names.push("layers_with_eye_on (some entries)");
     } else {
       ignored_field_names.push("layers_with_eye_on");
