@@ -134,14 +134,17 @@
     <button id="cross_section_button" title="cut the view from any side: what is cut away is neither drawn nor picked">cut</button>
     <!-- Shown by the sketchpad only while the document has the eyeball bone. Turns, not saved. -->
     <!-- The label is what sketchpad.ts shows and hides (refresh_eye_sliders). -->
-    <!-- The eye button shows and hides the three sliders after it; hiding them keeps the pose. -->
-    <button id="eye_button" hidden title="show or hide the eye sliders: left-right, up-down, blink (not saved)">eye</button>
+    <!-- The eye button shows and hides the sliders after it; hiding them keeps the pose. -->
+    <button id="eye_button" hidden title="show or hide the eye sliders: left-right, up-down, blink; and the hair slider (not saved)">eye</button>
     <label class="slider_label" hidden title="eye left-right (not saved): right turns both eyes toward +x, the stored side; middle = at rest">eye &#8596;
       <input type="range" id="eye_yaw_slider" min="-0.13" max="0.13" step="0.001" value="0"></label>
     <label class="slider_label" hidden title="eye up-down (not saved): right turns both eyes up; middle = at rest">eye &#8597;
       <input type="range" id="eye_pitch_slider" min="-0.13" max="0.13" step="0.001" value="0"></label>
     <label class="slider_label" hidden title="blink (not saved): left = open, right = shut; starting an edit opens the eye">blink
       <input type="range" id="blink_slider" min="0" max="1" step="0.001" value="0"></label>
+    <!-- Shown only while the document has a moved shape (refresh_moved_shape_slider). -->
+    <label class="slider_label" hidden title="hair movement (not saved): 0 = at rest, 1 = the moved shape; starting an edit puts it back to rest">hair
+      <input type="range" id="moved_shape_slider" min="-0.3" max="1.2" step="0.01" value="0"></label>
     <!-- Shown by the sketchpad only while the document has a loop (refresh_animation_playback). -->
     <button id="animation_play_button" hidden title="play or stop the document's loop (not saved: a reload plays it); an edit pauses it, it plays again 2 s after the pen is lifted">stop</button>
     <!-- Shown by the sketchpad only while the document is mirrored across the midline

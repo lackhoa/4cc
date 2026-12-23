@@ -90,6 +90,11 @@ export type Vertex = {
   // (VertexPin) stores neither and reads its host's profile instead.
   width?: number; // absent = DEFAULT_JUNCTION_WIDTH
   fade?: number; // absent = 0
+  // The moved shape (plan-hair-locks-made-by-claude Q4): how far the vertex is from
+  // `position` in it, in the bone's space. The page draws `position` plus this times its mix
+  // (set_moved_shape_mix). Stored as a difference, so an edit of the rest shape moves both
+  // shapes. Absent = it does not move.
+  moved_shape_offset?: V3;
 };
 
 export type Stroke = {
@@ -104,6 +109,9 @@ export type Stroke = {
   // Revisit with the mandible bone.
   d0: V3; // p1 = (2*p0 + p3)/3 + d0 (meters, turned by the bone)
   d3: V3; // p2 = (p0 + 2*p3)/3 + d3
+  // The moved shape's handles, as differences from d0 and d3 in the same space (see
+  // Vertex.moved_shape_offset). Absent = the offsets stay as they are while the ends move.
+  moved_shape_handle_offsets?: StrokeHandleOffsets;
   name?: string; // optional label drawn at the curve's midpoint (absent = unnamed)
   midline?: boolean; // the whole curve lies in x = 0: both endpoints and both handles (Q69)
   // Width profile (stroke_width_profile): the two end numbers are the end vertices' widths,
@@ -673,31 +681,58 @@ function bone_turns_of_side(tablet_document: TabletDocument, is_mirrored_side: b
 // - blinked_vertex_positions: where the pin pass put each vertex pinned on a blinking line
 //   (update_pinned_vertex_positions, Q4), in the vertex's bone space, read in place of the
 //   stored position; the stored one stays where the open lid puts it. Read only while
-//   blink_weight is above 0.
-type DocumentBlinkPose = { blink_weight: number; blinked_vertex_positions: Map<VertexId, V3> };
+//   blink_weight or moved_shape_mix is not 0: the pins on lines that go to their moved shape
+//   are kept here too.
+// - moved_shape_mix: 0 = the rest shape as stored, 1 = the moved shape (Vertex.moved_shape_offset,
+//   Stroke.moved_shape_handle_offsets); below 0 and above 1 it goes on along the same way.
+type DocumentBlinkPose = { blink_weight: number; moved_shape_mix: number; blinked_vertex_positions: Map<VertexId, V3> };
 const blink_pose_by_document = new WeakMap<TabletDocument, DocumentBlinkPose>();
 
-// Set the blink; at 0 every blinked position is forgotten. Above 0 they are kept, as the pin
-// pass's starting point (it settles a chain of pins in fewer sweeps from there).
-export function set_blink_weight(tablet_document: TabletDocument, blink_weight: number): void {
+// With both numbers at 0 every blinked position is forgotten. Otherwise they are kept, as the
+// pin pass's starting point (it settles a chain of pins in fewer sweeps from there).
+function set_blink_pose(tablet_document: TabletDocument, blink_weight: number, moved_shape_mix: number): void {
   const pose = blink_pose_by_document.get(tablet_document);
+  const is_at_rest = blink_weight === 0 && moved_shape_mix === 0;
   let blinked_vertex_positions = new Map<VertexId, V3>();
-  if (blink_weight !== 0 && pose !== undefined) blinked_vertex_positions = pose.blinked_vertex_positions;
-  blink_pose_by_document.set(tablet_document, { blink_weight, blinked_vertex_positions });
+  if (!is_at_rest && pose !== undefined) blinked_vertex_positions = pose.blinked_vertex_positions;
+  blink_pose_by_document.set(tablet_document, { blink_weight, moved_shape_mix, blinked_vertex_positions });
+}
+
+export function set_blink_weight(tablet_document: TabletDocument, blink_weight: number): void {
+  set_blink_pose(tablet_document, blink_weight, moved_shape_mix_of(tablet_document));
+}
+
+export function set_moved_shape_mix(tablet_document: TabletDocument, moved_shape_mix: number): void {
+  set_blink_pose(tablet_document, blink_weight_of(tablet_document), moved_shape_mix);
 }
 
 export function blink_weight_of(tablet_document: TabletDocument): number {
   return blink_pose_by_document.get(tablet_document)?.blink_weight ?? 0;
 }
 
+function moved_shape_mix_of(tablet_document: TabletDocument): number {
+  return blink_pose_by_document.get(tablet_document)?.moved_shape_mix ?? 0;
+}
+
+export function document_has_moved_shape(tablet_document: TabletDocument): boolean {
+  if (tablet_document.vertices.some((vertex) => vertex.moved_shape_offset !== undefined)) return true;
+  return tablet_document.strokes.some((stroke) => stroke.moved_shape_handle_offsets !== undefined);
+}
+
+// Whether the pose draws any line away from its stored shape: the blink, or the moved shape.
+export function pose_moves_strokes(tablet_document: TabletDocument): boolean {
+  if (moved_shape_mix_of(tablet_document) !== 0 && document_has_moved_shape(tablet_document)) return true;
+  return blink_moves_strokes(tablet_document);
+}
+
 // Whether the blink changes any line: a weight above 0 and a stroke whose
 // closes_onto_stroke counts (stroke_closes_onto).
-export function blink_moves_strokes(tablet_document: TabletDocument): boolean {
+function blink_moves_strokes(tablet_document: TabletDocument): boolean {
   if (blink_weight_of(tablet_document) === 0) return false;
   return tablet_document.strokes.some((stroke) => stroke_closes_onto(tablet_document, stroke) !== null);
 }
 
-// The pin pass's write while the blink moves lines: the vertex's blinked position, a world
+// The pin pass's write while the pose moves lines (pose_moves_strokes): the vertex's blinked position, a world
 // point as the stored side draws it (as set_vertex_world_position stores it), kept beside
 // the document. The vertex itself is not changed.
 export function set_blinked_vertex_world_position(tablet_document: TabletDocument, vertex_id: VertexId, world_position: V3): void {
@@ -718,11 +753,19 @@ export function forget_blinked_vertex_positions(tablet_document: TabletDocument,
 }
 
 // The vertex's position in its bone's space as it is drawn: its blinked position while it
-// has one and the blink is on, else the stored one.
+// has one and the pose is not at rest, else its place between the rest and the moved shape.
 function vertex_drawn_position_in_bone(tablet_document: TabletDocument, vertex: Vertex): V3 {
   const pose = blink_pose_by_document.get(tablet_document);
-  if (pose === undefined || pose.blink_weight === 0) return vertex.position;
-  return pose.blinked_vertex_positions.get(vertex.id) ?? vertex.position;
+  if (pose === undefined) return vertex.position;
+  if (pose.blink_weight === 0 && pose.moved_shape_mix === 0) return vertex.position;
+  return pose.blinked_vertex_positions.get(vertex.id) ?? moved_toward_moved_shape(vertex.position, vertex.moved_shape_offset, pose.moved_shape_mix);
+}
+
+// A stored point or handle offset at a mix. At 0, or with nothing stored to move it, the
+// stored numbers themselves.
+function moved_toward_moved_shape(stored: V3, moved_shape_offset: V3 | undefined, moved_shape_mix: number): V3 {
+  if (moved_shape_offset === undefined || moved_shape_mix === 0) return stored;
+  return v3_add(stored, v3_scale(moved_shape_offset, moved_shape_mix));
 }
 
 // The rotation of a turn (see BoneTurn), column-major.
@@ -811,16 +854,17 @@ function bone_offset_in_world(world_from_bone_transform: Mat4, offset: V3): V3 {
 // numbers on purpose: x = 0 of the bone's space, and an average, mean the same in it.)
 type StrokeWorldEndsAndOffsets = { p0: V3; p3: V3; d0: V3; d3: V3 };
 
-// With the blink on (blink_weight above 0), the stroke as stored and then blinked
-// (blinked_stroke_world_ends_and_offsets); at 0 exactly the stored one.
+// The stroke as stored, at the document's moved_shape_mix, and then blinked
+// (blinked_stroke_world_ends_and_offsets); with the pose at rest exactly the stored one.
 function stroke_world_ends_and_offsets(stroke: Stroke, tablet_document: TabletDocument, bone_turns: readonly BoneTurn[]): StrokeWorldEndsAndOffsets {
   const as_stored = stored_stroke_world_ends_and_offsets(stroke, tablet_document, bone_turns);
   const pose = blink_pose_by_document.get(tablet_document);
-  if (pose === undefined || pose.blink_weight === 0) return as_stored;
+  if (pose === undefined) return as_stored;
+  if (pose.blink_weight === 0 && pose.moved_shape_mix === 0) return as_stored;
   return blinked_stroke_world_ends_and_offsets(stroke, tablet_document, bone_turns, as_stored, pose);
 }
 
-// The blink, on a stroke as stored (plan-native-head-blink.md):
+// The blink, on a stroke as stored and at the moved shape's mix (plan-native-head-blink.md):
 // - a stroke that closes onto another (stroke_closes_onto) has each handle offset mixed in
 //   world space, (1 - w) * its own + w * the other's as stored; the ends are shared, so only
 //   the handles differ. The other stroke is read as stored, never blinked itself;
@@ -861,21 +905,27 @@ function blinked_stroke_world_ends_and_offsets(
   return { p0, p3, d0: v3_rotate_between_directions(d0, from, to, flip_axis), d3: v3_rotate_between_directions(d3, from, to, flip_axis) };
 }
 
-// The stroke's ends and offsets in world space from the stored numbers, the blink left out.
+// The stroke's ends and offsets in world space from the stored numbers at the document's
+// moved_shape_mix (at 0 the stored numbers themselves), the blink left out.
 function stored_stroke_world_ends_and_offsets(stroke: Stroke, tablet_document: TabletDocument, bone_turns: readonly BoneTurn[]): StrokeWorldEndsAndOffsets {
   const p0_vertex = vertex_by_id(tablet_document, stroke.p0_vertex);
   const p3_vertex = vertex_by_id(tablet_document, stroke.p3_vertex);
+  const moved_shape_mix = moved_shape_mix_of(tablet_document);
+  const p0_in_bone = moved_toward_moved_shape(p0_vertex.position, p0_vertex.moved_shape_offset, moved_shape_mix);
+  const p3_in_bone = moved_toward_moved_shape(p3_vertex.position, p3_vertex.moved_shape_offset, moved_shape_mix);
+  const d0_in_handle_space = moved_toward_moved_shape(stroke.d0, stroke.moved_shape_handle_offsets?.d0, moved_shape_mix);
+  const d3_in_handle_space = moved_toward_moved_shape(stroke.d3, stroke.moved_shape_handle_offsets?.d3, moved_shape_mix);
   const p0_world_from_bone = world_from_bone_with_turns(tablet_document, p0_vertex.bone_id, bone_turns);
-  const p0 = mat4_transform_point(p0_world_from_bone, p0_vertex.position);
+  const p0 = mat4_transform_point(p0_world_from_bone, p0_in_bone);
   if (p3_vertex.bone_id !== p0_vertex.bone_id) {
     // Between two bones: the offsets are world-space (stroke_handle_bone_id).
     const p3_world_from_bone = world_from_bone_with_turns(tablet_document, p3_vertex.bone_id, bone_turns);
-    const p3 = mat4_transform_point(p3_world_from_bone, p3_vertex.position);
-    return { p0, p3, d0: stroke.d0, d3: stroke.d3 };
+    const p3 = mat4_transform_point(p3_world_from_bone, p3_in_bone);
+    return { p0, p3, d0: d0_in_handle_space, d3: d3_in_handle_space };
   }
-  const p3 = mat4_transform_point(p0_world_from_bone, p3_vertex.position);
-  const d0 = bone_offset_in_world(p0_world_from_bone, stroke.d0);
-  const d3 = bone_offset_in_world(p0_world_from_bone, stroke.d3);
+  const p3 = mat4_transform_point(p0_world_from_bone, p3_in_bone);
+  const d0 = bone_offset_in_world(p0_world_from_bone, d0_in_handle_space);
+  const d3 = bone_offset_in_world(p0_world_from_bone, d3_in_handle_space);
   return { p0, p3, d0, d3 };
 }
 
@@ -1097,6 +1147,32 @@ export function delete_stroke(tablet_document: TabletDocument, stroke_id: Stroke
   garbage_collect_vertices(tablet_document);
 }
 
+// How far the stroke's four control points are from the rest shape in the moved one, cut at t
+// as split_stroke cuts the curve itself, so both halves go on moving as the whole did. Null
+// when the stroke does not move, or is between two bones (its numbers are then in more than
+// one space).
+function split_stroke_moved_shape(
+  stroke: Stroke, tablet_document: TabletDocument, t: number,
+): { knot_offset: V3; first_half: StrokeHandleOffsets; second_half: StrokeHandleOffsets } | null {
+  const p0_offset = vertex_by_id(tablet_document, stroke.p0_vertex).moved_shape_offset;
+  const p3_offset = vertex_by_id(tablet_document, stroke.p3_vertex).moved_shape_offset;
+  const handle_offsets = stroke.moved_shape_handle_offsets;
+  if (p0_offset === undefined && p3_offset === undefined && handle_offsets === undefined) return null;
+  if (stroke_handle_bone_id(stroke, tablet_document) === null) return null;
+  const no_move = v3(0, 0, 0);
+  const p0 = p0_offset ?? no_move, p3 = p3_offset ?? no_move;
+  const p1 = v3_add(v3_lerp(p0, p3, 1 / 3), handle_offsets?.d0 ?? no_move);
+  const p2 = v3_add(v3_lerp(p0, p3, 2 / 3), handle_offsets?.d3 ?? no_move);
+  const p01 = v3_lerp(p0, p1, t), p12 = v3_lerp(p1, p2, t), p23 = v3_lerp(p2, p3, t);
+  const p012 = v3_lerp(p01, p12, t), p123 = v3_lerp(p12, p23, t);
+  const knot = v3_lerp(p012, p123, t);
+  return {
+    knot_offset: knot,
+    first_half: { d0: v3_sub(p01, v3_lerp(p0, knot, 1 / 3)), d3: v3_sub(p012, v3_lerp(p0, knot, 2 / 3)) },
+    second_half: { d0: v3_sub(p123, v3_lerp(knot, p3, 1 / 3)), d3: v3_sub(p23, v3_lerp(knot, p3, 2 / 3)) },
+  };
+}
+
 // A cut this close to an end would leave a near-zero-length half.
 const SPLIT_MIN_T_FROM_ENDS = 0.02;
 
@@ -1139,6 +1215,7 @@ export function split_stroke(
     tablet_document.vertex_pins = tablet_document.vertex_pins.filter((pin) => pin.vertex !== pinned_vertex);
   }
   const far_vertex = stroke.p3_vertex;
+  const moved_shape_halves = split_stroke_moved_shape(stroke, tablet_document, t);
   // The halves' offsets are world-space; each is stored once its ends are set (a pinned
   // knot may be on another bone than the stroke's ends).
   const first_half = stroke_handles_from_control_points(p0, p01, p012, knot_position);
@@ -1173,6 +1250,11 @@ export function split_stroke(
   // matching half of the stroke's. A pinned knot's pin is gone by now: it stores them too.
   const second = stroke_by_id(tablet_document, second_stroke);
   const knot = vertex_by_id(tablet_document, knot_vertex);
+  if (moved_shape_halves !== null) {
+    knot.moved_shape_offset = moved_shape_halves.knot_offset;
+    stroke.moved_shape_handle_offsets = moved_shape_halves.first_half;
+    second.moved_shape_handle_offsets = moved_shape_halves.second_half;
+  }
   store_vertex_junction_value(knot, "width", width_halves.left[3]);
   store_vertex_junction_value(knot, "fade", fade_halves.left[3]);
   store_stroke_middle_values(tablet_document, stroke, "fade", fade_halves.left[1], fade_halves.left[2]);
@@ -2196,13 +2278,15 @@ function add_vertex_copy(tablet_document: TabletDocument, source_vertex_id: Vert
   const copy = vertex_by_id(tablet_document, copy_id);
   store_vertex_junction_value(copy, "width", vertex_junction_value(tablet_document, source_vertex_id, "width"));
   store_vertex_junction_value(copy, "fade", vertex_junction_value(tablet_document, source_vertex_id, "fade"));
+  if (source.moved_shape_offset !== undefined) copy.moved_shape_offset = { ...source.moved_shape_offset };
   return copy_id;
 }
 
 // What a copied stroke takes from its source besides its shape and its ends (copy_layer_strokes,
 // duplicate_strokes): the middle width and fade offsets, the inhibited, hidden, one-sided and
-// one-handle flags, the facing within limit and the line color.
+// one-handle flags, the facing within limit, the line color and the moved shape's handles.
 function copy_stroke_look(source: Stroke, copy: Stroke): void {
+  if (source.moved_shape_handle_offsets !== undefined) copy.moved_shape_handle_offsets = structuredClone(source.moved_shape_handle_offsets);
   if (source.width_middle_offsets !== undefined) copy.width_middle_offsets = [...source.width_middle_offsets];
   if (source.is_inhibited === true) copy.is_inhibited = true;
   if (source.is_hidden === true) copy.is_hidden = true;

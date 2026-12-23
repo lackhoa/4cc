@@ -16,7 +16,7 @@
 
 import { OrbitCamera, camera_basis, camera_eye, camera_screen_projector } from "./camera";
 import { CrossSection, is_cut_away } from "./cross_section";
-import { Layer, Patch, PatchId, SmoothKnot, StartLine, Stroke, StrokeControlPoints, StrokeId, TabletDocument, VertexId, bezier_point, bezier_tangent, blink_moves_strokes, enforce_midline, enforce_smooth_knot, fallback_perpendicular, forget_blinked_vertex_positions, mirrored_across_midline, move_vertex, move_vertex_continuing_lines, patch_has_mirrored_picture, patch_layer, pins_on_stroke, set_blinked_vertex_world_position, set_stroke_single_handle_point, set_stroke_world_handle_offsets, smooth_knots_at_vertex, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, surface_pin_by_vertex, unpin_vertices, vertex_by_id, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
+import { Layer, Patch, PatchId, SmoothKnot, StartLine, Stroke, StrokeControlPoints, StrokeId, TabletDocument, VertexId, bezier_point, bezier_tangent, pose_moves_strokes, enforce_midline, enforce_smooth_knot, fallback_perpendicular, forget_blinked_vertex_positions, mirrored_across_midline, move_vertex, move_vertex_continuing_lines, patch_has_mirrored_picture, patch_layer, pins_on_stroke, set_blinked_vertex_world_position, set_stroke_single_handle_point, set_stroke_world_handle_offsets, smooth_knots_at_vertex, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, surface_pin_by_vertex, unpin_vertices, vertex_by_id, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
 import { V2, V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { ray_triangle_distance } from "./reference_skull_view";
 import { SURFACE_AMBIENT } from "./render";
@@ -1347,12 +1347,12 @@ const UNMOVED_PIN_EPSILON = 1e-10;
 // frame for unmoved pins silently undid edits of the other stroke
 // (plan-smooth-knot-wrong-handle.md Q3). Not an exact compare: the vertex is
 // stored in its bone's space, so reading it back after a move is off by rounding.
-// While the blink moves a line (blink_moves_strokes, plan-native-head-blink.md Q4) the same
+// While the blink or the moved shape moves a line (pose_moves_strokes, plan-native-head-blink.md Q4) the same
 // positions are kept beside the document instead (update_blinked_vertex_positions): nothing
 // is written, whatever the weight.
 // Returns whether a stored vertex was moved.
 export function update_pinned_vertex_positions(tablet_document: TabletDocument): boolean {
-  if (blink_moves_strokes(tablet_document)) {
+  if (pose_moves_strokes(tablet_document)) {
     update_blinked_vertex_positions(tablet_document);
     return false;
   }
