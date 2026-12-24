@@ -16,10 +16,13 @@ const has_part_sliders = part_sliders.length > 0;
 const saved_picks = JSON.parse(document.getElementById("saved_picks").textContent);
 const earlier_picks = saved_picks?.picks ?? []; // {time, percents}, the newest last
 let is_app_catching_up = false;
-let percents_behind_today = null; // where the sliders were, while space shows today
-// Khoa's own numbers. Only a small slider or the menu of earlier picks changes them: the big slider,
-// today and the recommendation are previews.
+// Where the small sliders stand: Khoa's numbers, or the recommendation as a preview.
+const slider_percents = { ...part_percents };
+// Khoa's own numbers. Only a small slider or the menu of earlier picks changes them.
 let my_percents = { ...part_percents };
+// The big slider: how far the model has gone from today (0) to where the small sliders stand (100).
+let strength = 100;
+let strength_behind_today = null; // where the big slider was, while space shows today
 
 // The app takes a changed document over by itself and keeps the camera; this asks it to look until it has the newest.
 function let_app_catch_up() {
@@ -29,20 +32,20 @@ function let_app_catch_up() {
   setTimeout(let_app_catch_up, ASK_APP_AGAIN_MS);
 }
 
-function show_percents(changed_percents) {
-  Object.assign(part_percents, changed_percents);
+function show_sliders() {
+  for (const [name, percent] of Object.entries(slider_percents)) part_percents[name] = percent * strength / 100;
   for (const slider of part_sliders) {
-    const percent = part_percents[slider.dataset.part];
+    const percent = slider_percents[slider.dataset.part];
     slider.value = percent;
     slider.parentElement.querySelector("output").textContent = `${percent}%`;
   }
-  const all_percents = Object.values(part_percents);
-  const average = all_percents.reduce((sum, percent) => sum + percent, 0) / all_percents.length;
-  big_slider.value = average;
-  big_slider_percent.textContent = `${Math.round(average)}%`;
-  if (percents_behind_today === null) flip_button.textContent = "Show today (space)";
+  let big_percent = strength;
+  if (!has_part_sliders) big_percent = part_percents.all;
+  big_slider.value = big_percent;
+  big_slider_percent.textContent = `${big_percent}%`;
+  if (strength_behind_today === null) flip_button.textContent = "Show today (space)";
   else flip_button.textContent = "Back to the slider (space)";
-  back_to_mine_button.hidden = is_same_percents(part_percents, my_percents);
+  back_to_mine_button.hidden = is_same_percents(slider_percents, my_percents);
   if (!is_app_catching_up) let_app_catch_up();
 }
 
@@ -54,25 +57,32 @@ function every_part_at(percent) {
   return Object.fromEntries(Object.keys(part_percents).map((name) => [name, percent]));
 }
 
+function move_strength(percent) {
+  strength_behind_today = null;
+  strength = percent;
+  show_sliders();
+}
+
+// Moves the small sliders and shows them at full strength.
 function move_sliders(changed_percents) {
-  percents_behind_today = null;
-  show_percents(changed_percents);
+  Object.assign(slider_percents, changed_percents);
+  move_strength(100);
 }
 
 function flip_to_today_and_back() {
-  if (percents_behind_today !== null) {
-    move_sliders(percents_behind_today);
+  if (strength_behind_today !== null) {
+    move_strength(strength_behind_today);
     return;
   }
-  const is_today = Object.values(part_percents).every((percent) => percent === 0);
-  if (is_today) return;
-  percents_behind_today = { ...part_percents };
-  show_percents(every_part_at(0));
+  if (strength === 0) return;
+  strength_behind_today = strength;
+  strength = 0;
+  show_sliders();
 }
 
 function pick_percents(changed_percents) {
   move_sliders(changed_percents);
-  my_percents = { ...part_percents };
+  my_percents = { ...slider_percents };
   back_to_mine_button.hidden = true;
 }
 
@@ -133,9 +143,9 @@ function look_from(yaw, pitch) {
 }
 
 big_slider.addEventListener("input", () => {
-  const percents = every_part_at(Number(big_slider.value));
-  if (has_part_sliders) move_sliders(percents);
-  else pick_percents(percents);
+  const percent = Number(big_slider.value);
+  if (has_part_sliders) move_strength(percent);
+  else pick_percents({ all: percent });
 });
 if (!has_part_sliders) big_slider.addEventListener("change", save_my_percents);
 for (const slider of part_sliders) {
@@ -228,7 +238,14 @@ function restore_from_address_once_loaded() {
   const newest_percents = earlier_picks.at(-1)?.percents ?? slider_page_data.opening_percents;
   const known_percents = Object.fromEntries(Object.entries(newest_percents).filter(([name]) => name in part_percents));
   const address_percents = percents_from_address(address_values);
-  pick_percents({ ...known_percents, ...address_percents });
+  const opening_percents = { ...known_percents, ...address_percents };
+  if (has_part_sliders && Object.keys(opening_percents).length === 0) {
+    // Nothing picked yet: today, with the whole target at the other end of the big slider.
+    pick_percents(every_part_at(100));
+    move_strength(0);
+  } else {
+    pick_percents(opening_percents);
+  }
   show_earlier_picks();
   // Numbers from an address may never have been saved: they are picks too. Ones that were saved
   // before stay where they are in the list, so an old tab does not become the newest pick.

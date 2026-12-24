@@ -31,15 +31,16 @@ Never take a slider away that Khoa has used: its number would be lost.
 A part's document is today's with only that part changed. All parts together must give the target.
 
 What every slider page does, so that Khoa never has to learn a new one:
-- One big slider from "Today" (left, where it opens unless "opens_at" says otherwise) to "Target". It is continuous: every number of
-  the drawing is blended. Below it one small slider per part, with its percentage.
+- One small slider per part, with its percentage. Above them one big slider, from "Today" to
+  "These settings": where the small sliders stand. They stay where they are while it moves. It is
+  continuous: every number of the drawing is blended. Without parts it goes from today to the target.
 - Left drag turns, right drag moves, wheel zooms, double-click goes back to the front. The camera
   stays where it is when a slider moves.
 - With "recommended": each small slider says the recommended percent, and the Recommended button
   moves all sliders there.
 - A, or the Align button: the app's own snap to the nearest front, side or back view. No buttons
   for other fixed views: the model turns freely.
-- Space flips between today and the slider's position.
+- Space flips between today and the big slider's position.
 - Only the small sliders set Khoa's numbers. The big slider, today and the recommendation are
   previews; "Back to my numbers" returns, and the menu of earlier picks brings any older one back.
 - The bar says when the numbers were saved, in red when they were not.
@@ -236,6 +237,8 @@ def slider_page_html(config: SliderPageConfig, today: dict, changes_by_part: dic
     }
     page_data_json = json.dumps(page_data, separators=(",", ":")).replace("</", "<\\/")
     bar = (SCRIPT_DIR / "slider_bar.html").read_text(encoding="utf8")
+    right_end = "These settings" if config.parts else "Target"
+    bar = bar.replace("<!-- right end -->", right_end)
     bar = bar.replace("<!-- part sliders -->", "".join(part_slider_html(part, config.recommended) for part in config.parts))
     style = "<style>" + (SCRIPT_DIR / "slider_page.css").read_text(encoding="utf8") + "</style>"
     body_end = "".join([

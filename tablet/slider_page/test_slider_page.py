@@ -109,18 +109,21 @@ def check_controls(address: str, config: SliderPageConfig) -> list[CheckResult]:
         plain_link = open_page(browser, address)
         is_opened_right = plain_link.evaluate("part_percents") == opening_percents
         results.append(CheckResult(name=f"the plain link opens at {opening_percents}", is_passed=is_opened_right))
-        page = open_page(browser, address + sliders_in_address({name: 0 for name in slider_names}))
+        plain_link.close()
+        today_page = open_page(browser, address + sliders_in_address({name: 0 for name in slider_names}))
+        today = model_picture(today_page)
+        today_page.close()
+        page = open_page(browser, address + sliders_in_address({name: 100 for name in slider_names}))
         page.on("pageerror", lambda error: errors.append(str(error)))
-        today = model_picture(page)
 
-        drag_slider(page, "#big_slider", 0, 0.5, is_released=False)
+        drag_slider(page, "#big_slider", 1, 0.5, is_released=False)
         page.wait_for_timeout(500)
         results.append(CheckResult(name="the model changes while the slider is dragged", is_passed=not is_same_picture(today, model_picture(page))))
         page.mouse.up()
         drag_slider(page, "#big_slider", 0.5, 1)
         wait_until_shown(page)
         target = model_picture(page)
-        results.append(CheckResult(name="the right end is the target", is_passed=page.evaluate("shown_revision()") == all_at_target))
+        results.append(CheckResult(name="the right end, with every small slider at 100 %, is the target", is_passed=page.evaluate("shown_revision()") == all_at_target))
         page.keyboard.press("Space")
         wait_until_shown(page)
         results.append(CheckResult(name="space shows today, from the same camera", is_passed=is_same_picture(today, model_picture(page))))
@@ -136,14 +139,6 @@ def check_controls(address: str, config: SliderPageConfig) -> list[CheckResult]:
             page.locator("#back_to_mine_button").click()
             is_back = page.evaluate("part_percents") == numbers_before
             results.append(CheckResult(name="Back to my numbers undoes it", is_passed=is_back))
-
-        for part in config.parts:
-            others_before = page.evaluate(f"JSON.stringify({{...part_percents, {part.name}: 0}})")
-            drag_slider(page, f"[data-part={part.name}]", 1, 0.4)
-            wait_until_shown(page)
-            others_after = page.evaluate(f"JSON.stringify({{...part_percents, {part.name}: 0}})")
-            is_moved = page.evaluate(f"part_percents.{part.name}") < 100
-            results.append(CheckResult(name=f"the slider of {part.label} moves only its part", is_passed=is_moved and others_before == others_after))
 
         front_camera = page.evaluate(CAMERA_NUMBERS)
         page.mouse.move(650, 350)
@@ -171,6 +166,40 @@ def check_controls(address: str, config: SliderPageConfig) -> list[CheckResult]:
         results.append(CheckResult(name="a double-click goes back to the opening camera", is_passed=page.evaluate(CAMERA_NUMBERS) == front_camera))
         browser.close()
     results.append(CheckResult(name=f"no errors in the page {errors}", is_passed=not errors))
+    return results
+
+
+def check_part_sliders(address: str, config: SliderPageConfig) -> list[CheckResult]:
+    results: list[CheckResult] = []
+    if not config.parts:
+        return results
+    slider_names = [part.name for part in config.parts]
+    with sync_playwright() as playwright:
+        browser = launch_chrome(playwright)
+        today_page = open_page(browser, address + sliders_in_address({name: 0 for name in slider_names}))
+        today = model_picture(today_page)
+        today_page.close()
+        half_way = open_page(browser, address + sliders_in_address({name: 40 for name in slider_names}))
+        drag_slider(half_way, "#big_slider", 1, 0.5)
+        wait_until_shown(half_way)
+        strength = half_way.evaluate("strength")
+        is_share_of_settings = half_way.evaluate(f"Object.values(part_percents).every((percent) => percent === 40 * {strength} / 100)")
+        is_settings_kept = half_way.evaluate("Object.values(slider_percents).every((percent) => percent === 40)")
+        results.append(CheckResult(name="the big slider goes from today to the small sliders, not to 100 %", is_passed=0 < strength < 100 and is_share_of_settings))
+        results.append(CheckResult(name="the small sliders stay while the big one moves", is_passed=is_settings_kept))
+        drag_slider(half_way, "#big_slider", 0.5, 0)
+        wait_until_shown(half_way)
+        results.append(CheckResult(name="its left end is today", is_passed=is_same_picture(today, model_picture(half_way))))
+        half_way.close()
+        page = open_page(browser, address + sliders_in_address({name: 100 for name in slider_names}))
+        for part in config.parts:
+            others_before = page.evaluate(f"JSON.stringify({{...part_percents, {part.name}: 0}})")
+            drag_slider(page, f"[data-part={part.name}]", 1, 0.4)
+            wait_until_shown(page)
+            others_after = page.evaluate(f"JSON.stringify({{...part_percents, {part.name}: 0}})")
+            is_moved = page.evaluate(f"part_percents.{part.name}") < 100
+            results.append(CheckResult(name=f"the slider of {part.label} moves only its part", is_passed=is_moved and others_before == others_after))
+        browser.close()
     return results
 
 
@@ -238,7 +267,8 @@ def check_saved_picks(config: SliderPageConfig) -> list[CheckResult]:
                 page.wait_for_timeout(600)
                 check("the big slider, space and Recommended save nothing", saved() == [first_pick])
                 check("the plain link opens on the pick", open_page(browser, address).evaluate("part_percents") == first_pick)
-                page.locator("#back_to_mine_button").click()
+                if config.recommended:
+                    page.locator("#back_to_mine_button").click()
 
                 drag_slider(page, last, 0, 0.3)
                 page.wait_for_timeout(600)
@@ -295,11 +325,12 @@ def main() -> None:
     config = read_slider_page_config(arguments.config)
     address = config.page.resolve().as_uri()
 
-    with ThreadPoolExecutor(max_workers=5) as executor:
+    with ThreadPoolExecutor(max_workers=6) as executor:
         controls = executor.submit(check_controls, address, config)
+        part_sliders = executor.submit(check_part_sliders, address, config)
         picks = executor.submit(check_saved_picks, config)
         rows = list(executor.map(lambda percent: pictures_from_all_angles(address, percent), SHEET_PERCENTS))
-        results = controls.result() + picks.result()
+        results = controls.result() + part_sliders.result() + picks.result()
 
     cell_width, cell_height = SHEET_CELL
     sheet = Image.new("RGB", (cell_width * len(SHEET_ANGLES), cell_height * len(rows)))
