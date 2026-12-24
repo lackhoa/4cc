@@ -1,0 +1,12 @@
+#selection_readout, #toolbar, #layer_panel, #docs_panel, #history_panel, #style_panel, #cross_section_panel, #stroke_labels, #change_notice, #conflict_bar { display: none !important; }
+#slider_bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 16px; background: #1d1f22e8; color: #e8e8e8; font: 15px/1.4 system-ui, sans-serif; }
+#slider_bar .line { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; }
+#slider_bar .line + .line { margin-top: 7px; }
+#slider_bar #part_sliders:empty { display: none; }
+#slider_bar input { accent-color: #8ab4f8; height: 24px; cursor: grab; vertical-align: middle; }
+#slider_bar #big_slider { flex: 1 1 300px; }
+#slider_bar label input { width: 130px; }
+#slider_bar output { display: inline-block; min-width: 3.2em; font-variant-numeric: tabular-nums; color: #f2b066; }
+#slider_bar button { font: inherit; color: #ddd; background: #2a2a30; border: 1px solid #555; border-radius: 7px; padding: 4px 11px; cursor: pointer; }
+#slider_bar button:hover { border-color: #999; color: #fff; }
+#slider_bar .help { color: #aaa; margin-left: auto; }
