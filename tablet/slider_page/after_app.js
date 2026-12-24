@@ -37,14 +37,14 @@ function show_sliders() {
   for (const slider of part_sliders) {
     const percent = slider_percents[slider.dataset.part];
     slider.value = percent;
-    slider.parentElement.querySelector("output").textContent = `${percent}%`;
+    slider.closest("label").querySelector("output").textContent = `${percent}%`;
   }
   let big_percent = strength;
   if (!has_part_sliders) big_percent = part_percents.all;
   big_slider.value = big_percent;
   big_slider_percent.textContent = `${big_percent}%`;
-  if (strength_behind_today === null) flip_button.textContent = "Show today (space)";
-  else flip_button.textContent = "Back to the slider (space)";
+  if (strength_behind_today === null) flip_button.textContent = "Show today";
+  else flip_button.textContent = "Back";
   back_to_mine_button.hidden = is_same_percents(slider_percents, my_percents);
   if (!is_app_catching_up) let_app_catch_up();
 }
@@ -167,6 +167,18 @@ earlier_picks_menu.addEventListener("change", () => {
 flip_button.addEventListener("click", () => {
   flip_button.blur();
   flip_to_today_and_back();
+});
+const fold_button = document.getElementById("fold_button");
+const foldable = document.getElementById("foldable");
+function fold(is_folded) {
+  foldable.hidden = is_folded;
+  if (is_folded) fold_button.textContent = "More";
+  else fold_button.textContent = "Less";
+}
+fold(false);
+fold_button.addEventListener("click", () => {
+  fold_button.blur();
+  fold(!foldable.hidden);
 });
 recommended_button.hidden = Object.keys(slider_page_data.recommended_percents).length === 0;
 recommended_button.addEventListener("click", () => {

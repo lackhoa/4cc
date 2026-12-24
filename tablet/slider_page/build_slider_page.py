@@ -36,7 +36,9 @@ What every slider page does, so that Khoa never has to learn a new one:
   continuous: every number of the drawing is blended. Without parts it goes from today to the target.
 - Left drag turns, right drag moves, wheel zooms, double-click goes back to the front. The camera
   stays where it is when a slider moves.
-- With "recommended": each small slider says the recommended percent, and the Recommended button
+- All of it is one narrow panel in the top right corner, so the model keeps the window. "Less"
+  folds it down to the big slider.
+- With "recommended": a mark on each small slider shows the recommended percent, and the Recommended button
   moves all sliders there.
 - A, or the Align button: the app's own snap to the nearest front, side or back view. No buttons
   for other fixed views: the model turns freely.
@@ -215,9 +217,14 @@ def script_tag(source: str) -> str:
 
 def part_slider_html(part: SliderPart, recommended: dict[str, float]) -> str:
     recommended_mark = ""
+    hint = ""
     if part.name in recommended:
-        recommended_mark = f'<span class="recommended">recommended {recommended[part.name]}%</span>'
-    return f'<label>{part.label} <input type="range" data-part="{part.name}" min="0" max="100" step="1" value="0"> <output></output>{recommended_mark}</label>'
+        percent = recommended[part.name]
+        # The thumb is 16 px wide, so its middle runs from 8 px to 8 px before the end.
+        recommended_mark = f'<span class="recommended" style="left: calc(8px + (100% - 16px) * {percent / 100})"></span>'
+        hint = f' title="Recommended: {percent}%"'
+    slider = f'<input type="range" data-part="{part.name}" min="0" max="100" step="1" value="0">'
+    return f'<label{hint}><span>{part.label}</span><span class="track">{slider}{recommended_mark}</span><output></output></label>'
 
 
 def slider_page_html(config: SliderPageConfig, today: dict, changes_by_part: dict[str, list[NumberChange]], app_script: str) -> str:

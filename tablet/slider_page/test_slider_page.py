@@ -30,7 +30,7 @@ IS_NEWEST_SHOWN = "window.debug_persistence !== undefined && window.debug_persis
 CAMERA_NUMBERS = "[debug_camera.yaw, debug_camera.pitch, debug_camera.distance].map((number) => number.toFixed(3)).join(' ')"
 REVIEW_SERVER = Path.home() / "notes/claude/skills/khoa-plan/review/plan_review_server.py"
 SHEET_PERCENTS = [0, 50, 100]
-SHEET_CELL = (450, 370)
+SHEET_CELL = (410, 450)
 
 
 @dataclass
@@ -75,8 +75,8 @@ def wait_until_shown(page: Page) -> None:
 
 
 def model_picture(page: Page) -> Image.Image:
-    # Without the slider bar: its height depends on how many sliders there are, and its percents change.
-    model_area = {"x": 200, "y": 0, "width": 900, "height": page.locator("#slider_bar").bounding_box()["y"]}
+    # Without the slider panel, whose percents change.
+    model_area = {"x": 200, "y": 0, "width": page.locator("#slider_bar").bounding_box()["x"] - 200, "height": WINDOW["height"]}
     return Image.open(io.BytesIO(page.screenshot(clip=model_area))).convert("RGB")
 
 

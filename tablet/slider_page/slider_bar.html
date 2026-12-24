@@ -1,12 +1,19 @@
 <div id="slider_bar">
-  <div class="line"><b>Today</b><input id="big_slider" type="range" min="0" max="100" step="1" value="0" aria-label="From today to the settings"><b><!-- right end --></b><output id="big_slider_percent"></output><button id="flip_button"></button></div>
-  <div class="line" id="part_sliders"><!-- part sliders --></div>
+  <div class="line ends"><b>Today</b><output id="big_slider_percent"></output><b><!-- right end --></b></div>
+  <input id="big_slider" type="range" min="0" max="100" step="1" value="0" aria-label="From today to the settings">
   <div class="line">
-    <button id="align_button">Align (A)</button>
-    <button id="recommended_button">Recommended</button>
-    <button id="back_to_mine_button" hidden>Back to my numbers</button>
-    <select id="earlier_picks_menu" aria-label="My earlier picks"></select>
-    <span id="picks_save_status"></span>
-    <span class="help">Drag: turn. Right drag: move. Wheel: zoom. Double-click: back to the front. Space: today and back.</span>
+    <button id="flip_button" title="Space"></button>
+    <button id="align_button" title="A: the nearest front, side or back view">Align</button>
+    <button id="fold_button"></button>
+    <span class="help" title="Drag: turn&#10;Right drag: move&#10;Wheel: zoom&#10;Double-click: back to the front&#10;Space: today and back&#10;A: align">?</span>
   </div>
+  <div id="foldable">
+    <div id="part_sliders"><!-- part sliders --></div>
+    <div class="line">
+      <button id="recommended_button">Recommended</button>
+      <button id="back_to_mine_button" hidden>Back to my numbers</button>
+      <select id="earlier_picks_menu" aria-label="My earlier picks"></select>
+    </div>
+  </div>
+  <div id="picks_save_status"></div>
 </div>
