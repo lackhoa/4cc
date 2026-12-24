@@ -86,13 +86,22 @@ def drag_slider(page: Page, selector: str, start_share: float, end_share: float,
         page.mouse.up()
 
 
+def sliders_in_address(percents: dict[str, float]) -> str:
+    return "#" + "&".join(f"{name}={percent}" for name, percent in percents.items())
+
+
 def check_controls(address: str, config: SliderPageConfig) -> list[CheckResult]:
     results: list[CheckResult] = []
     errors: list[str] = []
-    all_at_target = ",".join(["100"] * max(1, len(config.parts)))
+    slider_names = [part.name for part in config.parts] or ["all"]
+    all_at_target = ",".join(["100"] * len(slider_names))
+    opening_percents = {name: 0 for name in slider_names} | config.opens_at
     with sync_playwright() as playwright:
         browser = launch_chrome(playwright)
-        page = open_page(browser, address)
+        plain_link = open_page(browser, address)
+        is_opened_right = plain_link.evaluate("part_percents") == opening_percents
+        results.append(CheckResult(name=f"the plain link opens at {opening_percents}", is_passed=is_opened_right))
+        page = open_page(browser, address + sliders_in_address({name: 0 for name in slider_names}))
         page.on("pageerror", lambda error: errors.append(str(error)))
         today = model_picture(page)
 

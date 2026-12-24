@@ -16,13 +16,17 @@ The config lies next to the trial documents; its paths are relative to it (~ wor
       ],
       "pivot": [0, -0.045, 0],                 what the camera turns around, meters
       "distance": 0.45,                        how far the camera is, meters
-      "show_above_meters": -0.27               optional: leave out what is lower (faster)
+      "show_above_meters": -0.27,              optional: leave out what is lower (faster)
+      "opens_at": {"brow": 70}                 optional: percents the page opens at ("all" without parts)
     }
+
+As soon as Khoa names or saves percents, write them into "opens_at": the plain link and a rebuilt
+page then open on them. Never take a slider away that Khoa has used: its number would be lost.
 
 A part's document is today's with only that part changed. All parts together must give the target.
 
 What every slider page does, so that Khoa never has to learn a new one:
-- One big slider from "Today" (left, where it opens) to "Target". It is continuous: every number of
+- One big slider from "Today" (left, where it opens unless "opens_at" says otherwise) to "Target". It is continuous: every number of
   the drawing is blended. Below it one small slider per part, with its percentage.
 - Left drag turns, right drag moves, wheel zooms, double-click goes back to the front. The camera
   stays where it is when a slider moves.
@@ -75,6 +79,7 @@ class SliderPageConfig:
     pivot: list[float]
     distance: float
     show_above_meters: float | None
+    opens_at: dict[str, float]  # percent by slider name
 
 
 @dataclass
@@ -103,6 +108,7 @@ def read_slider_page_config(config_file: Path) -> SliderPageConfig:
         pivot=raw["pivot"],
         distance=raw["distance"],
         show_above_meters=raw.get("show_above_meters"),
+        opens_at=raw.get("opens_at", {}),
     )
 
 
@@ -198,10 +204,14 @@ def part_slider_html(part: SliderPart) -> str:
 
 
 def slider_page_html(config: SliderPageConfig, today: dict, changes_by_part: dict[str, list[NumberChange]], app_script: str) -> str:
+    unknown_sliders = config.opens_at.keys() - changes_by_part.keys()
+    if unknown_sliders:
+        raise ValueError(f"opens_at names sliders the page does not have: {sorted(unknown_sliders)}")
     page_data = {
         "today": today,
         "parts": {name: [[change.path, change.step] for change in changes] for name, changes in changes_by_part.items()},
         "settings": json.loads(PAGE_SETTINGS_FILE.read_text(encoding="utf8")),
+        "opening_percents": config.opens_at,
         "opening_camera": {"pivot": dict(zip("xyz", config.pivot)), "yaw": 0, "pitch": 0, "distance": config.distance},
     }
     page_data_json = json.dumps(page_data, separators=(",", ":")).replace("</", "<\\/")

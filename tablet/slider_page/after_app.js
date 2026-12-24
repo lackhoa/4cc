@@ -131,7 +131,7 @@ function restore_from_address_once_loaded() {
   }
   const address_values = new URLSearchParams(location.hash.slice(1));
   restore_camera_from_address(address_values);
-  show_percents(percents_from_address(address_values));
+  show_percents({ ...slider_page_data.opening_percents, ...percents_from_address(address_values) });
   setInterval(write_address, WRITE_ADDRESS_EVERY_MS);
 }
 restore_from_address_once_loaded();
