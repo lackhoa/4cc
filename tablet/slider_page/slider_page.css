@@ -8,6 +8,8 @@
 #slider_bar label input { width: 130px; }
 #slider_bar output { display: inline-block; min-width: 3.2em; font-variant-numeric: tabular-nums; color: #f2b066; }
 #slider_bar .recommended { color: #8ab4f8; font-size: 13px; }
-#slider_bar button { font: inherit; color: #ddd; background: #2a2a30; border: 1px solid #555; border-radius: 7px; padding: 4px 11px; cursor: pointer; }
+#slider_bar .not_saved { color: #ff7b72; font-weight: 600; }
+#slider_bar select { max-width: 170px; }
+#slider_bar button, #slider_bar select { font: inherit; color: #ddd; background: #2a2a30; border: 1px solid #555; border-radius: 7px; padding: 4px 11px; cursor: pointer; }
 #slider_bar button:hover { border-color: #999; color: #fff; }
 #slider_bar .help { color: #aaa; margin-left: auto; }

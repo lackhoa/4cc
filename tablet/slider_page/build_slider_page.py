@@ -21,8 +21,11 @@ The config lies next to the trial documents; its paths are relative to it (~ wor
       "recommended": {"brow": 70, "eye": 0}    optional: the percents you recommend, for every slider
     }
 
-As soon as Khoa names or saves percents, write them into "opens_at": the plain link and a rebuilt
-page then open on them. A recommendation never goes into "opens_at", which is for Khoa's own numbers.
+Khoa's picks: the review server (127.0.0.1:8737) adds every move of a small slider to
+figure-<topic>-slider.picks.jsonl next to the page; the last line is the current pick. Read that
+file instead of asking for the numbers, and never edit or delete it. The page opens on the last
+pick, whatever link was used and however often it was rebuilt. "opens_at" is only the start, until
+there is a pick. Do not move a small slider on Khoa's page yourself: that would be a pick too. A recommendation never goes into "opens_at", which is for Khoa's own numbers.
 Never take a slider away that Khoa has used: its number would be lost.
 
 A part's document is today's with only that part changed. All parts together must give the target.
@@ -33,12 +36,14 @@ What every slider page does, so that Khoa never has to learn a new one:
 - Left drag turns, right drag moves, wheel zooms, double-click goes back to the front. The camera
   stays where it is when a slider moves.
 - With "recommended": each small slider says the recommended percent, and the Recommended button
-  moves all sliders there; pressed again it goes back to the numbers from before.
+  moves all sliders there.
 - A, or the Align button: the app's own snap to the nearest front, side or back view. No buttons
   for other fixed views: the model turns freely.
 - Space flips between today and the slider's position.
-- The page's address holds the sliders and the camera, so a reload, a bookmark or a pasted link
-  brings them back.
+- Only the small sliders set Khoa's numbers. The big slider, today and the recommendation are
+  previews; "Back to my numbers" returns, and the menu of earlier picks brings any older one back.
+- The bar says when the numbers were saved, in red when they were not.
+- The page's address holds the numbers and the camera, for a bookmark or a pasted link.
 - It is the app's own picture view. Nothing can be edited, nothing is saved to a document.
 
 What cannot be blended stops the build: another number of points or lines, or a point pinned to
@@ -58,6 +63,8 @@ TABLET_DIR = SCRIPT_DIR.parent
 ESBUILD = TABLET_DIR / "node_modules/esbuild/bin/esbuild"
 PAGE_SETTINGS_FILE = TABLET_DIR / "page_view_settings/autodraw_document_character-1.json"
 APP_SCRIPT_TAG = '<script type="module" src="./main.ts"></script>'
+# The review server fills this in when it serves the page (slider_page_picks.py there).
+SAVED_PICKS_TAG = '<script id="saved_picks" type="application/json">null</script>'
 # How far all the parts together may be from the target (meters, or a plain number for a fade).
 PARTS_MISS_TARGET_LIMIT = 0.0005
 # A blend of these makes no sense: they name things instead of measuring them.
@@ -224,6 +231,7 @@ def slider_page_html(config: SliderPageConfig, today: dict, changes_by_part: dic
         "settings": json.loads(PAGE_SETTINGS_FILE.read_text(encoding="utf8")),
         "opening_percents": config.opens_at,
         "recommended_percents": config.recommended,
+        "labels": {part.name: part.label for part in config.parts},
         "opening_camera": {"pivot": dict(zip("xyz", config.pivot)), "yaw": 0, "pitch": 0, "distance": config.distance},
     }
     page_data_json = json.dumps(page_data, separators=(",", ":")).replace("</", "<\\/")
@@ -232,6 +240,7 @@ def slider_page_html(config: SliderPageConfig, today: dict, changes_by_part: dic
     style = "<style>" + (SCRIPT_DIR / "slider_page.css").read_text(encoding="utf8") + "</style>"
     body_end = "".join([
         bar,
+        SAVED_PICKS_TAG,
         f'<script id="slider_page_data" type="application/json">{page_data_json}</script>',
         script_tag((SCRIPT_DIR / "before_app.js").read_text(encoding="utf8")),
         script_tag(app_script),

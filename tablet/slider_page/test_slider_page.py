@@ -8,8 +8,14 @@ Exit code 1 = something the page promises (build_slider_page.py) does not work.
 """
 import argparse
 import io
+import json
 import logging
+import shutil
+import socket
+import subprocess
 import sys
+import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +28,7 @@ from build_slider_page import SliderPageConfig, read_slider_page_config
 WINDOW = {"width": 1300, "height": 900}
 IS_NEWEST_SHOWN = "window.debug_persistence !== undefined && window.debug_persistence.base_revision === shown_revision()"
 CAMERA_NUMBERS = "[debug_camera.yaw, debug_camera.pitch, debug_camera.distance].map((number) => number.toFixed(3)).join(' ')"
+REVIEW_SERVER = Path.home() / "notes/claude/skills/khoa-plan/review/plan_review_server.py"
 SHEET_PERCENTS = [0, 50, 100]
 SHEET_CELL = (450, 370)
 
@@ -122,13 +129,13 @@ def check_controls(address: str, config: SliderPageConfig) -> list[CheckResult]:
         results.append(CheckResult(name="space goes back to the slider", is_passed=is_same_picture(target, model_picture(page))))
 
         if config.recommended:
-            numbers_before = page.evaluate("part_percents")
+            numbers_before = page.evaluate("my_percents")
             page.locator("#recommended_button").click()
             is_at_recommendation = page.evaluate("part_percents") == config.recommended
             results.append(CheckResult(name="the Recommended button moves the sliders there", is_passed=is_at_recommendation))
-            page.locator("#recommended_button").click()
+            page.locator("#back_to_mine_button").click()
             is_back = page.evaluate("part_percents") == numbers_before
-            results.append(CheckResult(name="pressed again it goes back to the numbers from before", is_passed=is_back))
+            results.append(CheckResult(name="Back to my numbers undoes it", is_passed=is_back))
 
         for part in config.parts:
             others_before = page.evaluate(f"JSON.stringify({{...part_percents, {part.name}: 0}})")
@@ -167,6 +174,104 @@ def check_controls(address: str, config: SliderPageConfig) -> list[CheckResult]:
     return results
 
 
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def check_saved_picks(config: SliderPageConfig) -> list[CheckResult]:
+    """Picks through a real review server, on a copy of the page: Khoa's own picks are not touched."""
+    results: list[CheckResult] = []
+    if not config.parts:
+        return results
+
+    def check(name: str, is_passed: bool) -> None:
+        results.append(CheckResult(name=f"picks: {name}", is_passed=is_passed))
+
+    first, last = f"[data-part={config.parts[0].name}]", f"[data-part={config.parts[-1].name}]"
+    port = free_port()
+    with tempfile.TemporaryDirectory() as folder_name:
+        folder = Path(folder_name) / "task"
+        folder.mkdir()
+        page_file = folder / "figure-test-slider.html"
+        picks_file = folder / "figure-test-slider.picks.jsonl"
+        shutil.copyfile(config.page, page_file)
+        address = f"http://127.0.0.1:{port}/file/task/{page_file.name}"
+
+        def saved() -> list[dict]:
+            if not picks_file.exists():
+                return []
+            return [json.loads(line)["percents"] for line in picks_file.read_text(encoding="utf8").splitlines()]
+
+        def start_server() -> subprocess.Popen:
+            command = [sys.executable, str(REVIEW_SERVER), "--port", str(port), "--tasks-root", folder_name, "--log-file", str(Path(folder_name) / "server.log")]
+            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for _attempt in range(100):
+                with socket.socket() as probe:
+                    if probe.connect_ex(("127.0.0.1", port)) == 0:
+                        return process
+                time.sleep(0.1)
+            process.kill()
+            raise RuntimeError("the review server did not start")
+
+        def stop_server(process: subprocess.Popen) -> None:
+            process.terminate()
+            process.wait()
+
+        server = start_server()
+        try:
+            with sync_playwright() as playwright:
+                browser = launch_chrome(playwright)
+                page = open_page(browser, address)
+                check("opening the page saves nothing", saved() == [])
+                drag_slider(page, first, 0, 0.6)
+                page.wait_for_timeout(600)
+                first_pick = page.evaluate("my_percents")
+                check("a small slider is saved when it is let go", saved() == [first_pick])
+
+                drag_slider(page, "#big_slider", 0.5, 0.9)
+                page.keyboard.press("Space")
+                page.keyboard.press("Space")
+                if config.recommended:
+                    page.locator("#recommended_button").click()
+                page.wait_for_timeout(600)
+                check("the big slider, space and Recommended save nothing", saved() == [first_pick])
+                check("the plain link opens on the pick", open_page(browser, address).evaluate("part_percents") == first_pick)
+                page.locator("#back_to_mine_button").click()
+
+                drag_slider(page, last, 0, 0.3)
+                page.wait_for_timeout(600)
+                second_pick = page.evaluate("my_percents")
+                check("a second pick is added, the first one stays", saved() == [first_pick, second_pick] and first_pick != second_pick)
+                old_tab = open_page(browser, address + sliders_in_address(first_pick))
+                old_tab.wait_for_timeout(600)
+                check("an old address shows its own numbers and does not become the newest pick", old_tab.evaluate("part_percents") == first_pick and saved()[-1] == second_pick)
+                old_tab.locator("#earlier_picks_menu").select_option(index=1)
+                check("the menu brings a pick back", old_tab.evaluate("part_percents") == second_pick)
+
+                stop_server(server)
+                drag_slider(page, first, 0.6, 0.2)
+                page.wait_for_timeout(600)
+                check("the page says so when it cannot save", "NOT saved" in page.locator("#picks_save_status").inner_text())
+                server = start_server()
+                page.wait_for_function("document.getElementById('picks_save_status').textContent.startsWith('Saved')", timeout=15000)
+                third_pick = page.evaluate("my_percents")
+                check("it saves by itself once the server is back", saved() == [first_pick, second_pick, third_pick])
+
+                # A rebuilt page has a slider more, or misses one.
+                page_text = page_file.read_text(encoding="utf8")
+                page_file.write_text(page_text.replace("</html>", "<!-- rebuilt --></html>"), encoding="utf8")
+                picks_file.open("a", encoding="utf8").write(json.dumps({"time": "2026-01-01T00:00:00", "percents": {config.parts[0].name: 33, "slider_that_is_gone": 50}}) + "\n")
+                rebuilt = open_page(browser, address)
+                expected = {part.name: 0 for part in config.parts} | {config.parts[0].name: 33}
+                check("a rebuilt page with other sliders keeps the numbers it knows", rebuilt.evaluate("part_percents") == expected)
+                browser.close()
+        finally:
+            stop_server(server)
+    return results
+
+
 def pictures_from_all_angles(address: str, percent: int) -> list[Image.Image]:
     pictures = []
     with sync_playwright() as playwright:
@@ -190,10 +295,11 @@ def main() -> None:
     config = read_slider_page_config(arguments.config)
     address = config.page.resolve().as_uri()
 
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    with ThreadPoolExecutor(max_workers=5) as executor:
         controls = executor.submit(check_controls, address, config)
+        picks = executor.submit(check_saved_picks, config)
         rows = list(executor.map(lambda percent: pictures_from_all_angles(address, percent), SHEET_PERCENTS))
-        results = controls.result()
+        results = controls.result() + picks.result()
 
     cell_width, cell_height = SHEET_CELL
     sheet = Image.new("RGB", (cell_width * len(SHEET_ANGLES), cell_height * len(rows)))

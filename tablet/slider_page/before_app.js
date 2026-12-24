@@ -26,6 +26,7 @@ function blended_document_json() {
   return JSON.stringify(blended);
 }
 
+const fetch_from_server = window.fetch.bind(window); // the real one, only for saving picks
 window.fetch = async (address, options = {}) => {
   const path = String(address);
   const headers = { "Content-Type": "application/json", "X-Revision": shown_revision() };
