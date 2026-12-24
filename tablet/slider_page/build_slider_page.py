@@ -18,10 +18,12 @@ The config lies next to the trial documents; its paths are relative to it (~ wor
       "distance": 0.45,                        how far the camera is, meters
       "show_above_meters": -0.27,              optional: leave out what is lower (faster)
       "opens_at": {"brow": 70}                 optional: percents the page opens at ("all" without parts)
+      "recommended": {"brow": 70, "eye": 0}    optional: the percents you recommend, for every slider
     }
 
 As soon as Khoa names or saves percents, write them into "opens_at": the plain link and a rebuilt
-page then open on them. Never take a slider away that Khoa has used: its number would be lost.
+page then open on them. A recommendation never goes into "opens_at", which is for Khoa's own numbers.
+Never take a slider away that Khoa has used: its number would be lost.
 
 A part's document is today's with only that part changed. All parts together must give the target.
 
@@ -30,6 +32,8 @@ What every slider page does, so that Khoa never has to learn a new one:
   the drawing is blended. Below it one small slider per part, with its percentage.
 - Left drag turns, right drag moves, wheel zooms, double-click goes back to the front. The camera
   stays where it is when a slider moves.
+- With "recommended": each small slider says the recommended percent, and the Recommended button
+  moves all sliders there; pressed again it goes back to the numbers from before.
 - A, or the Align button: the app's own snap to the nearest front, side or back view. No buttons
   for other fixed views: the model turns freely.
 - Space flips between today and the slider's position.
@@ -80,6 +84,7 @@ class SliderPageConfig:
     distance: float
     show_above_meters: float | None
     opens_at: dict[str, float]  # percent by slider name
+    recommended: dict[str, float]  # percent by slider name, empty = no recommendation
 
 
 @dataclass
@@ -109,6 +114,7 @@ def read_slider_page_config(config_file: Path) -> SliderPageConfig:
         distance=raw["distance"],
         show_above_meters=raw.get("show_above_meters"),
         opens_at=raw.get("opens_at", {}),
+        recommended=raw.get("recommended", {}),
     )
 
 
@@ -199,24 +205,30 @@ def script_tag(source: str) -> str:
     return "<script>" + source.replace("</script", "<\\/script") + "</script>"
 
 
-def part_slider_html(part: SliderPart) -> str:
-    return f'<label>{part.label} <input type="range" data-part="{part.name}" min="0" max="100" step="1" value="0"> <output></output></label>'
+def part_slider_html(part: SliderPart, recommended: dict[str, float]) -> str:
+    recommended_mark = ""
+    if part.name in recommended:
+        recommended_mark = f'<span class="recommended">recommended {recommended[part.name]}%</span>'
+    return f'<label>{part.label} <input type="range" data-part="{part.name}" min="0" max="100" step="1" value="0"> <output></output>{recommended_mark}</label>'
 
 
 def slider_page_html(config: SliderPageConfig, today: dict, changes_by_part: dict[str, list[NumberChange]], app_script: str) -> str:
     unknown_sliders = config.opens_at.keys() - changes_by_part.keys()
     if unknown_sliders:
         raise ValueError(f"opens_at names sliders the page does not have: {sorted(unknown_sliders)}")
+    if config.recommended and config.recommended.keys() != changes_by_part.keys():
+        raise ValueError(f"recommended needs a percent for exactly these sliders: {sorted(changes_by_part)}")
     page_data = {
         "today": today,
         "parts": {name: [[change.path, change.step] for change in changes] for name, changes in changes_by_part.items()},
         "settings": json.loads(PAGE_SETTINGS_FILE.read_text(encoding="utf8")),
         "opening_percents": config.opens_at,
+        "recommended_percents": config.recommended,
         "opening_camera": {"pivot": dict(zip("xyz", config.pivot)), "yaw": 0, "pitch": 0, "distance": config.distance},
     }
     page_data_json = json.dumps(page_data, separators=(",", ":")).replace("</", "<\\/")
     bar = (SCRIPT_DIR / "slider_bar.html").read_text(encoding="utf8")
-    bar = bar.replace("<!-- part sliders -->", "".join(part_slider_html(part) for part in config.parts))
+    bar = bar.replace("<!-- part sliders -->", "".join(part_slider_html(part, config.recommended) for part in config.parts))
     style = "<style>" + (SCRIPT_DIR / "slider_page.css").read_text(encoding="utf8") + "</style>"
     body_end = "".join([
         bar,

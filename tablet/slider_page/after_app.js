@@ -5,9 +5,11 @@ const big_slider = document.getElementById("big_slider");
 const big_slider_percent = document.getElementById("big_slider_percent");
 const flip_button = document.getElementById("flip_button");
 const align_button = document.getElementById("align_button");
+const recommended_button = document.getElementById("recommended_button");
 const part_sliders = [...document.querySelectorAll("#slider_bar [data-part]")];
 let is_app_catching_up = false;
 let percents_behind_today = null; // where the sliders were, while space shows today
+let percents_before_recommended = null; // where the sliders were, before the Recommended button moved them
 
 // The app takes a changed document over by itself and keeps the camera; this asks it to look until it has the newest.
 function let_app_catch_up() {
@@ -30,6 +32,8 @@ function show_percents(changed_percents) {
   big_slider_percent.textContent = `${Math.round(average)}%`;
   if (percents_behind_today === null) flip_button.textContent = "Show today (space)";
   else flip_button.textContent = "Back to the slider (space)";
+  if (is_recommendation_shown() && percents_before_recommended !== null) recommended_button.textContent = "Back to my numbers";
+  else recommended_button.textContent = "Recommended";
   if (!is_app_catching_up) let_app_catch_up();
 }
 
@@ -53,6 +57,23 @@ function flip_to_today_and_back() {
   show_percents(every_part_at(0));
 }
 
+function is_recommendation_shown() {
+  const recommended = slider_page_data.recommended_percents;
+  return Object.entries(part_percents).every(([name, percent]) => percent === recommended[name]);
+}
+
+function move_to_recommendation_and_back() {
+  const percents_to_go_back_to = percents_before_recommended;
+  if (is_recommendation_shown()) {
+    if (percents_to_go_back_to === null) return;
+    percents_before_recommended = null;
+    move_sliders(percents_to_go_back_to);
+    return;
+  }
+  percents_before_recommended = { ...(percents_behind_today ?? part_percents) };
+  move_sliders(slider_page_data.recommended_percents);
+}
+
 // The app's own snap to the nearest front, side, back, top or bottom view; again goes back to the view before.
 function align_view() {
   document.getElementById("view_button").click();
@@ -68,6 +89,11 @@ for (const slider of part_sliders) slider.addEventListener("input", () => move_s
 flip_button.addEventListener("click", () => {
   flip_button.blur();
   flip_to_today_and_back();
+});
+recommended_button.hidden = Object.keys(slider_page_data.recommended_percents).length === 0;
+recommended_button.addEventListener("click", () => {
+  recommended_button.blur();
+  move_to_recommendation_and_back();
 });
 align_button.addEventListener("click", () => {
   align_button.blur();

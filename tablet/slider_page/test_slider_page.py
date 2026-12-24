@@ -20,7 +20,6 @@ from playwright.sync_api import Browser, Page, Playwright, sync_playwright
 from build_slider_page import SliderPageConfig, read_slider_page_config
 
 WINDOW = {"width": 1300, "height": 900}
-MODEL_AREA = {"x": 200, "y": 0, "width": 900, "height": 740}  # the window without the slider bar
 IS_NEWEST_SHOWN = "window.debug_persistence !== undefined && window.debug_persistence.base_revision === shown_revision()"
 CAMERA_NUMBERS = "[debug_camera.yaw, debug_camera.pitch, debug_camera.distance].map((number) => number.toFixed(3)).join(' ')"
 SHEET_PERCENTS = [0, 50, 100]
@@ -69,7 +68,9 @@ def wait_until_shown(page: Page) -> None:
 
 
 def model_picture(page: Page) -> Image.Image:
-    return Image.open(io.BytesIO(page.screenshot(clip=MODEL_AREA))).convert("RGB")
+    # Without the slider bar: its height depends on how many sliders there are, and its percents change.
+    model_area = {"x": 200, "y": 0, "width": 900, "height": page.locator("#slider_bar").bounding_box()["y"]}
+    return Image.open(io.BytesIO(page.screenshot(clip=model_area))).convert("RGB")
 
 
 def is_same_picture(first: Image.Image, second: Image.Image) -> bool:
@@ -119,6 +120,15 @@ def check_controls(address: str, config: SliderPageConfig) -> list[CheckResult]:
         page.keyboard.press("Space")
         wait_until_shown(page)
         results.append(CheckResult(name="space goes back to the slider", is_passed=is_same_picture(target, model_picture(page))))
+
+        if config.recommended:
+            numbers_before = page.evaluate("part_percents")
+            page.locator("#recommended_button").click()
+            is_at_recommendation = page.evaluate("part_percents") == config.recommended
+            results.append(CheckResult(name="the Recommended button moves the sliders there", is_passed=is_at_recommendation))
+            page.locator("#recommended_button").click()
+            is_back = page.evaluate("part_percents") == numbers_before
+            results.append(CheckResult(name="pressed again it goes back to the numbers from before", is_passed=is_back))
 
         for part in config.parts:
             others_before = page.evaluate(f"JSON.stringify({{...part_percents, {part.name}: 0}})")
