@@ -63,7 +63,7 @@ import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone
 import { add_frame_to_speed_readout, create_speed_readout } from "./speed_readout";
 import { AnimationVideoResult, animation_video_length, request_animation_video, show_animation_video } from "./video_player";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
-import { AnimationPoseValues, POSE_VALUES_AT_REST, animations_turn_head, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_of_animations } from "./animation";
+import { AnimationPoseBox, AnimationPoseValues, POSE_VALUES_AT_REST, animation_with_poses, animations_turn_head, held_pose_values_at_frame, pose_boxes_of_animation, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_of_animations } from "./animation";
 import { BACKGROUND_COLOR, SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_shading_levels, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
 // The camera as the contour ribbons read it (the eye the chains are found from, the screen
@@ -618,6 +618,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let view_state_last_written_fields_text: string | null = null;
   // The page's optional `#animation_play_button`: play / stop, shown while the document has a loop.
   const animation_play_button = document.getElementById("animation_play_button") as HTMLButtonElement | null;
+  // The page's optional `#pose_button` and the panel it opens: one pose of the loop held still
+  // (hold_pose). The loop is stopped while the panel is open. Not saved.
+  const pose_button = document.getElementById("pose_button") as HTMLButtonElement | null;
+  const pose_panel = document.getElementById("pose_panel") as HTMLDivElement | null;
+  let pose_panel_is_open = false;
+  // The pose on screen, an index into pose_boxes. Null: at rest after an edit, or changed with a
+  // pose slider.
+  let held_pose_index: number | null = null;
+  let pose_boxes: AnimationPoseBox[] = [];
+  let pose_boxes_animation_text = ""; // the loop the boxes were made from, as JSON
   // The page's optional `#mirror_button`: the mirrored side on/off (toggle_mirrored_side_shown),
   // shown while the document is mirrored (refresh_mirror_button).
   const mirror_button = document.getElementById("mirror_button") as HTMLButtonElement | null;
@@ -6004,8 +6014,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // at rest, all pose values, so the edit reads the stored shape. With no loop in the
   // document, or the loop stopped, it does nothing: the edit opens the blink alone
   // (reset_pose_before_edit) and the eye turns stay where their sliders put them.
+  // With the pose panel open the loop is stopped too, but the held pose goes to rest the same way.
   function pause_animation_for_edit(): void {
     if (tablet_document.animations.length === 0) return;
+    if (pose_panel_is_open) {
+      held_pose_index = null;
+      const held_pose_changed = set_pose_to_rest();
+      refresh_pose_panel();
+      if (held_pose_changed) request_render();
+      return;
+    }
     if (!animation_playback.animation_play_is_on) return;
     animation_playback_edit_started(animation_playback, performance.now());
     const pose_changed = set_pose_to_rest();
@@ -6059,6 +6077,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         set_pose_to_rest();
       }
     }
+    refresh_pose_panel();
     if (animation_video_button !== null) animation_video_button.hidden = !document_has_animation;
     // After the lines above: a loop that came back plays, and the button says so.
     if (animation_play_button === null) return;
@@ -6078,10 +6097,127 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         animation_playback_stop(animation_playback);
         set_pose_to_rest();
       } else {
+        pose_panel_is_open = false;
         animation_playback_play(animation_playback, performance.now());
       }
       request_render();
     });
+  }
+  // The pose panel: the step buttons, the label and the numbers, then the timeline with one box
+  // per pose, as wide as the frames it is held.
+  const pose_label = document.createElement("span");
+  const pose_numbers = document.createElement("span");
+  const pose_timeline = document.createElement("div");
+  if (pose_button !== null && pose_panel !== null) {
+    const previous_pose_button = document.createElement("button");
+    previous_pose_button.textContent = "\u25C0 pose";
+    previous_pose_button.title = "previous pose";
+    previous_pose_button.addEventListener("click", () => step_held_pose(-1));
+    const next_pose_button = document.createElement("button");
+    next_pose_button.textContent = "pose \u25B6";
+    next_pose_button.title = "next pose";
+    next_pose_button.addEventListener("click", () => step_held_pose(1));
+    pose_numbers.className = "pose_panel_numbers";
+    pose_timeline.className = "pose_timeline";
+    const row = document.createElement("div");
+    row.className = "pose_panel_row";
+    row.append(previous_pose_button, next_pose_button, pose_label, pose_numbers);
+    pose_panel.append(row, pose_timeline);
+    pose_button.addEventListener("click", () => {
+      if (pose_panel_is_open) {
+        pose_panel_is_open = false;
+        animation_playback_play(animation_playback, performance.now());
+        request_render();
+      } else {
+        open_pose_panel();
+      }
+    });
+  }
+  // Opens on the pose the loop is at, or the first one when it does not play.
+  function open_pose_panel(): void {
+    const animation = animation_with_poses(tablet_document.animations);
+    if (animation === null) return;
+    const seconds_playing = animation_seconds_playing(animation_playback, performance.now()) ?? 0;
+    const frame_in_loop = Math.floor(seconds_playing * animation.frames_per_second) % animation.frame_count;
+    animation_playback_stop(animation_playback);
+    pose_panel_is_open = true;
+    held_pose_index = null;
+    set_pose_to_rest();
+    request_render(); // makes the boxes (refresh_pose_panel)
+    hold_pose(pose_boxes.findIndex((box) => frame_in_loop <= box.last_frame));
+  }
+  // Shows one pose of the loop and keeps it, the moved shape at rest. As a frame of the playing
+  // loop, it changes nothing in the document.
+  function hold_pose(pose_index: number): void {
+    const animation = animation_with_poses(tablet_document.animations);
+    if (animation === null) return;
+    const pose_values = held_pose_values_at_frame(animation, pose_boxes[pose_index].first_frame);
+    let head_pose: HeadPose | null = null;
+    if (animations_turn_head([animation])) {
+      head_pose = { yaw_turns: pose_values.head_yaw_turns, nod_turns: pose_values.head_nod_turns, roll_turns: pose_values.head_roll_turns };
+    }
+    held_pose_index = pose_index;
+    set_pose_values(pose_values, head_pose);
+    request_pose_render();
+    refresh_pose_panel();
+  }
+  // The next pose after the last is the first. With none held: the first, or the last going back.
+  function step_held_pose(step: 1 | -1): void {
+    if (held_pose_index === null) {
+      hold_pose(step === 1 ? 0 : pose_boxes.length - 1);
+      return;
+    }
+    hold_pose((held_pose_index + step + pose_boxes.length) % pose_boxes.length);
+  }
+  // The button and the panel follow the document (refresh_animation_playback). A changed loop (an
+  // undo, a reload, another document) gets new boxes and puts her at rest; one that is gone closes
+  // the panel.
+  function refresh_pose_panel(): void {
+    if (pose_button === null || pose_panel === null) return;
+    const animation = animation_with_poses(tablet_document.animations);
+    pose_button.hidden = animation === null;
+    if (animation === null && pose_panel_is_open) {
+      pose_panel_is_open = false;
+      set_pose_to_rest();
+    }
+    pose_button.classList.toggle("armed", pose_panel_is_open);
+    pose_panel.classList.toggle("open", pose_panel_is_open);
+    if (animation === null || !pose_panel_is_open) return;
+    const animation_text = JSON.stringify(animation);
+    if (animation_text !== pose_boxes_animation_text) {
+      pose_boxes_animation_text = animation_text;
+      held_pose_index = null;
+      set_pose_to_rest();
+      make_pose_timeline(pose_boxes_of_animation(animation), animation.frame_count);
+    }
+    for (const [i, box_button] of Array.from(pose_timeline.children).entries()) box_button.classList.toggle("current", i === held_pose_index);
+    if (held_pose_index === null) {
+      pose_label.textContent = `none of the ${pose_boxes.length} poses`;
+    } else {
+      pose_label.textContent = `pose ${held_pose_index + 1} of ${pose_boxes.length}, ${pose_box_frames_text(pose_boxes[held_pose_index])}`;
+    }
+    const turn_degrees = Math.round((shown_head_pose?.yaw_turns ?? 0) * 360);
+    // A negative nod lifts the chin. Subtracted from 0, so that no nod reads 0, not -0.
+    const chin_up_degrees = Math.round(0 - (shown_head_pose?.nod_turns ?? 0) * 360);
+    pose_numbers.textContent = `turn ${turn_degrees}\u00b0   chin up ${chin_up_degrees}\u00b0   blink ${Math.round(blink_weight * 100)}%`;
+  }
+  function make_pose_timeline(boxes: AnimationPoseBox[], frame_count: number): void {
+    pose_boxes = boxes;
+    pose_timeline.style.gridTemplateColumns = `repeat(${frame_count}, minmax(0, 1fr))`;
+    pose_timeline.replaceChildren();
+    for (const [i, box] of boxes.entries()) {
+      const box_button = document.createElement("button");
+      box_button.textContent = String(i + 1);
+      box_button.title = pose_box_frames_text(box);
+      // Grid lines count from 1, and the end line is the one after the last frame.
+      box_button.style.gridColumn = `${box.first_frame + 1} / ${box.last_frame + 2}`;
+      box_button.addEventListener("click", () => hold_pose(i));
+      pose_timeline.appendChild(box_button);
+    }
+  }
+  function pose_box_frames_text(box: AnimationPoseBox): string {
+    if (box.first_frame === box.last_frame) return `frame ${box.first_frame}`;
+    return `frame ${box.first_frame} to ${box.last_frame}`;
   }
   // "video": saves the drawing, has the server export its loops from this camera, and plays the
   // video over the page. The page's own loop stops meanwhile: drawing it would hold up the video.
@@ -6108,7 +6244,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const loop_was_playing = animation_playback.animation_play_is_on;
     if (loop_was_playing) animation_play_button?.click();
     show_animation_video(result.video, length.loop_frames_per_second, () => {
-      if (loop_was_playing && !animation_playback.animation_play_is_on) animation_play_button?.click();
+      if (loop_was_playing && !animation_playback.animation_play_is_on && !pose_panel_is_open) animation_play_button?.click();
     });
   }
   // A grabbed pose slider pauses the loop like the pen (its own value applies, nothing goes to
@@ -6118,6 +6254,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The moved shape's slider does so only when a loop sets the mix.
   for (const slider of [blink_slider, eye_yaw_slider, eye_pitch_slider, moved_shape_slider]) {
     if (slider === null) continue;
+    // What is on screen is no longer the pose of a box. The slider's own handler, below, requests
+    // the render, which refreshes the pose panel.
+    slider.addEventListener("input", () => { held_pose_index = null; });
     slider.addEventListener("pointerdown", () => {
       if (slider === moved_shape_slider && !animations_set_moved_shape_mix(tablet_document.animations)) return;
       pose_slider_is_held = true;
@@ -6637,10 +6776,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
 
   // The saved view's entry fields as the page shows them now, without saved_at and device.
   // While the blink loop plays, the three eye values are the loop's, not the user's: they
-  // are left out (null), and opening on the entry leaves the loop playing.
+  // are left out (null), and opening on the entry leaves the loop playing. The same while the pose
+  // panel is open: a held pose is not saved.
   function current_view_state_entry_fields(): Omit<ViewStateEntry, "saved_at" | "device"> {
     const view_pose = current_view_pose();
-    const blink_loop_playing = tablet_document.animations.length > 0 && animation_playback.animation_play_is_on;
+    const blink_loop_playing = tablet_document.animations.length > 0 && (animation_playback.animation_play_is_on || pose_panel_is_open);
     if (blink_loop_playing) {
       view_pose.eye_yaw_turns = null;
       view_pose.eye_pitch_turns = null;
