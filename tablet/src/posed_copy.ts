@@ -337,8 +337,12 @@ export function posed_copy_of(both_halves_at_rest: TabletDocument, head_pose: He
     if (bone.id === EYEBALL_BONE_ID || bone.id === MIRRORED_EYEBALL_BONE_ID) bone.parent_id = TURNED_HEAD_BONE_ID;
   }
   take_built_patch_geometries(copy, rest);
-  update_pinned_vertex_positions(copy);
-  begin_patch_geometry_check_pass(document_patch_geometry_cache(copy), copy);
+  // Until the pins rest: a pin left on its way would move at a later blink or flutter.
+  for (let pass = 0; pass < PIN_PASSES_AT_MOST; pass++) {
+    const pins_moved_vertices = update_pinned_vertex_positions(copy);
+    begin_patch_geometry_check_pass(document_patch_geometry_cache(copy), copy);
+    if (!pins_moved_vertices) break;
+  }
   for (const stroke of shared_strokes) {
     for (const id of [stroke.p0_vertex, stroke.p3_vertex]) {
       if (!points_equal(vertex_by_id(copy, id).position, vertex_by_id(rest, id).position)) throw new Error(`shared stroke ${stroke.id} moved with the head`);

@@ -17,7 +17,7 @@
 import { HotkeyAction, hotkey_action_of_key_press, is_nudge_action, keyboard_is_typing_into_a_field, leave_field_on_escape_or_enter, text_with_hotkey } from "./keymap";
 import { open_command_palette, toolbar_button_commands } from "./command_palette";
 import { OrbitCamera, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_with_pixel_limit, camera_world_units_per_pixel, camera_world_units_per_pixel_at_position, default_camera, starting_camera_snap_state } from "./camera";
-import { ALL_LAYERS, EYEBALL_BONE_ID, nearest_point_on_stroke_world, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_moved_shape_mix, document_has_moved_shape, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, vertex_ends_midline_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, move_vertex_continuing_lines, StartLine, start_lines_at_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, bone_is_eyeball, patch_is_on_eyeball, sphere_is_on_eyeball, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { ALL_LAYERS, EYEBALL_BONE_ID, MIRRORED_EYEBALL_BONE_ID, pose_key, nearest_point_on_stroke_world, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_moved_shape_mix, document_has_moved_shape, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, vertex_ends_midline_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, move_vertex_continuing_lines, StartLine, start_lines_at_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, bone_is_eyeball, patch_is_on_eyeball, sphere_is_on_eyeball, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, move_handle_position, pen_is_on_move_handle, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { add_auto_patches, auto_patch_sides, merge_closing_line } from "./auto_patch";
@@ -565,15 +565,31 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
   function posed_copy_of_pose(head_pose: HeadPose): TabletDocument {
     const key = head_pose_key(head_pose);
-    const kept = posed_copies.get(key);
-    if (kept !== undefined) return kept;
-    if (both_halves_at_rest === null) {
-      both_halves_at_rest = document_with_both_halves_stored(tablet_document);
-      prepare_both_halves_at_rest(both_halves_at_rest);
+    let copy = posed_copies.get(key);
+    if (copy === undefined) {
+      if (both_halves_at_rest === null) {
+        both_halves_at_rest = document_with_both_halves_stored(tablet_document);
+        prepare_both_halves_at_rest(both_halves_at_rest);
+      }
+      copy = posed_copy_of(both_halves_at_rest, head_pose);
+      posed_copies.set(key, copy);
     }
-    const copy = posed_copy_of(both_halves_at_rest, head_pose);
-    posed_copies.set(key, copy);
+    set_shown_pose_values_on_posed_copy(copy);
     return copy;
+  }
+  // The blink, the eye turns and the moved shape as the page shows them now: a kept copy still has
+  // those it was last drawn with. Only what follows them is checked and built again.
+  function set_shown_pose_values_on_posed_copy(copy: TabletDocument): void {
+    const last_drawn_pose = pose_key(copy);
+    set_blink_weight(copy, blink_weight);
+    set_moved_shape_mix(copy, moved_shape_mix);
+    // Both eyeballs are stored in the copy, so both get the turn itself, none a mirrored one.
+    const eyeball_turn = { yaw_turns: eye_yaw_turns, pitch_turns: eye_pitch_turns };
+    set_bone_turns(copy, [{ bone_id: EYEBALL_BONE_ID, ...eyeball_turn }, { bone_id: MIRRORED_EYEBALL_BONE_ID, ...eyeball_turn }]);
+    if (pose_key(copy) === last_drawn_pose) return;
+    const pins_moved_vertices = update_pinned_vertex_positions(copy);
+    const change: DocumentChange = pins_moved_vertices ? "anything" : "only_the_pose";
+    begin_patch_geometry_check_pass(document_patch_geometry_cache(copy), copy, change);
   }
   let document_had_animation = false; // what refresh_animation_playback saw last
   let pose_slider_is_held = false; // one of the pose sliders is grabbed by the pointer
