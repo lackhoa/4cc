@@ -23,10 +23,18 @@ from pathlib import Path
 from PIL import Image, ImageChops
 from playwright.sync_api import Browser, Page, Playwright, sync_playwright
 
-from build_slider_page import SliderPageConfig, read_slider_page_config
+from build_slider_page import NumberPath, SliderPageConfig, is_blendable, read_slider_page_config, values_by_path
 
 WINDOW = {"width": 1300, "height": 900}
-IS_NEWEST_SHOWN = "window.debug_persistence !== undefined && window.debug_persistence.base_revision === shown_revision()"
+IS_NEWEST_DRAWN = "typeof is_newest_drawn === 'function' && is_newest_drawn()"
+SHOWN_PERCENTS = "Object.values(part_percents).join()"
+# The app derives a pinned point again only when it is off by more than a small threshold.
+SAME_NUMBER_LIMIT_METERS = 1e-6
+# After the blend the app puts pinned points back on what they are pinned to, and the lines there
+# follow: those numbers differ this little from the plain blend, whichever way the drawing is loaded.
+PINS_SETTLE_WITHIN_METERS = 5e-4
+# The app saves 2 s after a change and asks for a newer document every 2 s.
+SAVE_AND_POLL_MS = 5000
 CAMERA_NUMBERS = "[debug_camera.yaw, debug_camera.pitch, debug_camera.distance].map((number) => number.toFixed(3)).join(' ')"
 REVIEW_SERVER = Path.home() / "notes/claude/skills/khoa-plan/review/plan_review_server.py"
 SHEET_PERCENTS = [0, 50, 100]
@@ -70,7 +78,7 @@ def open_page(browser: Browser, address: str) -> Page:
 
 
 def wait_until_shown(page: Page) -> None:
-    page.wait_for_function(IS_NEWEST_SHOWN)
+    page.wait_for_function(IS_NEWEST_DRAWN)
     page.wait_for_timeout(400)
 
 
@@ -123,7 +131,7 @@ def check_controls(address: str, config: SliderPageConfig) -> list[CheckResult]:
         drag_slider(page, "#big_slider", 0.5, 1)
         wait_until_shown(page)
         target = model_picture(page)
-        results.append(CheckResult(name="the right end, with every small slider at 100 %, is the target", is_passed=page.evaluate("shown_revision()") == all_at_target))
+        results.append(CheckResult(name="the right end, with every small slider at 100 %, is the target", is_passed=page.evaluate(SHOWN_PERCENTS) == all_at_target))
         page.keyboard.press("Space")
         wait_until_shown(page)
         results.append(CheckResult(name="space shows today, from the same camera", is_passed=is_same_picture(today, model_picture(page))))
@@ -152,9 +160,9 @@ def check_controls(address: str, config: SliderPageConfig) -> list[CheckResult]:
         zoomed_camera = page.evaluate(CAMERA_NUMBERS)
         results.append(CheckResult(name="the wheel zooms", is_passed=zoomed_camera.split()[2] != turned_camera.split()[2]))
 
-        saved_state = [page.evaluate("shown_revision()"), zoomed_camera]
+        saved_state = [page.evaluate(SHOWN_PERCENTS), zoomed_camera]
         bookmark = open_page(browser, page.url)
-        bookmark_state = [bookmark.evaluate("shown_revision()"), bookmark.evaluate(CAMERA_NUMBERS)]
+        bookmark_state = [bookmark.evaluate(SHOWN_PERCENTS), bookmark.evaluate(CAMERA_NUMBERS)]
         results.append(CheckResult(name="the address brings sliders and camera back", is_passed=bookmark_state == saved_state))
         page.keyboard.press("a")
         aligned_by_key = page.evaluate(CAMERA_NUMBERS)
@@ -199,6 +207,77 @@ def check_part_sliders(address: str, config: SliderPageConfig) -> list[CheckResu
             others_after = page.evaluate(f"JSON.stringify({{...part_percents, {part.name}: 0}})")
             is_moved = page.evaluate(f"part_percents.{part.name}") < 100
             results.append(CheckResult(name=f"the slider of {part.label} moves only its part", is_passed=is_moved and others_before == others_after))
+        browser.close()
+    return results
+
+
+def open_drawing_numbers(page: Page) -> dict[NumberPath, object]:
+    return values_by_path(page.evaluate("window.debug_document()"), ("document",))
+
+
+def worked_out_changed_numbers(page: Page) -> dict[NumberPath, float]:
+    """The numbers the sliders change, from the page's data and percents, without the page's own code for it."""
+    page_data = page.evaluate("({today: slider_page_data.today.document, parts: slider_page_data.parts, percents: part_percents})")
+    today = values_by_path(page_data["today"], ("document",))
+    numbers: dict[NumberPath, float] = {}
+    for part_name, changes in page_data["parts"].items():
+        for path, step in changes:
+            number_before = numbers.get(tuple(path), today[tuple(path)])
+            numbers[tuple(path)] = number_before + step * page_data["percents"][part_name] / 100
+    return numbers
+
+
+def largest_difference(numbers: dict[NumberPath, object], expected: dict[NumberPath, object]) -> float:
+    return max(abs(numbers[path] - value) for path, value in expected.items() if is_blendable(path, value))
+
+
+def check_changes_in_place(address: str, config: SliderPageConfig) -> list[CheckResult]:
+    """Moves many sliders back and forth: the open drawing must equal the same percents opened anew."""
+    results: list[CheckResult] = []
+    slider_names = [part.name for part in config.parts] or ["all"]
+    selectors = [f"[data-part={part.name}]" for part in config.parts] or ["#big_slider"]
+    round_count = 1 if config.parts else 3  # one round over all small sliders is already some 200 moves
+    server_requests: list[str] = []
+    with sync_playwright() as playwright:
+        browser = launch_chrome(playwright)
+        page = open_page(browser, address + sliders_in_address({name: 0 for name in slider_names}))
+        page.on("request", lambda request: server_requests.append(request.url))
+        page.evaluate("window.vertex_at_opening = debug_document().vertices[0]")
+
+        def check_against_reopened(name: str) -> None:
+            wait_until_shown(page)
+            reopened = open_page(browser, address + sliders_in_address(page.evaluate("part_percents")))
+            numbers = open_drawing_numbers(page)
+            expected = open_drawing_numbers(reopened)
+            reopened.close()
+            is_same_structure = numbers.keys() == expected.keys()
+            difference = largest_difference(numbers, expected)
+            worked_out = worked_out_changed_numbers(page)
+            difference_to_worked_out = largest_difference(numbers, worked_out)
+            is_equal = is_same_structure and difference < SAME_NUMBER_LIMIT_METERS and difference_to_worked_out < PINS_SETTLE_WITHIN_METERS
+            details = f"off by {difference:.1e} from opened anew, {len(worked_out)} worked out numbers by {difference_to_worked_out:.1e}"
+            results.append(CheckResult(name=f"in place: {name} ({details})", is_passed=is_equal))
+
+        for _round in range(round_count):
+            for selector_index, selector in enumerate(selectors):
+                drag_slider(page, selector, 0, 0.9)
+                drag_slider(page, selector, 0.9, 0.2)
+                drag_slider(page, selector, 0.2, 0.35 + 0.05 * selector_index)
+        check_against_reopened("after many moves the drawing is right")
+        percents_before_wait = page.evaluate(SHOWN_PERCENTS)
+        page.wait_for_timeout(SAVE_AND_POLL_MS)
+        check_against_reopened("still right after the app saved and asked for a newer document")
+        is_nothing_moved = page.evaluate(SHOWN_PERCENTS) == percents_before_wait and percents_before_wait.strip("0,") != ""
+        results.append(CheckResult(name="in place: the sliders stay while waiting", is_passed=is_nothing_moved))
+        page.evaluate("move_sliders(every_part_at(0))")
+        check_against_reopened("everything at 0 % is today")
+        page.wait_for_timeout(SAVE_AND_POLL_MS)
+        check_against_reopened("everything at 0 % is still today after the wait")
+        is_same_drawing = page.evaluate("window.vertex_at_opening === debug_document().vertices[0]")
+        results.append(CheckResult(name="in place: the app never loaded the drawing again", is_passed=is_same_drawing))
+        is_without_conflict = page.evaluate("!debug_persistence.is_in_conflict && !debug_persistence.conflict_bar_element?.checkVisibility()")
+        results.append(CheckResult(name="in place: no message that the document changed elsewhere", is_passed=is_without_conflict))
+        results.append(CheckResult(name=f"in place: nothing is sent to a server {server_requests}", is_passed=not server_requests))
         browser.close()
     return results
 
@@ -325,12 +404,13 @@ def main() -> None:
     config = read_slider_page_config(arguments.config)
     address = config.page.resolve().as_uri()
 
-    with ThreadPoolExecutor(max_workers=6) as executor:
+    with ThreadPoolExecutor(max_workers=7) as executor:
         controls = executor.submit(check_controls, address, config)
         part_sliders = executor.submit(check_part_sliders, address, config)
         picks = executor.submit(check_saved_picks, config)
+        in_place = executor.submit(check_changes_in_place, address, config)
         rows = list(executor.map(lambda percent: pictures_from_all_angles(address, percent), SHEET_PERCENTS))
-        results = controls.result() + part_sliders.result() + picks.result()
+        results = controls.result() + part_sliders.result() + picks.result() + in_place.result()
 
     cell_width, cell_height = SHEET_CELL
     sheet = Image.new("RGB", (cell_width * len(SHEET_ANGLES), cell_height * len(rows)))

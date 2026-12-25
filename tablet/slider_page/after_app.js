@@ -1,5 +1,4 @@
 // Runs after the app's own code: the slider bar, the keys and the address.
-const ASK_APP_AGAIN_MS = 8;
 const WRITE_ADDRESS_EVERY_MS = 400;
 const big_slider = document.getElementById("big_slider");
 const big_slider_percent = document.getElementById("big_slider_percent");
@@ -12,10 +11,8 @@ const earlier_picks_menu = document.getElementById("earlier_picks_menu");
 const picks_save_status = document.getElementById("picks_save_status");
 const SAVE_AGAIN_MS = 3000;
 const has_part_sliders = part_sliders.length > 0;
-// What the review server filled in: the picks so far and the key to add one. null = the page was opened some other way.
-const saved_picks = JSON.parse(document.getElementById("saved_picks").textContent);
-const earlier_picks = saved_picks?.picks ?? []; // {time, percents}, the newest last
-let is_app_catching_up = false;
+let is_change_waiting_for_frame = false;
+let drawn_percents = null; // the part_percents of the picture on screen, null until the first one
 // Where the small sliders stand: Khoa's numbers, or the recommendation as a preview.
 const slider_percents = { ...part_percents };
 // Khoa's own numbers. Only a small slider or the menu of earlier picks changes them.
@@ -24,12 +21,24 @@ let my_percents = { ...part_percents };
 let strength = 100;
 let strength_behind_today = null; // where the big slider was, while space shows today
 
-// The app takes a changed document over by itself and keeps the camera; this asks it to look until it has the newest.
-function let_app_catch_up() {
-  is_app_catching_up = window.debug_persistence.base_revision !== shown_revision();
-  if (!is_app_catching_up) return;
-  document.dispatchEvent(new Event("visibilitychange"));
-  setTimeout(let_app_catch_up, ASK_APP_AGAIN_MS);
+// Changes the numbers in the drawing the app has open, at most once per display frame and always to
+// the newest percents. The app keeps the camera and every surface that did not change.
+function change_open_drawing_on_next_frame() {
+  if (is_change_waiting_for_frame) return;
+  is_change_waiting_for_frame = true;
+  requestAnimationFrame(() => {
+    is_change_waiting_for_frame = false;
+    set_numbers_at_percents({ document: window.debug_document() });
+    window.debug_request_render();
+    const percents_in_drawing = { ...part_percents };
+    // The app draws on the next frame; this callback comes after its own.
+    requestAnimationFrame(() => { drawn_percents = percents_in_drawing; });
+  });
+}
+
+// Whether the picture on screen is the one of the newest percents (test_slider_page.py waits for it).
+function is_newest_drawn() {
+  return drawn_percents !== null && is_same_percents(drawn_percents, part_percents);
 }
 
 function show_sliders() {
@@ -46,7 +55,7 @@ function show_sliders() {
   if (strength_behind_today === null) flip_button.textContent = "Show today";
   else flip_button.textContent = "Back";
   back_to_mine_button.hidden = is_same_percents(slider_percents, my_percents);
-  if (!is_app_catching_up) let_app_catch_up();
+  change_open_drawing_on_next_frame();
 }
 
 function is_same_percents(first, second) {
@@ -208,17 +217,6 @@ app_canvas.addEventListener("dblclick", (event) => {
   look_from(0, 0);
 }, true);
 
-// The address: #<part>=80&...&view=yaw,pitch,distance,pivot x,y,z
-function percents_from_address(address_values) {
-  const percents = {};
-  for (const name of Object.keys(part_percents)) {
-    if (!address_values.has(name)) continue;
-    const percent = Number(address_values.get(name));
-    if (percent >= 0 && percent <= 100) percents[name] = percent;
-  }
-  return percents;
-}
-
 function restore_camera_from_address(address_values) {
   const numbers = (address_values.get("view") ?? "").split(",").map(Number);
   if (numbers.length !== 6 || !numbers.every(Number.isFinite)) return;
@@ -245,12 +243,8 @@ function restore_from_address_once_loaded() {
     setTimeout(restore_from_address_once_loaded, 20);
     return;
   }
-  const address_values = new URLSearchParams(location.hash.slice(1));
-  restore_camera_from_address(address_values);
-  const newest_percents = earlier_picks.at(-1)?.percents ?? slider_page_data.opening_percents;
-  const known_percents = Object.fromEntries(Object.entries(newest_percents).filter(([name]) => name in part_percents));
-  const address_percents = percents_from_address(address_values);
-  const opening_percents = { ...known_percents, ...address_percents };
+  restore_camera_from_address(address_values_at_opening);
+  const address_percents = percents_from_address(address_values_at_opening);
   if (has_part_sliders && Object.keys(opening_percents).length === 0) {
     // Nothing picked yet: today, with the whole target at the other end of the big slider.
     pick_percents(every_part_at(100));

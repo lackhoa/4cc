@@ -34,6 +34,7 @@ What every slider page does, so that Khoa never has to learn a new one:
 - One small slider per part, with its percentage. Above them one big slider, from "Today" to
   "These settings": where the small sliders stand. They stay where they are while it moves. It is
   continuous: every number of the drawing is blended. Without parts it goes from today to the target.
+- A slider changes the numbers in the open drawing in place; the app loads the drawing only once.
 - Left drag turns, right drag moves, wheel zooms, double-click goes back to the front. The camera
   stays where it is when a slider moves.
 - All of it is one narrow panel in the top right corner, so the model keeps the window. "Less"
