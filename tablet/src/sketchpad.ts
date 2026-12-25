@@ -29,7 +29,7 @@ import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_me
 import { lines_between_patches, merge_patches_across_lines, merge_patches_refusal_reason, merge_two_patches_refusal_reason } from "./patch_merge";
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
-import { HeadPose, document_with_both_halves_stored, head_pose_key, head_poses_equal, posed_copy_of } from "./posed_copy";
+import { HeadPose, document_with_both_halves_stored, head_pose_key, head_poses_equal, posed_copy_of, prepare_both_halves_at_rest } from "./posed_copy";
 import { DocumentChange, PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
@@ -52,7 +52,7 @@ import {
   KeptOutlineCardRibbons, add_card_ribbon, add_kept_outline_card_ribbons, begin_card_ribbon_frame, begin_outline_card_frame, create_card_stroke_ribbons,
   create_outline_card_ribbons, finish_card_ribbon_frame, kept_outline_card_ribbons_since,
 } from "./card_stroke_ribbons";
-import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
+import { push_vertex_floats, FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
 import { fit_strokes, fit_vertex, search_grids_of_reference_meshes } from "./auto_fit";
 import { MeshSearchGrid } from "./mesh_search_grid";
@@ -567,10 +567,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const key = head_pose_key(head_pose);
     const kept = posed_copies.get(key);
     if (kept !== undefined) return kept;
-    if (both_halves_at_rest === null) both_halves_at_rest = document_with_both_halves_stored(tablet_document);
+    if (both_halves_at_rest === null) {
+      both_halves_at_rest = document_with_both_halves_stored(tablet_document);
+      prepare_both_halves_at_rest(both_halves_at_rest);
+    }
     const copy = posed_copy_of(both_halves_at_rest, head_pose);
-    update_pinned_vertex_positions(copy);
-    begin_patch_geometry_check_pass(document_patch_geometry_cache(copy), copy);
     posed_copies.set(key, copy);
     return copy;
   }
@@ -881,9 +882,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The border contours' eye-independent part (border_contours_of), and what it was built
   // from: per patch its geometry (null when the patch has no contours) and whether its
   // mirror image is followed too. Built again when any of that changes.
-  let border_contours: BorderContours | null = null;
-  const border_contours_built_from_geometries: (PatchGeometry | null)[] = [];
-  const border_contours_built_from_mirroring: boolean[] = [];
+  type BorderContoursBuild = { border_contours: BorderContours; geometries: (PatchGeometry | null)[]; mirroring: boolean[] };
+  // One per drawn document: each posed copy keeps its own.
+  const border_contours_by_document = new WeakMap<TabletDocument, BorderContoursBuild>();
   // This frame's patch geometries and mirroring, compared with the ones above.
   const frame_contour_geometries: (PatchGeometry | null)[] = [];
   const frame_contour_mirroring: boolean[] = [];
@@ -922,9 +923,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The pieces of patch sides the pull reads (outline_pull_borders_of), over every patch drawn
   // on a visible layer, flat fills too, and what they were built from, as for the border
   // contours above. Built again when any of that changes.
-  let outline_pull_borders: OutlinePullBorders | null = null;
-  const outline_pull_borders_built_from_geometries: (PatchGeometry | null)[] = [];
-  const outline_pull_borders_built_from_mirroring: boolean[] = [];
+  type OutlinePullBordersBuild = { outline_pull_borders: OutlinePullBorders; geometries: (PatchGeometry | null)[]; mirroring: boolean[] };
+  const outline_pull_borders_by_document = new WeakMap<TabletDocument, OutlinePullBordersBuild>(); // as border_contours_by_document
   const frame_outline_pull_geometries: (PatchGeometry | null)[] = [];
   const frame_outline_pull_mirroring: boolean[] = [];
   // The strokes rebuild_stroke_mesh drew whole on each side this frame: their border
@@ -2077,14 +2077,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       frame_outline_pull_geometries.push(geometry);
       frame_outline_pull_mirroring.push(patch_mirrored_picture_is_drawn(patch));
     }
-    const is_built_from_frame_patches = patch_geometry_lists_match(
-      frame_outline_pull_geometries, frame_outline_pull_mirroring, outline_pull_borders_built_from_geometries, outline_pull_borders_built_from_mirroring,
-    );
-    if (outline_pull_borders !== null && is_built_from_frame_patches) return outline_pull_borders;
-    outline_pull_borders_built_from_geometries.length = 0;
-    outline_pull_borders_built_from_mirroring.length = 0;
-    outline_pull_borders_built_from_geometries.push(...frame_outline_pull_geometries);
-    outline_pull_borders_built_from_mirroring.push(...frame_outline_pull_mirroring);
+    const kept = outline_pull_borders_by_document.get(drawn_document);
+    if (kept !== undefined && patch_geometry_lists_match(frame_outline_pull_geometries, frame_outline_pull_mirroring, kept.geometries, kept.mirroring)) {
+      return kept.outline_pull_borders;
+    }
     const surfaces: BorderSurface[] = [];
     for (let index = 0; index < frame_outline_pull_geometries.length; index++) {
       const geometry = frame_outline_pull_geometries[index];
@@ -2095,7 +2091,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       surfaces.push({ fill: geometry.fill, grid: mirrored_grid, partials: cached_surface_partials(mirrored_grid), is_mirrored_side: true });
     }
     const built = outline_pull_borders_of(surfaces);
-    outline_pull_borders = built;
+    outline_pull_borders_by_document.set(drawn_document, {
+      outline_pull_borders: built, geometries: frame_outline_pull_geometries.slice(), mirroring: frame_outline_pull_mirroring.slice(),
+    });
     return built;
   }
 
@@ -2142,13 +2140,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       }
     }
     // The contours lying on the strokes between patches (boundary_contour.ts).
-    const is_built_from_frame_patches = patch_geometry_lists_match(
-      frame_contour_geometries, frame_contour_mirroring, border_contours_built_from_geometries, border_contours_built_from_mirroring,
-    );
-    if (border_contours === null || !is_built_from_frame_patches) {
-      border_contours = timed("contours.borders.build", () => build_border_contours());
+    let border_contours_build = border_contours_by_document.get(drawn_document);
+    if (border_contours_build === undefined
+      || !patch_geometry_lists_match(frame_contour_geometries, frame_contour_mirroring, border_contours_build.geometries, border_contours_build.mirroring)) {
+      border_contours_build = {
+        border_contours: timed("contours.borders.build", () => build_border_contours()),
+        geometries: frame_contour_geometries.slice(), mirroring: frame_contour_mirroring.slice(),
+      };
+      border_contours_by_document.set(drawn_document, border_contours_build);
     }
-    const built_border_contours = border_contours;
+    const built_border_contours = border_contours_build.border_contours;
     // Kept border pieces: none on a frame whose camera moved (keeping costs ~5 ms, and while
     // the camera turns no frame could use them), a new set on the first frame after it stood
     // still; none on the frame that keeps the tags (debug_what_is_drawn_at), which draws them anew.
@@ -2217,14 +2218,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     return true;
   }
   function build_border_contours(): BorderContours {
-    border_contours_built_from_geometries.length = 0;
-    border_contours_built_from_mirroring.length = 0;
     const surfaces: BorderSurface[] = [];
     for (let index = 0; index < frame_contour_geometries.length; index++) {
       const geometry = frame_contour_geometries[index];
       const is_mirrored = frame_contour_mirroring[index];
-      border_contours_built_from_geometries.push(geometry);
-      border_contours_built_from_mirroring.push(is_mirrored);
       if (geometry === null) continue;
       surfaces.push({ fill: geometry.fill, grid: geometry.grid, partials: cached_surface_partials(geometry.grid), is_mirrored_side: false });
       if (!is_mirrored) continue;
@@ -2301,6 +2298,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // floats: only rebuild_surface_mesh writes it); null while the buffer holds no known
   // slices (nothing uploaded yet), so the next upload is whole.
   let uploaded_surface_slices: SurfaceSlice[] | null = null;
+  // The floats of a posed copy's patch as last written, to copy into the sink when the loop comes
+  // back to the pose. Used only while color and shading are the same; a new geometry has none.
+  // Not for difference colors, and not for the stored document, whose slices above mostly stay.
+  type KeptSurfaceFloats = { color: Rgb; is_flat: boolean; is_one_level_shaded: boolean; floats: Float32Array };
+  const kept_surface_floats_by_geometry = new WeakMap<PatchGeometry, KeptSurfaceFloats>();
 
   function rebuild_surface_mesh(): void {
     const vertices = surface_sink;
@@ -2346,7 +2348,21 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (is_unchanged) {
         vertices.length = previous.end;
       } else {
-        write();
+        const can_keep_floats = drawn_document !== tablet_document && !is_drawn_on_mirrored_side && point_colors === null;
+        const kept = can_keep_floats ? kept_surface_floats_by_geometry.get(geometry) : undefined;
+        const kept_is_same = kept !== undefined
+          && kept.color.r === color.r && kept.color.g === color.g && kept.color.b === color.b
+          && kept.is_flat === is_flat
+          && kept.is_one_level_shaded === is_one_level_shaded;
+        if (kept_is_same) {
+          push_vertex_floats(vertices, kept.floats);
+        } else {
+          write();
+          if (can_keep_floats) {
+            const floats = vertices.data.slice(start, vertices.length);
+            kept_surface_floats_by_geometry.set(geometry, { color: { r: color.r, g: color.g, b: color.b }, is_flat, is_one_level_shaded, floats });
+          }
+        }
         mark_changed(start, vertices.length);
       }
       slices.push({ geometry, color: { r: color.r, g: color.g, b: color.b }, is_flat, is_one_level_shaded, is_drawn_on_mirrored_side, point_colors, start, end: vertices.length });

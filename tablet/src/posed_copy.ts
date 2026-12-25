@@ -6,7 +6,10 @@ import {
   mirrored_across_midline, patch_has_mirrored_picture, stroke_has_mirrored_picture, vertex_by_id, vertex_position,
 } from "./document";
 import { V3, v3, v3_add, v3_scale, v3_sub } from "./math";
-import { nearest_point_on_patch, patch_by_id } from "./patch";
+import {
+  begin_patch_geometry_check_pass, cached_patch_geometry, document_patch_geometry_cache, nearest_point_on_patch, patch_by_id, set_shared_strokes,
+  take_built_patch_geometries, update_pinned_vertex_positions,
+} from "./patch";
 
 // In turns, as the eye values are. Yaw turns the face to the side, nod tips it, roll tilts it
 // to a shoulder; applied in the order roll, nod, yaw.
@@ -191,10 +194,66 @@ function third_of_the_way(near: V3, far: V3): V3 {
   return v3_scale(v3_add(v3_scale(near, 2), far), 1 / 3);
 }
 
-// The posed copy of a document made by document_with_both_halves_stored, which is only read.
+// Enough for the longest chain of pins on pins.
+const PIN_PASSES_AT_MOST = 8;
+
+// Puts the pinned points of a document_with_both_halves_stored on their lines and patches and builds
+// its patches, once for all posed copies made from it.
+export function prepare_both_halves_at_rest(both_halves_at_rest: TabletDocument): void {
+  for (let pass = 0; pass < PIN_PASSES_AT_MOST; pass++) {
+    if (!update_pinned_vertex_positions(both_halves_at_rest)) break;
+  }
+  const geometry_cache = document_patch_geometry_cache(both_halves_at_rest);
+  begin_patch_geometry_check_pass(geometry_cache, both_halves_at_rest);
+  for (const patch of both_halves_at_rest.patches) cached_patch_geometry(geometry_cache, patch, both_halves_at_rest);
+}
+
+// Of `candidates`, the strokes that nothing outside them moves or widens: no end is pinned to a
+// surface or to a stroke outside, and no smooth knot is where they meet one outside. So a point
+// moved along with a line outside (document.ts move_vertex) writes none of them.
+function strokes_independent_of_others(tablet_document: TabletDocument, candidates: Iterable<Stroke>): Set<Stroke> {
+  const independent = new Set(candidates);
+  const strokes_by_vertex = new Map<VertexId, Stroke[]>();
+  const stroke_by_its_id = new Map<StrokeId, Stroke>();
+  for (const stroke of tablet_document.strokes) {
+    stroke_by_its_id.set(stroke.id, stroke);
+    for (const id of [stroke.p0_vertex, stroke.p3_vertex]) {
+      const strokes = strokes_by_vertex.get(id);
+      if (strokes === undefined) strokes_by_vertex.set(id, [stroke]);
+      else strokes.push(stroke);
+    }
+  }
+  const drop_strokes_at_vertex = (id: VertexId): void => {
+    for (const stroke of strokes_by_vertex.get(id) ?? []) independent.delete(stroke);
+  };
+  for (const pin of tablet_document.vertex_surface_pins) drop_strokes_at_vertex(pin.vertex);
+  const is_independent = (id: StrokeId): boolean => independent.has(stroke_by_its_id.get(id)!);
+  let last_size = -1;
+  while (last_size !== independent.size) {
+    last_size = independent.size;
+    for (const pin of tablet_document.vertex_pins) if (!is_independent(pin.host_stroke)) drop_strokes_at_vertex(pin.vertex);
+    for (const knot of tablet_document.smooth_knots) {
+      const strokes_at_knot = strokes_by_vertex.get(knot.vertex) ?? [];
+      if (strokes_at_knot.every((stroke) => independent.has(stroke))) continue;
+      independent.delete(stroke_by_its_id.get(knot.stroke_a)!);
+      independent.delete(stroke_by_its_id.get(knot.stroke_b)!);
+    }
+  }
+  return independent;
+}
+
+function points_equal(a: V3, b: V3): boolean {
+  return a.x === b.x && a.y === b.y && a.z === b.z;
+}
+
+// The posed copy of a document made ready by prepare_both_halves_at_rest, which is only read. What
+// the pose leaves where it is (trunk, arms, legs) is shared with it: the stroke objects, and
+// through them everything built from them. With no turn at all it is that document itself.
 export function posed_copy_of(both_halves_at_rest: TabletDocument, head_pose: HeadPose): TabletDocument {
+  if (head_pose.yaw_turns === 0 && head_pose.nod_turns === 0 && head_pose.roll_turns === 0) return both_halves_at_rest;
   const rest = both_halves_at_rest;
-  const copy = structuredClone(rest);
+  // The pin pass writes vertices, so the copy has its own; patches, pins and knots are only read.
+  const copy: TabletDocument = { ...rest, vertices: rest.vertices.map((vertex) => ({ ...vertex })), bones: structuredClone(rest.bones) };
   // A vertex between hair and another layer goes with the other layer.
   const layer_by_vertex = new Map<VertexId, Layer>();
   for (const stroke of rest.strokes) {
@@ -220,7 +279,26 @@ export function posed_copy_of(both_halves_at_rest: TabletDocument, head_pose: He
     return v3_add(vertex.position, vertex.moved_shape_offset);
   };
 
+  const point_is_unmoved = (point: V3, layer: Layer): boolean => head_turn_weight(layer, point) === 0;
+  const stroke_is_unmoved = (stroke: Stroke): boolean => {
+    if (stroke.on_surface === true) return false; // it lies on patches that may move
+    if (stroke.moved_shape_handle_offsets !== undefined || stroke.closes_onto_stroke !== undefined) return false;
+    const p0_vertex = vertex_by_id(rest, stroke.p0_vertex);
+    const p3_vertex = vertex_by_id(rest, stroke.p3_vertex);
+    for (const vertex of [p0_vertex, p3_vertex]) {
+      if (vertex.bone_id !== SKULL_BONE_ID || vertex.moved_shape_offset !== undefined) return false;
+      if (!point_is_unmoved(vertex.position, layer_by_vertex.get(vertex.id) ?? "skin")) return false;
+    }
+    const p1 = v3_add(third_of_the_way(p0_vertex.position, p3_vertex.position), stroke.d0);
+    const p2 = v3_add(third_of_the_way(p3_vertex.position, p0_vertex.position), stroke.d3);
+    return point_is_unmoved(p1, stroke.layer) && point_is_unmoved(p2, stroke.layer);
+  };
+  // Never written by the pin pass below: it moves only what hangs on a moved line or surface.
+  const shared_strokes = strokes_independent_of_others(rest, rest.strokes.filter(stroke_is_unmoved));
+  copy.strokes = rest.strokes.map((stroke) => (shared_strokes.has(stroke) ? stroke : { ...stroke }));
+
   for (const stroke of copy.strokes) {
+    if (shared_strokes.has(stroke)) continue;
     const p0_vertex = vertex_by_id(rest, stroke.p0_vertex);
     const p3_vertex = vertex_by_id(rest, stroke.p3_vertex);
     // The eyeballs' lines are turned by their bone.
@@ -249,5 +327,14 @@ export function posed_copy_of(both_halves_at_rest: TabletDocument, head_pose: He
   for (const bone of copy.bones) {
     if (bone.id === EYEBALL_BONE_ID || bone.id === MIRRORED_EYEBALL_BONE_ID) bone.parent_id = TURNED_HEAD_BONE_ID;
   }
+  take_built_patch_geometries(copy, rest);
+  update_pinned_vertex_positions(copy);
+  begin_patch_geometry_check_pass(document_patch_geometry_cache(copy), copy);
+  for (const stroke of shared_strokes) {
+    for (const id of [stroke.p0_vertex, stroke.p3_vertex]) {
+      if (!points_equal(vertex_by_id(copy, id).position, vertex_by_id(rest, id).position)) throw new Error(`shared stroke ${stroke.id} moved with the head`);
+    }
+  }
+  set_shared_strokes(copy, rest, shared_strokes);
   return copy;
 }
