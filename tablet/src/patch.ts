@@ -991,6 +991,15 @@ export function set_on_surface_samples_trusted(tablet_document: TabletDocument, 
   on_surface_trust(tablet_document).is_trusted = is_trusted;
 }
 
+// The document's version while a frame is drawn, null outside one. For the other caches of
+// what a frame reads from the document (line shapes, widths, fades): an entry checked in this
+// version needs no check again, so a camera move costs them nothing.
+export function trusted_document_version(tablet_document: TabletDocument): number | null {
+  const trust = on_surface_trust(tablet_document);
+  if (!trust.is_trusted) return null;
+  return trust.version;
+}
+
 // The geometry the projection depends on: the stroke's control points, and the
 // strokes + pins + knots of the layer's patches (pins and knots decide where the
 // sides run).

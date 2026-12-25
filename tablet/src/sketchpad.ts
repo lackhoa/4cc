@@ -29,7 +29,7 @@ import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_me
 import { lines_between_patches, merge_patches_across_lines, merge_patches_refusal_reason, merge_two_patches_refusal_reason } from "./patch_merge";
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
-import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted } from "./patch";
+import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_document_version } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
@@ -707,7 +707,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (imported_meshes.length === 0) return "[]";
     return JSON.stringify({ imported_meshes: imported_meshes, landmark_fits: tablet_document.landmark_fits ?? [] });
   }
+  // Asked in every frame, but the key is long text (217 kB on character-1): made once per
+  // document version, so a camera move does not make it.
+  let imported_meshes_checked_in_version: number | null = null;
   function reload_reference_meshes_when_imported_meshes_change(): void {
+    const version = trusted_document_version(tablet_document);
+    if (version !== null && version === imported_meshes_checked_in_version) return;
+    imported_meshes_checked_in_version = version;
     const imported_meshes_of_document = imported_meshes_key_of_document();
     if (imported_meshes_of_document === imported_meshes_of_loaded_meshes) return;
     imported_meshes_of_loaded_meshes = imported_meshes_of_document;
@@ -878,6 +884,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let drawn_view = main_view;
   // How many patch sides the last frame took from kept_contour_ribbons, and drew anew.
   const kept_contour_ribbon_stats = { kept: 0, drawn: 0 };
+  // Whether the frame being drawn has the camera of its view's last frame (append_contour_ribbons).
+  let contour_camera_is_still = false;
+  type FrameStrokeProfiles = { version: number | null; widths: StrokeWidths; fades: StrokeWidths | null };
+  const frame_stroke_profiles_by_stroke = new WeakMap<Stroke, FrameStrokeProfiles>(); // frame_stroke_profiles
   // The outline pull (plan-line-not-hidden-by-own-patch): a line is drawn nearer the camera
   // where it lies on the outline of a drawn patch it bounds, and a contour chain all along.
   // The pieces of patch sides the pull reads (outline_pull_borders_of), over every patch drawn
@@ -1849,7 +1859,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       // The stroke's own color and fade: what a side shows while it is neither hot,
       // selected, nor the host of the selected pin there.
       let own_color = stroke_own_color(stroke);
-      let own_fades = stroke_fade_profile_or_null(tablet_document, stroke);
+      const own_profiles = frame_stroke_profiles(stroke);
+      let own_fades = own_profiles.fades;
       if (is_inhibited) {
         own_color = INHIBITED_STROKE_COLOR;
         own_fades = null;
@@ -1863,7 +1874,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         own_fades = null;
       }
       // The picture view draws the real widths, with a hairline at least on a line shown for picking.
-      const own_widths = stroke_width_profile(tablet_document, stroke);
+      const own_widths = own_profiles.widths;
       let stored_side_widths = own_widths;
       let mirrored_side_widths = own_widths;
       if (!is_picture_view || is_shown_for_picking_on_stored_side) stored_side_widths = widths_with_lowest_drawn_width(own_widths, lowest_drawn_width);
@@ -2034,6 +2045,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function append_contour_ribbons(line_camera: OrbitCamera, pull_borders: OutlinePullBorders, vertices: VertexSink): void {
     const eye = camera_eye(line_camera);
     const camera_key = contour_camera_key_of(line_camera);
+    // kept_border_pieces_camera is the camera of the view's last frame (set below).
+    const last_frame_camera = drawn_view.kept_border_pieces_camera;
+    contour_camera_is_still = last_frame_camera !== null && contour_camera_keys_equal(last_frame_camera, camera_key);
     kept_contour_ribbon_stats.kept = 0;
     kept_contour_ribbon_stats.drawn = 0;
     frame_contour_geometries.length = 0;
@@ -2122,9 +2136,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const chains = timed("contours.extract", () => extract_placed_contour_chains(grid, eye, cached_surface_partials(grid)));
     const first_vertex = outline_card_ribbons.vertex_count;
     const sample_counts = timed("contours.ribbons", () => add_contour_chains_to_card(chains, blend, /* has_fade */ true, color, outline_card_ribbons));
+    kept_contour_ribbon_stats.drawn++;
+    // While the camera moves no later frame could use the copy: made on the first still frame.
+    if (!contour_camera_is_still) return;
     const ribbons = kept_outline_card_ribbons_since(outline_card_ribbons, first_vertex, sample_counts);
     kept_contour_ribbons.set(grid, { camera: camera_key, blend, color, ribbons });
-    kept_contour_ribbon_stats.drawn++;
   }
   // Whether this frame's patch geometries and mirroring are the ones a cached build was made from.
   function patch_geometry_lists_match(
@@ -2169,8 +2185,19 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (drawn_strokes.has(stroke.id)) return null;
     return {
       color: stroke_own_color(stroke),
-      profiles: () => ({ widths: stroke_width_profile(tablet_document, stroke), fades: stroke_fade_profile_or_null(tablet_document, stroke) }),
+      profiles: () => frame_stroke_profiles(stroke),
     };
+  }
+  // The stroke's width and fade profiles (stroke_width_profile, stroke_fade_profile_or_null),
+  // read once per document version while a frame is drawn: a pinned end reads its host's, and
+  // a camera move changes none of them. Callers only read the arrays.
+  function frame_stroke_profiles(stroke: Stroke): FrameStrokeProfiles {
+    const version = trusted_document_version(tablet_document);
+    const kept = frame_stroke_profiles_by_stroke.get(stroke);
+    if (kept !== undefined && version !== null && kept.version === version) return kept;
+    const profiles = { version, widths: stroke_width_profile(tablet_document, stroke), fades: stroke_fade_profile_or_null(tablet_document, stroke) };
+    frame_stroke_profiles_by_stroke.set(stroke, profiles);
+    return profiles;
   }
   function stroke_own_color(stroke: Stroke): Rgb {
     if (stroke.line_color !== undefined) return stroke.line_color;

@@ -21,7 +21,7 @@
 import { OrbitCamera } from "./camera";
 import { GridEdgePlace, PlacedContourChain, corner_index } from "./contour";
 import { Stroke, StrokeWidths, TabletDocument, stroke_fade_profile, stroke_width_at, stroke_width_profile } from "./document";
-import { PatchFill, Side, SurfaceGrid, side_piece_at } from "./patch";
+import { PatchFill, Side, SurfaceGrid, side_piece_at, trusted_document_version } from "./patch";
 import { append_chain_ribbon_with_knot_values, length_fraction_at, prepare_card_chain_ribbon, stroke_length_fractions } from "./ribbon";
 import { OutlineCardRibbons, add_outline_card_ribbon } from "./card_stroke_ribbons";
 import { Rgb, VertexSink } from "./vertex_sink";
@@ -46,6 +46,8 @@ export type ContourWidthBlend = {
   profiles_by_stroke: Map<Stroke, StrokeProfiles>;
   key_strokes: Stroke[];
   profile_key: Float64Array;
+  // The trusted_document_version profile_key was last compared in (null = not in a frame).
+  checked_in_version: number | null;
 };
 
 // Blends kept per patch fill: a new patch geometry has a new fill, so a stale one is never
@@ -62,8 +64,14 @@ export function cached_contour_width_blend(
   cache: ContourWidthBlendCache, fill: PatchFill, grid: SurfaceGrid, tablet_document: TabletDocument,
 ): ContourWidthBlend {
   const cached = cache.get(fill);
-  if (cached !== undefined && profile_key_matches(cached, tablet_document)) return cached;
+  const version = trusted_document_version(tablet_document);
+  if (cached !== undefined && version !== null && cached.checked_in_version === version) return cached;
+  if (cached !== undefined && profile_key_matches(cached, tablet_document)) {
+    cached.checked_in_version = version;
+    return cached;
+  }
   const blend = contour_width_blend_of(fill, grid, tablet_document);
+  blend.checked_in_version = version;
   cache.set(fill, blend);
   return blend;
 }
@@ -130,6 +138,7 @@ export function contour_width_blend_of(fill: PatchFill, grid: SurfaceGrid, table
     profiles_by_stroke,
     key_strokes,
     profile_key,
+    checked_in_version: null,
   };
   if (fill.kind === "loft") write_loft_corner_values(blend, fill.side_a, fill.side_b, grid);
   else write_coons_corner_values(blend, fill.sides, grid);

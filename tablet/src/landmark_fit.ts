@@ -27,7 +27,9 @@ export type { LandmarkPair };
 
 // Solves a * x = b in place by Gaussian elimination with partial pivoting; b holds one
 // column per right-hand side. Null when the system has no single solution.
-function solve_linear_system(a: number[][], b: number[][]): number[][] | null {
+// The rows are flat arrays: the fits of character-1 have up to a few hundred landmarks, and the
+// elimination is the cube of that.
+function solve_linear_system(a: Float64Array[], b: number[][]): number[][] | null {
   const size = a.length;
   for (let column = 0; column < size; column++) {
     let pivot_row = column;
@@ -35,9 +37,11 @@ function solve_linear_system(a: number[][], b: number[][]): number[][] | null {
     if (Math.abs(a[pivot_row][column]) < 1e-12) return null;
     [a[column], a[pivot_row]] = [a[pivot_row], a[column]];
     [b[column], b[pivot_row]] = [b[pivot_row], b[column]];
+    const pivot_row_values = a[column];
     for (let row = column + 1; row < size; row++) {
-      const factor = a[row][column] / a[column][column];
-      for (let k = column; k < size; k++) a[row][k] -= factor * a[column][k];
+      const row_values = a[row];
+      const factor = row_values[column] / pivot_row_values[column];
+      for (let k = column; k < size; k++) row_values[k] -= factor * pivot_row_values[k];
       for (let k = 0; k < b[row].length; k++) b[row][k] -= factor * b[column][k];
     }
   }
@@ -69,7 +73,7 @@ function thin_plate_kernel(distance: number): number {
 export function thin_plate_warp_from_landmarks(pairs: LandmarkPair[], stiffness: number): ThinPlateWarp | null {
   const n = pairs.length;
   const size = n + 4;
-  const a: number[][] = Array.from({ length: size }, () => new Array<number>(size).fill(0));
+  const a: Float64Array[] = Array.from({ length: size }, () => new Float64Array(size));
   const b: number[][] = Array.from({ length: size }, () => [0, 0, 0]);
   for (let i = 0; i < n; i++) {
     const p = pairs[i].template_position;
@@ -92,21 +96,27 @@ export function thin_plate_warp_from_landmarks(pairs: LandmarkPair[], stiffness:
   };
 }
 
+// Written without vector calls: the page runs it for every vertex of the imported meshes times
+// every landmark when a document opens.
 export function thin_plate_warp_point(warp: ThinPlateWarp, p: V3): V3 {
   const affine_terms = [1, p.x, p.y, p.z];
-  const result = v3(0, 0, 0);
+  let x = 0, y = 0, z = 0;
   for (let k = 0; k < 4; k++) {
-    result.x += warp.affine[k].x * affine_terms[k];
-    result.y += warp.affine[k].y * affine_terms[k];
-    result.z += warp.affine[k].z * affine_terms[k];
+    x += warp.affine[k].x * affine_terms[k];
+    y += warp.affine[k].y * affine_terms[k];
+    z += warp.affine[k].z * affine_terms[k];
   }
-  for (let i = 0; i < warp.landmark_positions.length; i++) {
-    const u = thin_plate_kernel(v3_length(v3_sub(p, warp.landmark_positions[i])));
-    result.x += warp.weights[i].x * u;
-    result.y += warp.weights[i].y * u;
-    result.z += warp.weights[i].z * u;
+  const { landmark_positions, weights } = warp;
+  for (let i = 0; i < landmark_positions.length; i++) {
+    const landmark = landmark_positions[i];
+    const weight = weights[i];
+    const dx = p.x - landmark.x, dy = p.y - landmark.y, dz = p.z - landmark.z;
+    const u = thin_plate_kernel(Math.sqrt(dx * dx + dy * dy + dz * dz));
+    x += weight.x * u;
+    y += weight.y * u;
+    z += weight.z * u;
   }
-  return result;
+  return v3(x, y, z);
 }
 
 // The warped image of a planar cubic is neither planar nor a cubic, and a document stroke

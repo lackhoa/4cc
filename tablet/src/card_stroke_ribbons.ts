@@ -9,6 +9,7 @@
 import { BorderUse, border_uses_match, fill_card_cut_slots } from "./boundary_contour";
 import { Stroke, StrokeId, StrokeWidths, TabletDocument } from "./document";
 import { V3 } from "./math";
+import { trusted_document_version } from "./patch";
 import { CARD_RIBBON_FLOATS_PER_VERTEX, LineRenderer, VertexRange, set_card_ribbon_indices, set_card_ribbon_vertices } from "./render";
 import {
   CardCutSlots, CardRibbonShape, OutlinePullBorder, RibbonTint, card_ribbon_index_count, card_ribbon_shape, card_ribbon_vertex_count,
@@ -22,6 +23,8 @@ type CardRibbonSide = {
   shape_kind: "cubic" | "sampled";
   points: Float64Array;
   samples: V3[] | null;
+  // The trusted_document_version the line was last compared in (null = not in a frame).
+  shape_checked_in_version: number | null;
   widths: Float64Array;
   borders: OutlinePullBorder[];
   // The uses a border line side is cut by (null: a stroke side drawn whole).
@@ -133,17 +136,27 @@ export function add_card_ribbon(
 ): boolean {
   let sides = is_mirrored_side ? card.mirrored_sides : card.stored_sides;
   if (cut_uses !== null) sides = is_mirrored_side ? card.border_mirrored_sides : card.border_stored_sides;
-  const shape = card_ribbon_shape(stroke, tablet_document, is_mirrored_side);
   const borders = outline_pull_borders ?? NO_BORDERS;
   let side = sides.get(stroke.id);
   if (side === undefined) {
     side = new_side();
     sides.set(stroke.id, side);
   }
+  const version = trusted_document_version(tablet_document);
+  // The line's points come from its vertices and their bones: worked out once per document
+  // version, and again only where the side has to be written.
+  let shape: CardRibbonShape | null = null;
+  let is_line_same = side.is_built && version !== null && side.shape_checked_in_version === version;
+  if (!is_line_same) {
+    shape = card_ribbon_shape(stroke, tablet_document, is_mirrored_side);
+    is_line_same = side.is_built && shape_is_same(side, shape);
+    side.shape_checked_in_version = version;
+  }
   const is_cut_same = cut_uses === null ? side.cut_uses === null : side.cut_uses !== null && border_uses_match(side.cut_uses, cut_uses);
-  const is_geometry_same = side.is_built && is_cut_same && shape_is_same(side, shape) && values_are_same(side.widths, widths) && borders_are_same(side.borders, borders);
+  const is_geometry_same = is_line_same && is_cut_same && values_are_same(side.widths, widths) && borders_are_same(side.borders, borders);
   const is_look_same = is_geometry_same && look_is_same(side, color, fades, tint);
   if (!is_look_same) {
+    if (shape === null) shape = card_ribbon_shape(stroke, tablet_document, is_mirrored_side);
     let cut_slots: CardCutSlots | null = null;
     if (cut_uses !== null) cut_slots = (t, out, at) => fill_card_cut_slots(cut_uses, t, out, at);
     const sample_count = prepare_card_ribbon(shape, is_mirrored_side, color, widths, fades, tint, outline_pull_borders, cut_slots);
@@ -171,6 +184,7 @@ function new_side(): CardRibbonSide {
     shape_kind: "cubic",
     points: new Float64Array(12),
     samples: null,
+    shape_checked_in_version: null,
     widths: new Float64Array(4),
     borders: [],
     cut_uses: null,

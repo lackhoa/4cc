@@ -130,11 +130,26 @@ const BODY_SKELETON_FILE_NAME = `${BODY_SKELETON_NAME}.obj`;
 // placed positions (reference_mesh_from_positions), so a warped bone is lit as it lies.
 type ImportedMeshVertexPlacement = (position_in_reference_file: V3) => V3;
 
-// The warps of the last document asked for, by which of its landmark fits move the bone
-// (their places in the list): the loads of one document (trunk, arms, legs, each side)
-// solve each warp once between them.
-type RememberedLandmarkFitWarps = { landmark_fits_json: string; warps_by_moving_fits: Map<string, ThinPlateWarp[]> };
-let last_landmark_fit_warps: RememberedLandmarkFitWarps | null = null;
+// What the last document asked for has worked out, kept for its next loads (trunk, arms, legs,
+// each side): each landmark fit's warp, solved once, and where each bone's vertices are placed
+// (by object name, then by index in the file), so the mirrored side reuses the stored side's.
+type RememberedLandmarkFits = {
+  landmark_fits: readonly LandmarkFit[];
+  landmark_fits_json: string;
+  warps: ThinPlateWarp[];
+  placed_positions_by_bone: Map<string, Map<number, V3>>;
+};
+let last_landmark_fits: RememberedLandmarkFits | null = null;
+
+// NOTE: compared as text, not by reference: a page may change a fit in place. The text is long
+// (217 kB on character-1), so ask once per load, not once per bone.
+function remembered_landmark_fits(landmark_fits: readonly LandmarkFit[]): RememberedLandmarkFits {
+  const landmark_fits_json = JSON.stringify(landmark_fits);
+  if (last_landmark_fits === null || last_landmark_fits.landmark_fits_json !== landmark_fits_json) {
+    last_landmark_fits = { landmark_fits, landmark_fits_json, warps: thin_plate_warps_of_landmark_fits(landmark_fits), placed_positions_by_bone: new Map() };
+  }
+  return last_landmark_fits;
+}
 
 // Whether a landmark fit moves a bone: the bone's name decides before its layer does.
 function landmark_fit_moves_imported_mesh(landmark_fit: LandmarkFit, layer: Layer, object_name: string): boolean {
@@ -146,22 +161,18 @@ function landmark_fit_moves_imported_mesh(landmark_fit: LandmarkFit, layer: Laye
 // The placement of one bone of a layer (`object_name` is the stored side's): by the landmark
 // fits that move it, in their order, with their turns of this bone.
 export function imported_mesh_vertex_placement_of_bone(landmark_fits: readonly LandmarkFit[], layer: Layer, object_name: string): ImportedMeshVertexPlacement {
-  const landmark_fits_json = JSON.stringify(landmark_fits);
-  if (last_landmark_fit_warps === null || last_landmark_fit_warps.landmark_fits_json !== landmark_fits_json) {
-    last_landmark_fit_warps = { landmark_fits_json, warps_by_moving_fits: new Map() };
-  }
-  const moving_fit_places: number[] = [];
-  landmark_fits.forEach((landmark_fit, place) => {
-    if (landmark_fit_moves_imported_mesh(landmark_fit, layer, object_name)) moving_fit_places.push(place);
+  return vertex_placement_of_bone(remembered_landmark_fits(landmark_fits), layer, object_name);
+}
+
+function vertex_placement_of_bone(remembered: RememberedLandmarkFits, layer: Layer, object_name: string): ImportedMeshVertexPlacement {
+  const moving_fits: LandmarkFit[] = [];
+  const moving_warps: ThinPlateWarp[] = [];
+  remembered.landmark_fits.forEach((landmark_fit, place) => {
+    if (!landmark_fit_moves_imported_mesh(landmark_fit, layer, object_name)) return;
+    moving_fits.push(landmark_fit);
+    moving_warps.push(remembered.warps[place]);
   });
-  const moving_fits_key = moving_fit_places.join(",");
-  const moving_fits = moving_fit_places.map((place) => landmark_fits[place]);
-  let warps = last_landmark_fit_warps.warps_by_moving_fits.get(moving_fits_key);
-  if (warps === undefined) {
-    warps = thin_plate_warps_of_landmark_fits(moving_fits);
-    last_landmark_fit_warps.warps_by_moving_fits.set(moving_fits_key, warps);
-  }
-  return imported_mesh_vertex_placement_of_landmark_fits(moving_fits, warps, object_name);
+  return imported_mesh_vertex_placement_of_landmark_fits(moving_fits, moving_warps, object_name);
 }
 
 // The other side's object of a stored-side object ("Femur.l" -> "Femur.r"); null for a
@@ -210,13 +221,22 @@ function body_skeleton_imported_objects(page_name: string, obj_world: RawObjMesh
 // mesh: on the stored side each vertex where its object's placement puts it; on the mirrored side
 // the mirror image across x = 0 of that (a midline object has none). Each vertex of the
 // file is placed once, shared by its triangles.
-function imported_meshes_of_side(obj_world: RawObjMesh, place_vertex_by_object_name: ReadonlyMap<string, ImportedMeshVertexPlacement>, is_mirrored_side: boolean): ReferenceMesh {
+function imported_meshes_of_side(obj_world: RawObjMesh, place_vertex_by_object_name: ReadonlyMap<string, ImportedMeshVertexPlacement>, placed_positions_by_bone: Map<string, Map<number, V3>>, is_mirrored_side: boolean): ReferenceMesh {
   const positions: V3[] = [];
   const position_index_by_file_index = new Map<number, number>();
-  function position_index_of(file_index: number, place_vertex: ImportedMeshVertexPlacement): number {
+  function position_index_of(file_index: number, object_name: string, place_vertex: ImportedMeshVertexPlacement): number {
     const known_position_index = position_index_by_file_index.get(file_index);
     if (known_position_index !== undefined) return known_position_index;
-    const placed_position = place_vertex(obj_world.positions[file_index]);
+    let placed_positions = placed_positions_by_bone.get(object_name);
+    if (placed_positions === undefined) {
+      placed_positions = new Map();
+      placed_positions_by_bone.set(object_name, placed_positions);
+    }
+    let placed_position = placed_positions.get(file_index);
+    if (placed_position === undefined) {
+      placed_position = place_vertex(obj_world.positions[file_index]);
+      placed_positions.set(file_index, placed_position);
+    }
     if (is_mirrored_side) positions.push(v3(-placed_position.x, placed_position.y, placed_position.z));
     else positions.push(placed_position);
     position_index_by_file_index.set(file_index, positions.length - 1);
@@ -226,9 +246,9 @@ function imported_meshes_of_side(obj_world: RawObjMesh, place_vertex_by_object_n
   obj_world.triangle_object_names.forEach((object_name, triangle) => {
     const place_vertex = place_vertex_by_object_name.get(object_name);
     if (place_vertex === undefined) return;
-    const corner_a = position_index_of(obj_world.triangle_indices[3 * triangle], place_vertex);
-    const corner_b = position_index_of(obj_world.triangle_indices[3 * triangle + 1], place_vertex);
-    const corner_c = position_index_of(obj_world.triangle_indices[3 * triangle + 2], place_vertex);
+    const corner_a = position_index_of(obj_world.triangle_indices[3 * triangle], object_name, place_vertex);
+    const corner_b = position_index_of(obj_world.triangle_indices[3 * triangle + 1], object_name, place_vertex);
+    const corner_c = position_index_of(obj_world.triangle_indices[3 * triangle + 2], object_name, place_vertex);
     // NOTE: a mirror image turns the corners' order around; swapping two corners keeps the
     // triangle's normal pointing out of the bone.
     if (is_mirrored_side) triangle_indices.push(corner_a, corner_c, corner_b);
@@ -279,8 +299,9 @@ export async function load_imported_meshes_of_layer_and_side(page_name: string, 
   const object_names = imported_object_names_of_side(imported_objects.imported_object_names, is_bone_name_of_layer, is_mirrored_side);
   if (object_names.size === 0) return null;
   const place_vertex_by_object_name = new Map<string, ImportedMeshVertexPlacement>();
-  for (const object_name of object_names) place_vertex_by_object_name.set(object_name, imported_mesh_vertex_placement_of_bone(landmark_fits, layer, object_name));
-  return imported_meshes_of_side(obj_world, place_vertex_by_object_name, is_mirrored_side);
+  const remembered = remembered_landmark_fits(landmark_fits);
+  for (const object_name of object_names) place_vertex_by_object_name.set(object_name, vertex_placement_of_bone(remembered, layer, object_name));
+  return imported_meshes_of_side(obj_world, place_vertex_by_object_name, remembered.placed_positions_by_bone, is_mirrored_side);
 }
 
 // The reference bones of one limb on one side, as one mesh: those that pass

@@ -312,7 +312,19 @@ export function extract_contour_chains(grid: SurfaceGrid, eye: V3, partials: Sur
 
 // extract_contour_chains with the grid places of each chain's knots.
 export function extract_placed_contour_chains(grid: SurfaceGrid, eye: V3, partials: SurfacePartials = surface_partials(grid)): PlacedContourChain[] {
-  return chains_from_corner_field(grid, silhouette_corner_field(partials, eye));
+  const field = silhouette_corner_field(partials, eye);
+  // Most patches face the eye, or away from it, all over: no crossing to look for.
+  if (!has_both_signs(field.f)) return [];
+  return chains_from_corner_field(grid, field);
+}
+
+// Whether some value is below 0 and some is not (marching_squares' test of a corner).
+function has_both_signs(values: Float64Array): boolean {
+  const first_is_negative = values[0] < 0;
+  for (let index = 1; index < values.length; index++) {
+    if (values[index] < 0 !== first_is_negative) return true;
+  }
+  return false;
 }
 
 // Zero set of `field_value` on the grid as bezier chains, one per polyline.

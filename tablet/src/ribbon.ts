@@ -612,14 +612,22 @@ function color_faded_toward_paper(color: Rgb, fade: number): Rgb {
   if (color !== linear_color_of) {
     linear_color_of = color;
     linear_color = { r: linear_from_srgb(color.r), g: linear_from_srgb(color.g), b: linear_from_srgb(color.b) };
+    last_faded_amount = null;
   }
+  // Most lines have one fade along their whole length (0), so the last result serves again.
+  if (amount === last_faded_amount) return last_faded_color;
   const line = linear_color;
-  return {
+  last_faded_amount = amount;
+  last_faded_color = {
     r: srgb_from_linear(line.r + (PAPER_LINEAR.r - line.r) * amount),
     g: srgb_from_linear(line.g + (PAPER_LINEAR.g - line.g) * amount),
     b: srgb_from_linear(line.b + (PAPER_LINEAR.b - line.b) * amount),
   };
+  return last_faded_color;
 }
+// The last result for linear_color_of, and the amount it is for. Callers only read the color.
+let last_faded_amount: number | null = null;
+let last_faded_color: Rgb = { r: 0, g: 0, b: 0 };
 const PAPER_LINEAR: Rgb = { r: linear_from_srgb(BACKGROUND_COLOR.r), g: linear_from_srgb(BACKGROUND_COLOR.g), b: linear_from_srgb(BACKGROUND_COLOR.b) };
 // color_faded_toward_paper's last line color (by object) and its linear-light channels.
 let linear_color_of: Rgb | null = null;
