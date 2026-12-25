@@ -231,6 +231,7 @@ export type SketchpadSetup = {
 // Ported from the desktop app (driver.kc default_line_color = gray 0.03
 // linear -> 0.196 sRGB; we write sRGB straight to the framebuffer).
 const STROKE_COLOR = { r: 0.196, g: 0.196, b: 0.196 };
+const LOW_RES_LOOK_PIXEL_ROWS = 540; // the picture view's height with the "low-res" button on
 const HIGHLIGHT_COLOR = { r: 1.0, g: 0.65, b: 0.2 };
 const PATCH_HIGHLIGHT_COLOR = { r: 0.75, g: 0.5, b: 0.2 }; // the selected patch's fill (plan-patch-subcurve-boundary.md Q11)
 // The hot patch's fill: SURFACE_COLOR halfway toward HOT_COLOR, a pale yellow-green
@@ -480,8 +481,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let patches_shaded = opening_page_view_settings.patches_shaded; // "shade" button: off = a patch without its own fill color is filled flat in the background color
   let shading_level_count = opening_page_view_settings.shading_level_count; // "levels" box: the picture view's number of shading levels (render.ts set_surface_shading_levels)
   let shadow_lightness = opening_page_view_settings.shadow_lightness; // "shadow" slider: the darkest level, 0 = brush color .. 1 = background color
+  // "low-res" button: on = the picture view is drawn on LOW_RES_LOOK_PIXEL_ROWS rows of pixels,
+  // which the browser enlarges to the window, and its shadows are the full brush color. The
+  // edit view and the "shadow" slider's own value stay as they are. Saved with the page view settings.
+  let low_res_look_is_on = opening_page_view_settings.low_res_look_is_on;
+  function low_res_look_is_shown(): boolean {
+    return low_res_look_is_on && is_picture_view;
+  }
   function darkest_shading_level_color(): Rgb {
-    const t = shadow_lightness;
+    let t = shadow_lightness;
+    if (low_res_look_is_shown()) t = 0;
     return { r: STROKE_COLOR.r + (BACKGROUND_COLOR.r - STROKE_COLOR.r) * t, g: STROKE_COLOR.g + (BACKGROUND_COLOR.g - STROKE_COLOR.g) * t, b: STROKE_COLOR.b + (BACKGROUND_COLOR.b - STROKE_COLOR.b) * t };
   }
   // "picture" button (plan-head-picture-from-contours-and-chosen-lines Q1): on = draw
@@ -794,6 +803,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       patches_shaded,
       shading_level_count,
       shadow_lightness,
+      low_res_look_is_on,
       layer_panel_is_folded,
       reference_angle: current_reference_angle_settings(reference_angle),
     };
@@ -1764,9 +1774,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
 
   function resize_canvas_to_display(): void {
-    const dpr = window.devicePixelRatio;
-    canvas.width = Math.round(canvas.clientWidth * dpr);
-    canvas.height = Math.round(canvas.clientHeight * dpr);
+    let canvas_pixels_per_css_pixel = window.devicePixelRatio;
+    if (low_res_look_is_shown()) canvas_pixels_per_css_pixel = Math.min(canvas_pixels_per_css_pixel, LOW_RES_LOOK_PIXEL_ROWS / canvas.clientHeight);
+    canvas.width = Math.round(canvas.clientWidth * canvas_pixels_per_css_pixel);
+    canvas.height = Math.round(canvas.clientHeight * canvas_pixels_per_css_pixel);
     gl!.viewport(0, 0, canvas.width, canvas.height);
     request_render();
   }
@@ -6226,6 +6237,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     is_picture_view = !is_picture_view;
     picture_button.classList.toggle("armed", is_picture_view);
     if (paint_over_button !== null) paint_over_button.disabled = !is_picture_view;
+    refresh_low_res_look();
     clear_selection_after_history_jump();
   }
   picture_button.addEventListener("click", toggle_picture_view);
@@ -6307,6 +6319,25 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       shadow_lightness = Number(shadow_lightness_slider.value);
       schedule_page_view_settings_save();
       request_render();
+    });
+  }
+
+  // The low-res look on/off: the "low-res" button, optional per page; only in the picture view.
+  // While it is shown the shadows are full, so the "shadow" slider rests.
+  const low_res_button = document.getElementById("low_res_button") as HTMLButtonElement | null;
+  function refresh_low_res_look(): void {
+    if (low_res_button !== null) {
+      low_res_button.disabled = !is_picture_view;
+      low_res_button.classList.toggle("armed", low_res_look_is_shown());
+    }
+    if (shadow_lightness_slider !== null) shadow_lightness_slider.disabled = low_res_look_is_shown();
+    resize_canvas_to_display();
+  }
+  if (low_res_button !== null) {
+    low_res_button.addEventListener("click", () => {
+      low_res_look_is_on = !low_res_look_is_on;
+      schedule_page_view_settings_save();
+      refresh_low_res_look();
     });
   }
 

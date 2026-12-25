@@ -32,6 +32,7 @@ export type PageViewSettings = {
   patches_shaded: boolean; // the "shade" button
   shading_level_count: number; // the "levels" box: the picture view's number of shading levels
   shadow_lightness: number; // the "shadow" slider: the darkest level, 0 = brush color .. 1 = background color
+  low_res_look_is_on: boolean; // the "low-res" button: the picture view with few pixels and full shadows
   layer_panel_is_folded: boolean; // the layer panel's "layers" header
   reference_angle: ReferenceAngleSettings; // the "angle" button, and that view's size and camera
 };
@@ -81,6 +82,7 @@ export function default_page_view_settings(first_opening: PageViewSettingsFirstO
     patches_shaded: first_opening.patches_shaded_at_start,
     shading_level_count: SHADING_LEVEL_COUNT_DEFAULT,
     shadow_lightness: 0,
+    low_res_look_is_on: false,
     layer_panel_is_folded: false,
     reference_angle: default_reference_angle_settings(),
   };
@@ -120,7 +122,7 @@ export function page_view_settings_over_defaults(name: string, saved: unknown, d
   }
   const fields = saved as Record<string, unknown>;
   const ignored_field_names: string[] = [];
-  function take_boolean(field_name: "mirrored_side_is_shown" | "reference_visible" | "eyeball_visible" | "cross_section_is_on" | "surface_drawn" | "patches_shaded" | "layer_panel_is_folded"): void {
+  function take_boolean(field_name: "mirrored_side_is_shown" | "reference_visible" | "eyeball_visible" | "cross_section_is_on" | "surface_drawn" | "patches_shaded" | "low_res_look_is_on" | "layer_panel_is_folded"): void {
     const value = fields[field_name];
     if (value === undefined) return;
     if (typeof value === "boolean") settings[field_name] = value;
@@ -150,6 +152,7 @@ export function page_view_settings_over_defaults(name: string, saved: unknown, d
   take_boolean("eyeball_visible");
   take_boolean("surface_drawn");
   take_boolean("patches_shaded");
+  take_boolean("low_res_look_is_on");
   take_boolean("layer_panel_is_folded");
   if (fields.reference_angle !== undefined) {
     if (is_reference_angle_settings(fields.reference_angle)) settings.reference_angle = fields.reference_angle;
