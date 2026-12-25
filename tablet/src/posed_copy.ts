@@ -1,11 +1,13 @@
 // The posed copy: what the page draws while a loop turns the head or moves the right arm. A new
 // document with both halves stored, in which every point and every handle of the head and of that
-// arm is turned by its own weights. The stored document is only read.
+// arm is turned by its own weights. The ball of a loop is in it too. The stored document is only read.
+import { LoopBall, ball_of_animations } from "./animation";
+import { add_ball_to_copy } from "./ball";
 import {
   Bone, EYEBALL_BONE_ID, Layer, MIRRORED_EYEBALL_BONE_ID, Patch, PatchId, SKULL_BONE_ID, Stroke, StrokeHandleOffsets, StrokeId, TabletDocument, Vertex, VertexId,
   mirrored_across_midline, patch_has_mirrored_picture, stroke_has_mirrored_picture, vertex_by_id, vertex_position,
 } from "./document";
-import { V3, v3, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub } from "./math";
+import { V3, v3, v3_add, v3_cross, v3_dot, v3_normalize, v3_rotate_about_axis, v3_scale, v3_sub } from "./math";
 import {
   begin_patch_geometry_check_pass, cached_patch_geometry, document_patch_geometry_cache, nearest_point_on_patch, patch_by_id, set_shared_strokes,
   take_built_patch_geometries, update_pinned_vertex_positions,
@@ -218,10 +220,7 @@ function arm_turn_weights(point_on_stored_side: V3, joints: ArmJoints): ArmTurnW
 
 // Right-handed about the line through `center` along `axis` (length 1), in radians.
 function rotated_about_axis(point: V3, center: V3, axis: V3, angle: number): V3 {
-  const from_center = v3_sub(point, center);
-  const along_axis = v3_scale(axis, v3_dot(axis, from_center) * (1 - Math.cos(angle)));
-  const sideways = v3_scale(v3_cross(axis, from_center), Math.sin(angle));
-  return v3_add(center, v3_add(v3_add(v3_scale(from_center, Math.cos(angle)), sideways), along_axis));
+  return v3_add(center, v3_rotate_about_axis(v3_sub(point, center), axis, angle));
 }
 
 // Whether a point of the arm layer is one that no joint of the right arm moves.
@@ -230,18 +229,40 @@ function arm_point_is_unmoved(point: V3, joints: ArmJoints): boolean {
   return weights.elbow === 0 && weights.forearm_twist === 0 && weights.wrist === 0;
 }
 
-// From the hand upward, so that each joint is still at its place at rest when it turns. As at the
-// head, the weights multiply the angles: blended positions would make the twisted forearm thin.
 function moved_with_right_arm(point: V3, arm_pose: RightArmPose, joints: ArmJoints): V3 {
   if (arm_point_is_unmoved(point, joints)) return point;
   const on_stored_side = mirrored_across_midline(point);
-  const weights = arm_turn_weights(on_stored_side, joints);
+  return turned_at_arm_joints(on_stored_side, arm_pose, joints, arm_turn_weights(on_stored_side, joints));
+}
+
+// From the hand upward, so that each joint is still at its place at rest when it turns. As at the
+// head, the weights multiply the angles: blended positions would make the twisted forearm thin.
+// Takes a point of the right arm mirrored to the stored side, and gives its place on the right.
+function turned_at_arm_joints(on_stored_side: V3, arm_pose: RightArmPose, joints: ArmJoints, weights: ArmTurnWeights): V3 {
   const wrist_angle = arm_pose.wrist_turns * 2 * Math.PI * weights.wrist;
   const twist_angle = arm_pose.forearm_twist_turns * 2 * Math.PI * weights.forearm_twist;
   const elbow_angle = arm_pose.elbow_turns * 2 * Math.PI * weights.elbow;
   const bent_at_wrist = rotated_about_axis(on_stored_side, joints.wrist, joints.hinge_axis, wrist_angle);
   const twisted = rotated_about_axis(bent_at_wrist, joints.elbow, joints.forearm_direction, twist_angle);
   return mirrored_across_midline(rotated_about_axis(twisted, joints.elbow, joints.hinge_axis, elbow_angle));
+}
+
+export type BallPose = { is_held: boolean; height_above_floor: number };
+
+export function ball_poses_equal(a: BallPose | null, b: BallPose | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.is_held === b.is_held && a.height_above_floor === b.height_above_floor;
+}
+
+// The middle of the palm at rest, on the stored side. The palm faces +z there.
+const PALM_AT_REST = v3(0.203, -0.635, -0.002);
+const HAND_WEIGHTS: ArmTurnWeights = { elbow: 1, forearm_twist: 1, wrist: 1 };
+
+// The ball's centre: held, it touches the palm in every arm pose.
+export function ball_center(stored: TabletDocument, ball: LoopBall, ball_pose: BallPose, arm_pose: RightArmPose): V3 {
+  if (!ball_pose.is_held) return v3(ball.in_air_x, ball.floor_height + ball.radius + ball_pose.height_above_floor, ball.in_air_z);
+  const held_at_rest = v3_add(PALM_AT_REST, v3(0, 0, ball.radius));
+  return turned_at_arm_joints(held_at_rest, arm_pose, arm_joints_of_document(stored), HAND_WEIGHTS);
 }
 
 // The turn of a point with both weights 1, as a bone.
@@ -269,7 +290,7 @@ function mirrored_eyeball_bone(eyeball: Bone): Bone {
 
 // A copy of the document at rest with the mirrored half stored as its own points, lines and
 // patches. The stored items keep their ids and their places in the lists; the second half
-// comes after them.
+// comes after them, and then the ball of a loop, which the page has to put in its place.
 export function document_with_both_halves_stored(stored: TabletDocument): TabletDocument {
   // The bone meshes stay the page's: they do not turn with the head.
   const { imported_meshes: _imported_meshes, landmark_fits: _landmark_fits, ...drawn_parts } = stored;
@@ -279,6 +300,8 @@ export function document_with_both_halves_stored(stored: TabletDocument): Tablet
   // The midline of a turned head is not at x = 0.
   for (const vertex of copy.vertices) delete vertex.midline;
   for (const stroke of copy.strokes) delete stroke.midline;
+  const ball = ball_of_animations(stored.animations);
+  if (ball !== null) add_ball_to_copy(copy, ball);
   return copy;
 }
 
@@ -498,7 +521,7 @@ export function posed_copy_of(both_halves_at_rest: TabletDocument, body_pose: Bo
     if (shared_strokes.has(stroke)) continue;
     const p0_vertex = vertex_by_id(rest, stroke.p0_vertex);
     const p3_vertex = vertex_by_id(rest, stroke.p3_vertex);
-    // The eyeballs' lines are turned by their bone.
+    // The eyeballs' and the ball's lines are moved by their bone.
     if (p0_vertex.bone_id !== SKULL_BONE_ID || p3_vertex.bone_id !== SKULL_BONE_ID) continue;
     const turned = turned_handle_offsets(stroke, p0_vertex.position, p3_vertex.position, { d0: stroke.d0, d3: stroke.d3 });
     const moved_offsets = stroke.moved_shape_handle_offsets;

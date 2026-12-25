@@ -645,7 +645,8 @@ export function bone_by_id(tablet_document: TabletDocument, bone_id: BoneId): Bo
 // sliders, plan-native-head-pose.md Q4), in turns (1 = a full circle). Positive yaw turns
 // the bone's +z toward its +x, positive pitch turns its +z toward its +y; pitch is applied
 // first, so +z turns to (cos(pitch) sin(yaw), sin(pitch), cos(pitch) cos(yaw)).
-export type BoneTurn = { bone_id: BoneId; yaw_turns: number; pitch_turns: number };
+// `translation` moves the bone too, in its rest axes (the ball of a loop, ball.ts). Absent = not moved.
+export type BoneTurn = { bone_id: BoneId; yaw_turns: number; pitch_turns: number; translation?: V3 };
 
 // The turns of one document, for each side of a document mirrored across the midline.
 // The mirrored side is computed with the yaw reversed and then mirrored, as the native
@@ -668,7 +669,11 @@ const NO_BONE_TURNS: DocumentBoneTurns = { on_stored_side: [], on_mirrored_side:
 
 // Replace the turns of the document's bones; a bone not listed is at rest.
 export function set_bone_turns(tablet_document: TabletDocument, bone_turns: BoneTurn[]): void {
-  const on_mirrored_side = bone_turns.map((turn): BoneTurn => ({ bone_id: turn.bone_id, yaw_turns: -turn.yaw_turns, pitch_turns: turn.pitch_turns }));
+  const on_mirrored_side = bone_turns.map((turn): BoneTurn => {
+    const mirrored: BoneTurn = { bone_id: turn.bone_id, yaw_turns: -turn.yaw_turns, pitch_turns: turn.pitch_turns };
+    if (turn.translation !== undefined) mirrored.translation = mirrored_across_midline(turn.translation);
+    return mirrored;
+  });
   bone_turns_by_document.set(tablet_document, { on_stored_side: bone_turns, on_mirrored_side });
 }
 
@@ -792,8 +797,9 @@ function moved_toward_moved_shape(stored: V3, moved_shape_offset: V3 | undefined
   return v3_add(stored, v3_scale(moved_shape_offset, moved_shape_mix));
 }
 
-// The rotation of a turn (see BoneTurn), column-major.
-function bone_turn_rotation(turn: BoneTurn): Mat4 {
+// The rotation and translation of a turn (see BoneTurn), column-major.
+function bone_turn_transform(turn: BoneTurn): Mat4 {
+  const translation = turn.translation ?? v3(0, 0, 0);
   const yaw = turn.yaw_turns * 2 * Math.PI;
   const pitch = turn.pitch_turns * 2 * Math.PI;
   const cos_yaw = Math.cos(yaw), sin_yaw = Math.sin(yaw);
@@ -803,7 +809,7 @@ function bone_turn_rotation(turn: BoneTurn): Mat4 {
     cos_yaw, 0, -sin_yaw, 0,
     -sin_pitch * sin_yaw, cos_pitch, -sin_pitch * cos_yaw, 0,
     cos_pitch * sin_yaw, sin_pitch, cos_pitch * cos_yaw, 0,
-    0, 0, 0, 1,
+    translation.x, translation.y, translation.z, 1,
   ]);
 }
 
@@ -820,8 +826,8 @@ function world_from_bone_with_turns(tablet_document: TabletDocument, bone_id: Bo
   const bone = bone_by_id(tablet_document, bone_id);
   let parent_from_bone: Mat4 = new Float32Array(bone.parent_from_bone);
   const turn = bone_turns.find((candidate) => candidate.bone_id === bone_id);
-  const is_turned = turn !== undefined && (turn.yaw_turns !== 0 || turn.pitch_turns !== 0);
-  if (is_turned) parent_from_bone = mat4_multiply(parent_from_bone, bone_turn_rotation(turn));
+  const is_turned = turn !== undefined && (turn.yaw_turns !== 0 || turn.pitch_turns !== 0 || turn.translation !== undefined);
+  if (is_turned) parent_from_bone = mat4_multiply(parent_from_bone, bone_turn_transform(turn));
   if (bone.parent_id === "") return parent_from_bone;
   return mat4_multiply(world_from_bone_with_turns(tablet_document, bone.parent_id, bone_turns), parent_from_bone);
 }

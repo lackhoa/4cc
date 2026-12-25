@@ -17,7 +17,7 @@
 import { HotkeyAction, hotkey_action_of_key_press, is_nudge_action, keyboard_is_typing_into_a_field, leave_field_on_escape_or_enter, text_with_hotkey } from "./keymap";
 import { open_command_palette, toolbar_button_commands } from "./command_palette";
 import { OrbitCamera, camera_basis, camera_eye, camera_orbit, camera_pen_ray, camera_screen_projector, camera_snap_to_axis_view, camera_view_projection, camera_world_to_screen, camera_with_pixel_limit, camera_world_units_per_pixel, camera_world_units_per_pixel_at_position, default_camera, starting_camera_snap_state } from "./camera";
-import { ALL_LAYERS, EYEBALL_BONE_ID, MIRRORED_EYEBALL_BONE_ID, pose_key, nearest_point_on_stroke_world, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_moved_shape_mix, document_has_moved_shape, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, vertex_ends_midline_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, move_vertex_continuing_lines, StartLine, start_lines_at_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, bone_is_eyeball, patch_is_on_eyeball, sphere_is_on_eyeball, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
+import { ALL_LAYERS, BoneTurn, EYEBALL_BONE_ID, MIRRORED_EYEBALL_BONE_ID, pose_key, nearest_point_on_stroke_world, Layer, bone_by_id, Patch, extrude_loop, set_vertex_world_position, SKULL_BONE_ID, set_blink_weight, set_moved_shape_mix, document_has_moved_shape, set_bone_turns, StrokeId, StrokeWidths, TabletDocument, VertexId, VertexPin, add_patch, add_straight_stroke, add_vertex,bezier_point, copy_layer_strokes, delete_stroke, first_layer_with_strokes, pin_vertex_to_stroke, vertex_can_pin_to_stroke, vertex_ends_midline_stroke, detach_stroke_end_from_shared_vertex, stroke_end_can_detach_from_shared_vertex, empty_document, enforce_midline, garbage_collect_vertices, move_vertex, move_vertex_continuing_lines, StartLine, start_lines_at_vertex, patch_layer, pin_by_vertex, reflect_new_stroke_onto_stored_side, smooth_knot_between_strokes, smooth_knots_at_vertex, smooth_strokes, split_stroke, straighten_strokes, Stroke, transfer_stroke_style, stroke_by_id, stroke_control_points, stroke_is_inhibited, set_stroke_inhibited, set_stroke_control_value, store_stroke_profile, stroke_fade_profile_or_null, stroke_width_profile, stroke_width_at, stroke_handle_bone_id, bone_is_eyeball, patch_is_on_eyeball, sphere_is_on_eyeball, Sphere, strongest_stroke_width_index_at, StrokeProfileKind, make_stroke_untouched, set_vertex_junction_value, vertex_junction_value, stroke_control_value_is_editable, stroke_end_vertex, stroke_is_touched, stroke_fade_profile, stroke_width_control_value_influence_at, set_strokes_have_one_handle, duplicate_strokes, set_strokes_always_drawn, set_stroke_drawn_whole_facing_within_turns, stroke_view_angle_turns, stroke_drawn_control_points_of_side, stroke_drawn_single_handle_point_of_side, stroke_has_mirrored_picture, patch_has_mirrored_picture, mirrored_across_midline, unsmooth_strokes, unpin_vertices, vertex_by_id, vertex_is_pinned, surface_pin_by_vertex, drop_surface_pins_of_missing_patches, vertex_is_on_layers, vertex_is_on_midline, vertex_position, vertex_world_position, world_from_bone } from "./document";
 import { CONTROL_POINT_PICK_RADIUS_PIXELS, EditState, HandleMode, STROKE_PICK_RADIUS_PIXELS, TAP_MAX_MOVEMENT_PIXELS, begin_edit_state, camera_of_side, move_handle_position, pen_is_on_move_handle, camera_plane_drag, distance_along_loop_normal, edit_nudge_handle, edit_pen_down, edit_pen_move, edit_pen_up, vertex_can_merge_into, merge_vertex_into, nearest_point_on_segment, nearest_t_on_stroke_screen, mirrored_vertex_positions, pick_stroke, pick_stroke_point, pick_vertex, screen_of_side } from "./edit_mode";
 import { begin_history_step, cancel_history_step, clear_history, create_history_state, end_history_step, jump_history, redo, undo } from "./history";
 import { add_auto_patches, auto_patch_sides, merge_closing_line } from "./auto_patch";
@@ -29,7 +29,8 @@ import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_me
 import { lines_between_patches, merge_patches_across_lines, merge_patches_refusal_reason, merge_two_patches_refusal_reason } from "./patch_merge";
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
-import { BodyPose, body_pose_key, body_poses_equal, document_with_both_halves_stored, posed_copy_of, prepare_both_halves_at_rest, right_arm_is_at_rest } from "./posed_copy";
+import { BALL_BONE_ID } from "./ball";
+import { BallPose, BodyPose, ball_center, ball_poses_equal, body_pose_key, body_poses_equal, document_with_both_halves_stored, posed_copy_of, prepare_both_halves_at_rest, right_arm_is_at_rest } from "./posed_copy";
 import { DocumentChange, PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
@@ -63,7 +64,7 @@ import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone
 import { add_frame_to_speed_readout, create_speed_readout } from "./speed_readout";
 import { AnimationVideoResult, animation_video_length, request_animation_video, show_animation_video } from "./video_player";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
-import { AnimationPoseValues, POSE_VALUES_AT_REST, animations_need_posed_copy, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_of_animations } from "./animation";
+import { AnimationPoseValues, POSE_VALUES_AT_REST, animations_need_posed_copy, ball_of_animations, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_of_animations } from "./animation";
 import { BACKGROUND_COLOR, SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_shading_levels, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
 // The camera as the contour ribbons read it (the eye the chains are found from, the screen
@@ -567,6 +568,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The pose of head and arm the playing loops show; null = no loop moves them, or they are at rest for an
   // edit or the stop button, and the stored document is drawn.
   let shown_body_pose: BodyPose | null = null;
+  // Where the ball of the playing loops is; null = there is none, or shown_body_pose is null.
+  let shown_ball_pose: BallPose | null = null;
   // The posed copies made since the stored drawing last changed, by body_pose_key. A copy kept
   // here keeps its built patches (patch.ts holds them per document object).
   const posed_copies = new Map<string, TabletDocument>();
@@ -587,18 +590,24 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       copy = posed_copy_of(both_halves_at_rest, body_pose);
       posed_copies.set(key, copy);
     }
-    set_shown_pose_values_on_posed_copy(copy);
+    set_shown_pose_values_on_posed_copy(copy, body_pose);
     return copy;
   }
-  // The blink, the eye turns and the moved shape as the page shows them now: a kept copy still has
+  // The blink, the eye turns, the moved shape and the ball's place as the page shows them now: a kept copy still has
   // those it was last drawn with. Only what follows them is checked and built again.
-  function set_shown_pose_values_on_posed_copy(copy: TabletDocument): void {
+  function set_shown_pose_values_on_posed_copy(copy: TabletDocument, body_pose: BodyPose): void {
     const last_drawn_pose = pose_key(copy);
     set_blink_weight(copy, blink_weight);
     set_moved_shape_mix(copy, moved_shape_mix);
     // Both eyeballs are stored in the copy, so both get the turn itself, none a mirrored one.
     const eyeball_turn = { yaw_turns: eye_yaw_turns, pitch_turns: eye_pitch_turns };
-    set_bone_turns(copy, [{ bone_id: EYEBALL_BONE_ID, ...eyeball_turn }, { bone_id: MIRRORED_EYEBALL_BONE_ID, ...eyeball_turn }]);
+    const bone_turns: BoneTurn[] = [{ bone_id: EYEBALL_BONE_ID, ...eyeball_turn }, { bone_id: MIRRORED_EYEBALL_BONE_ID, ...eyeball_turn }];
+    const ball = ball_of_animations(tablet_document.animations);
+    if (ball !== null && shown_ball_pose !== null) {
+      const translation = ball_center(tablet_document, ball, shown_ball_pose, body_pose.right_arm);
+      bone_turns.push({ bone_id: BALL_BONE_ID, yaw_turns: 0, pitch_turns: 0, translation });
+    }
+    set_bone_turns(copy, bone_turns);
     if (pose_key(copy) === last_drawn_pose) return;
     const pins_moved_vertices = update_pinned_vertex_positions(copy);
     const change: DocumentChange = pins_moved_vertices ? "anything" : "only_the_pose";
@@ -5983,9 +5992,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
   // The pose values at once, their sliders moved along, applied to the document. The
   // caller requests the render.
-  // `body_pose`: null draws the stored document (shown_body_pose).
-  function set_pose_values(pose_values: AnimationPoseValues, body_pose: BodyPose | null): void {
+  // `body_pose`: null draws the stored document (shown_body_pose), without a ball.
+  function set_pose_values(pose_values: AnimationPoseValues, body_pose: BodyPose | null, ball_pose: BallPose | null): void {
     shown_body_pose = body_pose;
+    shown_ball_pose = ball_pose;
     blink_weight = pose_values.blink_weight;
     eye_yaw_turns = pose_values.eye_yaw_turns;
     eye_pitch_turns = pose_values.eye_pitch_turns;
@@ -6001,7 +6011,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // All pose values back to 0; returns whether any of them changed.
   function set_pose_to_rest(): boolean {
     if (blink_weight === 0 && eye_yaw_turns === 0 && eye_pitch_turns === 0 && moved_shape_mix === 0 && shown_body_pose === null) return false;
-    set_pose_values(POSE_VALUES_AT_REST, null);
+    set_pose_values(POSE_VALUES_AT_REST, null, null);
     return true;
   }
   // Step 5: an edit while the loop plays (or waits to play again) pauses it and puts the head
@@ -6038,15 +6048,20 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         },
       };
     }
+    let ball_pose: BallPose | null = null;
+    if (ball_of_animations(tablet_document.animations) !== null) {
+      ball_pose = { is_held: pose_values.ball_is_held === 1, height_above_floor: pose_values.ball_height_above_floor };
+    }
     // The loop holds its keys (animation.ts track_value_at_frame), so most frames show the
     // pose already on screen: those ask for no frame.
     const pose_is_shown = pose_values.blink_weight === blink_weight
       && pose_values.eye_yaw_turns === eye_yaw_turns
       && pose_values.eye_pitch_turns === eye_pitch_turns
       && pose_values.moved_shape_mix === moved_shape_mix
-      && body_poses_equal(body_pose, shown_body_pose);
+      && body_poses_equal(body_pose, shown_body_pose)
+      && ball_poses_equal(ball_pose, shown_ball_pose);
     if (pose_is_shown) return;
-    set_pose_values(pose_values, body_pose);
+    set_pose_values(pose_values, body_pose, ball_pose);
     request_pose_render();
   }
   // NOTE: requestAnimationFrame never fires in a hidden tab, so a hidden page holds its pose
@@ -6757,7 +6772,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         eye_yaw_turns: view_pose.eye_yaw_turns ?? eye_yaw_turns,
         eye_pitch_turns: view_pose.eye_pitch_turns ?? eye_pitch_turns,
         moved_shape_mix: 0, // neither carries the mix: the moved shape is at rest
-      }, null);
+      }, null, null);
       // Shown, so the pose the link set is in sight and can be moved on from. A saved view
       // shows them only when its pose is off rest: a page without a loop saves the eye values
       // on every write, mostly 0, and would otherwise open with the sliders out every time.
