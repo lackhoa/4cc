@@ -19,8 +19,9 @@ import { BACKGROUND_COLOR, CARD_RIBBON_BORDER_SLOTS, CARD_RIBBON_FLOATS_PER_VERT
 import { Rgb, VertexSink, push_vertex_components } from "./vertex_sink";
 
 // Straight pieces a planar stroke's ribbon is drawn with. A line that bounds a curved patch
-// cuts under it between its points; at 48 the cut is no deeper than the patch's own grid allows.
-const RIBBON_SAMPLES = 48;
+// cuts under it between its points; at 3 times COONS_GRID (patch.ts) the cut is no deeper than
+// the patch's own grid allows.
+const RIBBON_SAMPLES = 24;
 // Straight pieces of the polyline drawn_stroke_points returns for a planar stroke.
 const DRAWN_STROKE_POINT_SAMPLES = 24;
 const ROUND_CAP_SEGMENTS = 12; // triangles in the disc at each capped ribbon end

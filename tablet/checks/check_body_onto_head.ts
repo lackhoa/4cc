@@ -432,8 +432,9 @@ const farthest_trunk_point = Math.max(...[...trunk_points].map((vertex_id) => v3
 console.log(`farthest a point of a trunk line moved in the turn: ${mm(farthest_trunk_point)} mm`);
 
 // The skin behind a blade vertex: the rearmost skin or arm surface point of the fitted body
-// within this distance of it, sideways and in height.
-const SKIN_BEHIND_BLADE_REACH = 0.004;
+// within this distance of it, sideways and in height. It must reach past the spacing of the
+// surface points (COONS_GRID in patch.ts): with less, the back is missed and the chest is found.
+const SKIN_BEHIND_BLADE_REACH = 0.008;
 const back_surface = body_surface_points(man_document_moved_by_fit(man_document, fit)).filter((point) => point.layer !== "leg").map((point) => point.position);
 let blade_vertices_judged = 0;
 let blade_vertices_outside = 0;

@@ -22,9 +22,12 @@ import { ray_triangle_distance } from "./reference_skull_view";
 import { SURFACE_AMBIENT } from "./render";
 import { ONE_LEVEL_SHADED_NORMAL_LENGTH, UNLIT_NORMAL_WITH_DIRECTION_LENGTH, VertexSink, push_shaded_surface_vertex, push_vertex } from "./vertex_sink";
 
-const LOFT_SAMPLES_ALONG_RAILS = 24;
+// LOFT_SAMPLES_ALONG_RAILS, COONS_GRID, ON_SURFACE_STROKE_SAMPLES and ribbon.ts RIBBON_SAMPLES were
+// halved together for speed (2026-12-25, ~/notes/tasks/autodraw_draw_as_data/plan-lower-res.md; before:
+// 24, 16, 24 and 48). Some small shadows and crease lines lose detail.
+const LOFT_SAMPLES_ALONG_RAILS = 12;
 const LOFT_ROWS_ACROSS = 4;
-const COONS_GRID = 16; // grid cells per side
+const COONS_GRID = 8; // grid cells per side
 
 // A vertex where the loop may switch from one stroke to another: one of the
 // stroke's endpoints (t = 0 / 1) or a vertex pinned to it
@@ -956,9 +959,9 @@ export function project_onto_surface(tablet_document: TabletDocument, points: V3
   });
 }
 
-// Samples of an on-surface stroke (t = i / ON_SURFACE_STROKE_SAMPLES), same count as
-// the ribbon's.
-export const ON_SURFACE_STROKE_SAMPLES = 24;
+// Samples of an on-surface stroke (t = i / ON_SURFACE_STROKE_SAMPLES); its ribbon is drawn
+// through them. The fits of lines to a surface or a mesh use this count too.
+export const ON_SURFACE_STROKE_SAMPLES = 12;
 
 // Projected samples per stroke, with the signature of everything they were
 // projected from (Q9: reprojected only when the stroke or its layer's patches
