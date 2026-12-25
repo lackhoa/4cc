@@ -27,11 +27,15 @@ export function head_pose_key(head_pose: HeadPose): string {
 // The bone the eyeballs hang on in the posed copy: it has the head's whole turn.
 const TURNED_HEAD_BONE_ID = "turned_head";
 
-const HEAD_TURN_CENTER = v3(0, -0.075, 0);
-// The weight is 0 from the pit of the neck down and 1 from the chin up. Below the chin it also
-// fades out sideways, toward the shoulders.
+const HEAD_TURN_CENTER = v3(0, -0.075, -0.015);
+// The weight is 0 from the pit of the neck down and 1 from the head up. The head ends at the chin
+// in front, and higher at the back, at the base of the skull. Below it the weight also fades out
+// sideways, toward the shoulders.
 const WEIGHT_0_BELOW_Y = -0.18;
-const WEIGHT_1_ABOVE_Y = -0.118;
+const WEIGHT_1_ABOVE_Y_IN_FRONT = -0.118;
+const WEIGHT_1_ABOVE_Y_AT_BACK = -0.06;
+const NECK_BACK_Z = -0.04;
+const NECK_FRONT_Z = 0.06;
 const SIDEWAYS_FADE_START_X = 0.05;
 const SIDEWAYS_FADE_LENGTH = 0.03;
 const ON_MIDLINE_EPSILON = 1e-7;
@@ -45,8 +49,13 @@ function smoothstep(value: number): number {
 function head_turn_weight(layer: Layer, position: V3): number {
   if (layer === "hair") return 1;
   if (layer === "arm" || layer === "leg") return 0;
-  const weight_of_height = smoothstep((position.y - WEIGHT_0_BELOW_Y) / (WEIGHT_1_ABOVE_Y - WEIGHT_0_BELOW_Y));
-  if (position.y >= WEIGHT_1_ABOVE_Y) return weight_of_height;
+  const frontness = Math.min(1, Math.max(0, (position.z - NECK_BACK_Z) / (NECK_FRONT_Z - NECK_BACK_Z)));
+  const weight_1_above_y = WEIGHT_1_ABOVE_Y_AT_BACK + (WEIGHT_1_ABOVE_Y_IN_FRONT - WEIGHT_1_ABOVE_Y_AT_BACK) * frontness;
+  if (position.y >= weight_1_above_y) return 1;
+  const height = Math.max(0, (position.y - WEIGHT_0_BELOW_Y) / (weight_1_above_y - WEIGHT_0_BELOW_Y));
+  // At the back most of the twist is right under the skull, as in a real neck, where the top joint
+  // makes about half of the turn. Spread evenly there, the nape swings out over the shoulders.
+  const weight_of_height = smoothstep(height) * frontness + height ** 3 * (1 - frontness);
   const sideways_fade = smoothstep((Math.abs(position.x) - SIDEWAYS_FADE_START_X) / SIDEWAYS_FADE_LENGTH);
   return weight_of_height * (1 - sideways_fade);
 }
