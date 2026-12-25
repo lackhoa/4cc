@@ -1,7 +1,9 @@
 // Exports the loops of a drawing to an MP4 in which every pose comes exactly on time, however
 // long the page takes to draw one.
 //
-//   node export_video.mjs '<link>' <seconds> [--fps 12] [--out video.mp4]
+//   node export_video.mjs '<link>' <seconds> [--fps 12] [--out video.mp4] [--size 1600x1000] [--pixel-ratio 1]
+//
+// The page's "video" button runs it through the server (POST /api/animation-video).
 //
 // <link>: what the page's "Copy camera angle" button copies; its camera and view are the video's.
 // Quote it: it contains `&`. The page's server must run. Needs Chrome and ffmpeg.
@@ -19,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import puppeteer from "puppeteer-core";
 
-const VIDEO_SIZE = { width: 1600, height: 1000 };
+const DEFAULT_WINDOW_SIZE = "1600x1000"; // CSS pixels
 const DEFAULT_FRAMES_PER_SECOND = 60;
 // A video frame is sampled this long after its own start: a key at the same time must count as reached.
 const AFTER_FRAME_START_MS = 0.5;
@@ -29,9 +31,11 @@ const SELECTION_PARAMETERS = ["stroke", "side", "select_layer", "strokes", "patc
 const CHECK_SIZE = { width: 400, height: 250 };
 const CHECKED_NEIGHBOUR_COUNT = 3; // pictures before and after the wanted one
 const LARGEST_COMPRESSION_DIFFERENCE = 1.5; // mean, of 255 gray levels
+// H.264 takes only even sizes: an odd last row or column goes.
+const VIDEO_FORMAT_FILTER = "crop=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p";
 
 function read_arguments() {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { fps: { type: "string" }, out: { type: "string" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { fps: { type: "string" }, out: { type: "string" }, size: { type: "string" }, "pixel-ratio": { type: "string" } } });
   if (positionals.length !== 2) throw new Error("usage: node export_video.mjs '<link>' <seconds> [--fps 12] [--out video.mp4]");
   const link = new URL(positionals[0]);
   for (const name of SELECTION_PARAMETERS) link.searchParams.delete(name);
@@ -39,12 +43,17 @@ function read_arguments() {
   const frames_per_second = Number(values.fps ?? DEFAULT_FRAMES_PER_SECOND);
   if (!(seconds > 0)) throw new Error(`bad number of seconds: ${positionals[1]}`);
   if (!(frames_per_second > 0)) throw new Error(`bad --fps: ${values.fps}`);
-  return { link, seconds, frames_per_second, output_path: values.out ?? null };
+  const size_match = /^(\d+)x(\d+)$/.exec(values.size ?? DEFAULT_WINDOW_SIZE);
+  if (size_match === null) throw new Error(`bad --size: ${values.size}`);
+  const pixel_ratio = Number(values["pixel-ratio"] ?? 1);
+  if (!(pixel_ratio > 0)) throw new Error(`bad --pixel-ratio: ${values["pixel-ratio"]}`);
+  const viewport = { width: Number(size_match[1]), height: Number(size_match[2]), deviceScaleFactor: pixel_ratio };
+  return { link, seconds, frames_per_second, viewport, output_path: values.out ?? null };
 }
 
-async function open_page_without_saving(browser, link) {
+async function open_page_without_saving(browser, link, viewport) {
   const page = await browser.newPage();
-  await page.setViewport(VIDEO_SIZE);
+  await page.setViewport(viewport);
   page.on("pageerror", (error) => console.log("page error:", String(error)));
   await page.setRequestInterception(true);
   page.on("request", (request) => {
@@ -126,14 +135,14 @@ function* picture_of_every_frame(pictures, first_frames, frame_count) {
 
 function write_video(pictures, first_frames, frame_count, frames_per_second, output_path) {
   const input = ["-f", "image2pipe", "-c:v", "png", "-framerate", String(frames_per_second), "-i", "-"];
-  const output = ["-vf", "format=yuv420p", "-c:v", "libx264", "-crf", "16", "-movflags", "+faststart", output_path];
+  const output = ["-vf", VIDEO_FORMAT_FILTER, "-c:v", "libx264", "-crf", "16", "-movflags", "+faststart", output_path];
   return run_ffmpeg([...input, ...output], picture_of_every_frame(pictures, first_frames, frame_count), () => {});
 }
 
 // Small gray pictures of a video file, or of PNGs when `pngs` is given.
 async function small_gray_pictures(input_arguments, pngs, on_picture) {
   const picture_bytes = CHECK_SIZE.width * CHECK_SIZE.height;
-  const filter = `format=yuv420p,scale=${CHECK_SIZE.width}:${CHECK_SIZE.height}:flags=area,format=gray`;
+  const filter = `${VIDEO_FORMAT_FILTER},scale=${CHECK_SIZE.width}:${CHECK_SIZE.height}:flags=area,format=gray`;
   let rest = Buffer.alloc(0);
   await run_ffmpeg([...input_arguments, "-vf", filter, "-fps_mode", "passthrough", "-f", "rawvideo", "-"], pngs, (output) => {
     rest = Buffer.concat([rest, output]);
@@ -170,11 +179,11 @@ async function check_video(output_path, pictures, first_frames, frame_count) {
 }
 
 async function main() {
-  const { link, seconds, frames_per_second, output_path: wanted_output_path } = read_arguments();
+  const { link, seconds, frames_per_second, viewport, output_path: wanted_output_path } = read_arguments();
   const frame_count = Math.round(seconds * frames_per_second);
   const browser = await puppeteer.launch({ channel: "chrome", headless: true, args: ["--ignore-gpu-blocklist", "--enable-gpu"] });
   try {
-    const page = await open_page_without_saving(browser, link);
+    const page = await open_page_without_saving(browser, link, viewport);
     const animations = await page.evaluate(() => window.tablet_document.animations);
     const document_name = link.searchParams.get("document") ?? link.searchParams.get("page") ?? "drawing";
     const videos_folder = path.join(path.dirname(fileURLToPath(import.meta.url)), "tmp", "videos");

@@ -61,6 +61,7 @@ import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main
 import { SET_BONE_NAMES } from "./limb_bone_names";
 import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
 import { add_frame_to_speed_readout, create_speed_readout } from "./speed_readout";
+import { AnimationVideoResult, animation_video_length, request_animation_video, show_animation_video } from "./video_player";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, POSE_VALUES_AT_REST, animations_turn_head, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_of_animations } from "./animation";
 import { BACKGROUND_COLOR, SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_shading_levels, set_surface_mesh, set_surface_mesh_ranges } from "./render";
@@ -6043,6 +6044,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         set_pose_to_rest();
       }
     }
+    if (animation_video_button !== null) animation_video_button.hidden = !document_has_animation;
     // After the lines above: a loop that came back plays, and the button says so.
     if (animation_play_button === null) return;
     animation_play_button.hidden = !document_has_animation;
@@ -6064,6 +6066,34 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         animation_playback_play(animation_playback, performance.now());
       }
       request_render();
+    });
+  }
+  // "video": saves the drawing, has the server export its loops from this camera, and plays the
+  // video over the page. The page's own loop stops meanwhile: drawing it would hold up the video.
+  const animation_video_button = document.getElementById("animation_video_button") as HTMLButtonElement | null;
+  animation_video_button?.addEventListener("click", () => void make_and_show_animation_video(animation_video_button));
+  async function make_and_show_animation_video(button: HTMLButtonElement): Promise<void> {
+    button.disabled = true;
+    button.textContent = "making the video…";
+    const length = animation_video_length(tablet_document.animations);
+    const view_link = current_view_link();
+    await flush_autosave(persistence, tablet_document, camera);
+    let result: AnimationVideoResult;
+    if (has_unsaved_edits(persistence)) {
+      result = { kind: "failed", message: "the drawing is not saved yet, try again" };
+    } else {
+      result = await request_animation_video(persistence.current_document_name, view_link, length.seconds);
+    }
+    button.disabled = false;
+    button.textContent = "video";
+    if (result.kind === "failed") {
+      show_change_notice(`no video: ${result.message}`);
+      return;
+    }
+    const loop_was_playing = animation_playback.animation_play_is_on;
+    if (loop_was_playing) animation_play_button?.click();
+    show_animation_video(result.video, length.loop_frames_per_second, () => {
+      if (loop_was_playing && !animation_playback.animation_play_is_on) animation_play_button?.click();
     });
   }
   // A grabbed pose slider pauses the loop like the pen (its own value applies, nothing goes to

@@ -95,6 +95,10 @@
     #cross_section_panel.open { display: flex; }
     #cross_section_panel .direction { display: grid; grid-template-columns: 96px 84px 200px 72px 180px; align-items: center; }
     #cross_section_panel input[type=range] { width: 180px; }
+    #animation_video { position: fixed; inset: 0; z-index: 100; background: #111; }
+    #animation_video video { width: 100%; height: 100%; object-fit: contain; }
+    #animation_video button { position: absolute; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right));
+                              padding: 10px 16px; font-size: 15px; color: #ccc; background: #2a2a30; border: 1px solid #444; border-radius: 8px; }
     #stroke_labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
     #stroke_labels div { position: absolute; transform: translate(-50%, -50%);
                          padding: 2px 6px; font-size: 13px; color: #eee; white-space: nowrap;
@@ -147,6 +151,8 @@
       <input type="range" id="moved_shape_slider" min="-0.3" max="1.2" step="0.01" value="0"></label>
     <!-- Shown by the sketchpad only while the document has a loop (refresh_animation_playback). -->
     <button id="animation_play_button" hidden title="play or stop the document's loops, blink and hair (not saved: a reload plays them); an edit pauses them, they play again 2 s after the pen is lifted">stop</button>
+    <!-- Shown with the play button. -->
+    <button id="animation_video_button" hidden title="makes a video of the loops from this camera (about 15 s) and plays it over the page: every pose comes exactly on time; space pauses, the arrows step one frame, Escape closes">video</button>
     <!-- Shown by the sketchpad only while the document is mirrored across the midline
          (refresh_mirror_button). A view switch: the document stays mirrored. -->
     <button id="mirror_button" hidden title="mirrored side on/off in the edit view: off = the mirror picture of the lines and the other side's arm and leg bones are neither drawn nor picked; the picture view always shows both sides">mirror</button>

@@ -47,11 +47,15 @@
 //                                    autodraw"); written as paintover.png in the newest folder, or
 //                                    paintover-2.png, -3, ... (never overwrites); answers plain text
 //                                    "Saved on the PC: <folder_name>/<file name>"
+//   POST /api/animation-video     -> body = AnimationVideoRequest (src/video_player.ts); runs
+//                                    export_video.mjs on this server's own page and answers with
+//                                    the MP4, also kept as tmp/videos/<name>-<fps>-fps.mp4; 409
+//                                    while another one is made
 // A document's `revision` is the SHA-256 of its file's bytes: computed here only, never
 // written to disk, and compared for equality only. A bone part's revision is the SHA-256 of
 // the part's document as JSON (the camera left out: the main model's camera is not the page's).
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -61,6 +65,7 @@ import { Plugin, defineConfig } from "vite";
 import checker from "vite-plugin-checker";
 import { default_document_backup_root, document_backup } from "./document_backup";
 import type { TabletDocument } from "./src/document";
+import type { AnimationVideoRequest } from "./src/video_player";
 import { is_left_limb_bone_name } from "./src/limb_bone_names";
 import { local_day_text, set_bone_making } from "./src/bone_making_record";
 import { BonePartRefused, MAIN_MODEL_DOCUMENT_NAME, bone_part_of_main_model, replace_bone_part_of_main_model } from "./src/main_model_bone_part";
@@ -80,6 +85,9 @@ const bone_merge_remarks_directory = path.join(path.dirname(fileURLToPath(import
 // Not git-tracked (tmp/ is in .gitignore): one folder per press of "Paint over", holding the
 // render, its view and the paintings sent back from the iPad.
 const paintovers_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "tmp", "paintovers");
+
+// Not git-tracked (tmp/ is in .gitignore): the exported videos, one per document and frame rate.
+const videos_directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "tmp", "videos");
 
 // Document names come from URLs — restrict to a safe charset so they can never
 // escape the documents directory.
@@ -808,10 +816,91 @@ function handle_paintover_painting_save(request: IncomingMessage, response: Serv
   });
 }
 
+// ---- a video of a document's loops (POST /api/animation-video) -------------------------------
+
+const LONGEST_ANIMATION_VIDEO_SECONDS = 60; // every picture of it is held in memory
+let animation_video_is_being_made = false;
+
+function is_number_in_range(value: unknown, smallest: number, largest: number): boolean {
+  return typeof value === "number" && value >= smallest && value <= largest;
+}
+
+function is_animation_video_request(body: Partial<AnimationVideoRequest>): body is AnimationVideoRequest {
+  return typeof body.document_name === "string" && is_safe_document_name(body.document_name)
+    && typeof body.view_query === "string"
+    && is_number_in_range(body.seconds, 0.1, LONGEST_ANIMATION_VIDEO_SECONDS)
+    && is_number_in_range(body.frames_per_second, 1, 120)
+    && is_number_in_range(body.width, 100, 8000)
+    && is_number_in_range(body.height, 100, 8000)
+    && is_number_in_range(body.pixel_ratio, 0.1, 8);
+}
+
+function handle_animation_video(request: IncomingMessage, response: ServerResponse): void {
+  const chunks: Buffer[] = [];
+  request.on("data", (chunk: Buffer) => chunks.push(chunk));
+  request.on("end", () => {
+    let body: Partial<AnimationVideoRequest>;
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch (error) {
+      console.error("refused animation video: body is not valid JSON", error);
+      send_json(response, 400, { error: "body is not valid JSON" });
+      return;
+    }
+    if (!is_animation_video_request(body)) {
+      console.error(`refused animation video: bad request ${JSON.stringify(body)}`);
+      send_json(response, 400, { error: `bad request (a video is at most ${LONGEST_ANIMATION_VIDEO_SECONDS} s long)` });
+      return;
+    }
+    if (animation_video_is_being_made) {
+      send_json(response, 409, { error: "another one is being made, try again when it is done" });
+      return;
+    }
+    make_animation_video(body, request.socket.localPort!, response);
+  });
+}
+
+function make_animation_video(video_request: AnimationVideoRequest, port: number, response: ServerResponse): void {
+  // Only the query comes from the browser: the page opened is always this server's own.
+  const link = new URL(`http://localhost:${port}/draw/`);
+  link.search = video_request.view_query;
+  // The plain sketchpad's address does not say which document it shows.
+  if (!link.searchParams.has("page")) link.searchParams.set("document", video_request.document_name);
+  const output_path = path.join(videos_directory, `${video_request.document_name}-${video_request.frames_per_second}-fps.mp4`);
+  const script_arguments = [
+    path.join(tablet_directory, "export_video.mjs"), link.href, String(video_request.seconds),
+    "--fps", String(video_request.frames_per_second), "--out", output_path,
+    "--size", `${Math.round(video_request.width)}x${Math.round(video_request.height)}`, "--pixel-ratio", String(video_request.pixel_ratio),
+  ];
+  console.log(`making a video of ${video_request.document_name}, ${video_request.seconds.toFixed(2)} s`);
+  animation_video_is_being_made = true;
+  const started_at_ms = performance.now();
+  const export_process = spawn(process.execPath, script_arguments, { windowsHide: true, stdio: ["ignore", "inherit", "pipe"] });
+  let error_text = "";
+  export_process.stderr.on("data", (chunk: Buffer) => { error_text += chunk.toString("utf8"); });
+  // NOTE: "close" also comes after a process that could not start.
+  export_process.on("error", (error) => { error_text += String(error); });
+  export_process.on("close", (exit_code) => {
+    animation_video_is_being_made = false;
+    if (exit_code !== 0) {
+      console.error(`video of ${video_request.document_name} failed (exit code ${exit_code}): ${error_text}`);
+      send_json(response, 500, { error: error_text.trim().split("\n").at(-1) });
+      return;
+    }
+    console.log(`made ${output_path} in ${((performance.now() - started_at_ms) / 1000).toFixed(1)} s`);
+    response.setHeader("Content-Type", "video/mp4");
+    response.end(fs.readFileSync(output_path));
+  });
+}
+
 function tablet_api_middleware(request: IncomingMessage, response: ServerResponse, next: () => void): void {
   const url = request.url ?? "";
   if (url === "/api/bone-merge-remarks" && request.method === "POST") {
     handle_bone_merge_remarks_save(request, response);
+    return;
+  }
+  if (url === "/api/animation-video" && request.method === "POST") {
+    handle_animation_video(request, response);
     return;
   }
   // Parsed as a URL: the paint-over page asks for the render with a query string, so the
