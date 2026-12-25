@@ -25,10 +25,13 @@ export type DocumentAnimation = {
 export type AnimationPoseValues = {
   blink_weight: number; eye_yaw_turns: number; eye_pitch_turns: number; moved_shape_mix: number;
   head_yaw_turns: number; head_nod_turns: number; head_roll_turns: number;
+  // Of her right arm (posed_copy.ts RightArmPose).
+  arm_elbow_turns: number; arm_forearm_twist_turns: number; arm_wrist_turns: number;
 };
 
 export const POSE_VALUES_AT_REST: Readonly<AnimationPoseValues> = {
   blink_weight: 0, eye_yaw_turns: 0, eye_pitch_turns: 0, moved_shape_mix: 0, head_yaw_turns: 0, head_nod_turns: 0, head_roll_turns: 0,
+  arm_elbow_turns: 0, arm_forearm_twist_turns: 0, arm_wrist_turns: 0,
 };
 
 // The value of the last key at or before `frame`; 0 before the first key.
@@ -62,10 +65,21 @@ export function animations_set_moved_shape_mix(animations: readonly DocumentAnim
   return animations.some((animation) => animation.tracks.some((track) => track.pose_value === "moved_shape_mix"));
 }
 
-// Whether a loop turns the head: while it plays the page draws the posed copy (posed_copy.ts).
+const HEAD_POSE_VALUES: readonly (keyof AnimationPoseValues)[] = ["head_yaw_turns", "head_nod_turns", "head_roll_turns"];
+const ARM_POSE_VALUES: readonly (keyof AnimationPoseValues)[] = ["arm_elbow_turns", "arm_forearm_twist_turns", "arm_wrist_turns"];
+
 export function animations_turn_head(animations: readonly DocumentAnimation[]): boolean {
-  const head_pose_values: (keyof AnimationPoseValues)[] = ["head_yaw_turns", "head_nod_turns", "head_roll_turns"];
-  return animations.some((animation) => animation.tracks.some((track) => head_pose_values.includes(track.pose_value)));
+  return animations.some((animation) => animation.tracks.some((track) => HEAD_POSE_VALUES.includes(track.pose_value)));
+}
+
+function animations_move_arm(animations: readonly DocumentAnimation[]): boolean {
+  return animations.some((animation) => animation.tracks.some((track) => ARM_POSE_VALUES.includes(track.pose_value)));
+}
+
+// Whether a loop turns the head or moves the arm: while it plays the page draws the posed copy
+// (posed_copy.ts).
+export function animations_need_posed_copy(animations: readonly DocumentAnimation[]): boolean {
+  return animations_turn_head(animations) || animations_move_arm(animations);
 }
 
 // Playing: the page plays all its document's loops from the moment the document is loaded,

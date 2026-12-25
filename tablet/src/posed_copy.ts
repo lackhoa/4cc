@@ -1,11 +1,11 @@
-// The posed copy: what the page draws while a loop turns the head. A new document with both
-// halves stored, in which every point and every handle of the head is turned by its own weights.
-// The stored document is only read.
+// The posed copy: what the page draws while a loop turns the head or moves the right arm. A new
+// document with both halves stored, in which every point and every handle of the head and of that
+// arm is turned by its own weights. The stored document is only read.
 import {
   Bone, EYEBALL_BONE_ID, Layer, MIRRORED_EYEBALL_BONE_ID, Patch, PatchId, SKULL_BONE_ID, Stroke, StrokeHandleOffsets, StrokeId, TabletDocument, Vertex, VertexId,
   mirrored_across_midline, patch_has_mirrored_picture, stroke_has_mirrored_picture, vertex_by_id, vertex_position,
 } from "./document";
-import { V3, v3, v3_add, v3_scale, v3_sub } from "./math";
+import { V3, v3, v3_add, v3_cross, v3_dot, v3_normalize, v3_scale, v3_sub } from "./math";
 import {
   begin_patch_geometry_check_pass, cached_patch_geometry, document_patch_geometry_cache, nearest_point_on_patch, patch_by_id, set_shared_strokes,
   take_built_patch_geometries, update_pinned_vertex_positions,
@@ -15,13 +15,32 @@ import {
 // to a shoulder; applied in the order roll, nod, yaw.
 export type HeadPose = { yaw_turns: number; nod_turns: number; roll_turns: number };
 
-export function head_poses_equal(a: HeadPose | null, b: HeadPose | null): boolean {
-  if (a === null || b === null) return a === b;
-  return a.yaw_turns === b.yaw_turns && a.nod_turns === b.nod_turns && a.roll_turns === b.roll_turns;
+// Of her right arm (x < 0), in turns. The elbow lifts the forearm to the front, the forearm twist
+// turns the palm from facing forward at rest to facing back, the wrist bends the hand toward the
+// palm when positive and toward the back of the hand when negative.
+export type RightArmPose = { elbow_turns: number; forearm_twist_turns: number; wrist_turns: number };
+
+export type BodyPose = { head: HeadPose; right_arm: RightArmPose };
+
+function head_is_at_rest(head_pose: HeadPose): boolean {
+  return head_pose.yaw_turns === 0 && head_pose.nod_turns === 0 && head_pose.roll_turns === 0;
 }
 
-export function head_pose_key(head_pose: HeadPose): string {
-  return `${head_pose.yaw_turns},${head_pose.nod_turns},${head_pose.roll_turns}`;
+export function right_arm_is_at_rest(arm_pose: RightArmPose): boolean {
+  return arm_pose.elbow_turns === 0 && arm_pose.forearm_twist_turns === 0 && arm_pose.wrist_turns === 0;
+}
+
+export function body_poses_equal(a: BodyPose | null, b: BodyPose | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.head.yaw_turns === b.head.yaw_turns && a.head.nod_turns === b.head.nod_turns && a.head.roll_turns === b.head.roll_turns
+    && a.right_arm.elbow_turns === b.right_arm.elbow_turns
+    && a.right_arm.forearm_twist_turns === b.right_arm.forearm_twist_turns
+    && a.right_arm.wrist_turns === b.right_arm.wrist_turns;
+}
+
+export function body_pose_key(body_pose: BodyPose): string {
+  const { head, right_arm } = body_pose;
+  return [head.yaw_turns, head.nod_turns, head.roll_turns, right_arm.elbow_turns, right_arm.forearm_twist_turns, right_arm.wrist_turns].join(",");
 }
 
 // The bone the eyeballs hang on in the posed copy: it has the head's whole turn.
@@ -134,6 +153,95 @@ function turned_with_head(point: V3, head_pose: HeadPose, weights: HeadTurnWeigh
   const in_head_axes = turned_to_side(v3_sub(turned_at_skull_joint, BASE_JOINT), -yaw);
   const tilted_at_base_joint = tilted(in_head_axes, nod * base_joint_share, roll * base_joint_share);
   return v3_add(turned_to_side(tilted_at_base_joint, yaw), BASE_JOINT);
+}
+
+// Half the length along the arm over which the elbow's and the wrist's weights go from 0 to 1.
+const ELBOW_BAND_HALF_LENGTH = 0.03;
+const WRIST_BAND_HALF_LENGTH = 0.02;
+// The forearm twist is spread evenly between these distances below the elbow.
+const FOREARM_TWIST_START_BELOW_ELBOW = 0.02;
+const FOREARM_TWIST_END_BELOW_ELBOW = 0.17;
+// Nearer to the midline than this nothing belongs to the arm.
+const ARM_MIN_DISTANCE_FROM_MIDLINE = 0.06;
+
+// The joints of the arm at rest, on the stored side (x > 0). The directions have length 1.
+type ArmJoints = {
+  elbow: V3;
+  wrist: V3;
+  forearm_direction: V3;
+  // The elbow and the wrist both turn about this direction, square to the upper arm and to z.
+  hinge_axis: V3;
+  // Halfway between the directions of the two parts that meet at the joint.
+  direction_through_elbow: V3;
+  direction_through_wrist: V3;
+};
+
+function arm_joints_of_document(tablet_document: TabletDocument): ArmJoints {
+  const position_of_named_point = (name: string): V3 => {
+    const vertex = tablet_document.vertices.find((candidate) => candidate.name === name);
+    if (vertex === undefined) throw new Error(`a loop moves the arm, and the document has no point named ${name}`);
+    return vertex.position;
+  };
+  const shoulder = position_of_named_point("shoulder_joint");
+  const elbow = position_of_named_point("elbow");
+  const wrist = position_of_named_point("wrist");
+  const fingertip = position_of_named_point("middle_finger_tip");
+  const upper_arm_direction = v3_normalize(v3_sub(elbow, shoulder));
+  const forearm_direction = v3_normalize(v3_sub(wrist, elbow));
+  const hand_direction = v3_normalize(v3_sub(fingertip, wrist));
+  return {
+    elbow, wrist, forearm_direction,
+    hinge_axis: v3_normalize(v3_cross(upper_arm_direction, v3(0, 0, 1))),
+    direction_through_elbow: v3_normalize(v3_add(upper_arm_direction, forearm_direction)),
+    direction_through_wrist: v3_normalize(v3_add(forearm_direction, hand_direction)),
+  };
+}
+
+// How much of each joint's angle a point at rest takes, from 0 to 1.
+type ArmTurnWeights = { elbow: number; forearm_twist: number; wrist: number };
+
+// `point_on_stored_side`: a point of the right arm mirrored across x = 0.
+function arm_turn_weights(point_on_stored_side: V3, joints: ArmJoints): ArmTurnWeights {
+  if (point_on_stored_side.x < ARM_MIN_DISTANCE_FROM_MIDLINE) return { elbow: 0, forearm_twist: 0, wrist: 0 };
+  const from_elbow = v3_sub(point_on_stored_side, joints.elbow);
+  const from_wrist = v3_sub(point_on_stored_side, joints.wrist);
+  const distance_through_elbow = v3_dot(from_elbow, joints.direction_through_elbow);
+  const distance_through_wrist = v3_dot(from_wrist, joints.direction_through_wrist);
+  const distance_below_elbow = v3_dot(from_elbow, joints.forearm_direction);
+  const twist_length = FOREARM_TWIST_END_BELOW_ELBOW - FOREARM_TWIST_START_BELOW_ELBOW;
+  return {
+    elbow: smoothstep((distance_through_elbow + ELBOW_BAND_HALF_LENGTH) / (2 * ELBOW_BAND_HALF_LENGTH)),
+    forearm_twist: Math.min(1, Math.max(0, (distance_below_elbow - FOREARM_TWIST_START_BELOW_ELBOW) / twist_length)),
+    wrist: smoothstep((distance_through_wrist + WRIST_BAND_HALF_LENGTH) / (2 * WRIST_BAND_HALF_LENGTH)),
+  };
+}
+
+// Right-handed about the line through `center` along `axis` (length 1), in radians.
+function rotated_about_axis(point: V3, center: V3, axis: V3, angle: number): V3 {
+  const from_center = v3_sub(point, center);
+  const along_axis = v3_scale(axis, v3_dot(axis, from_center) * (1 - Math.cos(angle)));
+  const sideways = v3_scale(v3_cross(axis, from_center), Math.sin(angle));
+  return v3_add(center, v3_add(v3_add(v3_scale(from_center, Math.cos(angle)), sideways), along_axis));
+}
+
+// Whether a point of the arm layer is one that no joint of the right arm moves.
+function arm_point_is_unmoved(point: V3, joints: ArmJoints): boolean {
+  const weights = arm_turn_weights(mirrored_across_midline(point), joints);
+  return weights.elbow === 0 && weights.forearm_twist === 0 && weights.wrist === 0;
+}
+
+// From the hand upward, so that each joint is still at its place at rest when it turns. As at the
+// head, the weights multiply the angles: blended positions would make the twisted forearm thin.
+function moved_with_right_arm(point: V3, arm_pose: RightArmPose, joints: ArmJoints): V3 {
+  if (arm_point_is_unmoved(point, joints)) return point;
+  const on_stored_side = mirrored_across_midline(point);
+  const weights = arm_turn_weights(on_stored_side, joints);
+  const wrist_angle = arm_pose.wrist_turns * 2 * Math.PI * weights.wrist;
+  const twist_angle = arm_pose.forearm_twist_turns * 2 * Math.PI * weights.forearm_twist;
+  const elbow_angle = arm_pose.elbow_turns * 2 * Math.PI * weights.elbow;
+  const bent_at_wrist = rotated_about_axis(on_stored_side, joints.wrist, joints.hinge_axis, wrist_angle);
+  const twisted = rotated_about_axis(bent_at_wrist, joints.elbow, joints.forearm_direction, twist_angle);
+  return mirrored_across_midline(rotated_about_axis(twisted, joints.elbow, joints.hinge_axis, elbow_angle));
 }
 
 // The turn of a point with both weights 1, as a bone.
@@ -319,11 +427,15 @@ function points_equal(a: V3, b: V3): boolean {
 }
 
 // The posed copy of a document made ready by prepare_both_halves_at_rest, which is only read. What
-// the pose leaves where it is (trunk, arms, legs) is shared with it: the stroke objects, and
-// through them everything built from them. With no turn at all it is that document itself.
-export function posed_copy_of(both_halves_at_rest: TabletDocument, head_pose: HeadPose): TabletDocument {
-  if (head_pose.yaw_turns === 0 && head_pose.nod_turns === 0 && head_pose.roll_turns === 0) return both_halves_at_rest;
+// the pose leaves where it is (trunk, legs, an arm at rest) is shared with it: the stroke objects,
+// and through them everything built from them. With no turn at all it is that document itself.
+export function posed_copy_of(both_halves_at_rest: TabletDocument, body_pose: BodyPose): TabletDocument {
+  const head_pose = body_pose.head;
+  const head_is_turned = !head_is_at_rest(head_pose);
+  const right_arm_is_moved = !right_arm_is_at_rest(body_pose.right_arm);
+  if (!head_is_turned && !right_arm_is_moved) return both_halves_at_rest;
   const rest = both_halves_at_rest;
+  const arm_joints = right_arm_is_moved ? arm_joints_of_document(rest) : null;
   // The pin pass writes vertices, so the copy has its own; patches, pins and knots are only read.
   const copy: TabletDocument = { ...rest, vertices: rest.vertices.map((vertex) => ({ ...vertex })), bones: structuredClone(rest.bones) };
   // A vertex between hair and another layer goes with the other layer.
@@ -334,7 +446,15 @@ export function posed_copy_of(both_halves_at_rest: TabletDocument, head_pose: He
       if (known_layer === undefined || known_layer === "hair") layer_by_vertex.set(id, stroke.layer);
     }
   }
-  const turned_point = (point: V3, layer: Layer): V3 => turned_with_head(point, head_pose, head_turn_weights(layer, point));
+  // The head's points and the arm's are never the same ones: head_turn_weights is 0 on the arm layer.
+  const turned_point = (point: V3, layer: Layer): V3 => {
+    if (layer === "arm") {
+      if (arm_joints === null) return point;
+      return moved_with_right_arm(point, body_pose.right_arm, arm_joints);
+    }
+    if (!head_is_turned) return point;
+    return turned_with_head(point, head_pose, head_turn_weights(layer, point));
+  };
   const turned_vertex_point = (id: VertexId, point: V3): V3 => turned_point(point, layer_by_vertex.get(id) ?? "skin");
   const turned_handle_offsets = (stroke: Stroke, p0: V3, p3: V3, offsets: StrokeHandleOffsets): StrokeHandleOffsets => {
     const p1 = v3_add(third_of_the_way(p0, p3), offsets.d0);
@@ -351,7 +471,9 @@ export function posed_copy_of(both_halves_at_rest: TabletDocument, head_pose: He
     return v3_add(vertex.position, vertex.moved_shape_offset);
   };
 
+  // The head's points count as moved also while only the arm moves: a blink writes to its lines.
   const point_is_unmoved = (point: V3, layer: Layer): boolean => {
+    if (layer === "arm") return arm_joints === null || arm_point_is_unmoved(point, arm_joints);
     const weights = head_turn_weights(layer, point);
     return weights.skull_joint === 0 && weights.base_joint === 0;
   };
@@ -411,7 +533,7 @@ export function posed_copy_of(both_halves_at_rest: TabletDocument, head_pose: He
   }
   for (const stroke of shared_strokes) {
     for (const id of [stroke.p0_vertex, stroke.p3_vertex]) {
-      if (!points_equal(vertex_by_id(copy, id).position, vertex_by_id(rest, id).position)) throw new Error(`shared stroke ${stroke.id} moved with the head`);
+      if (!points_equal(vertex_by_id(copy, id).position, vertex_by_id(rest, id).position)) throw new Error(`shared stroke ${stroke.id} moved with the head or the arm`);
     }
   }
   set_shared_strokes(copy, rest, shared_strokes);
