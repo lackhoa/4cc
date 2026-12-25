@@ -1,5 +1,5 @@
 // The posed copy: what the page draws while a loop turns the head. A new document with both
-// halves stored, in which every point and every handle of the head is turned by its own weight.
+// halves stored, in which every point and every handle of the head is turned by its own weights.
 // The stored document is only read.
 import {
   Bone, EYEBALL_BONE_ID, Layer, MIRRORED_EYEBALL_BONE_ID, Patch, PatchId, SKULL_BONE_ID, Stroke, StrokeHandleOffsets, StrokeId, TabletDocument, Vertex, VertexId,
@@ -27,9 +27,14 @@ export function head_pose_key(head_pose: HeadPose): string {
 // The bone the eyeballs hang on in the posed copy: it has the head's whole turn.
 const TURNED_HEAD_BONE_ID = "turned_head";
 
-const HEAD_TURN_CENTER = v3(0, -0.075, -0.015);
-// The weight is 0 from the pit of the neck down and 1 from the head up. The head ends at the chin
-// in front, and higher at the back, at the base of the skull. Below it the weight also fades out
+// The head turns about two joints. The skull joint, on the pivot bone at the base of the skull,
+// takes the whole yaw. The base joint, low in the neck, takes most of the nod and the roll, so that
+// the neck leans with the head.
+const SKULL_JOINT = v3(0, -0.075, -0.004);
+const BASE_JOINT = v3(0, -0.165, -0.02);
+const BASE_JOINT_SHARE_OF_TILT = 0.7;
+// Both weights are 0 from the pit of the neck down and 1 from the head up. The head ends at the chin
+// in front, and higher at the back, at the base of the skull. Below it the weights also fade out
 // sideways, toward the shoulders.
 const WEIGHT_0_BELOW_Y = -0.18;
 const WEIGHT_1_ABOVE_Y_IN_FRONT = -0.118;
@@ -38,6 +43,15 @@ const NECK_BACK_Z = -0.04;
 const NECK_FRONT_Z = 0.06;
 const SIDEWAYS_FADE_START_X = 0.05;
 const SIDEWAYS_FADE_LENGTH = 0.03;
+// The lower edge of the jaw, seen from the side: from the angle of the jaw it goes down to the chin
+// in front, and up to the base of the skull behind.
+const JAW_ANGLE_Y = -0.089;
+const JAW_ANGLE_Z = 0.018;
+const JAW_SLOPE_TO_CHIN = 0.55;
+const JAW_SLOPE_TO_SKULL = 0.76;
+const SIDEWAYS_FADE_DEPTH_BELOW_JAW = 0.02;
+const THROAT_FADE_LENGTH = 0.03;
+const PIT_OF_NECK_FADE_LENGTH = 0.02;
 const ON_MIDLINE_EPSILON = 1e-7;
 
 function smoothstep(value: number): number {
@@ -45,40 +59,89 @@ function smoothstep(value: number): number {
   return t * t * (3 - 2 * t);
 }
 
-// How much of the head's turn a point at rest takes, from 0 to 1.
-function head_turn_weight(layer: Layer, position: V3): number {
-  if (layer === "hair") return 1;
-  if (layer === "arm" || layer === "leg") return 0;
+// How much of each joint's rotation a point at rest takes, from 0 to 1.
+type HeadTurnWeights = { skull_joint: number; base_joint: number };
+
+const HEAD_WEIGHTS: HeadTurnWeights = { skull_joint: 1, base_joint: 1 };
+const TRUNK_WEIGHTS: HeadTurnWeights = { skull_joint: 0, base_joint: 0 };
+
+function head_turn_weights(layer: Layer, position: V3): HeadTurnWeights {
+  if (layer === "hair") return HEAD_WEIGHTS;
+  if (layer === "arm" || layer === "leg") return TRUNK_WEIGHTS;
   const frontness = Math.min(1, Math.max(0, (position.z - NECK_BACK_Z) / (NECK_FRONT_Z - NECK_BACK_Z)));
+  const sideways_fade = smoothstep((Math.abs(position.x) - SIDEWAYS_FADE_START_X) / SIDEWAYS_FADE_LENGTH);
+  return {
+    skull_joint: skull_joint_weight(position, frontness, sideways_fade),
+    base_joint: base_joint_weight(position, frontness, sideways_fade),
+  };
+}
+
+function lower_edge_of_jaw_y(z: number): number {
+  if (z > JAW_ANGLE_Z) return JAW_ANGLE_Y - (z - JAW_ANGLE_Z) * JAW_SLOPE_TO_CHIN;
+  return Math.min(WEIGHT_1_ABOVE_Y_AT_BACK, JAW_ANGLE_Y + (JAW_ANGLE_Z - z) * JAW_SLOPE_TO_SKULL);
+}
+
+function skull_joint_weight(position: V3, frontness: number, sideways_fade: number): number {
+  const jaw_y = lower_edge_of_jaw_y(position.z);
+  if (position.y >= jaw_y) return 1;
+  const height = Math.max(0, (position.y - WEIGHT_0_BELOW_Y) / (jaw_y - WEIGHT_0_BELOW_Y));
+  // In front half of the twist is right under the jaw and the other half is spread evenly down the
+  // neck. Otherwise the top of the throat turns with the chin, and the short stretch below it twists.
+  const weight_in_front = (height + smoothstep(1 - (jaw_y - position.y) / THROAT_FADE_LENGTH)) / 2;
+  // At the back most of the twist is right under the skull, as in a real neck, where the top joint
+  // makes about half of the turn. Spread evenly there, the nape swings out over the shoulders.
+  const weight_of_height = weight_in_front * frontness + height ** 3 * (1 - frontness);
+  const pit_of_neck_fade = smoothstep((position.y - WEIGHT_0_BELOW_Y) / PIT_OF_NECK_FADE_LENGTH);
+  // The sideways fade begins gradually below the jaw, whose corner is as wide as where it starts.
+  const sideways_fade_below_jaw = sideways_fade * smoothstep((jaw_y - position.y) / SIDEWAYS_FADE_DEPTH_BELOW_JAW);
+  return weight_of_height * pit_of_neck_fade * (1 - sideways_fade_below_jaw);
+}
+
+function base_joint_weight(position: V3, frontness: number, sideways_fade: number): number {
   const weight_1_above_y = WEIGHT_1_ABOVE_Y_AT_BACK + (WEIGHT_1_ABOVE_Y_IN_FRONT - WEIGHT_1_ABOVE_Y_AT_BACK) * frontness;
   if (position.y >= weight_1_above_y) return 1;
   const height = Math.max(0, (position.y - WEIGHT_0_BELOW_Y) / (weight_1_above_y - WEIGHT_0_BELOW_Y));
-  // At the back most of the twist is right under the skull, as in a real neck, where the top joint
-  // makes about half of the turn. Spread evenly there, the nape swings out over the shoulders.
   const weight_of_height = smoothstep(height) * frontness + height ** 3 * (1 - frontness);
-  const sideways_fade = smoothstep((Math.abs(position.x) - SIDEWAYS_FADE_START_X) / SIDEWAYS_FADE_LENGTH);
-  return weight_of_height * (1 - sideways_fade);
+  // The power makes the weight rise soon above the joint, so that the neck leans as a whole.
+  return 1 - (1 - weight_of_height * (1 - sideways_fade)) ** 3;
 }
 
-// The weight multiplies the angles, so the rotation is interpolated and not the position.
-function turned_with_head(point: V3, head_pose: HeadPose, weight: number): V3 {
-  if (weight === 0) return point;
-  let { x, y, z } = v3_sub(point, HEAD_TURN_CENTER);
-  const roll = head_pose.roll_turns * 2 * Math.PI * weight;
-  const nod = head_pose.nod_turns * 2 * Math.PI * weight;
-  const yaw = head_pose.yaw_turns * 2 * Math.PI * weight;
-  [x, y] = [x * Math.cos(roll) - y * Math.sin(roll), x * Math.sin(roll) + y * Math.cos(roll)];
-  [y, z] = [y * Math.cos(nod) - z * Math.sin(nod), y * Math.sin(nod) + z * Math.cos(nod)];
-  [x, z] = [x * Math.cos(yaw) + z * Math.sin(yaw), -x * Math.sin(yaw) + z * Math.cos(yaw)];
-  return v3_add(v3(x, y, z), HEAD_TURN_CENTER);
+// About the origin, first the roll and then the nod, in radians.
+function tilted(point: V3, nod: number, roll: number): V3 {
+  const x = point.x * Math.cos(roll) - point.y * Math.sin(roll);
+  const y = point.x * Math.sin(roll) + point.y * Math.cos(roll);
+  return v3(x, y * Math.cos(nod) - point.z * Math.sin(nod), y * Math.sin(nod) + point.z * Math.cos(nod));
 }
 
-// The turn of weight 1 as a bone.
+// About the vertical through the origin, in radians.
+function turned_to_side(point: V3, yaw: number): V3 {
+  return v3(point.x * Math.cos(yaw) + point.z * Math.sin(yaw), point.y, -point.x * Math.sin(yaw) + point.z * Math.cos(yaw));
+}
+
+// The weights multiply the angles, so the rotation of each joint is interpolated and not the position.
+function turned_with_head(point: V3, head_pose: HeadPose, weights: HeadTurnWeights): V3 {
+  if (weights.skull_joint === 0 && weights.base_joint === 0) return point;
+  const yaw = head_pose.yaw_turns * 2 * Math.PI;
+  const nod = head_pose.nod_turns * 2 * Math.PI;
+  const roll = head_pose.roll_turns * 2 * Math.PI;
+
+  const skull_joint_share = (1 - BASE_JOINT_SHARE_OF_TILT) * weights.skull_joint;
+  const tilted_at_skull_joint = tilted(v3_sub(point, SKULL_JOINT), nod * skull_joint_share, roll * skull_joint_share);
+  const turned_at_skull_joint = v3_add(turned_to_side(tilted_at_skull_joint, yaw * weights.skull_joint), SKULL_JOINT);
+
+  // The base joint tilts every point about the same axes, those of the head after its whole yaw.
+  const base_joint_share = BASE_JOINT_SHARE_OF_TILT * weights.base_joint;
+  const in_head_axes = turned_to_side(v3_sub(turned_at_skull_joint, BASE_JOINT), -yaw);
+  const tilted_at_base_joint = tilted(in_head_axes, nod * base_joint_share, roll * base_joint_share);
+  return v3_add(turned_to_side(tilted_at_base_joint, yaw), BASE_JOINT);
+}
+
+// The turn of a point with both weights 1, as a bone.
 function turned_head_bone(head_pose: HeadPose): Bone {
-  const origin = turned_with_head(v3(0, 0, 0), head_pose, 1);
-  const x_axis = v3_sub(turned_with_head(v3(1, 0, 0), head_pose, 1), origin);
-  const y_axis = v3_sub(turned_with_head(v3(0, 1, 0), head_pose, 1), origin);
-  const z_axis = v3_sub(turned_with_head(v3(0, 0, 1), head_pose, 1), origin);
+  const origin = turned_with_head(v3(0, 0, 0), head_pose, HEAD_WEIGHTS);
+  const x_axis = v3_sub(turned_with_head(v3(1, 0, 0), head_pose, HEAD_WEIGHTS), origin);
+  const y_axis = v3_sub(turned_with_head(v3(0, 1, 0), head_pose, HEAD_WEIGHTS), origin);
+  const z_axis = v3_sub(turned_with_head(v3(0, 0, 1), head_pose, HEAD_WEIGHTS), origin);
   const parent_from_bone = [
     x_axis.x, x_axis.y, x_axis.z, 0,
     y_axis.x, y_axis.y, y_axis.z, 0,
@@ -271,7 +334,7 @@ export function posed_copy_of(both_halves_at_rest: TabletDocument, head_pose: He
       if (known_layer === undefined || known_layer === "hair") layer_by_vertex.set(id, stroke.layer);
     }
   }
-  const turned_point = (point: V3, layer: Layer): V3 => turned_with_head(point, head_pose, head_turn_weight(layer, point));
+  const turned_point = (point: V3, layer: Layer): V3 => turned_with_head(point, head_pose, head_turn_weights(layer, point));
   const turned_vertex_point = (id: VertexId, point: V3): V3 => turned_point(point, layer_by_vertex.get(id) ?? "skin");
   const turned_handle_offsets = (stroke: Stroke, p0: V3, p3: V3, offsets: StrokeHandleOffsets): StrokeHandleOffsets => {
     const p1 = v3_add(third_of_the_way(p0, p3), offsets.d0);
@@ -288,7 +351,10 @@ export function posed_copy_of(both_halves_at_rest: TabletDocument, head_pose: He
     return v3_add(vertex.position, vertex.moved_shape_offset);
   };
 
-  const point_is_unmoved = (point: V3, layer: Layer): boolean => head_turn_weight(layer, point) === 0;
+  const point_is_unmoved = (point: V3, layer: Layer): boolean => {
+    const weights = head_turn_weights(layer, point);
+    return weights.skull_joint === 0 && weights.base_joint === 0;
+  };
   const stroke_is_unmoved = (stroke: Stroke): boolean => {
     if (stroke.on_surface === true) return false; // it lies on patches that may move
     if (stroke.moved_shape_handle_offsets !== undefined || stroke.closes_onto_stroke !== undefined) return false;
