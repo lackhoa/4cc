@@ -982,6 +982,9 @@ const on_surface_cache = new WeakMap<TabletDocument, Map<StrokeId, OnSurfaceCach
 // `version_of_last_edit`: the version of the last pass that may have followed an edit. The passes
 // since then only followed a new pose of the playing loops (DocumentChange).
 type OnSurfaceTrust = { version: number; version_of_last_edit: number; is_trusted: boolean };
+// One count for all documents: the page draws posed copies in turn, and what it keeps per stroke
+// id (card_stroke_ribbons.ts) must not take one copy's version for another's.
+let next_document_version = 1;
 const on_surface_trust_by_document = new WeakMap<TabletDocument, OnSurfaceTrust>();
 
 function on_surface_trust(tablet_document: TabletDocument): OnSurfaceTrust {
@@ -1293,7 +1296,7 @@ export type DocumentChange = "anything" | "only_the_pose";
 export function begin_patch_geometry_check_pass(cache: PatchGeometryCache, tablet_document: TabletDocument, change: DocumentChange = "anything"): void {
   const trust = on_surface_trust(tablet_document);
   cache.pass++;
-  trust.version++;
+  trust.version = next_document_version++;
   if (change === "anything") {
     cache.pass_of_last_edit = cache.pass;
     trust.version_of_last_edit = trust.version;

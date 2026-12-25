@@ -53,6 +53,11 @@ export const SKULL_BONE_ID: BoneId = "skull";
 // the iris is on it, the eye sliders turn it (plan-native-head-pose.md Q3, Q4). Added to a
 // document by a script (tmp/add_eyeball_bone_and_iris.ts); most documents have none.
 export const EYEBALL_BONE_ID: BoneId = "eyeball";
+// The other eye in a posed copy (posed_copy.ts), which stores both halves. No stored document has it.
+export const MIRRORED_EYEBALL_BONE_ID: BoneId = "eyeball_mirrored";
+export function bone_is_eyeball(bone_id: BoneId | null): boolean {
+  return bone_id === EYEBALL_BONE_ID || bone_id === MIRRORED_EYEBALL_BONE_ID;
+}
 
 // Which drawing a stroke belongs to. Layers are shown and hidden
 // separately (plan-skin-over-skull-study.md Q10); the active layer decides the
@@ -1092,6 +1097,15 @@ export function store_patch_layer_unless_all_lines_are_on_it(patch: Patch, layer
 // Whether a patch is on the bone: every stroke of its boundary is (stroke_handle_bone_id).
 export function patch_is_on_bone(patch: Patch, tablet_document: TabletDocument, bone_id: BoneId): boolean {
   return patch.strokes.every((stroke_id) => stroke_handle_bone_id(stroke_by_id(tablet_document, stroke_id), tablet_document) === bone_id);
+}
+
+// Whether every line of the patch is on an eyeball bone.
+export function patch_is_on_eyeball(patch: Patch, tablet_document: TabletDocument): boolean {
+  return patch.strokes.every((stroke_id) => bone_is_eyeball(stroke_handle_bone_id(stroke_by_id(tablet_document, stroke_id), tablet_document)));
+}
+
+export function sphere_is_on_eyeball(sphere: Sphere, tablet_document: TabletDocument): boolean {
+  return bone_is_eyeball(vertex_by_id(tablet_document, sphere.center_vertex).bone_id);
 }
 
 // Whether a sphere is on the bone: its center vertex is.
