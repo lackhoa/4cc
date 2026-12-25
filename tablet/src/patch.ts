@@ -890,11 +890,15 @@ type LayerSurface = { patch: Patch; surface: (u: number, v: number) => V3; grid:
 function layer_surfaces(tablet_document: TabletDocument, layer: Layer, excluded_stroke: StrokeId | null): LayerSurface[] {
   const surfaces: LayerSurface[] = [];
   // Called while the pin pass moves vertices: every patch is compared with the document now.
+  // Not while a frame is drawn: the document does not change then, so once a check pass will do.
   const geometry_cache = document_patch_geometry_cache(tablet_document);
+  const { is_trusted } = on_surface_trust(tablet_document);
   for (const patch of tablet_document.patches) {
     if (patch_layer(patch, tablet_document) !== layer) continue;
     if (excluded_stroke !== null && patch.strokes.includes(excluded_stroke)) continue;
-    const geometry = checked_patch_geometry(geometry_cache, patch, tablet_document);
+    let geometry: PatchGeometry | null;
+    if (is_trusted) geometry = cached_patch_geometry(geometry_cache, patch, tablet_document);
+    else geometry = checked_patch_geometry(geometry_cache, patch, tablet_document);
     if (geometry === null) continue;
     surfaces.push({ patch, surface: fill_surface_function(geometry.fill, tablet_document), grid: geometry.grid });
   }
@@ -982,6 +986,9 @@ const on_surface_cache = new WeakMap<TabletDocument, Map<StrokeId, OnSurfaceCach
 // `version_of_last_edit`: the version of the last pass that may have followed an edit. The passes
 // since then only followed a new pose of the playing loops (DocumentChange).
 type OnSurfaceTrust = { version: number; version_of_last_edit: number; is_trusted: boolean };
+// One count for all documents: the page draws posed copies in turn, and what it keeps per stroke
+// id (card_stroke_ribbons.ts) must not take one copy's version for another's.
+let next_document_version = 1;
 const on_surface_trust_by_document = new WeakMap<TabletDocument, OnSurfaceTrust>();
 
 function on_surface_trust(tablet_document: TabletDocument): OnSurfaceTrust {
@@ -1012,11 +1019,37 @@ export function trusted_version_of_last_edit(tablet_document: TabletDocument): n
 export function trusted_version_of_strokes(tablet_document: TabletDocument, strokes: readonly Stroke[]): number | null {
   const trust = on_surface_trust(tablet_document);
   if (!trust.is_trusted) return null;
-  if (trust.version === trust.version_of_last_edit) return trust.version;
-  const followers = pose_followers(tablet_document);
-  if (strokes.some((stroke) => followers.strokes.has(stroke.id))) return trust.version;
+  if (trust.version !== trust.version_of_last_edit) {
+    const followers = pose_followers(tablet_document);
+    if (strokes.some((stroke) => followers.strokes.has(stroke.id))) return trust.version;
+  }
+  // The same number in every copy that shares these lines: what was read for one holds for all.
+  const shared = shared_strokes_by_document.get(tablet_document);
+  if (shared !== undefined && strokes.every((stroke) => shared.strokes.has(stroke))) return shared.version;
   return trust.version_of_last_edit;
 }
+
+// The stroke objects a copy of a document shares with it, where the points, widths and fades read
+// the same in both, and the version of that document.
+type SharedStrokes = { strokes: ReadonlySet<Stroke>; version: number };
+const shared_strokes_by_document = new WeakMap<TabletDocument, SharedStrokes>();
+
+// Call after both documents' check pass; an edit of either ends the sharing.
+export function set_shared_strokes(copy: TabletDocument, source: TabletDocument, strokes: ReadonlySet<Stroke>): void {
+  shared_strokes_by_document.set(copy, { strokes, version: on_surface_trust(source).version_of_last_edit });
+}
+
+// The copy starts with the patch surfaces built for `source`. Each is used only after its inputs
+// (patch_geometry_inputs: the stroke objects, points, pins and knots) compare equal in the copy.
+export function take_built_patch_geometries(copy: TabletDocument, source: TabletDocument): void {
+  const copy_cache = document_patch_geometry_cache(copy);
+  const source_cache = document_patch_geometry_cache(source);
+  for (const patch of copy.patches) {
+    const entry = source_cache.entry_by_patch.get(patch);
+    if (entry !== undefined) copy_cache.entry_by_patch.set(patch, { ...entry, checked_in_pass: NOT_CHECKED_IN_ANY_PASS });
+  }
+}
+const NOT_CHECKED_IN_ANY_PASS = -1;
 
 // What can look different in another pose (blink, moved shape, bone turns), whatever the pose is
 // now; everything else in the document draws the same in every pose.
@@ -1293,10 +1326,11 @@ export type DocumentChange = "anything" | "only_the_pose";
 export function begin_patch_geometry_check_pass(cache: PatchGeometryCache, tablet_document: TabletDocument, change: DocumentChange = "anything"): void {
   const trust = on_surface_trust(tablet_document);
   cache.pass++;
-  trust.version++;
+  trust.version = next_document_version++;
   if (change === "anything") {
     cache.pass_of_last_edit = cache.pass;
     trust.version_of_last_edit = trust.version;
+    shared_strokes_by_document.delete(tablet_document);
   }
   if (cache.entry_by_patch.size <= tablet_document.patches.length) return;
   const live_patches = new Set(tablet_document.patches);

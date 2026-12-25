@@ -22,7 +22,14 @@ export type DocumentAnimation = {
   tracks: AnimationTrack[];
 };
 
-export type AnimationPoseValues = { blink_weight: number; eye_yaw_turns: number; eye_pitch_turns: number; moved_shape_mix: number };
+export type AnimationPoseValues = {
+  blink_weight: number; eye_yaw_turns: number; eye_pitch_turns: number; moved_shape_mix: number;
+  head_yaw_turns: number; head_nod_turns: number; head_roll_turns: number;
+};
+
+export const POSE_VALUES_AT_REST: Readonly<AnimationPoseValues> = {
+  blink_weight: 0, eye_yaw_turns: 0, eye_pitch_turns: 0, moved_shape_mix: 0, head_yaw_turns: 0, head_nod_turns: 0, head_roll_turns: 0,
+};
 
 // The value of the last key at or before `frame`; 0 before the first key.
 function track_value_at_frame(track: AnimationTrack, frame: number): number {
@@ -39,7 +46,7 @@ function track_value_at_frame(track: AnimationTrack, frame: number): number {
 // of a 29-frame loop is frame 0). A pose value with no track is 0; of two loops with a track
 // for the same pose value the later one counts.
 export function pose_values_of_animations(animations: readonly DocumentAnimation[], seconds_playing: number): AnimationPoseValues {
-  const pose_values: AnimationPoseValues = { blink_weight: 0, eye_yaw_turns: 0, eye_pitch_turns: 0, moved_shape_mix: 0 };
+  const pose_values: AnimationPoseValues = { ...POSE_VALUES_AT_REST };
   for (const animation of animations) {
     const frame_in_loop = Math.floor(seconds_playing * animation.frames_per_second) % animation.frame_count;
     for (const track of animation.tracks) {
@@ -53,6 +60,12 @@ export function pose_values_of_animations(animations: readonly DocumentAnimation
 // where its slider put it while the loops play.
 export function animations_set_moved_shape_mix(animations: readonly DocumentAnimation[]): boolean {
   return animations.some((animation) => animation.tracks.some((track) => track.pose_value === "moved_shape_mix"));
+}
+
+// Whether a loop turns the head: while it plays the page draws the posed copy (posed_copy.ts).
+export function animations_turn_head(animations: readonly DocumentAnimation[]): boolean {
+  const head_pose_values: (keyof AnimationPoseValues)[] = ["head_yaw_turns", "head_nod_turns", "head_roll_turns"];
+  return animations.some((animation) => animation.tracks.some((track) => head_pose_values.includes(track.pose_value)));
 }
 
 // Playing: the page plays all its document's loops from the moment the document is loaded,

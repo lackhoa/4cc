@@ -6,7 +6,7 @@
 // draws only its outline: no grid, so it hides nothing.
 import { OrbitCamera, camera_basis, camera_eye } from "./camera";
 import {
-  DEFAULT_STROKE_WIDTHS, EYEBALL_BONE_ID, Sphere, TabletDocument, bone_by_id, mirrored_across_midline, sphere_is_on_bone, vertex_by_id, vertex_is_on_midline,
+  DEFAULT_STROKE_WIDTHS, Sphere, TabletDocument, bone_by_id, mirrored_across_midline, sphere_is_on_eyeball, vertex_by_id, vertex_is_on_midline,
   vertex_world_position_of_side, world_from_bone,
 } from "./document";
 import { Mat4, V3, mat4_invert, mat4_transform_direction, mat4_transform_point, v3, v3_add, v3_cross, v3_dot, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
@@ -135,7 +135,7 @@ const SOCKET_BOWL_ROWS = 12; // from the edge to the back pole
 // Whether the sphere has a socket bowl: an opaque sphere on the eyeball bone (the eyeball,
 // not the transparent cornea).
 export function sphere_has_socket_bowl(sphere: Sphere, tablet_document: TabletDocument): boolean {
-  return sphere.transparent !== true && sphere_is_on_bone(sphere, tablet_document, EYEBALL_BONE_ID);
+  return sphere.transparent !== true && sphere_is_on_eyeball(sphere, tablet_document);
 }
 
 // The grids the sphere's socket bowl is drawn as, one per side it is drawn on, in the order
@@ -267,7 +267,7 @@ export type SphereOutlineSinks = { line_sink: VertexSink; eyeball_line_sink: Ver
 export function append_sphere_outline_ribbons(
   sphere: Sphere, tablet_document: TabletDocument, camera: OrbitCamera, color: Rgb, mirrored_side_drawn: boolean, sinks: SphereOutlineSinks,
 ): void {
-  const is_on_eyeball_bone = sphere_is_on_bone(sphere, tablet_document, EYEBALL_BONE_ID);
+  const is_on_eyeball_bone = sphere_is_on_eyeball(sphere, tablet_document);
   let outline_pull = FULL_OUTLINE_PULL;
   if (sphere.transparent === true) outline_pull = NO_OUTLINE_PULL;
   for (const side of sphere_drawn_sides(sphere, tablet_document, mirrored_side_drawn)) {
