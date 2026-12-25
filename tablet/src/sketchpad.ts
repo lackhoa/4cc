@@ -497,9 +497,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
   // "picture" button (plan-head-picture-from-contours-and-chosen-lines Q1): on = draw
   // and pick only the always drawn strokes (stroke_is_always_drawn), plus the computed contours. A view
-  // state, never saved in the document. Strokes the eye looks at within their limit are
-  // drawn too (stroke_is_drawn_whole_in_picture, plan-stroke-drawn-by-camera-angle).
-  let is_picture_view = false;
+  // state, never saved in the document but with the page view settings. Strokes the eye looks
+  // at within their limit are drawn too (stroke_is_drawn_whole_in_picture,
+  // plan-stroke-drawn-by-camera-angle).
+  let is_picture_view = opening_page_view_settings.is_picture_view;
   // "mirror" button (plan-mirror-switch-and-saved-view-settings Q1-Q4): off = the edit
   // view of a document mirrored across the midline leaves out the mirrored side: the mirror
   // picture of its lines, fills, spheres and contours (not drawn, picked, hovered, labelled,
@@ -803,6 +804,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       cross_section_cuts: { ...cross_section_cuts },
       surface_drawn,
       patches_shaded,
+      is_picture_view,
       shading_level_count,
       shadow_lightness,
       low_res_look_is_on,
@@ -6235,11 +6237,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const picture_button = document.getElementById("picture_button") as HTMLButtonElement;
   // The "Paint over" button (below), optional per page, works in the picture view only.
   const paint_over_button = document.getElementById("paint_over_button") as HTMLButtonElement | null;
-  function toggle_picture_view(): void {
-    is_picture_view = !is_picture_view;
+  function refresh_picture_view_buttons(): void {
     picture_button.classList.toggle("armed", is_picture_view);
     if (paint_over_button !== null) paint_over_button.disabled = !is_picture_view;
     refresh_low_res_look();
+  }
+  function toggle_picture_view(): void {
+    is_picture_view = !is_picture_view;
+    schedule_page_view_settings_save();
+    refresh_picture_view_buttons();
     clear_selection_after_history_jump();
   }
   picture_button.addEventListener("click", toggle_picture_view);
@@ -7144,7 +7150,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
   docs_button?.addEventListener("click", toggle_docs_panel);
 
-  resize_canvas_to_display();
+  refresh_picture_view_buttons(); // sizes the canvas too
   // Asked for beside the document; null when the page has no saved view.
   let saved_view_state_entry_request: Promise<ViewStateEntry | null> = Promise.resolve(null);
   if (setup.view_state !== undefined) saved_view_state_entry_request = fetch_view_state_entry(setup.view_state.page_name, setup.view_state.user_name);

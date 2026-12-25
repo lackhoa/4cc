@@ -30,6 +30,7 @@ export type PageViewSettings = {
   cross_section_cuts: CrossSectionCuts; // the "cut" panel's six sliders
   surface_drawn: boolean; // the "surf" button
   patches_shaded: boolean; // the "shade" button
+  is_picture_view: boolean; // the "picture" button; on a drawing page the saved view (view_state.ts) wins over it
   shading_level_count: number; // the "levels" box: the picture view's number of shading levels
   shadow_lightness: number; // the "shadow" slider: the darkest level, 0 = brush color .. 1 = background color
   low_res_look_is_on: boolean; // the "low-res" button: the picture view with few pixels and full shadows
@@ -80,6 +81,7 @@ export function default_page_view_settings(first_opening: PageViewSettingsFirstO
     cross_section_cuts: no_cuts(),
     surface_drawn: true,
     patches_shaded: first_opening.patches_shaded_at_start,
+    is_picture_view: false,
     shading_level_count: SHADING_LEVEL_COUNT_DEFAULT,
     shadow_lightness: 0,
     low_res_look_is_on: true,
@@ -122,7 +124,7 @@ export function page_view_settings_over_defaults(name: string, saved: unknown, d
   }
   const fields = saved as Record<string, unknown>;
   const ignored_field_names: string[] = [];
-  function take_boolean(field_name: "mirrored_side_is_shown" | "reference_visible" | "eyeball_visible" | "cross_section_is_on" | "surface_drawn" | "patches_shaded" | "low_res_look_is_on" | "layer_panel_is_folded"): void {
+  function take_boolean(field_name: "mirrored_side_is_shown" | "reference_visible" | "eyeball_visible" | "cross_section_is_on" | "surface_drawn" | "patches_shaded" | "is_picture_view" | "low_res_look_is_on" | "layer_panel_is_folded"): void {
     const value = fields[field_name];
     if (value === undefined) return;
     if (typeof value === "boolean") settings[field_name] = value;
@@ -152,6 +154,7 @@ export function page_view_settings_over_defaults(name: string, saved: unknown, d
   take_boolean("eyeball_visible");
   take_boolean("surface_drawn");
   take_boolean("patches_shaded");
+  take_boolean("is_picture_view");
   take_boolean("low_res_look_is_on");
   take_boolean("layer_panel_is_folded");
   if (fields.reference_angle !== undefined) {
