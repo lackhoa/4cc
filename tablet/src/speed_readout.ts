@@ -6,6 +6,11 @@
 // frames: how much longer it takes than the fastest it ever took in this browser is how much
 // slower the CPU is now. A frame's time divided by that is what the frame costs on a CPU at
 // its best: like a cycle count, it goes up only when the drawing is more work.
+//
+// While frames answer the hand (turning, dragging, hovering), every frame is felt, also the
+// dearer ones that show a new pose of a playing loop: they all count, against the recommended
+// value. With the hand still, the poses alone come a few times a second and a slow one is not
+// felt, so their cost is shown without a verdict: "animation 50 ms = 46 drawing × 1.1 CPU".
 // NOTE: neither number sees the graphics card.
 // NOTE: the probe reads scattered memory and runs right after a frame, because that slows down
 // as much as a frame does when other programs are busy. Plain arithmetic hardly slows down then,
@@ -23,17 +28,24 @@ const PROBE_INTERVAL_MS = 100;
 const PROBE_WARM_UP_COUNT = 5; // the first runs are slow whatever the CPU does: not compiled yet
 const KEPT_PROBE_COUNT = 20;
 const KEPT_FRAME_COUNT = 20;
+const LOWEST_SHOWN_FRAME_COUNT = 8; // fewer say too little
+const FOLLOWING_PAUSE_MS = 1500; // after this long without a following frame, the hand is still
 const REFRESH_INTERVAL_MS = 500;
 const FASTEST_PROBE_STORAGE_KEY = "autodraw_tablet_fastest_speed_probe_ms";
 
 type SpeedVerdict = "good" | "poor" | "bad"; // the CSS classes
 
+export type FrameKind = "following" | "pose";
+
 export type SpeedReadout = {
   element: HTMLElement;
+  frame_kind_text: HTMLElement;
   frame_text: HTMLElement;
   drawing_text: HTMLElement;
   cpu_text: HTMLElement;
-  recent_frame_ms: number[];
+  recent_felt_frame_ms: number[];
+  recent_pose_frame_ms: number[];
+  last_following_frame_at_ms: number;
   recent_probe_ms: number[];
   warm_up_probes_left: number;
   fastest_probe_ms: number; // the lowest mean of KEPT_PROBE_COUNT probes; Infinity = none yet
@@ -96,19 +108,24 @@ export function create_speed_readout(next_element: HTMLElement): SpeedReadout {
     "Time to draw one frame = what the drawing costs × how slow the CPU is now.\n\n" +
     `Drawing: ms per frame on a CPU at its best / the recommended most. Green up to ${RECOMMENDED_DRAWING_MS} (30 frames a second), red above ${BAD_DRAWING_MS}. Red = the drawing or the code is too much work.\n\n` +
     `CPU: 1.0 = as fast as this browser has ever seen it, 2.0 = half as fast. Green up to ${BUSY_CPU_SLOWDOWN}, red above ${BAD_CPU_SLOWDOWN}. Red = other programs are busy, or the laptop has slowed down (hot, or on battery). The drawing number then reads too high: judge the drawing when the CPU is green.\n\n` +
+    "This is while the picture follows your hand, animation frames included. With the hand still and an animation playing, it shows \"animation\": the cost of a frame with a new pose. That one is higher and has no color, because it comes only a few times a second and nothing waits for it.\n\n" +
     "Both green but it still lags: the graphics card, which this does not see.";
+  const frame_kind_text = document.createElement("span");
   const frame_text = document.createElement("span");
   const drawing_text = document.createElement("span");
   const cpu_text = document.createElement("span");
-  element.append(frame_text, " = ", drawing_text, " × ", cpu_text);
+  element.append(frame_kind_text, frame_text, " = ", drawing_text, " × ", cpu_text);
   element.hidden = true;
   next_element.before(element);
   return {
     element,
+    frame_kind_text,
     frame_text,
     drawing_text,
     cpu_text,
-    recent_frame_ms: [],
+    recent_felt_frame_ms: [],
+    recent_pose_frame_ms: [],
+    last_following_frame_at_ms: -Infinity,
     recent_probe_ms: [],
     warm_up_probes_left: PROBE_WARM_UP_COUNT,
     fastest_probe_ms: load_fastest_probe_ms(),
@@ -120,9 +137,14 @@ export function create_speed_readout(next_element: HTMLElement): SpeedReadout {
 }
 
 // Called after every frame with the time it took.
-export function add_frame_to_speed_readout(readout: SpeedReadout, frame_ms: number): void {
-  push_keeping_newest(readout.recent_frame_ms, frame_ms, KEPT_FRAME_COUNT);
+export function add_frame_to_speed_readout(readout: SpeedReadout, frame_kind: FrameKind, frame_ms: number): void {
   const now_ms = performance.now();
+  const following_has_paused = now_ms - readout.last_following_frame_at_ms > FOLLOWING_PAUSE_MS;
+  if (following_has_paused) readout.recent_felt_frame_ms = [];
+  if (frame_kind === "following") readout.last_following_frame_at_ms = now_ms;
+  if (frame_kind === "pose") push_keeping_newest(readout.recent_pose_frame_ms, frame_ms, KEPT_FRAME_COUNT);
+  const is_felt = frame_kind === "following" || !following_has_paused;
+  if (is_felt) push_keeping_newest(readout.recent_felt_frame_ms, frame_ms, KEPT_FRAME_COUNT);
   if (now_ms - readout.last_probe_at_ms >= PROBE_INTERVAL_MS) {
     readout.last_probe_at_ms = now_ms;
     add_speed_probe(readout);
@@ -147,13 +169,28 @@ function add_speed_probe(readout: SpeedReadout): void {
   localStorage.setItem(FASTEST_PROBE_STORAGE_KEY, String(recent_mean_ms));
 }
 
+// Leaves the text as it is when neither kind has enough frames.
 function refresh_speed_readout(readout: SpeedReadout): void {
-  const frame_ms = mean(readout.recent_frame_ms);
+  if (readout.recent_felt_frame_ms.length >= LOWEST_SHOWN_FRAME_COUNT) {
+    show_speed(readout, "following", mean(readout.recent_felt_frame_ms));
+  } else if (readout.recent_pose_frame_ms.length >= LOWEST_SHOWN_FRAME_COUNT) {
+    show_speed(readout, "pose", mean(readout.recent_pose_frame_ms));
+  }
+}
+
+function show_speed(readout: SpeedReadout, frame_kind: FrameKind, frame_ms: number): void {
   const cpu_slowdown = mean(readout.recent_probe_ms) / readout.fastest_probe_ms;
   const drawing_ms = frame_ms / cpu_slowdown;
   readout.frame_text.textContent = `${frame_ms.toFixed(0)} ms`;
-  readout.drawing_text.textContent = `${drawing_ms.toFixed(0)}/${RECOMMENDED_DRAWING_MS} drawing`;
-  readout.drawing_text.className = verdict_of(drawing_ms, RECOMMENDED_DRAWING_MS, BAD_DRAWING_MS);
+  if (frame_kind === "following") {
+    readout.frame_kind_text.textContent = "";
+    readout.drawing_text.textContent = `${drawing_ms.toFixed(0)}/${RECOMMENDED_DRAWING_MS} drawing`;
+    readout.drawing_text.className = verdict_of(drawing_ms, RECOMMENDED_DRAWING_MS, BAD_DRAWING_MS);
+  } else {
+    readout.frame_kind_text.textContent = "animation ";
+    readout.drawing_text.textContent = `${drawing_ms.toFixed(0)} drawing`;
+    readout.drawing_text.className = "";
+  }
   readout.cpu_text.textContent = `${cpu_slowdown.toFixed(1)} CPU`;
   readout.cpu_text.className = verdict_of(cpu_slowdown, BUSY_CPU_SLOWDOWN, BAD_CPU_SLOWDOWN);
   readout.element.hidden = false;

@@ -29,7 +29,7 @@ import { merge_adjacent_strokes, stroke_merge_refusal_reason } from "./stroke_me
 import { lines_between_patches, merge_patches_across_lines, merge_patches_refusal_reason, merge_two_patches_refusal_reason } from "./patch_merge";
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
-import { PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_document_version } from "./patch";
+import { DocumentChange, PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
@@ -712,7 +712,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // document version, so a camera move does not make it.
   let imported_meshes_checked_in_version: number | null = null;
   function reload_reference_meshes_when_imported_meshes_change(): void {
-    const version = trusted_document_version(tablet_document);
+    const version = trusted_version_of_last_edit(tablet_document);
     if (version !== null && version === imported_meshes_checked_in_version) return;
     imported_meshes_checked_in_version = version;
     const imported_meshes_of_document = imported_meshes_key_of_document();
@@ -1318,12 +1318,22 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // tap on one of its rows would land on a row already replaced.
   function request_pose_render(): void {
     timed("request.midline", () => enforce_midline(tablet_document));
-    timed("request.pins", () => update_pinned_vertex_positions(tablet_document));
-    begin_patch_geometry_check_pass(patch_geometry_cache, tablet_document);
+    // NOTE: with the pose at rest the pin pass writes the document: vertices pinned on an edited
+    // line may settle only now. That is an edit to the caches, and so is the next pass, whose
+    // midline pass may still straighten what the pins moved.
+    const pins_moved_vertices = timed("request.pins", () => update_pinned_vertex_positions(tablet_document));
+    let change: DocumentChange = "only_the_pose";
+    if (pins_moved_vertices || pins_moved_vertices_in_last_pose) change = "anything";
+    pins_moved_vertices_in_last_pose = pins_moved_vertices;
+    begin_patch_geometry_check_pass(patch_geometry_cache, tablet_document, change);
     next_frame_is_camera_only = false;
+    next_frame_has_new_pose = true;
     reference_angle_is_stale = true;
     request_frame();
   }
+  let pins_moved_vertices_in_last_pose = false;
+  // Whether the playing loop moved the pose since the last frame (for the speed readout).
+  let next_frame_has_new_pose = false;
   // TOUR pen-stroke-to-ribbon/render-request-to-frame
   function request_frame(): void {
     if (frame_requested) return;
@@ -1343,13 +1353,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // the last request are trusted (patch.ts set_on_surface_samples_trusted).
   function render_now(): void {
     const started_ms = performance.now();
+    const frame_kind = next_frame_has_new_pose ? "pose" : "following";
+    next_frame_has_new_pose = false;
     set_on_surface_samples_trusted(tablet_document, true);
     try {
       render_frame_now();
     } finally {
       set_on_surface_samples_trusted(tablet_document, false);
     }
-    if (speed_readout !== null) add_frame_to_speed_readout(speed_readout, performance.now() - started_ms);
+    if (speed_readout !== null) add_frame_to_speed_readout(speed_readout, frame_kind, performance.now() - started_ms);
   }
   function render_frame_now(): void {
     const frame_started_ms = performance.now();
@@ -2198,7 +2210,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // read once per document version while a frame is drawn: a pinned end reads its host's, and
   // a camera move changes none of them. Callers only read the arrays.
   function frame_stroke_profiles(stroke: Stroke): FrameStrokeProfiles {
-    const version = trusted_document_version(tablet_document);
+    const version = trusted_version_of_strokes(tablet_document, [stroke]);
     const kept = frame_stroke_profiles_by_stroke.get(stroke);
     if (kept !== undefined && version !== null && kept.version === version) return kept;
     const profiles = { version, widths: stroke_width_profile(tablet_document, stroke), fades: stroke_fade_profile_or_null(tablet_document, stroke) };

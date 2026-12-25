@@ -673,6 +673,25 @@ function bone_turns_of_side(tablet_document: TabletDocument, is_mirrored_side: b
   return bone_turns.on_stored_side;
 }
 
+// Whether the page turns this bone, or one it hangs from (at rest now or not).
+export function bone_is_turned_by_page(tablet_document: TabletDocument, bone_id: BoneId): boolean {
+  const { on_stored_side } = bone_turns_by_document.get(tablet_document) ?? NO_BONE_TURNS;
+  if (on_stored_side.length === 0) return false;
+  let at: BoneId = bone_id;
+  while (true) {
+    if (on_stored_side.some((turn) => turn.bone_id === at)) return true;
+    const bone = tablet_document.bones.find((candidate) => candidate.id === at);
+    if (bone === undefined || bone.parent_id === "") return false;
+    at = bone.parent_id;
+  }
+}
+
+// The pose the document is drawn in, as text: the same text for the same pose.
+export function pose_key(tablet_document: TabletDocument): string {
+  const { on_stored_side } = bone_turns_by_document.get(tablet_document) ?? NO_BONE_TURNS;
+  return JSON.stringify([blink_weight_of(tablet_document), moved_shape_mix_of(tablet_document), on_stored_side]);
+}
+
 // The blink a page set on its document (plan-native-head-blink.md), kept beside the
 // document like the bone turns, for the same reason: save, autosave, the crash buffer and
 // the history snapshots never see it, and the file always holds the eye open.

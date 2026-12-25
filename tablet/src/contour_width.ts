@@ -21,7 +21,7 @@
 import { OrbitCamera } from "./camera";
 import { GridEdgePlace, PlacedContourChain, corner_index } from "./contour";
 import { Stroke, StrokeWidths, TabletDocument, stroke_fade_profile, stroke_width_at, stroke_width_profile } from "./document";
-import { PatchFill, Side, SurfaceGrid, side_piece_at, trusted_document_version } from "./patch";
+import { PatchFill, Side, SurfaceGrid, side_piece_at, trusted_version_of_strokes } from "./patch";
 import { append_chain_ribbon_with_knot_values, length_fraction_at, prepare_card_chain_ribbon, stroke_length_fractions } from "./ribbon";
 import { OutlineCardRibbons, add_outline_card_ribbon } from "./card_stroke_ribbons";
 import { Rgb, VertexSink } from "./vertex_sink";
@@ -46,7 +46,7 @@ export type ContourWidthBlend = {
   profiles_by_stroke: Map<Stroke, StrokeProfiles>;
   key_strokes: Stroke[];
   profile_key: Float64Array;
-  // The trusted_document_version profile_key was last compared in (null = not in a frame).
+  // The trusted_version_of_strokes (of key_strokes) profile_key was last compared in (null = not in a frame).
   checked_in_version: number | null;
 };
 
@@ -64,14 +64,16 @@ export function cached_contour_width_blend(
   cache: ContourWidthBlendCache, fill: PatchFill, grid: SurfaceGrid, tablet_document: TabletDocument,
 ): ContourWidthBlend {
   const cached = cache.get(fill);
-  const version = trusted_document_version(tablet_document);
-  if (cached !== undefined && version !== null && cached.checked_in_version === version) return cached;
-  if (cached !== undefined && profile_key_matches(cached, tablet_document)) {
-    cached.checked_in_version = version;
-    return cached;
+  if (cached !== undefined) {
+    const version = trusted_version_of_strokes(tablet_document, cached.key_strokes);
+    if (version !== null && cached.checked_in_version === version) return cached;
+    if (profile_key_matches(cached, tablet_document)) {
+      cached.checked_in_version = version;
+      return cached;
+    }
   }
   const blend = contour_width_blend_of(fill, grid, tablet_document);
-  blend.checked_in_version = version;
+  blend.checked_in_version = trusted_version_of_strokes(tablet_document, blend.key_strokes);
   cache.set(fill, blend);
   return blend;
 }

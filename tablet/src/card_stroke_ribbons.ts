@@ -9,7 +9,7 @@
 import { BorderUse, border_uses_match, fill_card_cut_slots } from "./boundary_contour";
 import { Stroke, StrokeId, StrokeWidths, TabletDocument } from "./document";
 import { V3 } from "./math";
-import { trusted_document_version } from "./patch";
+import { trusted_version_of_strokes } from "./patch";
 import { CARD_RIBBON_FLOATS_PER_VERTEX, LineRenderer, VertexRange, set_card_ribbon_indices, set_card_ribbon_vertices } from "./render";
 import {
   CardCutSlots, CardRibbonShape, OutlinePullBorder, RibbonTint, card_ribbon_index_count, card_ribbon_shape, card_ribbon_vertex_count,
@@ -23,7 +23,7 @@ type CardRibbonSide = {
   shape_kind: "cubic" | "sampled";
   points: Float64Array;
   samples: V3[] | null;
-  // The trusted_document_version the line was last compared in (null = not in a frame).
+  // The trusted_version_of_strokes the line was last compared in (null = not in a frame).
   shape_checked_in_version: number | null;
   widths: Float64Array;
   borders: OutlinePullBorder[];
@@ -142,7 +142,7 @@ export function add_card_ribbon(
     side = new_side();
     sides.set(stroke.id, side);
   }
-  const version = trusted_document_version(tablet_document);
+  const version = trusted_version_of_strokes(tablet_document, [stroke]);
   // The line's points come from its vertices and their bones: worked out once per document
   // version, and again only where the side has to be written.
   let shape: CardRibbonShape | null = null;

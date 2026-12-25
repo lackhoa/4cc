@@ -16,7 +16,7 @@
 
 import { OrbitCamera, camera_basis, camera_eye, camera_screen_projector } from "./camera";
 import { CrossSection, is_cut_away } from "./cross_section";
-import { Layer, Patch, PatchId, SmoothKnot, StartLine, Stroke, StrokeControlPoints, StrokeId, TabletDocument, VertexId, bezier_point, bezier_tangent, pose_moves_strokes, enforce_midline, enforce_smooth_knot, fallback_perpendicular, forget_blinked_vertex_positions, mirrored_across_midline, move_vertex, move_vertex_continuing_lines, patch_has_mirrored_picture, patch_layer, pins_on_stroke, set_blinked_vertex_world_position, set_stroke_single_handle_point, set_stroke_world_handle_offsets, smooth_knots_at_vertex, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, surface_pin_by_vertex, unpin_vertices, vertex_by_id, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
+import { Layer, Patch, PatchId, SmoothKnot, StartLine, Stroke, StrokeControlPoints, StrokeId, TabletDocument, VertexId, bezier_point, bezier_tangent, bone_is_turned_by_page, pose_key, pose_moves_strokes, enforce_midline, enforce_smooth_knot, fallback_perpendicular, forget_blinked_vertex_positions, mirrored_across_midline, move_vertex, move_vertex_continuing_lines, patch_has_mirrored_picture, patch_layer, pins_on_stroke, set_blinked_vertex_world_position, set_stroke_single_handle_point, set_stroke_world_handle_offsets, smooth_knots_at_vertex, stroke_by_id, stroke_control_points, stroke_drawn_control_points_of_side, surface_pin_by_vertex, unpin_vertices, vertex_by_id, vertex_is_on_midline, vertex_is_pinned, vertex_position } from "./document";
 import { V2, V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
 import { ray_triangle_distance } from "./reference_skull_view";
 import { SURFACE_AMBIENT } from "./render";
@@ -965,7 +965,9 @@ export const ON_SURFACE_STROKE_SAMPLES = 24;
 // change). Per document: ids repeat across documents.
 // `checked_in_version`: the document's OnSurfaceTrust version the signature was last
 // checked in (null = not while trusted).
-type OnSurfaceCacheEntry = { signature: string; samples: V3[]; checked_in_version: number | null };
+// `samples_by_pose`: the samples of each pose (pose_key) the loops have shown since the edit of
+// version `poses_after_edit`: a loop comes back to the same few poses, and projecting is slow.
+type OnSurfaceCacheEntry = { signature: string; samples: V3[]; checked_in_version: number | null; samples_by_pose: Map<string, V3[]>; poses_after_edit: number };
 const on_surface_cache = new WeakMap<TabletDocument, Map<StrokeId, OnSurfaceCacheEntry>>();
 
 // Building the signature walks every patch of the layer (~1.3 ms on character-1, 12 calls a
@@ -974,13 +976,15 @@ const on_surface_cache = new WeakMap<TabletDocument, Map<StrokeId, OnSurfaceCach
 // goes up with every patch geometry check pass (begin_patch_geometry_check_pass), which a
 // full or pose request runs after its pin pass, as the patch geometry cache trusts it.
 // Anything read outside a frame (picks, edits, the pin pass) still builds the signature.
-type OnSurfaceTrust = { version: number; is_trusted: boolean };
+// `version_of_last_edit`: the version of the last pass that may have followed an edit. The passes
+// since then only followed a new pose of the playing loops (DocumentChange).
+type OnSurfaceTrust = { version: number; version_of_last_edit: number; is_trusted: boolean };
 const on_surface_trust_by_document = new WeakMap<TabletDocument, OnSurfaceTrust>();
 
 function on_surface_trust(tablet_document: TabletDocument): OnSurfaceTrust {
   let trust = on_surface_trust_by_document.get(tablet_document);
   if (trust === undefined) {
-    trust = { version: 0, is_trusted: false };
+    trust = { version: 0, version_of_last_edit: 0, is_trusted: false };
     on_surface_trust_by_document.set(tablet_document, trust);
   }
   return trust;
@@ -991,13 +995,75 @@ export function set_on_surface_samples_trusted(tablet_document: TabletDocument, 
   on_surface_trust(tablet_document).is_trusted = is_trusted;
 }
 
-// The document's version while a frame is drawn, null outside one. For the other caches of
-// what a frame reads from the document (line shapes, widths, fades): an entry checked in this
-// version needs no check again, so a camera move costs them nothing.
-export function trusted_document_version(tablet_document: TabletDocument): number | null {
+// The document's version while a frame is drawn, null outside one, for what does not depend on
+// the pose. For the other caches of what a frame reads from the document: an entry checked in
+// this version needs no check again, so a camera move costs them nothing.
+export function trusted_version_of_last_edit(tablet_document: TabletDocument): number | null {
   const trust = on_surface_trust(tablet_document);
   if (!trust.is_trusted) return null;
-  return trust.version;
+  return trust.version_of_last_edit;
+}
+
+// The same for what is read from these strokes alone (their points, widths and fades): a new pose changes only the strokes that follow it, so the others keep the version of
+// the last edit and are not checked again while the loops play.
+export function trusted_version_of_strokes(tablet_document: TabletDocument, strokes: readonly Stroke[]): number | null {
+  const trust = on_surface_trust(tablet_document);
+  if (!trust.is_trusted) return null;
+  if (trust.version === trust.version_of_last_edit) return trust.version;
+  const followers = pose_followers(tablet_document);
+  if (strokes.some((stroke) => followers.strokes.has(stroke.id))) return trust.version;
+  return trust.version_of_last_edit;
+}
+
+// What can look different in another pose (blink, moved shape, bone turns), whatever the pose is
+// now; everything else in the document draws the same in every pose.
+type PoseFollowers = { version_of_edit: number; strokes: Set<StrokeId>; patches: Set<Patch> };
+const pose_followers_by_document = new WeakMap<TabletDocument, PoseFollowers>();
+
+// Worked out once per edit, by the first new pose after it.
+function pose_followers(tablet_document: TabletDocument): PoseFollowers {
+  const version_of_edit = on_surface_trust(tablet_document).version_of_last_edit;
+  const kept = pose_followers_by_document.get(tablet_document);
+  if (kept !== undefined && kept.version_of_edit === version_of_edit) return kept;
+  const followers = find_pose_followers(tablet_document, version_of_edit);
+  pose_followers_by_document.set(tablet_document, followers);
+  return followers;
+}
+
+function find_pose_followers(tablet_document: TabletDocument, version_of_edit: number): PoseFollowers {
+  const vertices = new Set<VertexId>();
+  const strokes = new Set<StrokeId>();
+  const patches = new Set<Patch>();
+  const layers = new Set<Layer>(); // of the patches found: an on-surface line lies on any of them
+  // What moves by itself.
+  for (const vertex of tablet_document.vertices) {
+    if (vertex.moved_shape_offset !== undefined || bone_is_turned_by_page(tablet_document, vertex.bone_id)) vertices.add(vertex.id);
+  }
+  for (const stroke of tablet_document.strokes) {
+    if (stroke.moved_shape_handle_offsets !== undefined || stroke.closes_onto_stroke !== undefined) strokes.add(stroke.id);
+  }
+  // What is carried along: lines on those vertices, patches with those lines, vertices pinned on
+  // either, and so on until nothing is added.
+  let found_count = -1;
+  while (found_count !== vertices.size + strokes.size + patches.size) {
+    found_count = vertices.size + strokes.size + patches.size;
+    for (const stroke of tablet_document.strokes) {
+      const has_moving_end = vertices.has(stroke.p0_vertex) || vertices.has(stroke.p3_vertex);
+      const lies_on_moving_surface = stroke.on_surface === true && layers.has(stroke.layer);
+      if (has_moving_end || lies_on_moving_surface) strokes.add(stroke.id);
+    }
+    for (const patch of tablet_document.patches) {
+      if (!patch.strokes.some((id) => strokes.has(id))) continue;
+      patches.add(patch);
+      layers.add(patch_layer(patch, tablet_document));
+    }
+    for (const pin of tablet_document.vertex_pins) if (strokes.has(pin.host_stroke)) vertices.add(pin.vertex);
+    for (const pin of tablet_document.vertex_surface_pins) {
+      const host = patch_by_id(tablet_document, pin.patch);
+      if (host !== null && patches.has(host)) vertices.add(pin.vertex);
+    }
+  }
+  return { version_of_edit, strokes, patches };
 }
 
 // The geometry the projection depends on: the stroke's control points, and the
@@ -1032,18 +1098,37 @@ export function on_surface_stroke_samples(stroke: Stroke, tablet_document: Table
   }
   const trust = on_surface_trust(tablet_document);
   const cached = cache.get(stroke.id);
-  if (trust.is_trusted && cached !== undefined && cached.checked_in_version === trust.version) return cached.samples;
-  const checked_in_version = trust.is_trusted ? trust.version : null;
+  const checked_in_version = trusted_version_of_strokes(tablet_document, [stroke]);
+  if (checked_in_version !== null && cached !== undefined && cached.checked_in_version === checked_in_version) return cached.samples;
+  // The loops play: this pose may have been shown before.
+  const only_the_pose_changed = trust.is_trusted && trust.version !== trust.version_of_last_edit;
+  if (only_the_pose_changed && cached !== undefined) {
+    if (cached.poses_after_edit !== trust.version_of_last_edit) {
+      cached.samples_by_pose.clear();
+      cached.poses_after_edit = trust.version_of_last_edit;
+    }
+    const samples_of_pose = cached.samples_by_pose.get(pose_key(tablet_document));
+    if (samples_of_pose !== undefined) {
+      cached.samples = samples_of_pose;
+      cached.signature = ""; // not worked out for this pose: a reader outside a frame does it
+      cached.checked_in_version = checked_in_version;
+      return cached.samples;
+    }
+  }
   const signature = on_surface_signature(stroke, tablet_document);
   if (cached !== undefined && cached.signature === signature) {
     cached.checked_in_version = checked_in_version;
+    if (only_the_pose_changed) cached.samples_by_pose.set(pose_key(tablet_document), cached.samples);
     return cached.samples;
   }
   const points = stroke_control_points(stroke, tablet_document);
   const along: V3[] = [];
   for (let i = 0; i <= ON_SURFACE_STROKE_SAMPLES; i++) along.push(bezier_point(points, i / ON_SURFACE_STROKE_SAMPLES));
   const samples = project_onto_surface(tablet_document, along, stroke.layer, stroke.id);
-  cache.set(stroke.id, { signature, samples, checked_in_version });
+  const samples_by_pose = cached?.samples_by_pose ?? new Map<string, V3[]>();
+  if (only_the_pose_changed) samples_by_pose.set(pose_key(tablet_document), samples);
+  const poses_after_edit = cached?.poses_after_edit ?? trust.version_of_last_edit;
+  cache.set(stroke.id, { signature, samples, checked_in_version, samples_by_pose, poses_after_edit });
   return samples;
 }
 
@@ -1183,10 +1268,11 @@ type PatchGeometryCacheEntry = { inputs: PatchGeometryInputs; geometry: PatchGeo
 // alone stay in the pass. checked_patch_geometry compares on every call, for code that
 // runs while the document changes (the pin pass). Keyed by the patch object, so a patch
 // added or deleted is never matched to another one's geometry.
-export type PatchGeometryCache = { entry_by_patch: Map<Patch, PatchGeometryCacheEntry>; pass: number };
+// `pass_of_last_edit`: as OnSurfaceTrust version_of_last_edit.
+export type PatchGeometryCache = { entry_by_patch: Map<Patch, PatchGeometryCacheEntry>; pass: number; pass_of_last_edit: number };
 
 export function create_patch_geometry_cache(): PatchGeometryCache {
-  return { entry_by_patch: new Map(), pass: 0 };
+  return { entry_by_patch: new Map(), pass: 0, pass_of_last_edit: 0 };
 }
 
 // Forget every patch: all are built again on next use.
@@ -1194,11 +1280,21 @@ export function invalidate_patch_geometry_cache(cache: PatchGeometryCache): void
   cache.entry_by_patch.clear();
 }
 
-// The next lookup of each patch compares its inputs with the document again. Entries of
+// What may have changed since the last check pass: anything, or only the pose the playing loops
+// show (the document itself is the same, as is everything that does not follow the pose).
+export type DocumentChange = "anything" | "only_the_pose";
+
+// The next lookup of each patch compares its inputs with the document again (after a new pose,
+// of each patch that follows the pose). Entries of
 // patches no longer in the document are dropped here (the map would otherwise keep them).
-export function begin_patch_geometry_check_pass(cache: PatchGeometryCache, tablet_document: TabletDocument): void {
+export function begin_patch_geometry_check_pass(cache: PatchGeometryCache, tablet_document: TabletDocument, change: DocumentChange = "anything"): void {
+  const trust = on_surface_trust(tablet_document);
   cache.pass++;
-  on_surface_trust(tablet_document).version++;
+  trust.version++;
+  if (change === "anything") {
+    cache.pass_of_last_edit = cache.pass;
+    trust.version_of_last_edit = trust.version;
+  }
   if (cache.entry_by_patch.size <= tablet_document.patches.length) return;
   const live_patches = new Set(tablet_document.patches);
   for (const patch of [...cache.entry_by_patch.keys()]) if (!live_patches.has(patch)) cache.entry_by_patch.delete(patch);
@@ -1208,6 +1304,8 @@ export function begin_patch_geometry_check_pass(cache: PatchGeometryCache, table
 export function cached_patch_geometry(cache: PatchGeometryCache, patch: Patch, tablet_document: TabletDocument): PatchGeometry | null {
   const entry = cache.entry_by_patch.get(patch);
   if (entry !== undefined && entry.checked_in_pass === cache.pass) return entry.geometry;
+  const is_checked_since_last_edit = entry !== undefined && entry.checked_in_pass >= cache.pass_of_last_edit;
+  if (is_checked_since_last_edit && !pose_followers(tablet_document).patches.has(patch)) return entry.geometry;
   return checked_patch_geometry(cache, patch, tablet_document);
 }
 
