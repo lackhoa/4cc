@@ -22,7 +22,7 @@ import { ThinPlateWarp, point_turned_about_joint, thin_plate_warp_point, thin_pl
 import { is_arm_bone_name, is_leg_bone_name, limb_part_of_bone_name } from "../src/limb_bone_names";
 import { LimbPartTurn } from "../src/limb_turns";
 import { V3, v3_add, v3_dot, v3_length, v3_scale, v3_sub } from "../src/math";
-import { patch_surface_grid } from "../src/patch";
+import { patch_surface_grid, update_pinned_vertex_positions } from "../src/patch";
 import { apply_document_state, serialize_document_state } from "../src/persistence";
 import { frankfurt_coordinates, frankfurt_frame_from_landmarks, parse_landmarks_file, parse_obj_mesh_raw } from "../src/reference";
 import { WORLD_PER_MM } from "../src/reference_skull_view";
@@ -221,12 +221,31 @@ console.log(`added to her head: ${added_strokes.length} lines, ${added_line_ends
 check("every body line is in the joined document", added_strokes.length === man_body_line_count);
 check("every added point without a line has a name", added_points_without_line.every((vertex) => vertex.name !== undefined));
 
+// Her head as the app shows it: opening a document puts every pinned point on its line or patch.
+// The file can hold older places, from before a change to how a patch's surface is computed.
+const PIN_SETTLE_PASSES_AT_MOST = 20;
+function document_with_settled_pins(tablet_document: TabletDocument): TabletDocument {
+  const settled_document = structuredClone(tablet_document);
+  for (let pass = 0; pass < PIN_SETTLE_PASSES_AT_MOST; pass++) {
+    const pins_moved_vertices = update_pinned_vertex_positions(settled_document);
+    if (!pins_moved_vertices) return settled_document;
+  }
+  throw new Error(`the pinned points did not settle in ${PIN_SETTLE_PASSES_AT_MOST} passes`);
+}
+const settled_head_document = document_with_settled_pins(head_document);
+const pin_distances = head_document.vertices.map((vertex) => {
+  const settled_position = vertex_world_position(settled_head_document, vertex_by_id(settled_head_document, vertex.id));
+  return v3_length(v3_sub(settled_position, vertex_world_position(head_document, vertex)));
+});
+const moved_pin_count = pin_distances.filter((distance) => distance > 0).length;
+console.log(`pinned points of her head the file holds off their line or patch: ${moved_pin_count}, farthest ${mm(Math.max(...pin_distances))} mm`);
+
 for (const [label, joined] of [["", character_document], [" after save and load", loaded_character_document]] as const) {
   const changed: string[] = [];
   for (const key of ["vertices", "strokes", "patches", "vertex_pins", "vertex_surface_pins", "smooth_knots", "spheres", "bones", "animations"] as const) {
     // The head's pieces come first, in their own order; the body's are added after them.
-    const joined_head_pieces = joined[key].slice(0, head_document[key].length);
-    if (!isDeepStrictEqual(joined_head_pieces, head_document[key])) changed.push(key);
+    const joined_head_pieces = joined[key].slice(0, settled_head_document[key].length);
+    if (!isDeepStrictEqual(joined_head_pieces, settled_head_document[key])) changed.push(key);
   }
   check(`her head is unchanged in the joined document${label}`, changed.length === 0, changed.join(", "));
 }
