@@ -484,9 +484,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // "low-res" button: on = the picture view is drawn on LOW_RES_LOOK_PIXEL_ROWS rows of pixels,
   // which the browser enlarges to the window, and its shadows are the full brush color. The
   // edit view and the "shadow" slider's own value stay as they are. Saved with the page view settings.
+  // It is on by default, so a page without the button never shows it: there it could not be turned off.
   let low_res_look_is_on = opening_page_view_settings.low_res_look_is_on;
+  const low_res_button = document.getElementById("low_res_button") as HTMLButtonElement | null;
   function low_res_look_is_shown(): boolean {
-    return low_res_look_is_on && is_picture_view;
+    return low_res_look_is_on && is_picture_view && low_res_button !== null;
   }
   function darkest_shading_level_color(): Rgb {
     let t = shadow_lightness;
@@ -6324,7 +6326,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
 
   // The low-res look on/off: the "low-res" button, optional per page; only in the picture view.
   // While it is shown the shadows are full, so the "shadow" slider rests.
-  const low_res_button = document.getElementById("low_res_button") as HTMLButtonElement | null;
   function refresh_low_res_look(): void {
     if (low_res_button !== null) {
       low_res_button.disabled = !is_picture_view;

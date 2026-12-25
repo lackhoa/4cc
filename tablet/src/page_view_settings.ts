@@ -82,7 +82,7 @@ export function default_page_view_settings(first_opening: PageViewSettingsFirstO
     patches_shaded: first_opening.patches_shaded_at_start,
     shading_level_count: SHADING_LEVEL_COUNT_DEFAULT,
     shadow_lightness: 0,
-    low_res_look_is_on: false,
+    low_res_look_is_on: true,
     layer_panel_is_folded: false,
     reference_angle: default_reference_angle_settings(),
   };
