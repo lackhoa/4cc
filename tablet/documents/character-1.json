@@ -41216,6 +41216,160 @@
       ]
      }
     ]
+   },
+   {
+    "name": "look_left_right",
+    "frames_per_second": 12,
+    "frame_count": 38,
+    "tracks": [
+     {
+      "pose_value": "head_yaw_turns",
+      "keys": [
+       {
+        "frame": 0,
+        "value": 0
+       },
+       {
+        "frame": 8,
+        "value": -0.011111111111111112
+       },
+       {
+        "frame": 9,
+        "value": 0.03333333333333333
+       },
+       {
+        "frame": 10,
+        "value": 0.07222222222222222
+       },
+       {
+        "frame": 11,
+        "value": 0.09722222222222222
+       },
+       {
+        "frame": 13,
+        "value": 0.08888888888888889
+       },
+       {
+        "frame": 23,
+        "value": 0.041666666666666664
+       },
+       {
+        "frame": 24,
+        "value": -0.03333333333333333
+       },
+       {
+        "frame": 25,
+        "value": -0.09444444444444444
+       },
+       {
+        "frame": 27,
+        "value": -0.08611111111111111
+       },
+       {
+        "frame": 37,
+        "value": -0.03333333333333333
+       }
+      ]
+     },
+     {
+      "pose_value": "head_nod_turns",
+      "keys": [
+       {
+        "frame": 0,
+        "value": 0
+       },
+       {
+        "frame": 8,
+        "value": 0
+       },
+       {
+        "frame": 9,
+        "value": 0.008333333333333333
+       },
+       {
+        "frame": 10,
+        "value": 0.013888888888888888
+       },
+       {
+        "frame": 11,
+        "value": 0.005555555555555556
+       },
+       {
+        "frame": 13,
+        "value": 0
+       },
+       {
+        "frame": 23,
+        "value": 0.011111111111111112
+       },
+       {
+        "frame": 24,
+        "value": 0.013888888888888888
+       },
+       {
+        "frame": 25,
+        "value": 0.002777777777777778
+       },
+       {
+        "frame": 27,
+        "value": 0
+       },
+       {
+        "frame": 37,
+        "value": 0.013888888888888888
+       }
+      ]
+     },
+     {
+      "pose_value": "head_roll_turns",
+      "keys": [
+       {
+        "frame": 0,
+        "value": 0
+       },
+       {
+        "frame": 8,
+        "value": 0
+       },
+       {
+        "frame": 9,
+        "value": 0
+       },
+       {
+        "frame": 10,
+        "value": 0.005555555555555556
+       },
+       {
+        "frame": 11,
+        "value": 0.008333333333333333
+       },
+       {
+        "frame": 13,
+        "value": 0.005555555555555556
+       },
+       {
+        "frame": 23,
+        "value": 0
+       },
+       {
+        "frame": 24,
+        "value": 0
+       },
+       {
+        "frame": 25,
+        "value": -0.008333333333333333
+       },
+       {
+        "frame": 27,
+        "value": -0.005555555555555556
+       },
+       {
+        "frame": 37,
+        "value": 0
+       }
+      ]
+     }
+    ]
    }
   ],
   "is_mirrored_across_midline": true,
