@@ -1,0 +1,160 @@
+// The speed readout in the toolbar: "43 ms = 36/33 drawing × 1.2 CPU". It tells a drawing that
+// is too much work from a CPU that is slow just now (other programs, or the laptop running
+// slower because it is hot).
+//
+// A page cannot read CPU cycles. So a small fixed calculation (the probe) is timed beside the
+// frames: how much longer it takes than the fastest it ever took in this browser is how much
+// slower the CPU is now. A frame's time divided by that is what the frame costs on a CPU at
+// its best: like a cycle count, it goes up only when the drawing is more work.
+// NOTE: neither number sees the graphics card.
+// NOTE: the probe reads scattered memory and runs right after a frame, because that slows down
+// as much as a frame does when other programs are busy. Plain arithmetic hardly slows down then,
+// so the drawing got the blame. Means, not medians: an interruption by another program is part
+// of how slow the CPU is.
+
+const RECOMMENDED_DRAWING_MS = 33; // 30 frames a second
+const BAD_DRAWING_MS = 50; // 20 frames a second
+const BUSY_CPU_SLOWDOWN = 1.15;
+const BAD_CPU_SLOWDOWN = 1.5;
+
+const PROBE_STEPS = 300_000; // about 1.5 ms
+const PROBE_PLACE_COUNT = 1 << 16; // 256 KB of Int32; a power of two, see scattered_places
+const PROBE_INTERVAL_MS = 100;
+const PROBE_WARM_UP_COUNT = 5; // the first runs are slow whatever the CPU does: not compiled yet
+const KEPT_PROBE_COUNT = 20;
+const KEPT_FRAME_COUNT = 20;
+const REFRESH_INTERVAL_MS = 500;
+const FASTEST_PROBE_STORAGE_KEY = "autodraw_tablet_fastest_speed_probe_ms";
+
+type SpeedVerdict = "good" | "poor" | "bad"; // the CSS classes
+
+export type SpeedReadout = {
+  element: HTMLElement;
+  frame_text: HTMLElement;
+  drawing_text: HTMLElement;
+  cpu_text: HTMLElement;
+  recent_frame_ms: number[];
+  recent_probe_ms: number[];
+  warm_up_probes_left: number;
+  fastest_probe_ms: number; // the lowest mean of KEPT_PROBE_COUNT probes; Infinity = none yet
+  probe_places: Int32Array;
+  last_probe_at_ms: number;
+  last_probe_result: number; // kept only so that the compiler cannot drop the probe's loop
+  last_refresh_at_ms: number;
+};
+
+// Each place holds the number of the next one to read; following them visits every place once
+// before it is back at the first (a linear congruential sequence with a full period).
+function scattered_places(): Int32Array {
+  const places = new Int32Array(PROBE_PLACE_COUNT);
+  for (let i = 0; i < PROBE_PLACE_COUNT; i++) places[i] = (Math.imul(i, 1664525) + 1013904223) & (PROBE_PLACE_COUNT - 1);
+  return places;
+}
+
+function run_speed_probe(readout: SpeedReadout): number {
+  const started_ms = performance.now();
+  const places = readout.probe_places;
+  let place = 0;
+  for (let i = 0; i < PROBE_STEPS; i++) place = places[place];
+  readout.last_probe_result = place;
+  return performance.now() - started_ms;
+}
+
+function mean(values: number[]): number {
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function push_keeping_newest(values: number[], value: number, kept_count: number): void {
+  values.push(value);
+  if (values.length > kept_count) values.shift();
+}
+
+function verdict_of(value: number, poor_above: number, bad_above: number): SpeedVerdict {
+  if (value > bad_above) return "bad";
+  if (value > poor_above) return "poor";
+  return "good";
+}
+
+function load_fastest_probe_ms(): number {
+  const stored = localStorage.getItem(FASTEST_PROBE_STORAGE_KEY);
+  if (stored === null) return Infinity;
+  return Number(stored);
+}
+
+// Placed before `next_element` in the toolbar.
+export function create_speed_readout(next_element: HTMLElement): SpeedReadout {
+  const style = document.createElement("style");
+  style.textContent = `
+    #speed_readout { align-self: center; padding: 8px 12px; border-radius: 8px; background: #2a2a30; font: 14px system-ui, sans-serif; color: #ccc; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #speed_readout .good { color: #7fc266; }
+    #speed_readout .poor { color: #e0b93a; }
+    #speed_readout .bad { color: #ff6b6b; font-weight: bold; }`;
+  document.head.append(style);
+  const element = document.createElement("span");
+  element.id = "speed_readout";
+  element.title =
+    "Time to draw one frame = what the drawing costs × how slow the CPU is now.\n\n" +
+    `Drawing: ms per frame on a CPU at its best / the recommended most. Green up to ${RECOMMENDED_DRAWING_MS} (30 frames a second), red above ${BAD_DRAWING_MS}. Red = the drawing or the code is too much work.\n\n` +
+    `CPU: 1.0 = as fast as this browser has ever seen it, 2.0 = half as fast. Green up to ${BUSY_CPU_SLOWDOWN}, red above ${BAD_CPU_SLOWDOWN}. Red = other programs are busy, or the laptop has slowed down (hot, or on battery). The drawing number then reads too high: judge the drawing when the CPU is green.\n\n` +
+    "Both green but it still lags: the graphics card, which this does not see.";
+  const frame_text = document.createElement("span");
+  const drawing_text = document.createElement("span");
+  const cpu_text = document.createElement("span");
+  element.append(frame_text, " = ", drawing_text, " × ", cpu_text);
+  element.hidden = true;
+  next_element.before(element);
+  return {
+    element,
+    frame_text,
+    drawing_text,
+    cpu_text,
+    recent_frame_ms: [],
+    recent_probe_ms: [],
+    warm_up_probes_left: PROBE_WARM_UP_COUNT,
+    fastest_probe_ms: load_fastest_probe_ms(),
+    probe_places: scattered_places(),
+    last_probe_at_ms: -Infinity,
+    last_probe_result: 0,
+    last_refresh_at_ms: -Infinity,
+  };
+}
+
+// Called after every frame with the time it took.
+export function add_frame_to_speed_readout(readout: SpeedReadout, frame_ms: number): void {
+  push_keeping_newest(readout.recent_frame_ms, frame_ms, KEPT_FRAME_COUNT);
+  const now_ms = performance.now();
+  if (now_ms - readout.last_probe_at_ms >= PROBE_INTERVAL_MS) {
+    readout.last_probe_at_ms = now_ms;
+    add_speed_probe(readout);
+  }
+  if (readout.recent_probe_ms.length < KEPT_PROBE_COUNT) return;
+  if (now_ms - readout.last_refresh_at_ms < REFRESH_INTERVAL_MS) return;
+  readout.last_refresh_at_ms = now_ms;
+  refresh_speed_readout(readout);
+}
+
+function add_speed_probe(readout: SpeedReadout): void {
+  const probe_ms = run_speed_probe(readout);
+  if (readout.warm_up_probes_left > 0) {
+    readout.warm_up_probes_left--;
+    return;
+  }
+  push_keeping_newest(readout.recent_probe_ms, probe_ms, KEPT_PROBE_COUNT);
+  if (readout.recent_probe_ms.length < KEPT_PROBE_COUNT) return;
+  const recent_mean_ms = mean(readout.recent_probe_ms);
+  if (recent_mean_ms >= readout.fastest_probe_ms) return;
+  readout.fastest_probe_ms = recent_mean_ms;
+  localStorage.setItem(FASTEST_PROBE_STORAGE_KEY, String(recent_mean_ms));
+}
+
+function refresh_speed_readout(readout: SpeedReadout): void {
+  const frame_ms = mean(readout.recent_frame_ms);
+  const cpu_slowdown = mean(readout.recent_probe_ms) / readout.fastest_probe_ms;
+  const drawing_ms = frame_ms / cpu_slowdown;
+  readout.frame_text.textContent = `${frame_ms.toFixed(0)} ms`;
+  readout.drawing_text.textContent = `${drawing_ms.toFixed(0)}/${RECOMMENDED_DRAWING_MS} drawing`;
+  readout.drawing_text.className = verdict_of(drawing_ms, RECOMMENDED_DRAWING_MS, BAD_DRAWING_MS);
+  readout.cpu_text.textContent = `${cpu_slowdown.toFixed(1)} CPU`;
+  readout.cpu_text.className = verdict_of(cpu_slowdown, BUSY_CPU_SLOWDOWN, BAD_CPU_SLOWDOWN);
+  readout.element.hidden = false;
+}

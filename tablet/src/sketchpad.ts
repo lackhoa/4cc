@@ -59,6 +59,7 @@ import { DifferenceShadingMeshes, DifferenceShadingReferences, GridPointDifferen
 import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main_model_bone_part";
 import { SET_BONE_NAMES } from "./limb_bone_names";
 import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
+import { add_frame_to_speed_readout, create_speed_readout } from "./speed_readout";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseValues, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_of_animations } from "./animation";
 import { BACKGROUND_COLOR, SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_shading_levels, set_surface_mesh, set_surface_mesh_ranges } from "./render";
@@ -1332,18 +1333,23 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       render_now();
     });
   }
+  // Null on a page without a toolbar status to put it beside.
+  const save_status_element = document.getElementById("save_status");
+  const speed_readout = save_status_element === null ? null : create_speed_readout(save_status_element);
   // One frame, synchronously. Also the debug hook `window.debug_render_now` for
   // automated tests in a hidden tab, where requestAnimationFrame never fires.
   // TOUR pen-stroke-to-ribbon/render-request-to-frame
   // The document does not change while a frame is drawn: on-surface samples checked since
   // the last request are trusted (patch.ts set_on_surface_samples_trusted).
   function render_now(): void {
+    const started_ms = performance.now();
     set_on_surface_samples_trusted(tablet_document, true);
     try {
       render_frame_now();
     } finally {
       set_on_surface_samples_trusted(tablet_document, false);
     }
+    if (speed_readout !== null) add_frame_to_speed_readout(speed_readout, performance.now() - started_ms);
   }
   function render_frame_now(): void {
     const frame_started_ms = performance.now();
