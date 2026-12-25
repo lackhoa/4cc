@@ -1,6 +1,9 @@
-// The speed readout in the toolbar: "43 ms = 36/33 drawing × 1.2 CPU". It tells a drawing that
-// is too much work from a CPU that is slow just now (other programs, or the laptop running
-// slower because it is hot).
+// The speed readout in the toolbar: "18 fps, 43 ms each = 36/33 drawing × 1.2 CPU". The fps are the
+// frames really drawn in the last second. The rest tells a drawing that is too much work from a
+// CPU that is slow just now (other programs, or the laptop running slower because it is hot).
+//
+// NOTE: the fps are not 1000 / the ms: the page draws only when something changed, so a playing
+// loop that holds its poses draws few frames however fast each one is.
 //
 // A page cannot read CPU cycles. So a small fixed calculation (the probe) is timed beside the
 // frames: how much longer it takes than the fastest it ever took in this browser is how much
@@ -10,7 +13,7 @@
 // While frames answer the hand (turning, dragging, hovering), every frame is felt, also the
 // dearer ones that show a new pose of a playing loop: they all count, against the recommended
 // value. With the hand still, the poses alone come a few times a second and a slow one is not
-// felt, so their cost is shown without a verdict: "animation 50 ms = 46 drawing × 1.1 CPU".
+// felt, so their cost is shown without a verdict: "animation 6 fps, 50 ms each = 46 drawing × 1.1 CPU".
 // NOTE: neither number sees the graphics card.
 // NOTE: the probe reads scattered memory and runs right after a frame, because that slows down
 // as much as a frame does when other programs are busy. Plain arithmetic hardly slows down then,
@@ -31,6 +34,7 @@ const KEPT_FRAME_COUNT = 20;
 const LOWEST_SHOWN_FRAME_COUNT = 8; // fewer say too little
 const FOLLOWING_PAUSE_MS = 1500; // after this long without a following frame, the hand is still
 const REFRESH_INTERVAL_MS = 500;
+const FPS_WINDOW_MS = 1000;
 const FASTEST_PROBE_STORAGE_KEY = "autodraw_tablet_fastest_speed_probe_ms";
 
 type SpeedVerdict = "good" | "poor" | "bad"; // the CSS classes
@@ -40,9 +44,11 @@ export type FrameKind = "following" | "pose";
 export type SpeedReadout = {
   element: HTMLElement;
   frame_kind_text: HTMLElement;
+  fps_text: HTMLElement;
   frame_text: HTMLElement;
   drawing_text: HTMLElement;
   cpu_text: HTMLElement;
+  frame_times_in_fps_window: number[]; // when each frame of the last second was finished
   recent_felt_frame_ms: number[];
   recent_pose_frame_ms: number[];
   last_following_frame_at_ms: number;
@@ -105,24 +111,28 @@ export function create_speed_readout(next_element: HTMLElement): SpeedReadout {
   const element = document.createElement("span");
   element.id = "speed_readout";
   element.title =
-    "Time to draw one frame = what the drawing costs × how slow the CPU is now.\n\n" +
+    "Frames drawn in the last second (fps), then the time to draw one = what the drawing costs × how slow the CPU is now.\n\n" +
+    "fps: the page draws only when something changed. An animation holds many of its poses, so it draws fewer frames a second than its keys are set to.\n\n" +
     `Drawing: ms per frame on a CPU at its best / the recommended most. Green up to ${RECOMMENDED_DRAWING_MS} (30 frames a second), red above ${BAD_DRAWING_MS}. Red = the drawing or the code is too much work.\n\n` +
     `CPU: 1.0 = as fast as this browser has ever seen it, 2.0 = half as fast. Green up to ${BUSY_CPU_SLOWDOWN}, red above ${BAD_CPU_SLOWDOWN}. Red = other programs are busy, or the laptop has slowed down (hot, or on battery). The drawing number then reads too high: judge the drawing when the CPU is green.\n\n` +
     "This is while the picture follows your hand, animation frames included. With the hand still and an animation playing, it shows \"animation\": the cost of a frame with a new pose. That one is higher and has no color, because it comes only a few times a second and nothing waits for it.\n\n" +
     "Both green but it still lags: the graphics card, which this does not see.";
   const frame_kind_text = document.createElement("span");
+  const fps_text = document.createElement("span");
   const frame_text = document.createElement("span");
   const drawing_text = document.createElement("span");
   const cpu_text = document.createElement("span");
-  element.append(frame_kind_text, frame_text, " = ", drawing_text, " × ", cpu_text);
+  element.append(frame_kind_text, fps_text, ", ", frame_text, " = ", drawing_text, " × ", cpu_text);
   element.hidden = true;
   next_element.before(element);
   return {
     element,
     frame_kind_text,
+    fps_text,
     frame_text,
     drawing_text,
     cpu_text,
+    frame_times_in_fps_window: [],
     recent_felt_frame_ms: [],
     recent_pose_frame_ms: [],
     last_following_frame_at_ms: -Infinity,
@@ -139,6 +149,8 @@ export function create_speed_readout(next_element: HTMLElement): SpeedReadout {
 // Called after every frame with the time it took.
 export function add_frame_to_speed_readout(readout: SpeedReadout, frame_kind: FrameKind, frame_ms: number): void {
   const now_ms = performance.now();
+  readout.frame_times_in_fps_window.push(now_ms);
+  while (readout.frame_times_in_fps_window[0] <= now_ms - FPS_WINDOW_MS) readout.frame_times_in_fps_window.shift();
   const following_has_paused = now_ms - readout.last_following_frame_at_ms > FOLLOWING_PAUSE_MS;
   if (following_has_paused) readout.recent_felt_frame_ms = [];
   if (frame_kind === "following") readout.last_following_frame_at_ms = now_ms;
@@ -181,7 +193,9 @@ function refresh_speed_readout(readout: SpeedReadout): void {
 function show_speed(readout: SpeedReadout, frame_kind: FrameKind, frame_ms: number): void {
   const cpu_slowdown = mean(readout.recent_probe_ms) / readout.fastest_probe_ms;
   const drawing_ms = frame_ms / cpu_slowdown;
-  readout.frame_text.textContent = `${frame_ms.toFixed(0)} ms`;
+  const fps = readout.frame_times_in_fps_window.length * (1000 / FPS_WINDOW_MS);
+  readout.fps_text.textContent = `${fps.toFixed(0)} fps`;
+  readout.frame_text.textContent = `${frame_ms.toFixed(0)} ms each`;
   if (frame_kind === "following") {
     readout.frame_kind_text.textContent = "";
     readout.drawing_text.textContent = `${drawing_ms.toFixed(0)}/${RECOMMENDED_DRAWING_MS} drawing`;
