@@ -88,13 +88,30 @@
                                background: transparent; color: inherit; font-size: inherit; }
     #style_panel .raw_number.picked { color: #ffff66; border-color: #ffff66; }
     #style_panel .empty { color: #666; }
-    #cross_section_panel { position: fixed; bottom: max(12px, env(safe-area-inset-bottom));
-                           left: 50%; transform: translateX(-50%); display: none;
+    /* The panels at the bottom centre, one above the other. */
+    #bottom_panels { position: fixed; bottom: max(12px, env(safe-area-inset-bottom));
+                     left: 50%; transform: translateX(-50%); display: flex;
+                     flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+    #bottom_panels > * { pointer-events: auto; }
+    #cross_section_panel { display: none;
                            flex-direction: column; gap: 8px; padding: 10px; color: #ccc; font: 14px system-ui, sans-serif;
                            background: #222228; border: 1px solid #444; border-radius: 8px; }
     #cross_section_panel.open { display: flex; }
     #cross_section_panel .direction { display: grid; grid-template-columns: 96px 84px 200px 72px 180px; align-items: center; }
     #cross_section_panel input[type=range] { width: 180px; }
+    #pose_panel { display: none; flex-direction: column; gap: 8px; padding: 10px; box-sizing: border-box;
+                  width: min(640px, calc(100vw - 24px)); color: #ccc; font: 14px system-ui, sans-serif;
+                  background: #222228; border: 1px solid #444; border-radius: 8px; }
+    #pose_panel.open { display: flex; }
+    #pose_panel .pose_panel_row { display: flex; align-items: center; gap: 8px; }
+    #pose_panel .pose_panel_numbers { margin-left: auto; white-space: pre; font-variant-numeric: tabular-nums; }
+    #pose_panel button { padding: 8px 14px; font-size: 14px; color: #ccc;
+                         background: #2a2a30; border: 1px solid #444; border-radius: 6px; }
+    #pose_panel button:hover { color: #fff; border-color: #888; background: #3a3a42; }
+    /* sketchpad.ts gives it one column per frame of the loop. */
+    #pose_panel .pose_timeline { display: grid; }
+    #pose_panel .pose_timeline button { min-width: 0; padding: 8px 0; font-size: 12px; border-radius: 4px; }
+    #pose_panel .pose_timeline button.current { color: #fff; background: #3a5a8a; border-color: #6a9ad0; }
     #animation_video { position: fixed; inset: 0; z-index: 100; background: #111; }
     #animation_video video { width: 100%; height: 100%; object-fit: contain; }
     #animation_video button { position: absolute; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right));
@@ -151,6 +168,8 @@
       <input type="range" id="moved_shape_slider" min="-0.3" max="1.2" step="0.01" value="0"></label>
     <!-- Shown by the sketchpad only while the document has a loop (refresh_animation_playback). -->
     <button id="animation_play_button" hidden title="play or stop the document's loops, blink and hair (not saved: a reload plays them); an edit pauses them, they play again 2 s after the pen is lifted">stop</button>
+    <!-- Shown while the document has a loop with poses (refresh_pose_panel). -->
+    <button id="pose_button" hidden title="stops the loop and holds one of its poses, to look at it from any side (not saved); again: the loop plays">pose</button>
     <!-- Shown with the play button. -->
     <button id="animation_video_button" hidden title="makes a video of the loops from this camera (about 15 s) and plays it over the page: every pose comes exactly on time; space pauses, the arrows step one frame, Escape closes">video</button>
     <!-- Shown by the sketchpad only while the document is mirrored across the midline
@@ -177,8 +196,12 @@
   <div id="docs_panel"></div>
   <div id="history_panel"></div>
   <div id="style_panel"></div>
-  <!-- Filled by sketchpad.ts: the cross-section's switch, then one row per direction. -->
-  <div id="cross_section_panel"></div>
+  <div id="bottom_panels">
+    <!-- Filled by sketchpad.ts: the timeline of the loop's poses, the step buttons and the numbers. -->
+    <div id="pose_panel"></div>
+    <!-- Filled by sketchpad.ts: the cross-section's switch, then one row per direction. -->
+    <div id="cross_section_panel"></div>
+  </div>
   <script type="module" src="./main.ts"></script>
 </body>
 </html>

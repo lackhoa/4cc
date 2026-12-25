@@ -68,6 +68,53 @@ export function animations_turn_head(animations: readonly DocumentAnimation[]): 
   return animations.some((animation) => animation.tracks.some((track) => head_pose_values.includes(track.pose_value)));
 }
 
+// The loop whose poses the pose panel steps through: the one that turns the head, or the longest
+// one when none does. A loop that only moves the moved shape has no poses: the shape is at rest
+// while a pose is held. Null when no loop has poses.
+export function animation_with_poses(animations: readonly DocumentAnimation[]): DocumentAnimation | null {
+  const animations_with_poses = animations.filter((animation) => animation.tracks.some((track) => track.pose_value !== "moved_shape_mix"));
+  const animation_that_turns_head = animations_with_poses.find((animation) => animations_turn_head([animation]));
+  if (animation_that_turns_head !== undefined) return animation_that_turns_head;
+  let longest_animation: DocumentAnimation | null = null;
+  let longest_seconds = 0;
+  for (const animation of animations_with_poses) {
+    const seconds = animation.frame_count / animation.frames_per_second;
+    if (seconds <= longest_seconds) continue;
+    longest_animation = animation;
+    longest_seconds = seconds;
+  }
+  return longest_animation;
+}
+
+// One pose of a loop: the frames it is held, both ends included.
+export type AnimationPoseBox = { first_frame: number; last_frame: number };
+
+// The loop's poses in order. A new one starts at each frame where any track has a key; together
+// they cover the whole loop.
+export function pose_boxes_of_animation(animation: DocumentAnimation): AnimationPoseBox[] {
+  const first_frames = new Set<number>([0]);
+  for (const track of animation.tracks) {
+    for (const key of track.keys) {
+      if (key.frame < animation.frame_count) first_frames.add(key.frame);
+    }
+  }
+  const sorted_first_frames = [...first_frames].sort((a, b) => a - b);
+  return sorted_first_frames.map((first_frame, i) => {
+    const next_first_frame = sorted_first_frames[i + 1] ?? animation.frame_count;
+    return { first_frame, last_frame: next_first_frame - 1 };
+  });
+}
+
+// The pose values of one loop alone at one of its frames, the moved shape at rest.
+export function held_pose_values_at_frame(animation: DocumentAnimation, frame: number): AnimationPoseValues {
+  const pose_values: AnimationPoseValues = { ...POSE_VALUES_AT_REST };
+  for (const track of animation.tracks) {
+    if (track.pose_value === "moved_shape_mix") continue;
+    pose_values[track.pose_value] = track_value_at_frame(track, frame);
+  }
+  return pose_values;
+}
+
 // Playing: the page plays all its document's loops from the moment the document is loaded,
 // pauses them for an edit and plays them again from frame 0 once the pen (or a pose slider) has
 // been let go for this long. Only the decision lives here, as plain data and functions of a
