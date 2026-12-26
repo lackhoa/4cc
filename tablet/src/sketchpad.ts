@@ -1519,9 +1519,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       render_now();
     });
   }
-  // Null on a page without a toolbar status to put it beside.
-  const save_status_element = document.getElementById("save_status");
-  const speed_readout = save_status_element === null ? null : create_speed_readout(save_status_element);
+  // Null on a page whose toolbar has no save status.
+  const page_has_save_status = document.getElementById("save_status") !== null;
+  const speed_readout = page_has_save_status ? create_speed_readout(canvas.offsetParent ?? document.body) : null;
   // One frame, synchronously. Also the debug hook `window.debug_render_now` for
   // automated tests in a hidden tab, where requestAnimationFrame never fires.
   // TOUR pen-stroke-to-ribbon/render-request-to-frame
@@ -7498,7 +7498,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // takes the file over; a tab with unsaved edits stops saving and shows the conflict
   // bar, whose two buttons are the only ways out.
   const change_style = document.createElement("style");
+  // The save status is as wide as "unsaved…", its longest everyday text, so that the toolbar's
+  // buttons stay where they are while it changes. The alarms ("SAVE FAILED") may be wider.
   change_style.textContent = `
+    #save_status { min-width: 60px; }
     #save_status.conflict { color: #e05a5a; font-weight: bold; }
     #conflict_bar, #change_notice, #view_link_bar {
       position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 30;
