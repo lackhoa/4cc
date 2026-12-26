@@ -65,7 +65,7 @@ import { AnimationVideoResult, animation_video_length, request_animation_video, 
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationLoopPart, AnimationPoseBox, AnimationPoseValues, DocumentAnimation, POSE_VALUES_AT_REST, animation_has_poses, animation_with_poses, animations_that_are_on, animations_turn_head, held_pose_values_at_frame, loop_frame_at_time, pose_box_index_at_frame, pose_boxes_of_animation, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_of_animations } from "./animation";
 import { NEW_POSE_FRAME_COUNT, PoseValueName, animation_with_in_between_inserted, animation_with_pose_cut, animation_with_pose_inserted, animation_with_pose_length, animation_with_pose_value, animation_without_pose, animations_with_one_chosen, animations_with_one_replaced, loop_part_after_edit, new_animation, unused_animation_name } from "./animation_edit";
-import { create_pose_panel } from "./pose_panel";
+import { NeighborPose, create_pose_panel } from "./pose_panel";
 import { BACKGROUND_COLOR, SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_shading_levels, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
 // The camera as the contour ribbons read it (the eye the chains are found from, the screen
@@ -6232,12 +6232,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         const label = `pose ${marked_pose_index + 1} ${added_frames === 1 ? "longer" : "shorter"}`;
         edit_edited_animation(label, animation_with_pose_length(edited_animation(), marked_pose_index, held_frame_count), marked_pose_index);
       },
-      copy_value_from_previous_pose: (name, label) => {
+      copy_value_from_neighbor_pose: (neighbor, name, label) => {
         stop_loop_and_keep_pose();
-        const previous_pose_values = pose_values_before_marked_pose();
-        if (marked_pose_index === null || previous_pose_values === null) return;
-        const animation = animation_with_pose_value(edited_animation(), marked_pose_index, name, previous_pose_values[name]);
-        edit_edited_animation(`pose ${marked_pose_index + 1}: ${label} of the previous pose`, animation, marked_pose_index);
+        const neighbor_pose_values = pose_values_beside_marked_pose(neighbor);
+        if (marked_pose_index === null || neighbor_pose_values === null) return;
+        const animation = animation_with_pose_value(edited_animation(), marked_pose_index, name, neighbor_pose_values[name]);
+        edit_edited_animation(`pose ${marked_pose_index + 1}: ${label} of the ${neighbor} pose`, animation, marked_pose_index);
       },
       pose_slider_pressed: stop_loop_and_keep_pose,
       pose_slider_moved: change_shown_pose_value,
@@ -6322,11 +6322,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const handle_is_selected = edit_state !== null && edit_state.selected_handle !== null;
     return pose_panel_is_open && selected_vertex === null && !handle_is_selected;
   }
-  // The pose before the first is the last. Null: no box is marked.
-  function pose_values_before_marked_pose(): AnimationPoseValues | null {
+  // The pose before or after the marked one. The one before the first is the last, and the other way
+  // round. Null: no box is marked.
+  function pose_values_beside_marked_pose(neighbor: NeighborPose): AnimationPoseValues | null {
     if (marked_pose_index === null) return null;
-    const previous_index = (marked_pose_index - 1 + pose_boxes.length) % pose_boxes.length;
-    return held_pose_values_at_frame(edited_animation(), pose_boxes[previous_index].first_frame);
+    const step = neighbor === "next" ? 1 : -1;
+    const neighbor_index = (marked_pose_index + step + pose_boxes.length) % pose_boxes.length;
+    return held_pose_values_at_frame(edited_animation(), pose_boxes[neighbor_index].first_frame);
   }
   function mark_playing_pose(seconds_playing: number): void {
     const playing_frame = loop_frame_at_time(edited_animation(), seconds_playing, loop_part);
@@ -6424,7 +6426,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       shown_frame,
       loop_part,
       pose_values: shown_pose_values,
-      previous_pose_values: pose_values_before_marked_pose(),
+      previous_pose_values: pose_values_beside_marked_pose("previous"),
+      next_pose_values: pose_values_beside_marked_pose("next"),
     });
   }
   // "video": saves the drawing, has the server export its loops from this camera, and plays the
