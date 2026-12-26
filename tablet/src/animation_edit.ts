@@ -1,0 +1,117 @@
+// The edits of the animation editor (the pose panel, src/pose_panel.ts) on a document's
+// `animations`, as plain data: nothing here touches the page, the drawing or the history. Every
+// function returns new animations and leaves the given ones as they are.
+//
+// An animation is edited as a list of poses and written back as stepped tracks (animation.ts).
+// The moved shape is not part of a pose: its tracks stay as they are.
+import { AnimationKey, AnimationPoseValues, AnimationTrack, DocumentAnimation, POSE_VALUES_AT_REST, animation_has_poses, held_pose_values_at_frame, pose_boxes_of_animation } from "./animation";
+
+export type AnimationPose = { held_frame_count: number; pose_values: AnimationPoseValues };
+
+export type PoseValueName = keyof AnimationPoseValues;
+
+const NEW_ANIMATION_FRAME_COUNT = 12;
+const NEW_ANIMATION_FRAMES_PER_SECOND = 12;
+// The length of a pose added while none is marked.
+export const NEW_POSE_FRAME_COUNT = 3;
+
+export function poses_of_animation(animation: DocumentAnimation): AnimationPose[] {
+  return pose_boxes_of_animation(animation).map((box) => ({
+    held_frame_count: box.last_frame - box.first_frame + 1,
+    pose_values: held_pose_values_at_frame(animation, box.first_frame),
+  }));
+}
+
+// The animation with these poses in place of its own. It keeps the tracks it has and gets one for
+// each other value that is not 0 somewhere. It always has one for the turn of the head, which also
+// marks the start of a pose equal to the one before it: a pose starts where a track has a key.
+export function animation_with_poses_replaced(animation: DocumentAnimation, poses: readonly AnimationPose[]): DocumentAnimation {
+  const first_frames: number[] = [];
+  let frame_count = 0;
+  for (const pose of poses) {
+    first_frames.push(frame_count);
+    frame_count += pose.held_frame_count;
+  }
+
+  const pose_values_with_track = animation.tracks.map((track) => track.pose_value);
+  for (const name of Object.keys(POSE_VALUES_AT_REST) as PoseValueName[]) {
+    if (name === "moved_shape_mix" || pose_values_with_track.includes(name)) continue;
+    const is_needed = name === "head_yaw_turns" || poses.some((pose) => pose.pose_values[name] !== 0);
+    if (is_needed) pose_values_with_track.push(name);
+  }
+
+  const frames_with_key = new Set<number>();
+  const tracks: AnimationTrack[] = pose_values_with_track.map((name) => {
+    if (name === "moved_shape_mix") return animation.tracks.find((track) => track.pose_value === name)!;
+    const keys: AnimationKey[] = [];
+    for (const [i, pose] of poses.entries()) {
+      const value = pose.pose_values[name];
+      if (i > 0 && value === poses[i - 1].pose_values[name]) continue;
+      keys.push({ frame: first_frames[i], value });
+      frames_with_key.add(first_frames[i]);
+    }
+    return { pose_value: name, keys };
+  });
+
+  const head_yaw_keys = tracks.find((track) => track.pose_value === "head_yaw_turns")!.keys;
+  for (const [i, pose] of poses.entries()) {
+    if (frames_with_key.has(first_frames[i])) continue;
+    head_yaw_keys.push({ frame: first_frames[i], value: pose.pose_values.head_yaw_turns });
+  }
+  head_yaw_keys.sort((a, b) => a.frame - b.frame);
+  return { ...animation, frame_count, tracks };
+}
+
+export function animation_with_pose_value(animation: DocumentAnimation, pose_index: number, name: PoseValueName, value: number): DocumentAnimation {
+  const poses = poses_of_animation(animation);
+  poses[pose_index].pose_values[name] = value;
+  return animation_with_poses_replaced(animation, poses);
+}
+
+// The new pose gets the place `pose_index`; the ones from there on come after it.
+export function animation_with_pose_inserted(animation: DocumentAnimation, pose_index: number, pose: AnimationPose): DocumentAnimation {
+  const poses = poses_of_animation(animation);
+  poses.splice(pose_index, 0, pose);
+  return animation_with_poses_replaced(animation, poses);
+}
+
+export function animation_without_pose(animation: DocumentAnimation, pose_index: number): DocumentAnimation {
+  const poses = poses_of_animation(animation);
+  poses.splice(pose_index, 1);
+  return animation_with_poses_replaced(animation, poses);
+}
+
+export function animation_with_pose_length(animation: DocumentAnimation, pose_index: number, held_frame_count: number): DocumentAnimation {
+  const poses = poses_of_animation(animation);
+  poses[pose_index].held_frame_count = held_frame_count;
+  return animation_with_poses_replaced(animation, poses);
+}
+
+// `wanted_name`, or with the first number from 2 on that makes it unlike the others.
+export function unused_animation_name(animations: readonly DocumentAnimation[], wanted_name: string): string {
+  const is_used = (name: string): boolean => animations.some((animation) => animation.name === name);
+  let name = wanted_name;
+  for (let number = 2; is_used(name); number++) name = `${wanted_name}_${number}`;
+  return name;
+}
+
+// One pose at rest.
+export function new_animation(name: string): DocumentAnimation {
+  const empty_animation: DocumentAnimation = { name, frames_per_second: NEW_ANIMATION_FRAMES_PER_SECOND, frame_count: 0, tracks: [] };
+  return animation_with_poses_replaced(empty_animation, [{ held_frame_count: NEW_ANIMATION_FRAME_COUNT, pose_values: { ...POSE_VALUES_AT_REST } }]);
+}
+
+export function animations_with_one_replaced(animations: readonly DocumentAnimation[], index: number, replacement: DocumentAnimation): DocumentAnimation[] {
+  return animations.map((animation, i) => (i === index ? replacement : animation));
+}
+
+// The chosen animation is on and every other one with poses is off. One that only moves the moved
+// shape is not chosen from: it stays on.
+export function animations_with_one_chosen(animations: readonly DocumentAnimation[], chosen_index: number): DocumentAnimation[] {
+  return animations.map((animation, i) => {
+    if (!animation_has_poses(animation)) return animation;
+    const { is_off: _is_off, ...animation_that_is_on } = animation;
+    if (i === chosen_index) return animation_that_is_on;
+    return { ...animation_that_is_on, is_off: true };
+  });
+}

@@ -184,7 +184,7 @@ async function main() {
   const browser = await puppeteer.launch({ channel: "chrome", headless: true, args: ["--ignore-gpu-blocklist", "--enable-gpu"] });
   try {
     const page = await open_page_without_saving(browser, link, viewport);
-    const animations = await page.evaluate(() => window.tablet_document.animations);
+    const animations = await page.evaluate(() => window.tablet_document.animations.filter((animation) => animation.is_off !== true));
     const document_name = link.searchParams.get("document") ?? link.searchParams.get("page") ?? "drawing";
     const videos_folder = path.join(path.dirname(fileURLToPath(import.meta.url)), "tmp", "videos");
     const output_path = path.resolve(wanted_output_path ?? path.join(videos_folder, `${document_name}-${frames_per_second}-fps.mp4`));
