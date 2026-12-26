@@ -75,6 +75,17 @@ export function animation_with_pose_inserted(animation: DocumentAnimation, pose_
   return animation_with_poses_replaced(animation, poses);
 }
 
+// A new pose of one frame after the pose `pose_index`, every value halfway to the pose that follows.
+// After the last pose the loop goes on with the first.
+export function animation_with_in_between_inserted(animation: DocumentAnimation, pose_index: number): DocumentAnimation {
+  const poses = poses_of_animation(animation);
+  const before = poses[pose_index].pose_values;
+  const after = poses[(pose_index + 1) % poses.length].pose_values;
+  const pose_values = { ...before };
+  for (const name of Object.keys(pose_values) as PoseValueName[]) pose_values[name] = (before[name] + after[name]) / 2;
+  return animation_with_pose_inserted(animation, pose_index + 1, { held_frame_count: 1, pose_values });
+}
+
 export function animation_without_pose(animation: DocumentAnimation, pose_index: number): DocumentAnimation {
   const poses = poses_of_animation(animation);
   poses.splice(pose_index, 1);
