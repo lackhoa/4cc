@@ -20,9 +20,16 @@ export type DocumentAnimation = {
   frames_per_second: number;
   frame_count: number;
   tracks: AnimationTrack[];
+  // The ball this loop plays with. Absent = none. Only the loop describes it: the document's
+  // points, lines and spheres hold nothing of it (ball.ts).
+  ball?: LoopBall;
   // Kept in the document but not playing: another animation is chosen in the pose panel. Absent = on.
   is_off?: true;
 };
+
+// Metres, in world space. The ball is under the right palm while `ball_is_held` is 1. Otherwise it
+// is in the air at `in_air_x` and `in_air_z`, `ball_height_above_floor` above where it lies on the floor.
+export type LoopBall = { radius: number; floor_height: number; in_air_x: number; in_air_z: number };
 
 // The loops that play. What plays or measures a document's loops asks for these.
 export function animations_that_are_on(animations: readonly DocumentAnimation[]): DocumentAnimation[] {
@@ -38,10 +45,16 @@ export function animation_has_poses(animation: DocumentAnimation): boolean {
 export type AnimationPoseValues = {
   blink_weight: number; eye_yaw_turns: number; eye_pitch_turns: number; moved_shape_mix: number;
   head_yaw_turns: number; head_nod_turns: number; head_roll_turns: number;
+  // Of her right arm (posed_copy.ts RightArmPose).
+  arm_elbow_turns: number; arm_forearm_twist_turns: number; arm_wrist_turns: number;
+  // Of the loop's ball (LoopBall): 1 = held, 0 = in the air; the height is in metres.
+  ball_is_held: number; ball_height_above_floor: number;
 };
 
 export const POSE_VALUES_AT_REST: Readonly<AnimationPoseValues> = {
   blink_weight: 0, eye_yaw_turns: 0, eye_pitch_turns: 0, moved_shape_mix: 0, head_yaw_turns: 0, head_nod_turns: 0, head_roll_turns: 0,
+  arm_elbow_turns: 0, arm_forearm_twist_turns: 0, arm_wrist_turns: 0,
+  ball_is_held: 0, ball_height_above_floor: 0,
 };
 
 // The value of the last key at or before `frame`; 0 before the first key.
@@ -76,10 +89,27 @@ export function animations_set_moved_shape_mix(animations: readonly DocumentAnim
   return animations.some((animation) => animation.tracks.some((track) => track.pose_value === "moved_shape_mix"));
 }
 
-// Whether a loop turns the head: while it plays the page draws the posed copy (posed_copy.ts).
+const HEAD_POSE_VALUES: readonly (keyof AnimationPoseValues)[] = ["head_yaw_turns", "head_nod_turns", "head_roll_turns"];
+const ARM_POSE_VALUES: readonly (keyof AnimationPoseValues)[] = ["arm_elbow_turns", "arm_forearm_twist_turns", "arm_wrist_turns"];
+
 export function animations_turn_head(animations: readonly DocumentAnimation[]): boolean {
-  const head_pose_values: (keyof AnimationPoseValues)[] = ["head_yaw_turns", "head_nod_turns", "head_roll_turns"];
-  return animations.some((animation) => animation.tracks.some((track) => head_pose_values.includes(track.pose_value)));
+  return animations.some((animation) => animation.tracks.some((track) => HEAD_POSE_VALUES.includes(track.pose_value)));
+}
+
+function animations_move_arm(animations: readonly DocumentAnimation[]): boolean {
+  return animations.some((animation) => animation.tracks.some((track) => ARM_POSE_VALUES.includes(track.pose_value)));
+}
+
+// The ball of the first loop that has one: a document shows one ball at most.
+export function ball_of_animations(animations: readonly DocumentAnimation[]): LoopBall | null {
+  for (const animation of animations) if (animation.ball !== undefined) return animation.ball;
+  return null;
+}
+
+// Whether a loop turns the head, moves the arm or has a ball: while it plays the page draws the
+// posed copy (posed_copy.ts).
+export function animations_need_posed_copy(animations: readonly DocumentAnimation[]): boolean {
+  return animations_turn_head(animations) || animations_move_arm(animations) || ball_of_animations(animations) !== null;
 }
 
 // The loop whose poses the pose panel steps through: the one that turns the head, or the longest
