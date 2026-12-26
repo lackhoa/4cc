@@ -1,6 +1,7 @@
-// The speed readout in the toolbar: "18 fps, 43 ms each = 36/33 drawing × 1.2 CPU". The fps are the
-// frames really drawn in the last second. The rest tells a drawing that is too much work from a
-// CPU that is slow just now (other programs, or the laptop running slower because it is hot).
+// The speed readout, two lines at the bottom right of the canvas: "18 fps", and under it
+// "43 ms each = 36/33 drawing × 1.2 CPU". The fps are the frames really drawn in the last second.
+// The second line tells a drawing that is too much work from a CPU that is slow just now (other
+// programs, or the laptop running slower because it is hot).
 //
 // NOTE: the fps are not 1000 / the ms: the page draws only when something changed, so a playing
 // loop that holds its poses draws few frames however fast each one is.
@@ -13,7 +14,7 @@
 // While frames answer the hand (turning, dragging, hovering), every frame is felt, also the
 // dearer ones that show a new pose of a playing loop: they all count, against the recommended
 // value. With the hand still, the poses alone come a few times a second and a slow one is not
-// felt, so their cost is shown without a verdict: "animation 6 fps, 50 ms each = 46 drawing × 1.1 CPU".
+// felt, so their cost is shown without a verdict: "animation 6 fps", "50 ms each = 46 drawing × 1.1 CPU".
 // NOTE: neither number sees the graphics card.
 // NOTE: the probe reads scattered memory and runs right after a frame, because that slows down
 // as much as a frame does when other programs are busy. Plain arithmetic hardly slows down then,
@@ -36,6 +37,11 @@ const FOLLOWING_PAUSE_MS = 1500; // after this long without a following frame, t
 const REFRESH_INTERVAL_MS = 500;
 const FPS_WINDOW_MS = 1000;
 const FASTEST_PROBE_STORAGE_KEY = "autodraw_tablet_fastest_speed_probe_ms";
+
+const LINE_HEIGHT_PIXELS = 18;
+const VERTICAL_PADDING_PIXELS = 8;
+const READOUT_HEIGHT_PIXELS = 2 * LINE_HEIGHT_PIXELS + 2 * VERTICAL_PADDING_PIXELS;
+const STYLE_PANEL_GAP_PIXELS = 8;
 
 type SpeedVerdict = "good" | "poor" | "bad"; // the CSS classes
 
@@ -99,16 +105,25 @@ function load_fastest_probe_ms(): number {
   return Number(stored);
 }
 
-// Placed before `next_element` in the toolbar.
-export function create_speed_readout(next_element: HTMLElement): SpeedReadout {
+// `container` is what the canvas is positioned in; the readout sits in its bottom right corner.
+// NOTE: the page's style panel (`#style_panel`) has the same corner, so it opens above the readout.
+// Its place is the same while the readout is still hidden, so an open panel never jumps.
+export function create_speed_readout(container: Element): SpeedReadout {
   const style = document.createElement("style");
   style.textContent = `
-    #speed_readout { align-self: center; padding: 8px 12px; border-radius: 8px; background: #2a2a30; font: 14px system-ui, sans-serif; color: #ccc; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #speed_readout {
+      position: absolute; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom));
+      z-index: 20; box-sizing: border-box; height: ${READOUT_HEIGHT_PIXELS}px; padding: ${VERTICAL_PADDING_PIXELS}px 12px;
+      border-radius: 8px; background: #2a2a30; font: 13px/${LINE_HEIGHT_PIXELS}px system-ui, sans-serif; color: #ccc;
+      font-variant-numeric: tabular-nums; white-space: nowrap;
+    }
+    #speed_readout[hidden] { display: none; }
+    #style_panel { bottom: calc(max(12px, env(safe-area-inset-bottom)) + ${READOUT_HEIGHT_PIXELS + STYLE_PANEL_GAP_PIXELS}px); }
     #speed_readout .good { color: #7fc266; }
     #speed_readout .poor { color: #e0b93a; }
     #speed_readout .bad { color: #ff6b6b; font-weight: bold; }`;
   document.head.append(style);
-  const element = document.createElement("span");
+  const element = document.createElement("div");
   element.id = "speed_readout";
   element.title =
     "Frames drawn in the last second (fps), then the time to draw one = what the drawing costs × how slow the CPU is now.\n\n" +
@@ -122,9 +137,13 @@ export function create_speed_readout(next_element: HTMLElement): SpeedReadout {
   const frame_text = document.createElement("span");
   const drawing_text = document.createElement("span");
   const cpu_text = document.createElement("span");
-  element.append(frame_kind_text, fps_text, ", ", frame_text, " = ", drawing_text, " × ", cpu_text);
+  const first_line = document.createElement("div");
+  first_line.append(frame_kind_text, fps_text);
+  const second_line = document.createElement("div");
+  second_line.append(frame_text, " = ", drawing_text, " × ", cpu_text);
+  element.append(first_line, second_line);
   element.hidden = true;
-  next_element.before(element);
+  container.append(element);
   return {
     element,
     frame_kind_text,

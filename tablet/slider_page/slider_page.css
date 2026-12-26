@@ -1,4 +1,4 @@
-#selection_readout, #toolbar, #layer_panel, #docs_panel, #history_panel, #style_panel, #cross_section_panel, #stroke_labels, #change_notice, #conflict_bar { display: none !important; }
+#selection_readout, #speed_readout, #toolbar, #layer_panel, #docs_panel, #history_panel, #style_panel, #cross_section_panel, #stroke_labels, #change_notice, #conflict_bar { display: none !important; }
 #slider_bar { position: fixed; top: 10px; right: 10px; width: 270px; max-height: calc(100vh - 20px); overflow-y: auto; box-sizing: border-box; padding: 8px 12px; border-radius: 9px; background: #1d1f22d9; color: #e8e8e8; font: 13px/1.35 system-ui, sans-serif; }
 #slider_bar .line { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 #slider_bar .ends { justify-content: space-between; }

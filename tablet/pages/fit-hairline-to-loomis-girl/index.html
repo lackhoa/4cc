@@ -72,7 +72,8 @@
                              background: transparent; color: inherit; font-size: inherit; }
   #style_panel .raw_number.picked { color: #ffff66; border-color: #ffff66; }
   #style_panel .empty { color: #666; }
-  #cross_section_panel { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: none;
+  /* Above the speed readout (src/speed_readout.ts), which it would reach in this narrow view. */
+  #cross_section_panel { position: absolute; bottom: 72px; left: 50%; transform: translateX(-50%); display: none;
                          flex-direction: column; gap: 8px; padding: 10px; color: #ccc; font: 14px system-ui, sans-serif;
                          background: #222228; border: 1px solid #444; border-radius: 8px; }
   #cross_section_panel.open { display: flex; }
