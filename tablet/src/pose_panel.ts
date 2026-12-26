@@ -61,6 +61,10 @@ const POSE_SLIDERS: readonly PoseSlider[] = [
 // A dragged value is stored with this many decimals: 10 / 360 has no end.
 const STORED_DECIMALS = 6;
 
+// How near the pointer must be to an end of the loop bar to grab it. Less than half a frame of a
+// short animation, so the middle of a one-frame bar still takes a click.
+const LOOP_BAR_END_GRAB_PX = 6;
+
 export type PosePanel = { show_state: (state: PosePanelState) => void };
 
 export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions): PosePanel {
@@ -126,26 +130,59 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
   const delete_pose_button = add_button(pose_row, "delete", "deletes the pose (undo brings it back)", actions.delete_pose);
 
   // The strip over the timeline. Its bar covers the frames that play: a drag along the strip plays
-  // the frames it went over, a click plays the whole animation.
+  // the frames it went over, a drag of one end of the bar moves that end, a click plays the whole
+  // animation.
   const loop_strip = add_row("pose_loop_strip");
-  loop_strip.title = "drag along here to loop only those frames; click to loop the whole animation again";
+  loop_strip.title = "drag along here to loop only those frames, drag an end of the bar to move it; click to loop the whole animation again";
   const loop_bar = document.createElement("div");
   loop_strip.append(loop_bar);
   let shown_frame_count = 1; // of the whole animation
   let shown_loop_part: LoopPartFrames | null = null;
-  // The frame the drag began at and the one it is at now.
-  let loop_strip_drag: { start_frame: number; current_frame: number } | null = null;
+  // The part reaches from the start frame to the current one, which follows the pointer. The start
+  // frame is the one that was pressed, or for an end of the bar the frame at its other end.
+  type LoopStripDrag = {
+    moves_end: boolean;
+    start_frame: number;
+    current_frame: number;
+    pointer_offset_px: number; // from the middle of the end's frame to where it was grabbed
+  };
+  let loop_strip_drag: LoopStripDrag | null = null;
 
-  function loop_strip_frame_at(event: PointerEvent): number {
+  function loop_strip_frame_at(client_x: number): number {
     const strip_box = loop_strip.getBoundingClientRect();
-    const frame = Math.floor(((event.clientX - strip_box.left) / strip_box.width) * shown_frame_count);
+    const frame = Math.floor(((client_x - strip_box.left) / strip_box.width) * shown_frame_count);
     return Math.min(Math.max(frame, 0), shown_frame_count - 1);
+  }
+  // The end of the shown part that the pointer is on, the nearer one of two. Null: on neither, or
+  // the whole animation plays.
+  function loop_bar_end_at(client_x: number): "first" | "last" | null {
+    if (shown_loop_part === null) return null;
+    const bar_box = loop_bar.getBoundingClientRect();
+    const first_distance = Math.abs(client_x - bar_box.left);
+    const last_distance = Math.abs(client_x - bar_box.right);
+    if (Math.min(first_distance, last_distance) > LOOP_BAR_END_GRAB_PX) return null;
+    if (first_distance < last_distance) return "first";
+    return "last";
+  }
+  function start_loop_strip_drag(client_x: number): LoopStripDrag {
+    const end = loop_bar_end_at(client_x);
+    if (end === null || shown_loop_part === null) {
+      const frame = loop_strip_frame_at(client_x);
+      return { moves_end: false, start_frame: frame, current_frame: frame, pointer_offset_px: 0 };
+    }
+    const { first_frame, last_frame } = shown_loop_part;
+    const bar_box = loop_bar.getBoundingClientRect();
+    const half_frame_px = bar_box.width / (last_frame - first_frame + 1) / 2;
+    if (end === "first") {
+      return { moves_end: true, start_frame: last_frame, current_frame: first_frame, pointer_offset_px: client_x - (bar_box.left + half_frame_px) };
+    }
+    return { moves_end: true, start_frame: first_frame, current_frame: last_frame, pointer_offset_px: client_x - (bar_box.right - half_frame_px) };
   }
   // Null while the pointer is still at the frame where it was pressed: a click so far.
   function dragged_loop_part(): LoopPartFrames | null {
     if (loop_strip_drag === null) return null;
-    const { start_frame, current_frame } = loop_strip_drag;
-    if (start_frame === current_frame) return null;
+    const { moves_end, start_frame, current_frame } = loop_strip_drag;
+    if (start_frame === current_frame && !moves_end) return null;
     return { first_frame: Math.min(start_frame, current_frame), last_frame: Math.max(start_frame, current_frame) };
   }
   function show_loop_bar(): void {
@@ -158,12 +195,14 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
   loop_strip.addEventListener("pointerdown", (event) => {
     if (!event.isPrimary || event.button !== 0) return;
     loop_strip.setPointerCapture(event.pointerId);
-    const frame = loop_strip_frame_at(event);
-    loop_strip_drag = { start_frame: frame, current_frame: frame };
+    loop_strip_drag = start_loop_strip_drag(event.clientX);
   });
   loop_strip.addEventListener("pointermove", (event) => {
-    if (loop_strip_drag === null) return;
-    loop_strip_drag.current_frame = loop_strip_frame_at(event);
+    if (loop_strip_drag === null) {
+      loop_strip.classList.toggle("on_bar_end", loop_bar_end_at(event.clientX) !== null);
+      return;
+    }
+    loop_strip_drag.current_frame = loop_strip_frame_at(event.clientX - loop_strip_drag.pointer_offset_px);
     show_loop_bar();
   });
   loop_strip.addEventListener("pointerup", () => {
