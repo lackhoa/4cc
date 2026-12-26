@@ -13,6 +13,7 @@ export type PosePanelState = {
   frames_per_second: number;
   boxes: AnimationPoseBox[];
   marked_pose: number | null; // index into boxes
+  shown_frame: number; // of the marked pose
   pose_values: AnimationPoseValues; // on screen
 };
 
@@ -24,7 +25,7 @@ export type PosePanelActions = {
   delete_animation: () => void;
   set_frames_per_second: (frames_per_second: number) => void;
   hold_pose: (pose_index: number) => void;
-  step_held_pose: (step: 1 | -1) => void;
+  step_held_frame: (step: 1 | -1) => void;
   add_pose: () => void;
   add_in_between: () => void;
   delete_pose: () => void;
@@ -105,8 +106,8 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
 
   // The poses of the chosen animation.
   const pose_row = add_row("pose_panel_row");
-  add_button(pose_row, "\u25C0", "previous pose", () => actions.step_held_pose(-1));
-  add_button(pose_row, "\u25B6", "next pose", () => actions.step_held_pose(1));
+  add_button(pose_row, "\u25C0", "previous frame", () => actions.step_held_frame(-1));
+  add_button(pose_row, "\u25B6", "next frame", () => actions.step_held_frame(1));
   const pose_label = document.createElement("span");
   pose_row.append(pose_label);
   const add_pose_button = add_button(pose_row, "+ pose", "adds a copy of what is on screen after the marked pose, or at the end when none is marked", actions.add_pose);
@@ -186,10 +187,15 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
     }
     for (const [i, box_button] of Array.from(timeline.children).entries()) box_button.classList.toggle("current", i === state.marked_pose);
     const marked_box = state.marked_pose === null ? null : state.boxes[state.marked_pose];
+    // The line at the shown frame (draw/index.html).
+    const frame_count = state.boxes[state.boxes.length - 1].last_frame + 1;
+    timeline.classList.toggle("shows_frame", marked_box !== null);
+    timeline.style.setProperty("--shown_frame_left", `${(state.shown_frame / frame_count) * 100}%`);
+    timeline.style.setProperty("--shown_frame_width", `${100 / frame_count}%`);
     if (marked_box === null) {
       pose_label.textContent = `none of the ${state.boxes.length} poses`;
     } else {
-      pose_label.textContent = `pose ${state.marked_pose! + 1} of ${state.boxes.length}, ${pose_box_frames_text(marked_box)}`;
+      pose_label.textContent = `pose ${state.marked_pose! + 1} of ${state.boxes.length}, frame ${state.shown_frame}`;
     }
     delete_pose_button.disabled = marked_box === null || state.boxes.length === 1;
     in_between_button.disabled = marked_box === null || state.boxes.length === 1;

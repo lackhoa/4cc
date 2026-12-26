@@ -117,7 +117,11 @@
     #pose_panel .pose_sliders input { width: 100%; height: 36px; margin: 0; touch-action: none; }
     #pose_panel .pose_sliders output { text-align: right; font-variant-numeric: tabular-nums; }
     /* pose_panel.ts gives it one column per frame of the loop. */
-    #pose_panel .pose_timeline { display: grid; }
+    #pose_panel .pose_timeline { display: grid; position: relative; }
+    /* The frame on screen; sketchpad.ts's pose panel sets where it is. */
+    #pose_panel .pose_timeline.shows_frame::after { content: ""; position: absolute; bottom: 0; height: 5px; pointer-events: none;
+                                                     left: var(--shown_frame_left); width: var(--shown_frame_width);
+                                                     background: #ffff66; border-radius: 2px; }
     #pose_panel .pose_timeline button { min-width: 0; padding: 0; font-size: 12px; border-radius: 4px; }
     #pose_panel .pose_timeline button.current { color: #fff; background: #3a5a8a; border-color: #6a9ad0; }
     #animation_video { position: fixed; inset: 0; z-index: 100; background: #111; }
