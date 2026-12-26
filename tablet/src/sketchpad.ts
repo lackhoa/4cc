@@ -61,7 +61,8 @@ import { DifferenceShadingMeshes, DifferenceShadingReferences, GridPointDifferen
 import { MAIN_MODEL_DOCUMENT_NAME, name_lines_of_edit_after_bones } from "./main_model_bone_part";
 import { SET_BONE_NAMES } from "./limb_bone_names";
 import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone_making_record";
-import { add_frame_to_speed_readout, create_speed_readout } from "./speed_readout";
+import { FrameJudge, add_drawn_frames, create_frame_judge, frames_played_by_loops } from "./animation_as_authored";
+import { add_frame_to_speed_readout, create_speed_readout, show_judged_frame_count } from "./speed_readout";
 import { AnimationVideoResult, animation_video_length, request_animation_video, show_animation_video } from "./video_player";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationLoopPart, AnimationPoseBox, AnimationPoseValues, DocumentAnimation, LoopBall, POSE_VALUES_AT_REST, animation_has_poses, animation_with_poses, animations_that_are_on, animations_need_posed_copy, ball_of_animations, held_pose_values_at_frame, loop_frame_at_time, pose_box_index_at_frame, pose_boxes_of_animation, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, animation_playback_wait, create_animation_playback, pose_values_of_animations } from "./animation";
@@ -1540,7 +1541,33 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       set_on_surface_samples_trusted(drawn_document, false);
       drawn_document = tablet_document;
     }
-    if (speed_readout !== null) add_frame_to_speed_readout(speed_readout, frame_kind, performance.now() - started_ms);
+    const finished_ms = performance.now();
+    if (judged_playback !== null) add_drawn_frames(judged_playback.judge, judged_playback.frames_played, finished_ms);
+    if (speed_readout !== null) add_frame_to_speed_readout(speed_readout, frame_kind, finished_ms - started_ms, judged_playback?.judge ?? null);
+  }
+  // Which frames of the playing loops were drawn, and when (animation_as_authored.ts), for the
+  // speed readout. Null = no loop plays, or it starts at the next display frame.
+  // `frames_played` belongs to the pose values that are set now: the next frame drawn shows them.
+  type JudgedPlayback = { judge: FrameJudge; start_count: number; loop_part: AnimationLoopPart | null; frames_played: number[] };
+  let judged_playback: JudgedPlayback | null = null;
+  // Called on every display frame while the loops play. Judging starts again when the loops did,
+  // and when what plays is not what it was: another animation, an edit, an undo, another part.
+  function judge_playing_loops(animations: DocumentAnimation[], seconds_playing: number, playing_part: AnimationLoopPart | null): void {
+    if (speed_readout === null) return;
+    const judged_loops = judged_playback?.judge.loops ?? [];
+    const loops_are_the_same = judged_loops.length === animations.length && judged_loops.every((loop, i) => loop.animation === animations[i]);
+    const goes_on = judged_playback !== null && loops_are_the_same
+      && judged_playback.start_count === animation_playback.start_count && judged_playback.loop_part === playing_part;
+    if (!goes_on) {
+      stop_judging_loops();
+      judged_playback = { judge: create_frame_judge(animations, playing_part), start_count: animation_playback.start_count, loop_part: playing_part, frames_played: [] };
+    }
+    judged_playback!.frames_played = frames_played_by_loops(judged_playback!.judge, seconds_playing);
+  }
+  function stop_judging_loops(): void {
+    if (judged_playback === null) return;
+    judged_playback = null;
+    if (speed_readout !== null) show_judged_frame_count(speed_readout, null);
   }
   function render_frame_now(): void {
     const frame_started_ms = performance.now();
@@ -6145,10 +6172,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // the debug hook `window.debug_apply_animation_frame_at_time` for a check in a hidden tab.
   function apply_animation_frame_at_time(now_ms: number): void {
     const animations = animations_that_are_on(tablet_document.animations);
-    if (animations.length === 0) return;
-    const seconds_playing = animation_seconds_playing(animation_playback, now_ms);
-    if (seconds_playing === null) return;
-    const pose_values = pose_values_of_animations(animations, seconds_playing, pose_panel_is_open ? loop_part : null);
+    const seconds_playing = animations.length === 0 ? null : animation_seconds_playing(animation_playback, now_ms);
+    if (seconds_playing === null) {
+      stop_judging_loops();
+      return;
+    }
+    const playing_part = pose_panel_is_open ? loop_part : null;
+    judge_playing_loops(animations, seconds_playing, playing_part);
+    const pose_values = pose_values_of_animations(animations, seconds_playing, playing_part);
     if (!animations_set_moved_shape_mix(animations)) pose_values.moved_shape_mix = moved_shape_mix;
     // At rest inside such a loop the figure is drawn from a posed copy too, so nothing jumps.
     let body_pose: BodyPose | null = null;
@@ -6164,7 +6195,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       && pose_values.moved_shape_mix === moved_shape_mix
       && body_poses_equal(body_pose, shown_body_pose)
       && ball_poses_equal(ball_pose, shown_ball_pose);
-    if (pose_is_shown) return;
+    if (pose_is_shown) {
+      // On screen already, unless a requested frame is about to draw it.
+      if (judged_playback !== null && !frame_requested) add_drawn_frames(judged_playback.judge, judged_playback.frames_played, now_ms);
+      return;
+    }
     set_pose_values(pose_values, body_pose);
     request_pose_render();
     refresh_pose_panel();
@@ -7577,6 +7612,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (document.visibilityState === "visible") void pull_document_changes_if_any();
   }, 2000);
   document.addEventListener("visibilitychange", () => {
+    stop_judging_loops(); // no display frame comes while hidden: nothing was dropped in that time
     if (document.visibilityState === "visible") {
       void pull_document_changes_if_any();
     } else {

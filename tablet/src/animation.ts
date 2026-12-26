@@ -58,7 +58,7 @@ export const POSE_VALUES_AT_REST: Readonly<AnimationPoseValues> = {
 };
 
 // The value of the last key at or before `frame`; 0 before the first key.
-function track_value_at_frame(track: AnimationTrack, frame: number): number {
+export function track_value_at_frame(track: AnimationTrack, frame: number): number {
   let value = 0;
   for (const key of track.keys) {
     if (key.frame > frame) break;
@@ -167,9 +167,14 @@ export function pose_box_index_at_frame(boxes: readonly AnimationPoseBox[], fram
 // The frames of one loop that play over and over in place of all of it, both ends included.
 export type AnimationLoopPart = { animation_name: string; first_frame: number; last_frame: number };
 
+// How many of its frames the loop has gone on by `seconds_playing` after it started, over all rounds.
+export function loop_frames_played(animation: DocumentAnimation, seconds_playing: number): number {
+  return Math.floor(seconds_playing * animation.frames_per_second);
+}
+
 // The frame the loop shows `seconds_playing` after it started, when all of it plays or only `loop_part`.
 export function loop_frame_at_time(animation: DocumentAnimation, seconds_playing: number, loop_part: AnimationLoopPart | null): number {
-  const frames_played = Math.floor(seconds_playing * animation.frames_per_second);
+  const frames_played = loop_frames_played(animation, seconds_playing);
   if (loop_part === null) return frames_played % animation.frame_count;
   const part_frame_count = loop_part.last_frame - loop_part.first_frame + 1;
   return loop_part.first_frame + (frames_played % part_frame_count);
@@ -193,6 +198,8 @@ export type AnimationPlayback = {
   resume_at_ms: number | null;
   // When the playing loops were at frame 0, all of them.
   loop_started_at_ms: number;
+  // How many times the loops were started: by play, or again after an edit. A wait is no start.
+  start_count: number;
 };
 
 // Playing, with nothing shown yet; animation_playback_play gives the loop its start time.
@@ -203,6 +210,7 @@ export function create_animation_playback(): AnimationPlayback {
     loop_is_paused_for_edit: false,
     resume_at_ms: null,
     loop_started_at_ms: 0,
+    start_count: 0,
   };
 }
 
@@ -213,6 +221,7 @@ export function animation_playback_play(playback: AnimationPlayback, started_at_
   playback.loop_is_paused_for_edit = false;
   playback.resume_at_ms = null;
   playback.loop_started_at_ms = started_at_ms;
+  playback.start_count++;
 }
 
 // The loops stand still for `wait_ms` and go on from the frame they were at.
@@ -266,6 +275,7 @@ export function animation_seconds_playing(playback: AnimationPlayback, now_ms: n
     if (now_ms < playback.resume_at_ms) return null;
     playback.loop_is_paused_for_edit = false;
     playback.loop_started_at_ms = playback.resume_at_ms;
+    playback.start_count++;
     playback.resume_at_ms = null;
   }
   // A display frame's time can lie just before the start: never below 0.
