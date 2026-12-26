@@ -33,7 +33,7 @@ export type PageViewSettings = {
   is_picture_view: boolean; // the "picture" button; on a drawing page the saved view (view_state.ts) wins over it
   shading_level_count: number; // the "levels" box: the picture view's number of shading levels
   shadow_lightness: number; // the "shadow" slider: the darkest level, 0 = brush color .. 1 = background color
-  low_res_look_is_on: boolean; // the "low-res" button: the picture view with few pixels and full shadows
+  low_res_look_is_on: boolean; // the "low-res" button: the picture view with few pixels
   layer_panel_is_folded: boolean; // the layer panel's "layers" header
   reference_angle: ReferenceAngleSettings; // the "angle" button, and that view's size and camera
 };
