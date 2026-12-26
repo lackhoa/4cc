@@ -6143,7 +6143,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
   }
   // Step 6: stop puts the head at rest and keeps the loop off (no resume after an edit); play
-  // starts it again from frame 0. With the pose panel open stop holds the pose she is at.
+  // starts it again from frame 0. With the pose panel open stop holds the pose she is at, and play
+  // goes on from there.
   if (animation_play_button !== null) {
     animation_play_button.addEventListener("click", () => {
       if (animation_playback.animation_play_is_on) {
@@ -6151,10 +6152,21 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         if (pose_panel_is_open && marked_pose_index !== null) hold_frame(shown_frame);
         else set_pose_to_rest();
       } else {
-        animation_playback_play(animation_playback, performance.now());
+        animation_playback_play(animation_playback, performance.now() - milliseconds_played_at_held_frame());
       }
       request_render();
     });
+  }
+  // How long the loop, or the part of it that plays, takes to come to the held frame. 0 when no
+  // frame is held or it lies outside the part: then it plays from the start.
+  function milliseconds_played_at_held_frame(): number {
+    if (!pose_panel_is_open || marked_pose_index === null) return 0;
+    const animation = edited_animation();
+    const first_frame = loop_part?.first_frame ?? 0;
+    const last_frame = loop_part?.last_frame ?? animation.frame_count - 1;
+    if (shown_frame < first_frame || shown_frame > last_frame) return 0;
+    // Rounded up: a hair too early would be the frame before.
+    return Math.ceil(((shown_frame - first_frame) * 1000) / animation.frames_per_second);
   }
   // The pose panel (pose_panel.ts): the animation editor.
   let show_pose_panel_state: ReturnType<typeof create_pose_panel>["show_state"] | null = null;
