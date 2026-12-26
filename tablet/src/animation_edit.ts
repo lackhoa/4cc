@@ -4,7 +4,7 @@
 //
 // An animation is edited as a list of poses and written back as stepped tracks (animation.ts).
 // The moved shape is not part of a pose: its tracks stay as they are.
-import { AnimationKey, AnimationPoseValues, AnimationTrack, DocumentAnimation, POSE_VALUES_AT_REST, animation_has_poses, held_pose_values_at_frame, pose_boxes_of_animation } from "./animation";
+import { AnimationKey, AnimationLoopPart, AnimationPoseValues, AnimationTrack, DocumentAnimation, POSE_VALUES_AT_REST, animation_has_poses, held_pose_values_at_frame, pose_boxes_of_animation } from "./animation";
 
 export type AnimationPose = { held_frame_count: number; pose_values: AnimationPoseValues };
 
@@ -106,6 +106,30 @@ export function animation_with_pose_length(animation: DocumentAnimation, pose_in
   const poses = poses_of_animation(animation);
   poses[pose_index].held_frame_count = held_frame_count;
   return animation_with_poses_replaced(animation, poses);
+}
+
+// The part of the loop that plays, after an edit (or its undo) made `before` into `after`: it keeps
+// its poses when frames are added or removed before it, and grows or shrinks when they are inside
+// it. Null, the whole loop, when nothing of it is left or `after` is another animation.
+export function loop_part_after_edit(loop_part: AnimationLoopPart, before: DocumentAnimation, after: DocumentAnimation): AnimationLoopPart | null {
+  if (after.name !== loop_part.animation_name) return null;
+  const added_frame_count = after.frame_count - before.frame_count;
+  if (added_frame_count === 0) return loop_part;
+
+  // The start of the first pose that differs, the same frame in both.
+  const poses_after = poses_of_animation(after);
+  let changed_frame = 0;
+  for (const [i, pose] of poses_of_animation(before).entries()) {
+    if (JSON.stringify(pose) !== JSON.stringify(poses_after[i])) break;
+    changed_frame += pose.held_frame_count;
+  }
+
+  let { first_frame, last_frame } = loop_part;
+  if (changed_frame < first_frame) first_frame = Math.max(0, first_frame + added_frame_count);
+  if (changed_frame <= last_frame) last_frame += added_frame_count;
+  last_frame = Math.min(last_frame, after.frame_count - 1);
+  if (last_frame < first_frame) return null;
+  return { ...loop_part, first_frame, last_frame };
 }
 
 // `wanted_name`, or with the first number from 2 on that makes it unlike the others.
