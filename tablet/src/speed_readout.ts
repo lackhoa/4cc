@@ -135,7 +135,7 @@ export function create_speed_readout(container: Element): SpeedReadout {
   element.title =
     `"31/65 as authored" (while an animation plays): of the 65 frames that were due in the last ${JUDGED_WINDOW_MS / 1000} seconds, 31 were shown as you authored them. Only frames that change the pose count. Green = all of them, red = not all.\n` +
     "Dropped: never drawn, because the page was still drawing an earlier one.\n" +
-    `Mistimed: drawn, but it stayed on screen more than ${ALLOWED_TIME_OFF_MS} ms too long or too short.\n` +
+    `Mistimed: drawn, but it stayed on screen more than ${ALLOWED_TIME_OFF_MS} ms too long or too short. The page cannot see exactly when a picture reaches the screen, so there may be more of these than it says.\n` +
     "The \"video\" button plays every pose exactly on time.\n\n" +
     "Frames drawn in the last second (fps), then the time to draw one = what the drawing costs × how slow the CPU is now.\n\n" +
     "fps: the page draws only when something changed. An animation holds many of its poses, so it draws fewer frames a second than its keys are set to.\n\n" +
