@@ -14,8 +14,12 @@ export type PosePanelState = {
   boxes: AnimationPoseBox[];
   marked_pose: number | null; // index into boxes
   shown_frame: number; // of the marked pose
+  loop_part: LoopPartFrames | null; // the frames that play; null = all
   pose_values: AnimationPoseValues; // on screen
 };
+
+// Both ends included.
+export type LoopPartFrames = { first_frame: number; last_frame: number };
 
 export type PosePanelActions = {
   choose_animation: (index: number) => void;
@@ -26,6 +30,8 @@ export type PosePanelActions = {
   set_frames_per_second: (frames_per_second: number) => void;
   hold_pose: (pose_index: number) => void;
   step_held_frame: (step: 1 | -1) => void;
+  // Null: the whole animation.
+  play_loop_part: (part: LoopPartFrames | null) => void;
   add_pose: () => void;
   add_in_between: () => void;
   cut_pose: () => void;
@@ -119,6 +125,58 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
   const longer_button = add_button(pose_row, "+", "holds the pose one frame longer", () => actions.change_pose_length(1));
   const delete_pose_button = add_button(pose_row, "delete", "deletes the pose (undo brings it back)", actions.delete_pose);
 
+  // The strip over the timeline. Its bar covers the frames that play: a drag along the strip plays
+  // the frames it went over, a click plays the whole animation.
+  const loop_strip = add_row("pose_loop_strip");
+  loop_strip.title = "drag along here to loop only those frames; click to loop the whole animation again";
+  const loop_bar = document.createElement("div");
+  loop_strip.append(loop_bar);
+  let shown_frame_count = 1; // of the whole animation
+  let shown_loop_part: LoopPartFrames | null = null;
+  // The frame the drag began at and the one it is at now.
+  let loop_strip_drag: { start_frame: number; current_frame: number } | null = null;
+
+  function loop_strip_frame_at(event: PointerEvent): number {
+    const strip_box = loop_strip.getBoundingClientRect();
+    const frame = Math.floor(((event.clientX - strip_box.left) / strip_box.width) * shown_frame_count);
+    return Math.min(Math.max(frame, 0), shown_frame_count - 1);
+  }
+  // Null while the pointer is still at the frame where it was pressed: a click so far.
+  function dragged_loop_part(): LoopPartFrames | null {
+    if (loop_strip_drag === null) return null;
+    const { start_frame, current_frame } = loop_strip_drag;
+    if (start_frame === current_frame) return null;
+    return { first_frame: Math.min(start_frame, current_frame), last_frame: Math.max(start_frame, current_frame) };
+  }
+  function show_loop_bar(): void {
+    const part = dragged_loop_part() ?? shown_loop_part;
+    loop_strip.classList.toggle("loops_part", part !== null);
+    const { first_frame, last_frame } = part ?? { first_frame: 0, last_frame: shown_frame_count - 1 };
+    loop_bar.style.left = `${(first_frame / shown_frame_count) * 100}%`;
+    loop_bar.style.width = `${((last_frame - first_frame + 1) / shown_frame_count) * 100}%`;
+  }
+  loop_strip.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    loop_strip.setPointerCapture(event.pointerId);
+    const frame = loop_strip_frame_at(event);
+    loop_strip_drag = { start_frame: frame, current_frame: frame };
+  });
+  loop_strip.addEventListener("pointermove", (event) => {
+    if (loop_strip_drag === null) return;
+    loop_strip_drag.current_frame = loop_strip_frame_at(event);
+    show_loop_bar();
+  });
+  loop_strip.addEventListener("pointerup", () => {
+    if (loop_strip_drag === null) return;
+    const part = dragged_loop_part();
+    loop_strip_drag = null;
+    actions.play_loop_part(part);
+  });
+  loop_strip.addEventListener("pointercancel", () => {
+    loop_strip_drag = null;
+    show_loop_bar();
+  });
+
   // One box per pose, as wide as the frames it is held.
   const timeline = add_row("pose_timeline");
   let timeline_text = ""; // the boxes it was made from
@@ -194,6 +252,9 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
     timeline.classList.toggle("shows_frame", marked_box !== null);
     timeline.style.setProperty("--shown_frame_left", `${(state.shown_frame / frame_count) * 100}%`);
     timeline.style.setProperty("--shown_frame_width", `${100 / frame_count}%`);
+    shown_frame_count = frame_count;
+    shown_loop_part = state.loop_part;
+    show_loop_bar();
     if (marked_box === null) {
       pose_label.textContent = `none of the ${state.boxes.length} poses`;
     } else {

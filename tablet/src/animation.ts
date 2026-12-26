@@ -56,12 +56,13 @@ function track_value_at_frame(track: AnimationTrack, frame: number): number {
 
 // The pose values of all loops together, `seconds_playing` after they started. Each loop is at
 // frame floor(seconds_playing * frames_per_second), wrapped by its own `frame_count` (frame 29
-// of a 29-frame loop is frame 0). A pose value with no track is 0; of two loops with a track
-// for the same pose value the later one counts.
-export function pose_values_of_animations(animations: readonly DocumentAnimation[], seconds_playing: number): AnimationPoseValues {
+// of a 29-frame loop is frame 0). The loop that `loop_part` names plays only that part. A pose
+// value with no track is 0; of two loops with a track for the same pose value the later one counts.
+export function pose_values_of_animations(animations: readonly DocumentAnimation[], seconds_playing: number, loop_part: AnimationLoopPart | null): AnimationPoseValues {
   const pose_values: AnimationPoseValues = { ...POSE_VALUES_AT_REST };
   for (const animation of animations) {
-    const frame_in_loop = Math.floor(seconds_playing * animation.frames_per_second) % animation.frame_count;
+    const has_loop_part = loop_part !== null && loop_part.animation_name === animation.name;
+    const frame_in_loop = loop_frame_at_time(animation, seconds_playing, has_loop_part ? loop_part : null);
     for (const track of animation.tracks) {
       pose_values[track.pose_value] = track_value_at_frame(track, frame_in_loop);
     }
@@ -133,9 +134,15 @@ export function pose_box_index_at_frame(boxes: readonly AnimationPoseBox[], fram
   return boxes.findIndex((box) => frame <= box.last_frame);
 }
 
-// The frame the loop shows `seconds_playing` after it started.
-export function loop_frame_at_time(animation: DocumentAnimation, seconds_playing: number): number {
-  return Math.floor(seconds_playing * animation.frames_per_second) % animation.frame_count;
+// The frames of one loop that play over and over in place of all of it, both ends included.
+export type AnimationLoopPart = { animation_name: string; first_frame: number; last_frame: number };
+
+// The frame the loop shows `seconds_playing` after it started, when all of it plays or only `loop_part`.
+export function loop_frame_at_time(animation: DocumentAnimation, seconds_playing: number, loop_part: AnimationLoopPart | null): number {
+  const frames_played = Math.floor(seconds_playing * animation.frames_per_second);
+  if (loop_part === null) return frames_played % animation.frame_count;
+  const part_frame_count = loop_part.last_frame - loop_part.first_frame + 1;
+  return loop_part.first_frame + (frames_played % part_frame_count);
 }
 
 // Playing: the page plays all its document's loops from the moment the document is loaded,

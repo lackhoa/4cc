@@ -120,6 +120,11 @@
     /* Narrow enough for the row of the poses to fit on one line. */
     #pose_panel .pose_panel_row { white-space: nowrap; }
     #pose_panel .pose_panel_row button { padding-left: 9px; padding-right: 9px; }
+    /* The bar covers the frames that play; pose_panel.ts sets where it is. */
+    #pose_panel .pose_loop_strip { position: relative; height: 16px; background: #1c1c22; border-radius: 4px; cursor: ew-resize; touch-action: none; }
+    #pose_panel .pose_loop_strip div { position: absolute; top: 5px; bottom: 5px; background: #555; border-radius: 4px; pointer-events: none; }
+    #pose_panel .pose_loop_strip:hover div { background: #777; }
+    #pose_panel .pose_loop_strip.loops_part div { top: 0; bottom: 0; background: #d08a3a; }
     #pose_panel .pose_timeline { display: grid; position: relative; }
     /* The frame on screen; sketchpad.ts's pose panel sets where it is. */
     #pose_panel .pose_timeline.shows_frame::after { content: ""; position: absolute; bottom: 0; height: 5px; pointer-events: none;

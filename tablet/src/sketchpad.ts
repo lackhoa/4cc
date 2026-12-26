@@ -63,8 +63,8 @@ import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone
 import { add_frame_to_speed_readout, create_speed_readout } from "./speed_readout";
 import { AnimationVideoResult, animation_video_length, request_animation_video, show_animation_video } from "./video_player";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
-import { AnimationPoseBox, AnimationPoseValues, DocumentAnimation, POSE_VALUES_AT_REST, animation_has_poses, animation_with_poses, animations_that_are_on, animations_turn_head, held_pose_values_at_frame, loop_frame_at_time, pose_box_index_at_frame, pose_boxes_of_animation, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_of_animations } from "./animation";
-import { NEW_POSE_FRAME_COUNT, PoseValueName, animation_with_in_between_inserted, animation_with_pose_cut, animation_with_pose_inserted, animation_with_pose_length, animation_with_pose_value, animation_without_pose, animations_with_one_chosen, animations_with_one_replaced, new_animation, unused_animation_name } from "./animation_edit";
+import { AnimationLoopPart, AnimationPoseBox, AnimationPoseValues, DocumentAnimation, POSE_VALUES_AT_REST, animation_has_poses, animation_with_poses, animations_that_are_on, animations_turn_head, held_pose_values_at_frame, loop_frame_at_time, pose_box_index_at_frame, pose_boxes_of_animation, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_of_animations } from "./animation";
+import { NEW_POSE_FRAME_COUNT, PoseValueName, animation_with_in_between_inserted, animation_with_pose_cut, animation_with_pose_inserted, animation_with_pose_length, animation_with_pose_value, animation_without_pose, animations_with_one_chosen, animations_with_one_replaced, loop_part_after_edit, new_animation, unused_animation_name } from "./animation_edit";
 import { create_pose_panel } from "./pose_panel";
 import { BACKGROUND_COLOR, SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_shading_levels, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
@@ -650,6 +650,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let shown_frame = 0;
   let pose_boxes: AnimationPoseBox[] = [];
   let pose_boxes_animation_text = ""; // the loop the boxes were made from, as JSON
+  // The part of the edited animation that plays while the panel is open, null for all of it, and
+  // the animation as it was when the part was set or last followed an edit. Not saved.
+  let loop_part: AnimationLoopPart | null = null;
+  let loop_part_animation: DocumentAnimation | null = null;
   // The page's optional `#mirror_button`: the mirrored side on/off (toggle_mirrored_side_shown),
   // shown while the document is mirrored (refresh_mirror_button).
   const mirror_button = document.getElementById("mirror_button") as HTMLButtonElement | null;
@@ -6085,7 +6089,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (animations.length === 0) return;
     const seconds_playing = animation_seconds_playing(animation_playback, now_ms);
     if (seconds_playing === null) return;
-    const pose_values = pose_values_of_animations(animations, seconds_playing);
+    const pose_values = pose_values_of_animations(animations, seconds_playing, pose_panel_is_open ? loop_part : null);
     if (!animations_set_moved_shape_mix(animations)) pose_values.moved_shape_mix = moved_shape_mix;
     // At rest inside such a loop the head is drawn from a posed copy too, so nothing jumps.
     let head_pose: HeadPose | null = null;
@@ -6184,6 +6188,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       },
       hold_pose: (pose_index) => hold_frame(pose_boxes[pose_index].first_frame),
       step_held_frame,
+      play_loop_part: (part) => {
+        const animation = edited_animation();
+        loop_part = null;
+        if (part !== null) loop_part = { animation_name: animation.name, first_frame: part.first_frame, last_frame: part.last_frame };
+        loop_part_animation = animation;
+        animation_playback_play(animation_playback, performance.now());
+        request_render(); // the strip and the play button
+      },
       add_pose: () => {
         stop_loop_and_keep_pose();
         const marked_box = marked_pose_index === null ? null : pose_boxes[marked_pose_index];
@@ -6253,7 +6265,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function open_pose_panel(): void {
     const seconds_playing = animation_seconds_playing(animation_playback, performance.now()) ?? 0;
     open_pose_panel_on_pose(null);
-    hold_frame(loop_frame_at_time(edited_animation(), seconds_playing));
+    hold_frame(loop_frame_at_time(edited_animation(), seconds_playing, null)); // closed, all of it played
   }
   // Opens with the loop stopped and no box marked, on `pose_values` or at rest.
   function open_pose_panel_on_pose(pose_values: AnimationPoseValues | null): void {
@@ -6299,7 +6311,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     hold_frame((shown_frame + step + frame_count) % frame_count);
   }
   function mark_playing_pose(seconds_playing: number): void {
-    const playing_frame = loop_frame_at_time(edited_animation(), seconds_playing);
+    const playing_frame = loop_frame_at_time(edited_animation(), seconds_playing, loop_part);
     if (marked_pose_index !== null && playing_frame === shown_frame) return;
     shown_frame = playing_frame;
     marked_pose_index = pose_box_index_at_frame(pose_boxes, playing_frame);
@@ -6369,6 +6381,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (animation_text !== pose_boxes_animation_text) {
       pose_boxes_animation_text = animation_text;
       pose_boxes = pose_boxes_of_animation(animation);
+      if (loop_part !== null && loop_part_animation !== null) loop_part = loop_part_after_edit(loop_part, loop_part_animation, animation);
+      loop_part_animation = animation;
       if (marked_pose_index !== null) {
         marked_pose_index = Math.min(marked_pose_index, pose_boxes.length - 1);
       }
@@ -6390,6 +6404,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       boxes: pose_boxes,
       marked_pose: marked_pose_index,
       shown_frame,
+      loop_part,
       pose_values: shown_pose_values,
     });
   }
