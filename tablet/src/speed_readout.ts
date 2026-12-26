@@ -1,5 +1,7 @@
 // The speed readout, two lines at the bottom right of the canvas: "18 fps", and under it
-// "43 ms each = 36/33 drawing × 1.2 CPU". The fps are the frames really drawn in the last second.
+// "43 ms each = 36/33 drawing × 1.2 CPU". While a loop plays, the first line is instead how many
+// frames of the last seconds were as authored (animation_as_authored.ts), "31/65 as authored:
+// 5 dropped, 29 mistimed", and the fps stand in the second. The fps are the frames really drawn in the last second.
 // The second line tells a drawing that is too much work from a CPU that is slow just now (other
 // programs, or the laptop running slower because it is hot).
 //
@@ -20,6 +22,8 @@
 // as much as a frame does when other programs are busy. Plain arithmetic hardly slows down then,
 // so the drawing got the blame. Means, not medians: an interruption by another program is part
 // of how slow the CPU is.
+
+import { ALLOWED_TIME_OFF_MS, FrameJudge, JUDGED_WINDOW_MS, JudgedFrameCount, count_judged_frames } from "./animation_as_authored";
 
 const RECOMMENDED_DRAWING_MS = 33; // 30 frames a second
 const BAD_DRAWING_MS = 50; // 20 frames a second
@@ -49,6 +53,9 @@ export type FrameKind = "following" | "pose";
 
 export type SpeedReadout = {
   element: HTMLElement;
+  first_line: HTMLElement;
+  second_line: HTMLElement;
+  as_authored_text: HTMLElement;
   frame_kind_text: HTMLElement;
   fps_text: HTMLElement;
   frame_text: HTMLElement;
@@ -121,31 +128,37 @@ export function create_speed_readout(container: Element): SpeedReadout {
     #style_panel { bottom: calc(max(12px, env(safe-area-inset-bottom)) + ${READOUT_HEIGHT_PIXELS + STYLE_PANEL_GAP_PIXELS}px); }
     #speed_readout .good { color: #7fc266; }
     #speed_readout .poor { color: #e0b93a; }
-    #speed_readout .bad { color: #ff6b6b; font-weight: bold; }`;
+    #speed_readout .bad { color: #ff6b6b; }`;
   document.head.append(style);
   const element = document.createElement("div");
   element.id = "speed_readout";
   element.title =
+    `"31/65 as authored" (while an animation plays): of the 65 frames that were due in the last ${JUDGED_WINDOW_MS / 1000} seconds, 31 were shown as you authored them. Only frames that change the pose count. Green = all of them, red = not all.\n` +
+    "Dropped: never drawn, because the page was still drawing an earlier one.\n" +
+    `Mistimed: drawn, but it stayed on screen more than ${ALLOWED_TIME_OFF_MS} ms too long or too short. The page cannot see exactly when a picture reaches the screen, so there may be more of these than it says.\n` +
+    "The \"video\" button plays every pose exactly on time.\n\n" +
     "Frames drawn in the last second (fps), then the time to draw one = what the drawing costs × how slow the CPU is now.\n\n" +
     "fps: the page draws only when something changed. An animation holds many of its poses, so it draws fewer frames a second than its keys are set to.\n\n" +
     `Drawing: ms per frame on a CPU at its best / the recommended most. Green up to ${RECOMMENDED_DRAWING_MS} (30 frames a second), red above ${BAD_DRAWING_MS}. Red = the drawing or the code is too much work.\n\n` +
     `CPU: 1.0 = as fast as this browser has ever seen it, 2.0 = half as fast. Green up to ${BUSY_CPU_SLOWDOWN}, red above ${BAD_CPU_SLOWDOWN}. Red = other programs are busy, or the laptop has slowed down (hot, or on battery). The drawing number then reads too high: judge the drawing when the CPU is green.\n\n` +
     "This is while the picture follows your hand, animation frames included. With the hand still and an animation playing, it shows \"animation\": the cost of a frame with a new pose. That one is higher and has no color, because it comes only a few times a second and nothing waits for it.\n\n" +
     "Both green but it still lags: the graphics card, which this does not see.";
+  const as_authored_text = document.createElement("span");
   const frame_kind_text = document.createElement("span");
   const fps_text = document.createElement("span");
   const frame_text = document.createElement("span");
   const drawing_text = document.createElement("span");
   const cpu_text = document.createElement("span");
   const first_line = document.createElement("div");
-  first_line.append(frame_kind_text, fps_text);
   const second_line = document.createElement("div");
-  second_line.append(frame_text, " = ", drawing_text, " × ", cpu_text);
   element.append(first_line, second_line);
   element.hidden = true;
   container.append(element);
-  return {
+  const readout: SpeedReadout = {
     element,
+    first_line,
+    second_line,
+    as_authored_text,
     frame_kind_text,
     fps_text,
     frame_text,
@@ -163,10 +176,26 @@ export function create_speed_readout(container: Element): SpeedReadout {
     last_probe_result: 0,
     last_refresh_at_ms: -Infinity,
   };
+  show_judged_frame_count(readout, null);
+  return readout;
 }
 
-// Called after every frame with the time it took.
-export function add_frame_to_speed_readout(readout: SpeedReadout, frame_kind: FrameKind, frame_ms: number): void {
+// Null = no loop plays, or none of its frames was judged yet: the speed alone.
+export function show_judged_frame_count(readout: SpeedReadout, count: JudgedFrameCount | null): void {
+  const { frame_text, drawing_text, cpu_text } = readout;
+  if (count === null || count.due === 0) {
+    readout.first_line.replaceChildren(readout.frame_kind_text, readout.fps_text);
+    readout.second_line.replaceChildren(frame_text, " = ", drawing_text, " × ", cpu_text);
+    return;
+  }
+  readout.as_authored_text.textContent = `${count.as_authored}/${count.due} as authored: ${count.dropped} dropped, ${count.mistimed} mistimed`;
+  readout.as_authored_text.className = count.as_authored === count.due ? "good" : "bad";
+  readout.first_line.replaceChildren(readout.as_authored_text);
+  readout.second_line.replaceChildren(readout.fps_text, ", ", frame_text, " = ", drawing_text, " × ", cpu_text);
+}
+
+// Called after every frame with the time it took. `frame_judge`: of the playing loops, null when none plays.
+export function add_frame_to_speed_readout(readout: SpeedReadout, frame_kind: FrameKind, frame_ms: number, frame_judge: FrameJudge | null): void {
   const now_ms = performance.now();
   readout.frame_times_in_fps_window.push(now_ms);
   while (readout.frame_times_in_fps_window[0] <= now_ms - FPS_WINDOW_MS) readout.frame_times_in_fps_window.shift();
@@ -184,6 +213,7 @@ export function add_frame_to_speed_readout(readout: SpeedReadout, frame_kind: Fr
   if (now_ms - readout.last_refresh_at_ms < REFRESH_INTERVAL_MS) return;
   readout.last_refresh_at_ms = now_ms;
   refresh_speed_readout(readout);
+  show_judged_frame_count(readout, frame_judge === null ? null : count_judged_frames(frame_judge, now_ms));
 }
 
 function add_speed_probe(readout: SpeedReadout): void {
