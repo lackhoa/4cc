@@ -64,7 +64,7 @@ import { add_frame_to_speed_readout, create_speed_readout } from "./speed_readou
 import { AnimationVideoResult, animation_video_length, request_animation_video, show_animation_video } from "./video_player";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
 import { AnimationPoseBox, AnimationPoseValues, DocumentAnimation, POSE_VALUES_AT_REST, animation_has_poses, animation_with_poses, animations_that_are_on, animations_turn_head, held_pose_values_at_frame, loop_frame_at_time, pose_box_index_at_frame, pose_boxes_of_animation, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_of_animations } from "./animation";
-import { NEW_POSE_FRAME_COUNT, PoseValueName, animation_with_in_between_inserted, animation_with_pose_inserted, animation_with_pose_length, animation_with_pose_value, animation_without_pose, animations_with_one_chosen, animations_with_one_replaced, new_animation, unused_animation_name } from "./animation_edit";
+import { NEW_POSE_FRAME_COUNT, PoseValueName, animation_with_in_between_inserted, animation_with_pose_cut, animation_with_pose_inserted, animation_with_pose_length, animation_with_pose_value, animation_without_pose, animations_with_one_chosen, animations_with_one_replaced, new_animation, unused_animation_name } from "./animation_edit";
 import { create_pose_panel } from "./pose_panel";
 import { BACKGROUND_COLOR, SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_shading_levels, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
@@ -6198,6 +6198,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         if (marked_pose_index === null) return;
         const label = `add in-between after pose ${marked_pose_index + 1}`;
         edit_edited_animation(label, animation_with_in_between_inserted(edited_animation(), marked_pose_index), marked_pose_index + 1);
+      },
+      cut_pose: () => {
+        stop_loop_and_keep_pose();
+        if (marked_pose_index === null) return;
+        const first_frame_count = shown_frame - pose_boxes[marked_pose_index].first_frame;
+        if (first_frame_count === 0) return; // the loop went on to the next pose under the button
+        edit_edited_animation(`cut pose ${marked_pose_index + 1}`, animation_with_pose_cut(edited_animation(), marked_pose_index, first_frame_count), marked_pose_index + 1);
       },
       delete_pose: () => {
         stop_loop_and_keep_pose();

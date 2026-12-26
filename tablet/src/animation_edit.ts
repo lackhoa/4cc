@@ -86,6 +86,16 @@ export function animation_with_in_between_inserted(animation: DocumentAnimation,
   return animation_with_pose_inserted(animation, pose_index + 1, { held_frame_count: 1, pose_values });
 }
 
+// The pose in two, the same pose in both: the first is held for `first_frame_count` frames, the
+// second for the rest. The animation plays as before until one of them is changed.
+export function animation_with_pose_cut(animation: DocumentAnimation, pose_index: number, first_frame_count: number): DocumentAnimation {
+  const poses = poses_of_animation(animation);
+  const pose = poses[pose_index];
+  const second_pose: AnimationPose = { held_frame_count: pose.held_frame_count - first_frame_count, pose_values: { ...pose.pose_values } };
+  poses.splice(pose_index, 1, { ...pose, held_frame_count: first_frame_count }, second_pose);
+  return animation_with_poses_replaced(animation, poses);
+}
+
 export function animation_without_pose(animation: DocumentAnimation, pose_index: number): DocumentAnimation {
   const poses = poses_of_animation(animation);
   poses.splice(pose_index, 1);

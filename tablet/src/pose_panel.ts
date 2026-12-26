@@ -28,6 +28,7 @@ export type PosePanelActions = {
   step_held_frame: (step: 1 | -1) => void;
   add_pose: () => void;
   add_in_between: () => void;
+  cut_pose: () => void;
   delete_pose: () => void;
   change_pose_length: (added_frames: 1 | -1) => void;
   // A slider is pressed, moved (each time its value changes) and let go.
@@ -113,6 +114,7 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
   const add_pose_button = add_button(pose_row, "+ pose", "adds a copy of what is on screen after the marked pose, or at the end when none is marked", actions.add_pose);
   add_pose_button.className = "pose_panel_at_end";
   const in_between_button = add_button(pose_row, "+ in-between", "adds a pose of one frame, halfway between the marked pose and the next one (after the last: the first)", actions.add_in_between);
+  const cut_button = add_button(pose_row, "cut", "cuts the pose in two before the marked frame, which starts the second one; the length stays the same", actions.cut_pose);
   const shorter_button = add_button(pose_row, "\u2212", "holds the pose one frame shorter", () => actions.change_pose_length(-1));
   const longer_button = add_button(pose_row, "+", "holds the pose one frame longer", () => actions.change_pose_length(1));
   const delete_pose_button = add_button(pose_row, "delete", "deletes the pose (undo brings it back)", actions.delete_pose);
@@ -199,6 +201,7 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
     }
     delete_pose_button.disabled = marked_box === null || state.boxes.length === 1;
     in_between_button.disabled = marked_box === null || state.boxes.length === 1;
+    cut_button.disabled = marked_box === null || state.shown_frame === marked_box.first_frame;
     longer_button.disabled = marked_box === null;
     shorter_button.disabled = marked_box === null || marked_box.first_frame === marked_box.last_frame;
 
