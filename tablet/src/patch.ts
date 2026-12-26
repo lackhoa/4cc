@@ -887,7 +887,9 @@ type LayerSurface = { patch: Patch; surface: (u: number, v: number) => V3; grid:
 
 // The surfaces project_onto_surface moves points onto: the `layer` patches that
 // have a fill, except the patches `excluded_stroke` bounds.
-function layer_surfaces(tablet_document: TabletDocument, layer: Layer, excluded_stroke: StrokeId | null): LayerSurface[] {
+function layer_surfaces(
+  tablet_document: TabletDocument, layer: Layer, excluded_stroke: StrokeId | null, checked_surfaces: CheckedLayerSurfaces | null = null,
+): LayerSurface[] {
   const surfaces: LayerSurface[] = [];
   // Called while the pin pass moves vertices: every patch is compared with the document now.
   // Not while a frame is drawn: the document does not change then, so once a check pass will do.
@@ -896,22 +898,36 @@ function layer_surfaces(tablet_document: TabletDocument, layer: Layer, excluded_
   for (const patch of tablet_document.patches) {
     if (patch_layer(patch, tablet_document) !== layer) continue;
     if (excluded_stroke !== null && patch.strokes.includes(excluded_stroke)) continue;
+    const checked_surface = checked_surfaces?.get(patch);
+    if (checked_surface !== undefined) {
+      if (checked_surface !== null) surfaces.push(checked_surface);
+      continue;
+    }
     let geometry: PatchGeometry | null;
     if (is_trusted) geometry = cached_patch_geometry(geometry_cache, patch, tablet_document);
     else geometry = checked_patch_geometry(geometry_cache, patch, tablet_document);
-    if (geometry === null) continue;
-    surfaces.push({ patch, surface: fill_surface_function(geometry.fill, tablet_document), grid: geometry.grid });
+    let layer_surface: LayerSurface | null = null;
+    if (geometry !== null) layer_surface = { patch, surface: fill_surface_function(geometry.fill, tablet_document), grid: geometry.grid };
+    checked_surfaces?.set(patch, layer_surface);
+    if (layer_surface !== null) surfaces.push(layer_surface);
   }
   return surfaces;
 }
+
+// The surfaces already compared with the document (null = the patch has no fill), for a caller that
+// projects many points one after the other. The caller empties it whenever it changes the document.
+type CheckedLayerSurfaces = Map<Patch, LayerSurface | null>;
 
 // Each point moved to the nearest point on the `layer` patches' surfaces
 // (plan-hairline-drawn-on-surface Q4: an on-surface stroke's ribbon). Patches
 // `excluded_stroke` bounds are skipped (Q17: an on-surface stroke used as a side
 // would otherwise project onto its own patch). Points come back unchanged when
 // no patch qualifies.
-export function project_onto_surface(tablet_document: TabletDocument, points: V3[], layer: Layer, excluded_stroke: StrokeId | null): V3[] {
-  const surfaces = layer_surfaces(tablet_document, layer, excluded_stroke);
+// `checked_surfaces`: see CheckedLayerSurfaces.
+export function project_onto_surface(
+  tablet_document: TabletDocument, points: V3[], layer: Layer, excluded_stroke: StrokeId | null, checked_surfaces: CheckedLayerSurfaces | null = null,
+): V3[] {
+  const surfaces = layer_surfaces(tablet_document, layer, excluded_stroke, checked_surfaces);
   if (surfaces.length === 0) return points;
   const bounds_of_surfaces = surfaces.map((entry) => cached_grid_bounds(entry.grid));
   return points.map((point) => {
@@ -974,7 +990,7 @@ export const ON_SURFACE_STROKE_SAMPLES = 12;
 // checked in (null = not while trusted).
 // `samples_by_pose`: the samples of each pose (pose_key) the loops have shown since the edit of
 // version `poses_after_edit`: a loop comes back to the same few poses, and projecting is slow.
-type OnSurfaceCacheEntry = { signature: string; samples: V3[]; checked_in_version: number | null; samples_by_pose: Map<string, V3[]>; poses_after_edit: number };
+type OnSurfaceCacheEntry = { signature: OnSurfaceSignature | null; samples: V3[]; checked_in_version: number | null; samples_by_pose: Map<string, V3[]>; poses_after_edit: number };
 const on_surface_cache = new WeakMap<TabletDocument, Map<StrokeId, OnSurfaceCacheEntry>>();
 
 // Building the signature walks every patch of the layer (~1.3 ms on character-1, 12 calls a
@@ -1024,19 +1040,31 @@ export function trusted_version_of_strokes(tablet_document: TabletDocument, stro
     if (strokes.some((stroke) => followers.strokes.has(stroke.id))) return trust.version;
   }
   // The same number in every copy that shares these lines: what was read for one holds for all.
-  const shared = shared_strokes_by_document.get(tablet_document);
-  if (shared !== undefined && strokes.every((stroke) => shared.strokes.has(stroke))) return shared.version;
-  return trust.version_of_last_edit;
+  const shared_versions = shared_stroke_versions_by_document.get(tablet_document);
+  if (shared_versions === undefined) return trust.version_of_last_edit;
+  // Of lines from several documents, the newest: that document has the older ones' lines too.
+  let newest_version = -1;
+  for (const stroke of strokes) {
+    const version = shared_versions.get(stroke);
+    if (version === undefined) return trust.version_of_last_edit;
+    newest_version = Math.max(newest_version, version);
+  }
+  if (newest_version === -1) return trust.version_of_last_edit;
+  return newest_version;
 }
 
 // The stroke objects a copy of a document shares with it, where the points, widths and fades read
-// the same in both, and the version of that document.
-type SharedStrokes = { strokes: ReadonlySet<Stroke>; version: number };
-const shared_strokes_by_document = new WeakMap<TabletDocument, SharedStrokes>();
+// the same in both, and the version of the document they come from: a copy made from a copy keeps
+// the versions of the first document's lines.
+const shared_stroke_versions_by_document = new WeakMap<TabletDocument, ReadonlyMap<Stroke, number>>();
 
 // Call after both documents' check pass; an edit of either ends the sharing.
 export function set_shared_strokes(copy: TabletDocument, source: TabletDocument, strokes: ReadonlySet<Stroke>): void {
-  shared_strokes_by_document.set(copy, { strokes, version: on_surface_trust(source).version_of_last_edit });
+  const version_of_source = on_surface_trust(source).version_of_last_edit;
+  const versions_in_source = shared_stroke_versions_by_document.get(source);
+  const versions = new Map<Stroke, number>();
+  for (const stroke of strokes) versions.set(stroke, versions_in_source?.get(stroke) ?? version_of_source);
+  shared_stroke_versions_by_document.set(copy, versions);
 }
 
 // The copy starts with the patch surfaces built for `source`. Each is used only after its inputs
@@ -1105,18 +1133,46 @@ function find_pose_followers(tablet_document: TabletDocument, version_of_edit: n
 // The geometry the projection depends on: the stroke's control points, and the
 // strokes + pins + knots of the layer's patches (pins and knots decide where the
 // sides run).
-function on_surface_signature(stroke: Stroke, tablet_document: TabletDocument): string {
+function on_surface_signature(stroke: Stroke, tablet_document: TabletDocument): OnSurfaceSignature {
   const numbers: number[] = [];
-  const push_points = (target: Stroke): void => {
-    const points = stroke_control_points(target, tablet_document);
-    for (const point of [points.p0, points.p1, points.p2, points.p3]) numbers.push(point.x, point.y, point.z);
-  };
-  push_points(stroke);
+  push_control_point_numbers(stroke, tablet_document, numbers);
+  return { of_stroke: numbers.join(","), of_layer: kept_layer_signature(stroke.layer, tablet_document) };
+}
+type OnSurfaceSignature = { of_stroke: string; of_layer: string };
+
+function push_control_point_numbers(stroke: Stroke, tablet_document: TabletDocument, numbers: number[]): void {
+  const points = stroke_control_points(stroke, tablet_document);
+  for (const point of [points.p0, points.p1, points.p2, points.p3]) numbers.push(point.x, point.y, point.z);
+}
+
+// The layer's half is the same for every on-surface stroke of the layer, so while a frame is drawn
+// it is built once per version (OnSurfaceTrust). Outside a frame it is built on every call.
+type LayerSignatures = { version: number; signature_by_layer: Map<Layer, string> };
+const layer_signatures_by_document = new WeakMap<TabletDocument, LayerSignatures>();
+
+function kept_layer_signature(layer: Layer, tablet_document: TabletDocument): string {
+  const { is_trusted, version } = on_surface_trust(tablet_document);
+  if (!is_trusted) return layer_signature(layer, tablet_document);
+  let kept = layer_signatures_by_document.get(tablet_document);
+  if (kept === undefined || kept.version !== version) {
+    kept = { version, signature_by_layer: new Map() };
+    layer_signatures_by_document.set(tablet_document, kept);
+  }
+  let signature = kept.signature_by_layer.get(layer);
+  if (signature === undefined) {
+    signature = layer_signature(layer, tablet_document);
+    kept.signature_by_layer.set(layer, signature);
+  }
+  return signature;
+}
+
+function layer_signature(layer: Layer, tablet_document: TabletDocument): string {
+  const numbers: number[] = [];
   for (const patch of tablet_document.patches) {
-    if (patch_layer(patch, tablet_document) !== stroke.layer) continue;
+    if (patch_layer(patch, tablet_document) !== layer) continue;
     numbers.push(NaN, patch.id); // NaN separates patches
     for (const id of patch.strokes) {
-      push_points(stroke_by_id(tablet_document, id));
+      push_control_point_numbers(stroke_by_id(tablet_document, id), tablet_document, numbers);
       for (const pin of pins_on_stroke(tablet_document, id)) numbers.push(pin.vertex, pin.t);
     }
   }
@@ -1146,13 +1202,13 @@ export function on_surface_stroke_samples(stroke: Stroke, tablet_document: Table
     const samples_of_pose = cached.samples_by_pose.get(pose_key(tablet_document));
     if (samples_of_pose !== undefined) {
       cached.samples = samples_of_pose;
-      cached.signature = ""; // not worked out for this pose: a reader outside a frame does it
+      cached.signature = null; // not worked out for this pose: a reader outside a frame does it
       cached.checked_in_version = checked_in_version;
       return cached.samples;
     }
   }
   const signature = on_surface_signature(stroke, tablet_document);
-  if (cached !== undefined && cached.signature === signature) {
+  if (cached !== undefined && cached.signature !== null && cached.signature.of_stroke === signature.of_stroke && cached.signature.of_layer === signature.of_layer) {
     cached.checked_in_version = checked_in_version;
     if (only_the_pose_changed) cached.samples_by_pose.set(pose_key(tablet_document), cached.samples);
     return cached.samples;
@@ -1330,7 +1386,7 @@ export function begin_patch_geometry_check_pass(cache: PatchGeometryCache, table
   if (change === "anything") {
     cache.pass_of_last_edit = cache.pass;
     trust.version_of_last_edit = trust.version;
-    shared_strokes_by_document.delete(tablet_document);
+    shared_stroke_versions_by_document.delete(tablet_document);
   }
   if (cache.entry_by_patch.size <= tablet_document.patches.length) return;
   const live_patches = new Set(tablet_document.patches);
@@ -1502,10 +1558,11 @@ export function update_pinned_vertex_positions(tablet_document: TabletDocument):
   }
   forget_blinked_vertex_positions(tablet_document, null);
   let vertex_was_moved = false;
-  const move_if_changed = (vertex: VertexId, point: V3): void => {
-    if (v3_length(v3_sub(vertex_position(tablet_document, vertex), point)) < UNMOVED_PIN_EPSILON) return;
+  const move_if_changed = (vertex: VertexId, point: V3): boolean => {
+    if (v3_length(v3_sub(vertex_position(tablet_document, vertex), point)) < UNMOVED_PIN_EPSILON) return false;
     move_vertex(tablet_document, vertex, point);
     vertex_was_moved = true;
+    return true;
   };
   place_pinned_vertices(tablet_document, move_if_changed);
   return vertex_was_moved;
@@ -1541,14 +1598,16 @@ export function settle_lines_after_vertex_drag(
 // Each pinned vertex's position from its host, handed to `place` in document order: stroke
 // pins first (the host's bezier_point, moved onto the surface for an on-surface host), then
 // surface pins. A vertex placed early is read at its new place by the pins after it.
-function place_pinned_vertices(tablet_document: TabletDocument, place: (vertex: VertexId, point: V3) => void): void {
+// `place` returns whether it moved the vertex.
+function place_pinned_vertices(tablet_document: TabletDocument, place: (vertex: VertexId, point: V3) => boolean): void {
+  // Only `place` changes the document here, so a patch checked since the last move needs no new check.
+  const surfaces_since_last_move: CheckedLayerSurfaces = new Map();
   for (const pin of tablet_document.vertex_pins) {
     const host = stroke_by_id(tablet_document, pin.host_stroke);
-    const point = bezier_point(stroke_control_points(host, tablet_document), pin.t);
-    place(
-      pin.vertex,
-      host.on_surface === true ? project_onto_surface(tablet_document, [point], host.layer, host.id)[0] : point,
-    );
+    let point = bezier_point(stroke_control_points(host, tablet_document), pin.t);
+    if (host.on_surface === true) point = project_onto_surface(tablet_document, [point], host.layer, host.id, surfaces_since_last_move)[0];
+    const vertex_was_moved = place(pin.vertex, point);
+    if (vertex_was_moved) surfaces_since_last_move.clear();
   }
   for (const pin of tablet_document.vertex_surface_pins) {
     const patch = patch_by_id(tablet_document, pin.patch);
@@ -1577,9 +1636,10 @@ function update_blinked_vertex_positions(tablet_document: TabletDocument): void 
   for (let sweep = 0; sweep < BLINKED_PIN_SWEEPS_AT_MOST && some_pin_moved; sweep++) {
     some_pin_moved = false;
     place_pinned_vertices(tablet_document, (vertex, point) => {
-      if (v3_length(v3_sub(vertex_position(tablet_document, vertex), point)) < UNMOVED_PIN_EPSILON) return;
+      if (v3_length(v3_sub(vertex_position(tablet_document, vertex), point)) < UNMOVED_PIN_EPSILON) return false;
       set_blinked_vertex_world_position(tablet_document, vertex, point);
       some_pin_moved = true;
+      return true;
     });
   }
 }

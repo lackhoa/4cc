@@ -215,6 +215,11 @@ export function animation_playback_play(playback: AnimationPlayback, started_at_
   playback.loop_started_at_ms = started_at_ms;
 }
 
+// The loops stand still for `wait_ms` and go on from the frame they were at.
+export function animation_playback_wait(playback: AnimationPlayback, wait_ms: number): void {
+  playback.loop_started_at_ms += wait_ms;
+}
+
 // The stop button: no frame until play, and no resume after an edit.
 export function animation_playback_stop(playback: AnimationPlayback): void {
   playback.animation_play_is_on = false;

@@ -30,7 +30,7 @@ import { lines_between_patches, merge_patches_across_lines, merge_patches_refusa
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
 import { BALL_BONE_ID } from "./ball";
-import { BallPose, BodyPose, ball_center, ball_poses_equal, body_pose_key, body_poses_equal, document_with_both_halves_stored, posed_copy_of, prepare_both_halves_at_rest, right_arm_is_at_rest } from "./posed_copy";
+import { BallPose, BodyPose, ball_center, ball_poses_equal, body_pose_key, body_poses_equal, build_all_patches, document_with_both_halves_stored, head_is_at_rest, posed_copy_of, prepare_both_halves_at_rest, right_arm_is_at_rest } from "./posed_copy";
 import { DocumentChange, PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
@@ -64,7 +64,7 @@ import { bone_making_text, bones_changed_by_edit, set_bone_making } from "./bone
 import { add_frame_to_speed_readout, create_speed_readout } from "./speed_readout";
 import { AnimationVideoResult, animation_video_length, request_animation_video, show_animation_video } from "./video_player";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
-import { AnimationLoopPart, AnimationPoseBox, AnimationPoseValues, DocumentAnimation, LoopBall, POSE_VALUES_AT_REST, animation_has_poses, animation_with_poses, animations_that_are_on, animations_need_posed_copy, ball_of_animations, held_pose_values_at_frame, loop_frame_at_time, pose_box_index_at_frame, pose_boxes_of_animation, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_of_animations } from "./animation";
+import { AnimationLoopPart, AnimationPoseBox, AnimationPoseValues, DocumentAnimation, LoopBall, POSE_VALUES_AT_REST, animation_has_poses, animation_with_poses, animations_that_are_on, animations_need_posed_copy, ball_of_animations, held_pose_values_at_frame, loop_frame_at_time, pose_box_index_at_frame, pose_boxes_of_animation, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, animation_playback_wait, create_animation_playback, pose_values_of_animations } from "./animation";
 import { NEW_POSE_FRAME_COUNT, PoseValueName, animation_with_in_between_inserted, animation_with_pose_cut, animation_with_pose_inserted, animation_with_pose_length, animation_with_pose_value, animation_without_pose, animations_with_one_chosen, animations_with_one_replaced, loop_part_after_edit, new_animation, unused_animation_name } from "./animation_edit";
 import { NeighborPose, create_pose_panel } from "./pose_panel";
 import { BACKGROUND_COLOR, SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_shading_levels, set_surface_mesh, set_surface_mesh_ranges } from "./render";
@@ -235,6 +235,7 @@ export type SketchpadSetup = {
 // linear -> 0.196 sRGB; we write sRGB straight to the framebuffer).
 const STROKE_COLOR = { r: 0.196, g: 0.196, b: 0.196 };
 const LOW_RES_LOOK_PIXEL_ROWS = 540; // the picture view's height with the "low-res" button on
+const POSES_ARE_BUILT_WITHIN_MS = 1500; // no new pose for this long: the first round of the loops is over
 const HIGHLIGHT_COLOR = { r: 1.0, g: 0.65, b: 0.2 };
 const PATCH_HIGHLIGHT_COLOR = { r: 0.75, g: 0.5, b: 0.2 }; // the selected patch's fill (plan-patch-subcurve-boundary.md Q11)
 // The hot patch's fill: SURFACE_COLOR halfway toward HOT_COLOR, a pale yellow-green
@@ -579,6 +580,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const posed_copies = new Map<string, TabletDocument>();
   let both_halves_at_rest: TabletDocument | null = null; // what the copies are made from
   let posed_copies_ball_text: string | null = null; // the ball that is in them, as JSON
+  let last_posed_copy_built_at_ms = -Infinity;
   let posed_copies_history_snapshot: string | null = null; // the stored drawing they show
   let posed_copies_animations_text: string | null = null; // the animations in that snapshot, as JSON
   function forget_posed_copies(): void {
@@ -593,25 +595,45 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       posed_copies_ball_text = ball_text;
       forget_posed_copies();
     }
-    const key = body_pose_key(body_pose);
-    let copy = posed_copies.get(key);
+    let copy = posed_copies.get(body_pose_key(body_pose));
     if (copy === undefined) {
       forget_posed_copies_not_in_an_animation();
       if (both_halves_at_rest === null) {
         both_halves_at_rest = document_with_both_halves_stored(tablet_document, ball);
         prepare_both_halves_at_rest(both_halves_at_rest);
       }
-      copy = posed_copy_of(both_halves_at_rest, body_pose);
-      posed_copies.set(key, copy);
+      copy = build_posed_copy(both_halves_at_rest, body_pose);
+      last_posed_copy_built_at_ms = performance.now();
     }
     set_shown_pose_values_on_posed_copy(copy, body_pose);
     return copy;
+  }
+  // With head and arm both moved, the head is turned on the copy that has only the arm moved: a loop
+  // pairs few arm poses with many head poses, and each arm pose is built once.
+  function build_posed_copy(at_rest: TabletDocument, body_pose: BodyPose): TabletDocument {
+    let copy: TabletDocument;
+    if (head_is_at_rest(body_pose.head) || right_arm_is_at_rest(body_pose.right_arm)) {
+      copy = posed_copy_of(at_rest, body_pose);
+    } else {
+      const arm_only_pose = with_head_at_rest(body_pose);
+      let arm_only_copy = posed_copies.get(body_pose_key(arm_only_pose));
+      if (arm_only_copy === undefined) arm_only_copy = build_posed_copy(at_rest, arm_only_pose);
+      build_all_patches(arm_only_copy);
+      copy = posed_copy_of(arm_only_copy, { head: body_pose.head, right_arm: body_pose_of_values(POSE_VALUES_AT_REST).right_arm });
+    }
+    posed_copies.set(body_pose_key(body_pose), copy);
+    return copy;
+  }
+  function with_head_at_rest(body_pose: BodyPose): BodyPose {
+    return { head: body_pose_of_values(POSE_VALUES_AT_REST).head, right_arm: body_pose.right_arm };
   }
   function forget_posed_copies_not_in_an_animation(): void {
     const keys_in_animations = new Set<string>();
     for (const animation of animations_that_are_on(tablet_document.animations)) {
       for (const box of pose_boxes_of_animation(animation)) {
-        keys_in_animations.add(body_pose_key(body_pose_of_values(held_pose_values_at_frame(animation, box.first_frame))));
+        const body_pose = body_pose_of_values(held_pose_values_at_frame(animation, box.first_frame));
+        keys_in_animations.add(body_pose_key(body_pose));
+        keys_in_animations.add(body_pose_key(with_head_at_rest(body_pose))); // build_posed_copy
       }
     }
     for (const key of posed_copies.keys()) if (!keys_in_animations.has(key)) posed_copies.delete(key);
@@ -6150,8 +6172,22 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // NOTE: requestAnimationFrame never fires in a hidden tab, so a hidden page holds its pose
   // until it is shown again (a check there calls the debug hook instead).
   function play_animation_on_every_display_frame(): void {
-    apply_animation_frame_at_time(performance.now());
+    const now_ms = performance.now();
+    hold_loops_back_while_poses_are_built(now_ms - last_display_frame_at_ms, now_ms);
+    last_display_frame_at_ms = now_ms;
+    apply_animation_frame_at_time(now_ms);
     requestAnimationFrame(play_animation_on_every_display_frame);
+  }
+  let last_display_frame_at_ms = performance.now();
+  // A pose shown for the first time takes longer than its frame of the loop. While such poses come,
+  // the loops go on by one of their frames at most per picture, so the first round is slow but skips
+  // no pose, and after it every pose is kept.
+  function hold_loops_back_while_poses_are_built(passed_ms: number, now_ms: number): void {
+    if (now_ms - last_posed_copy_built_at_ms > POSES_ARE_BUILT_WITHIN_MS) return;
+    const animations = animations_that_are_on(tablet_document.animations).filter(animation_has_poses);
+    if (animations.length === 0) return;
+    const loop_frame_ms = 1000 / Math.max(...animations.map((animation) => animation.frames_per_second));
+    if (passed_ms > loop_frame_ms) animation_playback_wait(animation_playback, passed_ms - loop_frame_ms);
   }
   requestAnimationFrame(play_animation_on_every_display_frame);
   // Called first thing by request_render, after refresh_eye_sliders: the button follows the
