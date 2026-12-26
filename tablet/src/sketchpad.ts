@@ -484,8 +484,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let shading_level_count = opening_page_view_settings.shading_level_count; // "levels" box: the picture view's number of shading levels (render.ts set_surface_shading_levels)
   let shadow_lightness = opening_page_view_settings.shadow_lightness; // "shadow" slider: the darkest level, 0 = brush color .. 1 = background color
   // "low-res" button: on = the picture view is drawn on LOW_RES_LOOK_PIXEL_ROWS rows of pixels,
-  // which the browser enlarges to the window, and its shadows are the full brush color. The
-  // edit view and the "shadow" slider's own value stay as they are. Saved with the page view settings.
+  // which the browser enlarges to the window. Only the resolution changes, no color; the edit
+  // view stays as it is. Saved with the page view settings.
   // It is on by default, so a page without the button never shows it: there it could not be turned off.
   let low_res_look_is_on = opening_page_view_settings.low_res_look_is_on;
   const low_res_button = document.getElementById("low_res_button") as HTMLButtonElement | null;
@@ -493,8 +493,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     return low_res_look_is_on && is_picture_view && low_res_button !== null;
   }
   function darkest_shading_level_color(): Rgb {
-    let t = shadow_lightness;
-    if (low_res_look_is_shown()) t = 0;
+    const t = shadow_lightness;
     return { r: STROKE_COLOR.r + (BACKGROUND_COLOR.r - STROKE_COLOR.r) * t, g: STROKE_COLOR.g + (BACKGROUND_COLOR.g - STROKE_COLOR.g) * t, b: STROKE_COLOR.b + (BACKGROUND_COLOR.b - STROKE_COLOR.b) * t };
   }
   // "picture" button (plan-head-picture-from-contours-and-chosen-lines Q1): on = draw
@@ -6643,13 +6642,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
 
   // The low-res look on/off: the "low-res" button, optional per page; only in the picture view.
-  // While it is shown the shadows are full, so the "shadow" slider rests.
   function refresh_low_res_look(): void {
     if (low_res_button !== null) {
       low_res_button.disabled = !is_picture_view;
       low_res_button.classList.toggle("armed", low_res_look_is_shown());
     }
-    if (shadow_lightness_slider !== null) shadow_lightness_slider.disabled = low_res_look_is_shown();
     resize_canvas_to_display();
   }
   if (low_res_button !== null) {
