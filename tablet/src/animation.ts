@@ -128,10 +128,14 @@ export function held_pose_values_at_frame(animation: DocumentAnimation, frame: n
   return pose_values;
 }
 
-// Which of `boxes` (pose_boxes_of_animation) the loop is in, `seconds_playing` after it started.
-export function pose_box_index_at_time(animation: DocumentAnimation, boxes: readonly AnimationPoseBox[], seconds_playing: number): number {
-  const frame_in_loop = Math.floor(seconds_playing * animation.frames_per_second) % animation.frame_count;
-  return boxes.findIndex((box) => frame_in_loop <= box.last_frame);
+// Which of `boxes` (pose_boxes_of_animation) has this frame.
+export function pose_box_index_at_frame(boxes: readonly AnimationPoseBox[], frame: number): number {
+  return boxes.findIndex((box) => frame <= box.last_frame);
+}
+
+// The frame the loop shows `seconds_playing` after it started.
+export function loop_frame_at_time(animation: DocumentAnimation, seconds_playing: number): number {
+  return Math.floor(seconds_playing * animation.frames_per_second) % animation.frame_count;
 }
 
 // Playing: the page plays all its document's loops from the moment the document is loaded,
