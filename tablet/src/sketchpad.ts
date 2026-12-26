@@ -6135,6 +6135,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (animation_play_button === null) return;
     animation_play_button.hidden = !document_has_animation;
     animation_play_button.classList.toggle("armed", animation_playback.animation_play_is_on);
+    // NOTE: export_video.mjs compares this text, so its hotkey stands in the tooltip instead.
     if (animation_playback.animation_play_is_on) {
       animation_play_button.textContent = "stop";
     } else {
@@ -6888,6 +6889,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     toggle_reference_angle: toggle_reference_angle,
     copy_camera_angle: () => copy_camera_angle_button?.click(), // a page without the button: nothing
     toggle_history: () => history_button.click(),
+    play_or_stop: () => {
+      if (animation_play_button === null || animation_play_button.hidden) return; // no loop to play
+      animation_play_button.click();
+    },
     // The toolbar's buttons and the commands without one, searched by name (a page without
     // the toolbar: nothing).
     command_palette: () => {

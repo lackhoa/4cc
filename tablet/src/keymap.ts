@@ -38,6 +38,7 @@ export type GlobalHotkeyAction =
   | "copy_camera_angle"
   | "toggle_history"
   | "command_palette"
+  | "play_or_stop"
   | NudgeAction;
 
 // A nudge reads shift (a bigger step) and ctrl (inside the line's plane) itself, so its keys
@@ -54,7 +55,7 @@ export type NudgeAction =
 type Letter = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m"
   | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z";
 type Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9";
-type NamedKey = "arrowleft" | "arrowright" | "arrowdown" | "arrowup" | "delete" | "backspace" | "escape" | "enter" | "tab";
+type NamedKey = "arrowleft" | "arrowright" | "arrowdown" | "arrowup" | "delete" | "backspace" | "escape" | "enter" | "tab" | "space";
 type Punctuation = "`" | "-" | "=" | "[" | "]" | "\\" | ";" | "'" | "," | "." | "/";
 type Key = Letter | Digit | NamedKey | Punctuation;
 export type Hotkey = `${"" | "ctrl+"}${"" | "shift+"}${Key}`;
@@ -88,6 +89,7 @@ export const global_keymap: Record<GlobalHotkeyAction, Hotkey[]> = {
   copy_camera_angle: ["shift+c"], // a link to the view the page shows, onto the clipboard (Khoa, 2026-12-22)
   toggle_history: ["h"], // the history panel (Khoa, 2026-12-13)
   command_palette: [";"], // command_palette.ts (Khoa, 2026-12-15)
+  play_or_stop: ["space"], // the document's loops (Khoa, 2026-12-26)
 
   nudge_left: ["arrowleft"],
   nudge_right: ["arrowright"],
@@ -127,7 +129,8 @@ export function is_selection_action(action: HotkeyAction): action is SelectionHo
 // over a global key on the same key.
 export function hotkey_action_of_key_press(event: KeyboardEvent, something_is_selected: boolean): HotkeyAction | null {
   if (event.altKey) return null;
-  const key = event.key.toLowerCase();
+  let key = event.key.toLowerCase();
+  if (key === " ") key = "space";
   let hotkey = key;
   if (event.shiftKey) hotkey = `shift+${hotkey}`;
   if (event.ctrlKey || event.metaKey) hotkey = `ctrl+${hotkey}`;
