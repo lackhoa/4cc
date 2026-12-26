@@ -6187,7 +6187,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         edit_edited_animation(`speed of ${animation.name}: ${frames_per_second} fps`, { ...animation, frames_per_second }, marked_pose_index);
       },
       hold_pose: (pose_index) => hold_frame(pose_boxes[pose_index].first_frame),
-      step_held_frame,
       play_loop_part: (part) => {
         const animation = edited_animation();
         loop_part = null;

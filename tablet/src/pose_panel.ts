@@ -34,7 +34,6 @@ export type PosePanelActions = {
   delete_animation: () => void;
   set_frames_per_second: (frames_per_second: number) => void;
   hold_pose: (pose_index: number) => void;
-  step_held_frame: (step: 1 | -1) => void;
   // Null: the whole animation.
   play_loop_part: (part: LoopPartFrames | null) => void;
   add_pose: () => void;
@@ -123,9 +122,8 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
 
   // The poses of the chosen animation.
   const pose_row = add_row("pose_panel_row");
-  add_button(pose_row, "\u25C0", "previous frame (left arrow key, while no point is selected)", () => actions.step_held_frame(-1));
-  add_button(pose_row, "\u25B6", "next frame (right arrow key, while no point is selected)", () => actions.step_held_frame(1));
   const pose_label = document.createElement("span");
+  pose_label.title = "the left and right arrow keys step one frame, while no point is selected";
   pose_row.append(pose_label);
   const add_pose_button = add_button(pose_row, "+ pose", "adds a copy of what is on screen after the marked pose, or at the end when none is marked", actions.add_pose);
   add_pose_button.className = "pose_panel_at_end";
