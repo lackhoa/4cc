@@ -11,6 +11,8 @@
 //   eye_yaw         eye left-right slider, turns
 //   eye_pitch       eye up-down slider, turns
 //   blink           blink slider, 0 = open, 1 = shut
+//   head_yaw, head_nod, head_roll   the head pose held in the pose panel, turns; any of them
+//                   opens the panel on that pose, with the loops stopped
 //   view            "picture" or "edit"
 //   stroke          id of the one selected stroke
 //   side            "mirrored" when that stroke is selected on its mirrored picture
@@ -32,6 +34,8 @@ export type ViewMode = "picture" | "edit";
 // view never carries it.
 export type LinkedSelection = { layer: Layer; stroke_ids: number[]; patch_id: number | null; vertex_ids: number[] };
 
+export type LinkedHeadPose = { yaw_turns: number; nod_turns: number; roll_turns: number };
+
 export type CameraPivot = { x: number; y: number; z: number };
 
 export type ViewPose = {
@@ -47,6 +51,8 @@ export type ViewPose = {
   selected_stroke_is_on_mirrored_side: boolean;
   // Optional, so the saved views (ViewStateEntry) need not carry it; absent = none.
   linked_selection?: LinkedSelection;
+  // Only in a copied link, never in a saved view.
+  linked_head_pose?: LinkedHeadPose;
 };
 
 export type ViewPoseParseResult =
@@ -55,7 +61,7 @@ export type ViewPoseParseResult =
 
 // Every parameter name above: removed from the URL before the current view's are written,
 // so a link copied after a deselect carries no stale `stroke`.
-const VIEW_PARAMETER_NAMES = ["pivot", "yaw", "pitch", "dist", "eye_yaw", "eye_pitch", "blink", "view", "stroke", "side", "select_layer", "strokes", "patch", "points"];
+const VIEW_PARAMETER_NAMES = ["pivot", "yaw", "pitch", "dist", "eye_yaw", "eye_pitch", "blink", "head_yaw", "head_nod", "head_roll", "view", "stroke", "side", "select_layer", "strokes", "patch", "points"];
 
 const SIGNIFICANT_DIGITS = 4;
 
@@ -87,6 +93,7 @@ export function view_pose_has_any_field(view_pose: ViewPose): boolean {
   if (view_pose.view_mode !== null) return true;
   if (view_pose.selected_stroke_id !== null) return true;
   if (view_pose.linked_selection !== undefined) return true;
+  if (view_pose.linked_head_pose !== undefined) return true;
   return false;
 }
 
@@ -112,6 +119,12 @@ export function encode_view_link(page_url: string, view_pose: ViewPose): string 
   if (view_pose.eye_yaw_turns !== null) view_parameters.push(`eye_yaw=${rounded_number_text(view_pose.eye_yaw_turns)}`);
   if (view_pose.eye_pitch_turns !== null) view_parameters.push(`eye_pitch=${rounded_number_text(view_pose.eye_pitch_turns)}`);
   if (view_pose.blink_weight !== null) view_parameters.push(`blink=${rounded_number_text(view_pose.blink_weight)}`);
+  const linked_head_pose = view_pose.linked_head_pose;
+  if (linked_head_pose !== undefined) {
+    view_parameters.push(`head_yaw=${rounded_number_text(linked_head_pose.yaw_turns)}`);
+    view_parameters.push(`head_nod=${rounded_number_text(linked_head_pose.nod_turns)}`);
+    view_parameters.push(`head_roll=${rounded_number_text(linked_head_pose.roll_turns)}`);
+  }
   if (view_pose.view_mode !== null) view_parameters.push(`view=${view_pose.view_mode}`);
   if (view_pose.selected_stroke_id !== null) view_parameters.push(`stroke=${view_pose.selected_stroke_id}`);
   if (view_pose.selected_stroke_id !== null && view_pose.selected_stroke_is_on_mirrored_side) view_parameters.push("side=mirrored");
@@ -174,6 +187,16 @@ export function parse_view_pose(search: string): ViewPoseParseResult {
   const blink_weight = parse_number_parameter(parameters, "blink");
   if (typeof blink_weight === "string") return { kind: "bad_view_parameter", message: blink_weight };
   view_pose.blink_weight = blink_weight;
+
+  const head_yaw_turns = parse_number_parameter(parameters, "head_yaw");
+  if (typeof head_yaw_turns === "string") return { kind: "bad_view_parameter", message: head_yaw_turns };
+  const head_nod_turns = parse_number_parameter(parameters, "head_nod");
+  if (typeof head_nod_turns === "string") return { kind: "bad_view_parameter", message: head_nod_turns };
+  const head_roll_turns = parse_number_parameter(parameters, "head_roll");
+  if (typeof head_roll_turns === "string") return { kind: "bad_view_parameter", message: head_roll_turns };
+  if (head_yaw_turns !== null || head_nod_turns !== null || head_roll_turns !== null) {
+    view_pose.linked_head_pose = { yaw_turns: head_yaw_turns ?? 0, nod_turns: head_nod_turns ?? 0, roll_turns: head_roll_turns ?? 0 };
+  }
 
   const view_mode_text = parameters.get("view");
   if (view_mode_text !== null) {

@@ -13,7 +13,7 @@ export type AnimationVideoLength = {
   loop_frames_per_second: number;
 };
 
-// Whole rounds of the loop that turns the head, or of the longest loop when none does, so the
+// `animations`: the ones that are on. Whole rounds of the loop that turns the head, or of the longest loop when none does, so the
 // video repeats without a jump in that loop.
 export function animation_video_length(animations: readonly DocumentAnimation[]): AnimationVideoLength {
   const round_seconds = (animation: DocumentAnimation): number => animation.frame_count / animation.frames_per_second;
