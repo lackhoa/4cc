@@ -1529,6 +1529,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The document does not change while a frame is drawn: on-surface samples checked since
   // the last request are trusted (patch.ts set_on_surface_samples_trusted).
   function render_now(): void {
+    judge_frames_shown_since_drawn(); // before this frame takes their place
     const started_ms = performance.now();
     const frame_kind = next_frame_has_new_pose ? "pose" : "following";
     next_frame_has_new_pose = false;
@@ -1542,14 +1543,30 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       drawn_document = tablet_document;
     }
     const finished_ms = performance.now();
-    if (judged_playback !== null) add_drawn_frames(judged_playback.judge, judged_playback.frames_played, finished_ms);
+    if (judged_playback !== null) judged_playback.drawn_frames = { frames_played: judged_playback.frames_played, drawn_in_tick_ms: display_tick_ms() };
     if (speed_readout !== null) add_frame_to_speed_readout(speed_readout, frame_kind, finished_ms - started_ms, judged_playback?.judge ?? null);
   }
   // Which frames of the playing loops were drawn, and when (animation_as_authored.ts), for the
   // speed readout. Null = no loop plays, or it starts at the next display frame.
   // `frames_played` belongs to the pose values that are set now: the next frame drawn shows them.
-  type JudgedPlayback = { judge: FrameJudge; start_count: number; loop_part: AnimationLoopPart | null; frames_played: number[] };
+  // `drawn_frames` are drawn and wait for the time they are on screen; null = none wait.
+  type DrawnLoopFrames = { frames_played: number[]; drawn_in_tick_ms: number };
+  type JudgedPlayback = { judge: FrameJudge; start_count: number; loop_part: AnimationLoopPart | null; frames_played: number[]; drawn_frames: DrawnLoopFrames | null };
   let judged_playback: JudgedPlayback | null = null;
+  // The time the browser gives all callbacks of one display frame, on performance.now()'s clock.
+  function display_tick_ms(): number {
+    return Number(document.timeline.currentTime);
+  }
+  // NOTE: a picture reaches the screen only with a refresh, so its time is that of the first display
+  // tick after the one it was drawn in, not the moment its drawing ended.
+  function judge_frames_shown_since_drawn(): void {
+    if (judged_playback === null || judged_playback.drawn_frames === null) return;
+    const { frames_played, drawn_in_tick_ms } = judged_playback.drawn_frames;
+    const tick_ms = display_tick_ms();
+    if (tick_ms <= drawn_in_tick_ms) return;
+    add_drawn_frames(judged_playback.judge, frames_played, tick_ms);
+    judged_playback.drawn_frames = null;
+  }
   // Called on every display frame while the loops play. Judging starts again when the loops did,
   // and when what plays is not what it was: another animation, an edit, an undo, another part.
   function judge_playing_loops(animations: DocumentAnimation[], seconds_playing: number, playing_part: AnimationLoopPart | null): void {
@@ -1560,7 +1577,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       && judged_playback.start_count === animation_playback.start_count && judged_playback.loop_part === playing_part;
     if (!goes_on) {
       stop_judging_loops();
-      judged_playback = { judge: create_frame_judge(animations, playing_part), start_count: animation_playback.start_count, loop_part: playing_part, frames_played: [] };
+      judged_playback = { judge: create_frame_judge(animations, playing_part), start_count: animation_playback.start_count, loop_part: playing_part, frames_played: [], drawn_frames: null };
     }
     judged_playback!.frames_played = frames_played_by_loops(judged_playback!.judge, seconds_playing);
   }
@@ -6196,8 +6213,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       && body_poses_equal(body_pose, shown_body_pose)
       && ball_poses_equal(ball_pose, shown_ball_pose);
     if (pose_is_shown) {
-      // On screen already, unless a requested frame is about to draw it.
-      if (judged_playback !== null && !frame_requested) add_drawn_frames(judged_playback.judge, judged_playback.frames_played, now_ms);
+      // On screen already, unless a requested frame is about to draw it or a drawn one waits.
+      if (judged_playback !== null && !frame_requested && judged_playback.drawn_frames === null) add_drawn_frames(judged_playback.judge, judged_playback.frames_played, now_ms);
       return;
     }
     set_pose_values(pose_values, body_pose);
@@ -6210,6 +6227,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     const now_ms = performance.now();
     hold_loops_back_while_poses_are_built(now_ms - last_display_frame_at_ms, now_ms);
     last_display_frame_at_ms = now_ms;
+    judge_frames_shown_since_drawn();
     apply_animation_frame_at_time(now_ms);
     requestAnimationFrame(play_animation_on_every_display_frame);
   }

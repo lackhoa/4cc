@@ -99,7 +99,7 @@ function pose_due_ms(loop: JudgedLoop, pose_number: number): number {
   return (frames_before * 1000) / loop.animation.frames_per_second;
 }
 
-// A picture was finished at `drawn_at_ms`, with each loop at its frame of `frames_played`
+// A picture came on screen at `drawn_at_ms`, with each loop at its frame of `frames_played`
 // (frames_played_by_loops). A picture with the poses of the one before changes nothing.
 export function add_drawn_frames(judge: FrameJudge, frames_played: readonly number[], drawn_at_ms: number): void {
   judge.loops.forEach((loop, i) => add_drawn_frame_of_loop(judge, loop, frames_played[i], drawn_at_ms));
