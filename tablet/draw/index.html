@@ -88,13 +88,52 @@
                                background: transparent; color: inherit; font-size: inherit; }
     #style_panel .raw_number.picked { color: #ffff66; border-color: #ffff66; }
     #style_panel .empty { color: #666; }
-    #cross_section_panel { position: fixed; bottom: max(12px, env(safe-area-inset-bottom));
-                           left: 50%; transform: translateX(-50%); display: none;
+    /* The panels at the bottom centre, one above the other. */
+    #bottom_panels { position: fixed; bottom: max(12px, env(safe-area-inset-bottom));
+                     left: 50%; transform: translateX(-50%); display: flex;
+                     flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+    #bottom_panels > * { pointer-events: auto; }
+    #cross_section_panel { display: none;
                            flex-direction: column; gap: 8px; padding: 10px; color: #ccc; font: 14px system-ui, sans-serif;
                            background: #222228; border: 1px solid #444; border-radius: 8px; }
     #cross_section_panel.open { display: flex; }
     #cross_section_panel .direction { display: grid; grid-template-columns: 96px 84px 200px 72px 180px; align-items: center; }
     #cross_section_panel input[type=range] { width: 180px; }
+    #pose_panel { display: none; flex-direction: column; gap: 8px; padding: 10px; box-sizing: border-box;
+                  width: min(660px, calc(100vw - 24px)); color: #ccc; font: 14px system-ui, sans-serif;
+                  background: #222228; border: 1px solid #444; border-radius: 8px; }
+    #pose_panel.open { display: flex; }
+    #pose_panel .pose_panel_row { display: flex; align-items: center; gap: 8px; }
+    #pose_panel .pose_panel_at_end { margin-left: auto; }
+    #pose_panel button, #pose_panel select, #pose_panel input[type=number] {
+      min-width: 44px; height: 40px; padding: 0 12px; font-size: 14px; color: #ccc;
+      background: #2a2a30; border: 1px solid #444; border-radius: 6px; }
+    #pose_panel button:hover { color: #fff; border-color: #888; background: #3a3a42; }
+    #pose_panel button:disabled { color: #666; border-color: #333; background: #2a2a30; }
+    #pose_panel select { flex: 0 1 200px; min-width: 0; }
+    #pose_panel input[type=number] { width: 56px; padding: 0 4px; box-sizing: border-box; }
+    #pose_panel .pose_sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; }
+    #pose_panel .pose_sliders label { display: grid; grid-template-columns: 52px 1fr 38px 32px 32px; align-items: center; gap: 6px; height: 36px; }
+    #pose_panel .pose_sliders button { min-width: 0; height: 26px; padding: 0; font-size: 12px; }
+    #pose_panel .pose_sliders input { width: 100%; height: 36px; margin: 0; touch-action: none; }
+    #pose_panel .pose_sliders output { text-align: right; font-variant-numeric: tabular-nums; }
+    /* pose_panel.ts gives it one column per frame of the loop. */
+    /* Narrow enough for the row of the poses to fit on one line. */
+    #pose_panel .pose_panel_row { white-space: nowrap; }
+    #pose_panel .pose_panel_row button { padding-left: 9px; padding-right: 9px; }
+    /* The bar covers the frames that play; pose_panel.ts sets where it is. */
+    #pose_panel .pose_loop_strip { position: relative; height: 16px; background: #1c1c22; border-radius: 4px; cursor: crosshair; touch-action: none; }
+    #pose_panel .pose_loop_strip.on_bar_end { cursor: ew-resize; }
+    #pose_panel .pose_loop_strip div { position: absolute; top: 5px; bottom: 5px; background: #555; border-radius: 4px; pointer-events: none; }
+    #pose_panel .pose_loop_strip:hover div { background: #777; }
+    #pose_panel .pose_loop_strip.loops_part div { top: 0; bottom: 0; background: #d08a3a; box-sizing: border-box; border: solid #ffd9a0; border-width: 0 3px; }
+    #pose_panel .pose_timeline { display: grid; position: relative; }
+    /* The frame on screen; sketchpad.ts's pose panel sets where it is. */
+    #pose_panel .pose_timeline.shows_frame::after { content: ""; position: absolute; bottom: 0; height: 5px; pointer-events: none;
+                                                     left: var(--shown_frame_left); width: var(--shown_frame_width);
+                                                     background: #ffff66; border-radius: 2px; }
+    #pose_panel .pose_timeline button { min-width: 0; padding: 0; font-size: 12px; border-radius: 4px; }
+    #pose_panel .pose_timeline button.current { color: #fff; background: #3a5a8a; border-color: #6a9ad0; }
     #animation_video { position: fixed; inset: 0; z-index: 100; background: #111; }
     #animation_video video { width: 100%; height: 100%; object-fit: contain; }
     #animation_video button { position: absolute; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right));
@@ -150,7 +189,9 @@
     <label class="slider_label" hidden title="hair movement (not saved): 0 = at rest, 1 = the moved shape; starting an edit puts it back to rest">hair
       <input type="range" id="moved_shape_slider" min="-0.3" max="1.2" step="0.01" value="0"></label>
     <!-- Shown by the sketchpad only while the document has a loop (refresh_animation_playback). -->
-    <button id="animation_play_button" hidden title="play or stop the document's loops, blink and hair (not saved: a reload plays them); an edit pauses them, they play again 2 s after the pen is lifted">stop</button>
+    <button id="animation_play_button" hidden title="(SPACE) play or stop the document's loops, blink and hair (not saved: a reload plays them); an edit pauses them, they play again 2 s after the pen is lifted">stop</button>
+    <!-- Shown while the document has a loop with poses (refresh_pose_panel). -->
+    <button id="pose_button" hidden title="the animation editor: stops the loop, holds one of its poses, and changes it with sliders; again: closes it and the loop plays">pose</button>
     <!-- Shown with the play button. -->
     <button id="animation_video_button" hidden title="makes a video of the loops from this camera (about 15 s) and plays it over the page: every pose comes exactly on time; space pauses, the arrows step one frame, Escape closes">video</button>
     <!-- Shown by the sketchpad only while the document is mirrored across the midline
@@ -159,7 +200,7 @@
     <button id="surface_button" title="surfaces on/off">surf</button>
     <button id="shade_button" title="patch shading on/off: off = a patch is filled in the background color, so it only hides what is behind it">shade</button>
     <button id="picture_button" title="picture view on/off: only the computed contours and the always-drawn lines are drawn; any other line shows while hovered or selected">picture</button>
-    <button id="low_res_button" disabled title="picture view only: low-res look on/off: the picture is drawn with 540 rows of pixels, enlarged to the window, and its shadows are as dark as the lines">low-res</button>
+    <button id="low_res_button" disabled title="picture view only: low-res look on/off: the picture is drawn with 540 rows of pixels, enlarged to the window">low-res</button>
     <button id="paint_over_button" disabled title="picture view only: saves the picture as it is on screen, and the view, into a new paint-over folder (tablet/tmp/paintovers/); the iPad shows it at /pages/paint-over/ for painting over in Procreate">Paint over</button>
     <label class="slider_label number_label" title="the picture view's number of shading levels, from the brush color (no light) to the background color (facing the light); 1 = no shading">levels
       <input type="number" id="shading_levels_input" min="1" max="8" step="1" value="2"></label>
@@ -177,8 +218,12 @@
   <div id="docs_panel"></div>
   <div id="history_panel"></div>
   <div id="style_panel"></div>
-  <!-- Filled by sketchpad.ts: the cross-section's switch, then one row per direction. -->
-  <div id="cross_section_panel"></div>
+  <div id="bottom_panels">
+    <!-- Filled by pose_panel.ts: the animations, the timeline of the chosen one's poses, the sliders. -->
+    <div id="pose_panel"></div>
+    <!-- Filled by sketchpad.ts: the cross-section's switch, then one row per direction. -->
+    <div id="cross_section_panel"></div>
+  </div>
   <script type="module" src="./main.ts"></script>
 </body>
 </html>

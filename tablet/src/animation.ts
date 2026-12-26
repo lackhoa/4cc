@@ -12,7 +12,7 @@ export type AnimationTrack = {
   keys: AnimationKey[];
 };
 
-// One loop. A document's loops all play at the same time, each at its own length and speed.
+// One loop. A document's loops that are on all play at the same time, each at its own length and speed.
 // `frame_count` is its length in frames: the last key holds until the loop ends,
 // then the loop starts again at frame 0.
 export type DocumentAnimation = {
@@ -23,11 +23,24 @@ export type DocumentAnimation = {
   // The ball this loop plays with. Absent = none. Only the loop describes it: the document's
   // points, lines and spheres hold nothing of it (ball.ts).
   ball?: LoopBall;
+  // Kept in the document but not playing: another animation is chosen in the pose panel. Absent = on.
+  is_off?: true;
 };
 
 // Metres, in world space. The ball is under the right palm while `ball_is_held` is 1. Otherwise it
 // is in the air at `in_air_x` and `in_air_z`, `ball_height_above_floor` above where it lies on the floor.
 export type LoopBall = { radius: number; floor_height: number; in_air_x: number; in_air_z: number };
+
+// The loops that play. What plays or measures a document's loops asks for these.
+export function animations_that_are_on(animations: readonly DocumentAnimation[]): DocumentAnimation[] {
+  return animations.filter((animation) => animation.is_off !== true);
+}
+
+// Whether the loop sets more than the moved shape's mix: then the pose panel lists it. The moved
+// shape alone has no poses, it is at rest while a pose is held.
+export function animation_has_poses(animation: DocumentAnimation): boolean {
+  return animation.tracks.some((track) => track.pose_value !== "moved_shape_mix");
+}
 
 export type AnimationPoseValues = {
   blink_weight: number; eye_yaw_turns: number; eye_pitch_turns: number; moved_shape_mix: number;
@@ -56,12 +69,13 @@ function track_value_at_frame(track: AnimationTrack, frame: number): number {
 
 // The pose values of all loops together, `seconds_playing` after they started. Each loop is at
 // frame floor(seconds_playing * frames_per_second), wrapped by its own `frame_count` (frame 29
-// of a 29-frame loop is frame 0). A pose value with no track is 0; of two loops with a track
-// for the same pose value the later one counts.
-export function pose_values_of_animations(animations: readonly DocumentAnimation[], seconds_playing: number): AnimationPoseValues {
+// of a 29-frame loop is frame 0). The loop that `loop_part` names plays only that part. A pose
+// value with no track is 0; of two loops with a track for the same pose value the later one counts.
+export function pose_values_of_animations(animations: readonly DocumentAnimation[], seconds_playing: number, loop_part: AnimationLoopPart | null): AnimationPoseValues {
   const pose_values: AnimationPoseValues = { ...POSE_VALUES_AT_REST };
   for (const animation of animations) {
-    const frame_in_loop = Math.floor(seconds_playing * animation.frames_per_second) % animation.frame_count;
+    const has_loop_part = loop_part !== null && loop_part.animation_name === animation.name;
+    const frame_in_loop = loop_frame_at_time(animation, seconds_playing, has_loop_part ? loop_part : null);
     for (const track of animation.tracks) {
       pose_values[track.pose_value] = track_value_at_frame(track, frame_in_loop);
     }
@@ -98,6 +112,69 @@ export function animations_need_posed_copy(animations: readonly DocumentAnimatio
   return animations_turn_head(animations) || animations_move_arm(animations) || ball_of_animations(animations) !== null;
 }
 
+// The loop whose poses the pose panel steps through: the one that turns the head, or the longest
+// one when none does. Null when no loop has poses (animation_has_poses).
+export function animation_with_poses(animations: readonly DocumentAnimation[]): DocumentAnimation | null {
+  const animations_with_poses = animations.filter(animation_has_poses);
+  const animation_that_turns_head = animations_with_poses.find((animation) => animations_turn_head([animation]));
+  if (animation_that_turns_head !== undefined) return animation_that_turns_head;
+  let longest_animation: DocumentAnimation | null = null;
+  let longest_seconds = 0;
+  for (const animation of animations_with_poses) {
+    const seconds = animation.frame_count / animation.frames_per_second;
+    if (seconds <= longest_seconds) continue;
+    longest_animation = animation;
+    longest_seconds = seconds;
+  }
+  return longest_animation;
+}
+
+// One pose of a loop: the frames it is held, both ends included.
+export type AnimationPoseBox = { first_frame: number; last_frame: number };
+
+// The loop's poses in order. A new one starts at each frame where any track but the moved shape's
+// has a key; together they cover the whole loop.
+export function pose_boxes_of_animation(animation: DocumentAnimation): AnimationPoseBox[] {
+  const first_frames = new Set<number>([0]);
+  for (const track of animation.tracks) {
+    if (track.pose_value === "moved_shape_mix") continue;
+    for (const key of track.keys) {
+      if (key.frame < animation.frame_count) first_frames.add(key.frame);
+    }
+  }
+  const sorted_first_frames = [...first_frames].sort((a, b) => a - b);
+  return sorted_first_frames.map((first_frame, i) => {
+    const next_first_frame = sorted_first_frames[i + 1] ?? animation.frame_count;
+    return { first_frame, last_frame: next_first_frame - 1 };
+  });
+}
+
+// The pose values of one loop alone at one of its frames, the moved shape at rest.
+export function held_pose_values_at_frame(animation: DocumentAnimation, frame: number): AnimationPoseValues {
+  const pose_values: AnimationPoseValues = { ...POSE_VALUES_AT_REST };
+  for (const track of animation.tracks) {
+    if (track.pose_value === "moved_shape_mix") continue;
+    pose_values[track.pose_value] = track_value_at_frame(track, frame);
+  }
+  return pose_values;
+}
+
+// Which of `boxes` (pose_boxes_of_animation) has this frame.
+export function pose_box_index_at_frame(boxes: readonly AnimationPoseBox[], frame: number): number {
+  return boxes.findIndex((box) => frame <= box.last_frame);
+}
+
+// The frames of one loop that play over and over in place of all of it, both ends included.
+export type AnimationLoopPart = { animation_name: string; first_frame: number; last_frame: number };
+
+// The frame the loop shows `seconds_playing` after it started, when all of it plays or only `loop_part`.
+export function loop_frame_at_time(animation: DocumentAnimation, seconds_playing: number, loop_part: AnimationLoopPart | null): number {
+  const frames_played = Math.floor(seconds_playing * animation.frames_per_second);
+  if (loop_part === null) return frames_played % animation.frame_count;
+  const part_frame_count = loop_part.last_frame - loop_part.first_frame + 1;
+  return loop_part.first_frame + (frames_played % part_frame_count);
+}
+
 // Playing: the page plays all its document's loops from the moment the document is loaded,
 // pauses them for an edit and plays them again from frame 0 once the pen (or a pose slider) has
 // been let go for this long. Only the decision lives here, as plain data and functions of a
@@ -129,12 +206,13 @@ export function create_animation_playback(): AnimationPlayback {
   };
 }
 
-// The play button, and a document that gained a loop: the loop plays from frame 0 at `now_ms`.
-export function animation_playback_play(playback: AnimationPlayback, now_ms: number): void {
+// The play button, and a document that gained a loop: the loop plays, at frame 0 at `started_at_ms`.
+// With a time in the past it is that far on already.
+export function animation_playback_play(playback: AnimationPlayback, started_at_ms: number): void {
   playback.animation_play_is_on = true;
   playback.loop_is_paused_for_edit = false;
   playback.resume_at_ms = null;
-  playback.loop_started_at_ms = now_ms;
+  playback.loop_started_at_ms = started_at_ms;
 }
 
 // The stop button: no frame until play, and no resume after an edit.

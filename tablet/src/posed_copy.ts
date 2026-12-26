@@ -1,7 +1,7 @@
 // The posed copy: what the page draws while a loop turns the head or moves the right arm. A new
 // document with both halves stored, in which every point and every handle of the head and of that
 // arm is turned by its own weights. The ball of a loop is in it too. The stored document is only read.
-import { LoopBall, ball_of_animations } from "./animation";
+import { LoopBall } from "./animation";
 import { add_ball_to_copy } from "./ball";
 import {
   Bone, EYEBALL_BONE_ID, Layer, MIRRORED_EYEBALL_BONE_ID, Patch, PatchId, SKULL_BONE_ID, Stroke, StrokeHandleOffsets, StrokeId, TabletDocument, Vertex, VertexId,
@@ -290,8 +290,8 @@ function mirrored_eyeball_bone(eyeball: Bone): Bone {
 
 // A copy of the document at rest with the mirrored half stored as its own points, lines and
 // patches. The stored items keep their ids and their places in the lists; the second half
-// comes after them, and then the ball of a loop, which the page has to put in its place.
-export function document_with_both_halves_stored(stored: TabletDocument): TabletDocument {
+// comes after them, and then `ball`, which the page has to put in its place.
+export function document_with_both_halves_stored(stored: TabletDocument, ball: LoopBall | null): TabletDocument {
   // The bone meshes stay the page's: they do not turn with the head.
   const { imported_meshes: _imported_meshes, landmark_fits: _landmark_fits, ...drawn_parts } = stored;
   const copy: TabletDocument = structuredClone(drawn_parts);
@@ -300,7 +300,6 @@ export function document_with_both_halves_stored(stored: TabletDocument): Tablet
   // The midline of a turned head is not at x = 0.
   for (const vertex of copy.vertices) delete vertex.midline;
   for (const stroke of copy.strokes) delete stroke.midline;
-  const ball = ball_of_animations(stored.animations);
   if (ball !== null) add_ball_to_copy(copy, ball);
   return copy;
 }
