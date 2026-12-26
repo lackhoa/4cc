@@ -176,12 +176,13 @@ export function create_animation_playback(): AnimationPlayback {
   };
 }
 
-// The play button, and a document that gained a loop: the loop plays from frame 0 at `now_ms`.
-export function animation_playback_play(playback: AnimationPlayback, now_ms: number): void {
+// The play button, and a document that gained a loop: the loop plays, at frame 0 at `started_at_ms`.
+// With a time in the past it is that far on already.
+export function animation_playback_play(playback: AnimationPlayback, started_at_ms: number): void {
   playback.animation_play_is_on = true;
   playback.loop_is_paused_for_edit = false;
   playback.resume_at_ms = null;
-  playback.loop_started_at_ms = now_ms;
+  playback.loop_started_at_ms = started_at_ms;
 }
 
 // The stop button: no frame until play, and no resume after an edit.
