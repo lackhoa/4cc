@@ -6232,6 +6232,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         const label = `pose ${marked_pose_index + 1} ${added_frames === 1 ? "longer" : "shorter"}`;
         edit_edited_animation(label, animation_with_pose_length(edited_animation(), marked_pose_index, held_frame_count), marked_pose_index);
       },
+      copy_value_from_previous_pose: (name, label) => {
+        stop_loop_and_keep_pose();
+        const previous_pose_values = pose_values_before_marked_pose();
+        if (marked_pose_index === null || previous_pose_values === null) return;
+        const animation = animation_with_pose_value(edited_animation(), marked_pose_index, name, previous_pose_values[name]);
+        edit_edited_animation(`pose ${marked_pose_index + 1}: ${label} of the previous pose`, animation, marked_pose_index);
+      },
       pose_slider_pressed: stop_loop_and_keep_pose,
       pose_slider_moved: change_shown_pose_value,
       pose_slider_released: (label) => {
@@ -6309,6 +6316,17 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       return;
     }
     hold_frame((shown_frame + step + frame_count) % frame_count);
+  }
+  // A nudge left or right steps a frame while the pose panel is open and there is nothing to nudge.
+  function nudge_steps_pose_panel_frame(): boolean {
+    const handle_is_selected = edit_state !== null && edit_state.selected_handle !== null;
+    return pose_panel_is_open && selected_vertex === null && !handle_is_selected;
+  }
+  // The pose before the first is the last. Null: no box is marked.
+  function pose_values_before_marked_pose(): AnimationPoseValues | null {
+    if (marked_pose_index === null) return null;
+    const previous_index = (marked_pose_index - 1 + pose_boxes.length) % pose_boxes.length;
+    return held_pose_values_at_frame(edited_animation(), pose_boxes[previous_index].first_frame);
   }
   function mark_playing_pose(seconds_playing: number): void {
     const playing_frame = loop_frame_at_time(edited_animation(), seconds_playing, loop_part);
@@ -6406,6 +6424,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       shown_frame,
       loop_part,
       pose_values: shown_pose_values,
+      previous_pose_values: pose_values_before_marked_pose(),
     });
   }
   // "video": saves the drawing, has the server export its loops from this camera, and plays the
@@ -6884,8 +6903,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       commands.push({ name: text_with_hotkey("fit", "fit"), detail: "move the selected vertex or lines onto the reference surface", run: fit_selection });
       open_command_palette(commands);
     },
-    nudge_left: (event) => nudge_selection(event, -1, 0, 0),
-    nudge_right: (event) => nudge_selection(event, 1, 0, 0),
+    nudge_left: (event) => {
+      if (nudge_steps_pose_panel_frame()) step_held_frame(-1);
+      else nudge_selection(event, -1, 0, 0);
+    },
+    nudge_right: (event) => {
+      if (nudge_steps_pose_panel_frame()) step_held_frame(1);
+      else nudge_selection(event, 1, 0, 0);
+    },
     nudge_down: (event) => nudge_selection(event, 0, -1, 0),
     nudge_up: (event) => nudge_selection(event, 0, 1, 0),
     nudge_away: (event) => nudge_selection(event, 0, 0, 1),
