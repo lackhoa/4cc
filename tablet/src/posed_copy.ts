@@ -24,7 +24,7 @@ export type RightArmPose = { elbow_turns: number; forearm_twist_turns: number; w
 
 export type BodyPose = { head: HeadPose; right_arm: RightArmPose };
 
-function head_is_at_rest(head_pose: HeadPose): boolean {
+export function head_is_at_rest(head_pose: HeadPose): boolean {
   return head_pose.yaw_turns === 0 && head_pose.nod_turns === 0 && head_pose.roll_turns === 0;
 }
 
@@ -396,8 +396,9 @@ function third_of_the_way(near: V3, far: V3): V3 {
   return v3_scale(v3_add(v3_scale(near, 2), far), 1 / 3);
 }
 
-// Enough for the longest chain of pins on pins.
-const PIN_PASSES_AT_MOST = 8;
+// Enough for the longest chain of pins on pins, and for two pinned points that move each other's
+// host: those come to rest step by step (17 passes on character-1's bent arm).
+const PIN_PASSES_AT_MOST = 32;
 
 // Puts the pinned points of a document_with_both_halves_stored on their lines and patches and builds
 // its patches, once for all posed copies made from it.
@@ -405,9 +406,14 @@ export function prepare_both_halves_at_rest(both_halves_at_rest: TabletDocument)
   for (let pass = 0; pass < PIN_PASSES_AT_MOST; pass++) {
     if (!update_pinned_vertex_positions(both_halves_at_rest)) break;
   }
-  const geometry_cache = document_patch_geometry_cache(both_halves_at_rest);
-  begin_patch_geometry_check_pass(geometry_cache, both_halves_at_rest);
-  for (const patch of both_halves_at_rest.patches) cached_patch_geometry(geometry_cache, patch, both_halves_at_rest);
+  begin_patch_geometry_check_pass(document_patch_geometry_cache(both_halves_at_rest), both_halves_at_rest);
+  build_all_patches(both_halves_at_rest);
+}
+
+// Before other copies are made from the document: they take the patches they can (take_built_patch_geometries).
+export function build_all_patches(tablet_document: TabletDocument): void {
+  const geometry_cache = document_patch_geometry_cache(tablet_document);
+  for (const patch of tablet_document.patches) cached_patch_geometry(geometry_cache, patch, tablet_document);
 }
 
 // Of `candidates`, the strokes that nothing outside them moves or widens: no end is pinned to a
@@ -451,6 +457,8 @@ function points_equal(a: V3, b: V3): boolean {
 // The posed copy of a document made ready by prepare_both_halves_at_rest, which is only read. What
 // the pose leaves where it is (trunk, legs, an arm at rest) is shared with it: the stroke objects,
 // and through them everything built from them. With no turn at all it is that document itself.
+// To turn the head of a copy whose arm is moved already, give that copy as `both_halves_at_rest` and
+// the arm at rest in `body_pose`: the moved arm is then shared too.
 export function posed_copy_of(both_halves_at_rest: TabletDocument, body_pose: BodyPose): TabletDocument {
   const head_pose = body_pose.head;
   const head_is_turned = !head_is_at_rest(head_pose);
@@ -542,6 +550,7 @@ export function posed_copy_of(both_halves_at_rest: TabletDocument, body_pose: Bo
       vertex.moved_shape_offset = v3_sub(turned_vertex_point(vertex.id, moved_shape_position(rest_vertex)), vertex.position);
     }
   }
+  copy.bones = copy.bones.filter((bone) => bone.id !== TURNED_HEAD_BONE_ID); // a copy with a moved arm has one
   copy.bones.push(turned_head_bone(head_pose));
   for (const bone of copy.bones) {
     if (bone.id === EYEBALL_BONE_ID || bone.id === MIRRORED_EYEBALL_BONE_ID) bone.parent_id = TURNED_HEAD_BONE_ID;

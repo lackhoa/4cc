@@ -822,14 +822,38 @@ export function world_from_bone(tablet_document: TabletDocument, bone_id: BoneId
 // C++ make_bone, which composes the parent off the bone stack; the native eyeball is
 // to_eyeball * scale * rotation the same way). A bone with no turn, or a turn of zero, is
 // exactly its rest transform.
+// The result is kept and handed out again: read it, don't change it in place.
 function world_from_bone_with_turns(tablet_document: TabletDocument, bone_id: BoneId, bone_turns: readonly BoneTurn[]): Mat4 {
   const bone = bone_by_id(tablet_document, bone_id);
-  let parent_from_bone: Mat4 = new Float32Array(bone.parent_from_bone);
+  let world_from_parent: Mat4 | null = null;
+  if (bone.parent_id !== "") world_from_parent = world_from_bone_with_turns(tablet_document, bone.parent_id, bone_turns);
+  let transform_by_bone = bone_transforms_by_turns.get(bone_turns);
+  if (transform_by_bone === undefined) {
+    transform_by_bone = new WeakMap();
+    bone_transforms_by_turns.set(bone_turns, transform_by_bone);
+  }
+  const kept = transform_by_bone.get(bone);
+  if (kept !== undefined && kept.world_from_parent === world_from_parent && numbers_equal(kept.parent_from_bone, bone.parent_from_bone)) return kept.world_from_bone;
+
+  let world_from_bone: Mat4 = new Float32Array(bone.parent_from_bone);
   const turn = bone_turns.find((candidate) => candidate.bone_id === bone_id);
   const is_turned = turn !== undefined && (turn.yaw_turns !== 0 || turn.pitch_turns !== 0 || turn.translation !== undefined);
-  if (is_turned) parent_from_bone = mat4_multiply(parent_from_bone, bone_turn_transform(turn));
-  if (bone.parent_id === "") return parent_from_bone;
-  return mat4_multiply(world_from_bone_with_turns(tablet_document, bone.parent_id, bone_turns), parent_from_bone);
+  if (is_turned) world_from_bone = mat4_multiply(world_from_bone, bone_turn_transform(turn));
+  if (world_from_parent !== null) world_from_bone = mat4_multiply(world_from_parent, world_from_bone);
+  transform_by_bone.set(bone, { parent_from_bone: [...bone.parent_from_bone], world_from_parent, world_from_bone });
+  return world_from_bone;
+}
+
+// The last transform of each bone under each list of turns (set_bone_turns makes a new list), and
+// what it was composed from: every read compares that with the bone, so a changed bone needs no one
+// to tell it. A frame asks for the same few bones tens of thousands of times.
+type KeptBoneTransform = { parent_from_bone: number[]; world_from_parent: Mat4 | null; world_from_bone: Mat4 };
+const bone_transforms_by_turns = new WeakMap<readonly BoneTurn[], WeakMap<Bone, KeptBoneTransform>>();
+
+function numbers_equal(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 // World position of a vertex record (the loops over tablet_document.vertices
@@ -1031,8 +1055,37 @@ export function vertex_position(tablet_document: TabletDocument, vertex_id: Vert
   return vertex_world_position(tablet_document, vertex_by_id(tablet_document, vertex_id));
 }
 
+// The stroke pins by the vertex they hold and by their host, each in document order. Kept per array
+// and built again when the array was replaced, grew or shrank, or was refilled in place (undo and
+// reload put new pin objects in). `t` is read from the pin itself, so it may change freely.
+// NOTE: a pin that is given another host in place is not noticed: call set_pin_host for that.
+type PinIndex = { pin_count: number; first_pin: VertexPin | undefined; pin_by_vertex: Map<VertexId, VertexPin>; pins_by_host: Map<StrokeId, VertexPin[]> };
+const pin_index_of_array = new WeakMap<readonly VertexPin[], PinIndex>();
+const NO_PINS: readonly VertexPin[] = [];
+
+function pin_index(tablet_document: TabletDocument): PinIndex {
+  const pins = tablet_document.vertex_pins;
+  const kept = pin_index_of_array.get(pins);
+  if (kept !== undefined && kept.pin_count === pins.length && kept.first_pin === pins[0]) return kept;
+  const index: PinIndex = { pin_count: pins.length, first_pin: pins[0], pin_by_vertex: new Map(), pins_by_host: new Map() };
+  for (const pin of pins) {
+    if (!index.pin_by_vertex.has(pin.vertex)) index.pin_by_vertex.set(pin.vertex, pin);
+    const pins_of_host = index.pins_by_host.get(pin.host_stroke);
+    if (pins_of_host === undefined) index.pins_by_host.set(pin.host_stroke, [pin]);
+    else pins_of_host.push(pin);
+  }
+  pin_index_of_array.set(pins, index);
+  return index;
+}
+
+// Moves a pin of the document to another host stroke; the caller sets its `t`.
+export function set_pin_host(tablet_document: TabletDocument, pin: VertexPin, host_stroke: StrokeId): void {
+  pin.host_stroke = host_stroke;
+  pin_index_of_array.delete(tablet_document.vertex_pins);
+}
+
 export function pin_by_vertex(tablet_document: TabletDocument, vertex_id: VertexId): VertexPin | null {
-  return tablet_document.vertex_pins.find((pin) => pin.vertex === vertex_id) ?? null;
+  return pin_index(tablet_document).pin_by_vertex.get(vertex_id) ?? null;
 }
 
 export function surface_pin_by_vertex(tablet_document: TabletDocument, vertex_id: VertexId): VertexSurfacePin | null {
@@ -1121,8 +1174,8 @@ export function sphere_is_on_bone(sphere: Sphere, tablet_document: TabletDocumen
 
 // Every vertex riding the given stroke (plan-patch-subcurve-boundary.md: a
 // patch loop may enter or leave a stroke at one of these).
-export function pins_on_stroke(tablet_document: TabletDocument, stroke_id: StrokeId): VertexPin[] {
-  return tablet_document.vertex_pins.filter((pin) => pin.host_stroke === stroke_id);
+export function pins_on_stroke(tablet_document: TabletDocument, stroke_id: StrokeId): readonly VertexPin[] {
+  return pin_index(tablet_document).pins_by_host.get(stroke_id) ?? NO_PINS;
 }
 
 // 0, 1 or (at a merged crossing) 2 knots.
@@ -1276,7 +1329,7 @@ export function split_stroke(
     if (pin.t <= t) {
       pin.t = pin.t / t;
     } else {
-      pin.host_stroke = second_stroke;
+      set_pin_host(tablet_document, pin, second_stroke);
       pin.t = (pin.t - t) / (1 - t);
     }
   }

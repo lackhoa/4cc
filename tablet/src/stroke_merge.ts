@@ -7,7 +7,7 @@
 // smooth knots of stroke B carry over to the merged stroke
 // (plan-join-lines-through-patches.html).
 
-import { DEFAULT_STROKE_WIDTHS, StrokeId, StrokeProfileKind, StrokeWidths, TabletDocument, VertexId, bezier_point, clear_vertex_junction_values, delete_stroke, drop_surface_pins_of_missing_patches, enforce_smooth_knots_of_stroke, nearest_point_on_stroke_world, patch_layer, pin_by_vertex, set_stroke_world_handle_offsets, store_patch_layer_unless_all_lines_are_on_it, store_stroke_middle_values, stroke_by_id, stroke_control_points, stroke_handles_from_control_points, stroke_fade_profile, stroke_width_at, stroke_width_profile, vertex_by_id, vertex_position } from "./document";
+import { DEFAULT_STROKE_WIDTHS, StrokeId, StrokeProfileKind, StrokeWidths, TabletDocument, VertexId, bezier_point, clear_vertex_junction_values, delete_stroke, drop_surface_pins_of_missing_patches, enforce_smooth_knots_of_stroke, nearest_point_on_stroke_world, patch_layer, pin_by_vertex, set_pin_host, set_stroke_world_handle_offsets, store_patch_layer_unless_all_lines_are_on_it, store_stroke_middle_values, stroke_by_id, stroke_control_points, stroke_handles_from_control_points, stroke_fade_profile, stroke_width_at, stroke_width_profile, vertex_by_id, vertex_position } from "./document";
 import { V3, v3, v3_add, v3_cross, v3_dot, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import { resolve_patch_fill, update_pinned_vertex_positions } from "./patch";
 import { drawn_stroke_points, polyline_length_fractions } from "./ribbon";
@@ -270,7 +270,7 @@ export function merge_adjacent_strokes(
   if (merged_facing_within_turns > 0) stroke_a.drawn_whole_facing_within_turns = merged_facing_within_turns;
 
   for (const { pin, world_position } of riding_pins) {
-    pin.host_stroke = stroke_a_id;
+    set_pin_host(tablet_document, pin, stroke_a_id);
     pin.t = nearest_point_on_stroke_world(stroke_a, tablet_document, world_position).t;
   }
   // The shared vertex rides the merged stroke where the fit passes through it
