@@ -16,6 +16,7 @@ export type PosePanelState = {
   shown_frame: number; // of the marked pose
   loop_part: LoopPartFrames | null; // the frames that play; null = all
   pose_values: AnimationPoseValues; // on screen
+  previous_pose_values: AnimationPoseValues | null; // of the pose before the marked one; null = none is marked
 };
 
 // Both ends included.
@@ -41,6 +42,7 @@ export type PosePanelActions = {
   pose_slider_pressed: () => void;
   pose_slider_moved: (name: PoseValueName, value: number) => void;
   pose_slider_released: (label: string) => void;
+  copy_value_from_previous_pose: (name: PoseValueName, label: string) => void;
 };
 
 // One slider. Its own value is in the unit shown beside it: the pose value times `shown_per_value`.
@@ -117,8 +119,8 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
 
   // The poses of the chosen animation.
   const pose_row = add_row("pose_panel_row");
-  add_button(pose_row, "\u25C0", "previous frame", () => actions.step_held_frame(-1));
-  add_button(pose_row, "\u25B6", "next frame", () => actions.step_held_frame(1));
+  add_button(pose_row, "\u25C0", "previous frame (left arrow key, while no point is selected)", () => actions.step_held_frame(-1));
+  add_button(pose_row, "\u25B6", "next frame (right arrow key, while no point is selected)", () => actions.step_held_frame(1));
   const pose_label = document.createElement("span");
   pose_row.append(pose_label);
   const add_pose_button = add_button(pose_row, "+ pose", "adds a copy of what is on screen after the marked pose, or at the end when none is marked", actions.add_pose);
@@ -241,6 +243,8 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
     const label = document.createElement("label");
     label.title = slider.title;
     label.append(slider.label, input, number);
+    const copy_title = `${slider.label}: the same as in the previous pose (before the first: the last)`;
+    const copy_previous_button = add_button(label, "prev", copy_title, () => actions.copy_value_from_previous_pose(slider.pose_value, slider.label));
     slider_grid.append(label);
     input.addEventListener("pointerdown", () => {
       pressed_slider = slider;
@@ -255,7 +259,7 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
       input.blur(); // else the arrow keys move the slider and the selected point
       if (pressed_slider === null) actions.pose_slider_released(slider.label);
     });
-    return { slider, input, number };
+    return { slider, input, number, copy_previous_button };
   });
 
   function make_timeline(boxes: readonly AnimationPoseBox[]): void {
@@ -305,7 +309,10 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
     longer_button.disabled = marked_box === null;
     shorter_button.disabled = marked_box === null || marked_box.first_frame === marked_box.last_frame;
 
-    for (const { slider, input, number } of sliders) {
+    for (const { slider, input, number, copy_previous_button } of sliders) {
+      // Off where there is nothing to copy: the two poses have the same value.
+      const previous_value = state.previous_pose_values?.[slider.pose_value] ?? null;
+      copy_previous_button.disabled = previous_value === null || previous_value === state.pose_values[slider.pose_value];
       const shown_value = state.pose_values[slider.pose_value] * slider.shown_per_value;
       // A slider under the finger is at the value already, but for the rounding.
       if (Math.abs(Number(input.value) - shown_value) > slider.step / 2) input.value = String(shown_value);
