@@ -335,6 +335,9 @@ export type LineRenderer = {
   reference: ReferenceModel;
   // The document's imported meshes: part of the drawing, drawn opaque right after the reference.
   imported_model: ReferenceModel;
+  // Her right arm's bones in a pose (posed_arm_bones.ts), apart from the imported model so that a new
+  // pose uploads them alone. Empty while that arm is at rest.
+  posed_arm_bones_model: ReferenceModel;
   stroke_buffer: WebGLBuffer; // committed stroke ribbons, triangle list
   stroke_buffer_capacity_bytes: number; // see upload_into_growing_buffer
   stroke_vertex_count: number;
@@ -460,6 +463,7 @@ export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
     cross_section_uniforms: cross_section_uniforms_of(gl, program),
     reference: create_reference_model(gl),
     imported_model: create_reference_model(gl),
+    posed_arm_bones_model: create_reference_model(gl),
     stroke_buffer: gl.createBuffer()!,
     stroke_buffer_capacity_bytes: 0,
     stroke_vertex_count: 0,
@@ -629,6 +633,11 @@ export function set_imported_model_vertices(renderer: LineRenderer, vertices: Fl
   console.log(`imported model: uploaded ${renderer.imported_model.vertex_count / 3} triangles`);
 }
 
+// The same for the posed bones of her right arm. Not logged: a playing loop calls it at every arm pose.
+export function set_posed_arm_bones_vertices(renderer: LineRenderer, vertices: Float32Array): void {
+  upload_model_vertices(renderer.posed_arm_bones_model, vertices);
+}
+
 function upload_model_vertices(model: ReferenceModel, vertices: Float32Array): void {
   const gl = model.gl;
   gl.bindBuffer(gl.ARRAY_BUFFER, model.vertex_buffer);
@@ -657,9 +666,10 @@ export function set_reference_model_shading(renderer: LineRenderer, camera_forwa
   renderer.reference.alpha = alpha;
 }
 
-// The headlight direction of the next draw of the imported meshes.
+// The headlight direction of the next draw of the imported meshes, the posed bones included.
 export function set_imported_model_camera_forward(renderer: LineRenderer, camera_forward: V3): void {
   renderer.imported_model.camera_forward = camera_forward;
+  renderer.posed_arm_bones_model.camera_forward = camera_forward;
 }
 
 function sort_reference_model(model: ReferenceModel, eye: V3): void {
@@ -1153,6 +1163,10 @@ export function render_frame(renderer: LineRenderer, view_projection: Mat4, cros
   const model_is_drawn = !renderer.only_reference_is_drawn;
   if (model_is_drawn && renderer.imported_model.vertex_count > 0) {
     draw_reference_model_opaque(renderer.imported_model, view_projection, cross_section);
+    gl.useProgram(renderer.program);
+  }
+  if (model_is_drawn && renderer.posed_arm_bones_model.vertex_count > 0) {
+    draw_reference_model_opaque(renderer.posed_arm_bones_model, view_projection, cross_section);
     gl.useProgram(renderer.program);
   }
 

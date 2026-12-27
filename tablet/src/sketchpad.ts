@@ -71,7 +71,7 @@ import { FetchedDocument, apply_fetched_document, create_persistence_state, fetc
 import { AnimationLoopPart, AnimationPoseBox, AnimationPoseValues, DocumentAnimation, LoopBall, POSE_VALUES_AT_REST, animation_has_poses, animation_with_poses, animations_that_are_on, animations_need_posed_copy, ball_of_animations, held_pose_values_at_frame, loop_frame_at_time, pose_box_index_at_frame, pose_boxes_of_animation, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, animation_playback_wait, create_animation_playback, pose_values_of_animations } from "./animation";
 import { NEW_POSE_FRAME_COUNT, PoseValueName, animation_with_in_between_inserted, animation_with_pose_cut, animation_with_pose_inserted, animation_with_pose_length, animation_with_pose_value, animation_without_pose, animations_with_one_chosen, animations_with_one_replaced, loop_part_after_edit, new_animation, unused_animation_name } from "./animation_edit";
 import { NeighborPose, create_pose_panel } from "./pose_panel";
-import { BACKGROUND_COLOR, SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_shading_levels, set_surface_mesh, set_surface_mesh_ranges } from "./render";
+import { BACKGROUND_COLOR, SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_posed_arm_bones_vertices, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_shading_levels, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
 // The camera as the contour ribbons read it (the eye the chains are found from, the screen
 // plane they are widened in, the view rays they are pulled along, the pixel limit of their
@@ -469,6 +469,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let uploaded_reference_vertices: Float32Array = new Float32Array(0);
   // The document's imported meshes whose vertices are on the GPU now (rebuild_imported_mesh).
   let uploaded_imported_meshes: ReferenceMesh[] = [];
+  let uploaded_posed_arm_bones: ReferenceMesh | null = null; // uploaded apart from them; null = none
   // The edit overlay's line and triangle vertices last sent to the GPU
   // (upload_edit_overlay), for debug_frame_vertex_hash.
   let uploaded_overlay_line_vertices: Float32Array = new Float32Array(0);
@@ -2929,31 +2930,38 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
 
   // The document's imported meshes shown now, in draw order. They are part of the drawing:
   // they go with their layer's lines, not with the "ref" button.
-  function visible_imported_meshes(): ReferenceMesh[] {
-    const meshes: ReferenceMesh[] = [];
+  // `posed_arm_bones`: in place of the right arm's mesh at rest while that arm is posed, else null.
+  function visible_imported_meshes(): { still_meshes: ReferenceMesh[]; posed_arm_bones: ReferenceMesh | null } {
+    const still_meshes: ReferenceMesh[] = [];
+    let posed_arm_bones: ReferenceMesh | null = null;
     for (const layer of ALL_LAYERS) {
       if (hidden_layers.has(layer)) continue;
       const stored_side_mesh = layer_imported_meshes_of_stored_side.get(layer);
-      if (stored_side_mesh !== undefined) meshes.push(stored_side_mesh);
+      if (stored_side_mesh !== undefined) still_meshes.push(stored_side_mesh);
       const mirrored_side_mesh = layer_imported_meshes_of_mirrored_side.get(layer);
       if (!mirrored_side_bones_are_shown() || mirrored_side_mesh === undefined) continue;
       if (layer === "arm" && shown_body_pose !== null && !right_arm_is_at_rest(shown_body_pose.right_arm)) {
-        meshes.push(posed_right_arm_bones_of_pose(mirrored_side_mesh, shown_body_pose));
+        posed_arm_bones = posed_right_arm_bones_of_pose(mirrored_side_mesh, shown_body_pose);
       } else {
-        meshes.push(mirrored_side_mesh);
+        still_meshes.push(mirrored_side_mesh);
       }
     }
-    return meshes;
+    return { still_meshes, posed_arm_bones };
   }
 
   // Like rebuild_reference_mesh, for the document's imported meshes, which are always opaque.
   function rebuild_imported_mesh(): void {
-    const meshes = visible_imported_meshes();
-    const meshes_changed = meshes.length !== uploaded_imported_meshes.length
-      || meshes.some((mesh, index) => mesh !== uploaded_imported_meshes[index]);
-    if (meshes_changed) {
-      set_imported_model_vertices(renderer, reference_vertices_from_meshes(meshes));
-      uploaded_imported_meshes = meshes;
+    const { still_meshes, posed_arm_bones } = visible_imported_meshes();
+    if (posed_arm_bones !== uploaded_posed_arm_bones) {
+      const posed_meshes = posed_arm_bones === null ? [] : [posed_arm_bones];
+      set_posed_arm_bones_vertices(renderer, reference_vertices_from_meshes(posed_meshes));
+      uploaded_posed_arm_bones = posed_arm_bones;
+    }
+    const still_meshes_changed = still_meshes.length !== uploaded_imported_meshes.length
+      || still_meshes.some((mesh, index) => mesh !== uploaded_imported_meshes[index]);
+    if (still_meshes_changed) {
+      set_imported_model_vertices(renderer, reference_vertices_from_meshes(still_meshes));
+      uploaded_imported_meshes = still_meshes;
       refresh_open_cross_section_slider_ends();
     }
   }
@@ -7998,7 +8006,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // The triangle count of each reference mesh on the GPU now, in draw order (visible_reference_meshes).
     debug_uploaded_reference_mesh_triangle_counts: () => uploaded_reference_meshes.map((mesh) => mesh.triangle_colors.length),
     // The same for the document's imported meshes (visible_imported_meshes).
-    debug_uploaded_imported_mesh_triangle_counts: () => uploaded_imported_meshes.map((mesh) => mesh.triangle_colors.length),
+    debug_uploaded_imported_mesh_triangle_counts: () => {
+      const meshes = [...uploaded_imported_meshes];
+      if (uploaded_posed_arm_bones !== null) meshes.push(uploaded_posed_arm_bones);
+      return meshes.map((mesh) => mesh.triangle_colors.length);
+    },
     // The item under the pen as the last frame resolved it (null on a camera-only frame).
     debug_hot_item: () => hot_item,
     // The cut handle lit in the last frame, and the handles shown now with where each is on screen.
