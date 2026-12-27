@@ -30,10 +30,10 @@ import { lines_between_patches, merge_patches_across_lines, merge_patches_refusa
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
 import { BALL_BONE_ID } from "./ball";
-import { BallPose, BodyPose, HeadPose, ball_center, ball_poses_equal, body_pose_key, body_poses_equal, build_all_patches, document_with_both_halves_stored, head_is_at_rest, head_poses_equal, posed_copy_from_parts, posed_copy_of, prepare_both_halves_at_rest, right_arm_is_at_rest } from "./posed_copy";
+import { BallPose, BodyPose, ball_center, ball_poses_equal, body_pose_key, body_poses_equal, document_with_both_halves_stored, prepare_both_halves_at_rest, right_arm_is_at_rest } from "./posed_copy";
 import { posed_right_arm_bones } from "./posed_arm_bones";
 import { parts_that_come_off_in_poses, rest_in_shape, turned_copy_of } from "./turned_copy";
-import { DocumentChange, PatchGeometry, is_turned_copy, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
+import { DocumentChange, PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials, surface_partials_moved } from "./contour";
 import { surface_from_rest_of_grid } from "./turned_from_rest";
@@ -580,11 +580,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The pose values on screen, all of them, as set_pose_values last got them.
   let shown_pose_values: AnimationPoseValues = { ...POSE_VALUES_AT_REST };
   // The posed copies made since the stored drawing last changed, by body_pose_key. A copy kept
-  // here keeps its built patches (patch.ts holds them per document object), about 26 MB when its head
-  // is new, about 2 MB when it was put together from two other copies (posed_copy_from_parts): only the
+  // here keeps its built patches (patch.ts holds them per document object): only the
   // poses of the animations that are on are kept, and the one on screen.
-  // `turned_in_shape`: only of a turned copy, the shape it was made with; for another one it is made again.
-  type KeptPosedCopy = { body_pose: BodyPose; copy: TabletDocument; turned_in_shape?: { blink_weight: number; moved_shape_mix: number } };
+  // `turned_in_shape`: the shape it was made with; for another one it is made again.
+  type KeptPosedCopy = { copy: TabletDocument; turned_in_shape: { blink_weight: number; moved_shape_mix: number } };
   const posed_copies = new Map<string, KeptPosedCopy>();
   // The posed bones (posed_arm_bones.ts) by body_pose_key with the head at rest, kept as the copies are.
   const posed_right_arm_bones_by_key = new Map<string, ReferenceMesh>();
@@ -594,7 +593,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let last_posed_copy_built_at_ms = -Infinity; // or first drawn in full, for the loops (hold_loops_back_while_poses_are_built)
   let posed_copies_history_snapshot: string | null = null; // the stored drawing they show
   let posed_copies_animations_text: string | null = null; // the animations in that snapshot, as JSON
-  let poses_turn_finished_surfaces = true; // turned_copy.ts; only a check switches it off
   let last_turned_point_count = 0;
   // Of that drawing (turned_copy.ts parts_that_come_off_in_poses). Null: not asked since it last changed.
   let parts_that_come_off: string[] | null = null;
@@ -651,38 +649,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_shown_pose_values_on_posed_copy(copy, body_pose);
     return copy;
   }
-  // With head and arm both moved, the head is turned on the copy that has only the arm moved: a loop
-  // pairs few arm poses with many head poses, and each arm pose is built once. The head is turned
-  // once too: a later pair with that head takes it from the copy that has it.
   function build_posed_copy(at_rest: TabletDocument, body_pose: BodyPose): TabletDocument {
-    if (poses_turn_finished_surfaces) {
-      const turned = turned_copy_of(rest_in_shape(at_rest, blink_weight, moved_shape_mix), body_pose);
-      last_turned_point_count = turned.turned_point_count;
-      posed_copies.set(body_pose_key(body_pose), { body_pose, copy: turned.copy, turned_in_shape: { blink_weight, moved_shape_mix } });
-      return turned.copy;
-    }
-    let copy: TabletDocument;
-    if (head_is_at_rest(body_pose.head) || right_arm_is_at_rest(body_pose.right_arm)) {
-      copy = posed_copy_of(at_rest, body_pose);
-    } else {
-      const arm_only_pose = with_head_at_rest(body_pose);
-      let arm_only_copy = posed_copies.get(body_pose_key(arm_only_pose))?.copy;
-      if (arm_only_copy === undefined) arm_only_copy = build_posed_copy(at_rest, arm_only_pose);
-      build_all_patches(arm_only_copy);
-      const same_head_copy = kept_copy_with_head(body_pose.head);
-      let copy_from_parts: TabletDocument | null = null;
-      if (same_head_copy !== null) copy_from_parts = posed_copy_from_parts(same_head_copy, arm_only_copy);
-      copy = copy_from_parts ?? posed_copy_of(arm_only_copy, { head: body_pose.head, right_arm: body_pose_of_values(POSE_VALUES_AT_REST).right_arm });
-    }
-    posed_copies.set(body_pose_key(body_pose), { body_pose, copy });
-    return copy;
-  }
-  // A kept copy with this head, turned, and the right arm moved in another way. Null: none.
-  function kept_copy_with_head(head_pose: HeadPose): TabletDocument | null {
-    for (const { body_pose, copy } of posed_copies.values()) {
-      if (!right_arm_is_at_rest(body_pose.right_arm) && head_poses_equal(body_pose.head, head_pose)) return copy;
-    }
-    return null;
+    const turned = turned_copy_of(rest_in_shape(at_rest, blink_weight, moved_shape_mix), body_pose);
+    last_turned_point_count = turned.turned_point_count;
+    posed_copies.set(body_pose_key(body_pose), { copy: turned.copy, turned_in_shape: { blink_weight, moved_shape_mix } });
+    return turned.copy;
   }
   function with_head_at_rest(body_pose: BodyPose): BodyPose {
     return { head: body_pose_of_values(POSE_VALUES_AT_REST).head, right_arm: body_pose.right_arm };
@@ -694,7 +665,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       for (const box of pose_boxes_of_animation(animation)) {
         const body_pose = body_pose_of_values(held_pose_values_at_frame(animation, box.first_frame));
         keys_in_animations.add(body_pose_key(body_pose));
-        keys_in_animations.add(body_pose_key(with_head_at_rest(body_pose))); // build_posed_copy
+        keys_in_animations.add(body_pose_key(with_head_at_rest(body_pose))); // of the bones
       }
     }
     for (const key of posed_copies.keys()) if (!keys_in_animations.has(key)) posed_copies.delete(key);
@@ -729,15 +700,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (shown_loop_ball() === null) return null;
     return { is_held: pose_values.ball_is_held === 1, height_above_floor: pose_values.ball_height_above_floor };
   }
-  // The blink, the eye turns, the moved shape and the ball's place as the page shows them now: a kept
-  // copy still has those it was last drawn with. Only what follows them is checked and built again.
+  // The eye turns and the ball's place as the page shows them now: a kept copy still has those it was
+  // last drawn with. Only what follows them is checked and built again. The blink and the moved shape
+  // are in the copy already (rest_in_shape).
   function set_shown_pose_values_on_posed_copy(copy: TabletDocument, body_pose: BodyPose): void {
     const last_drawn_pose = pose_key(copy);
-    // A turned copy is made in its shape already (rest_in_shape).
-    if (!is_turned_copy(copy)) {
-      set_blink_weight(copy, blink_weight);
-      set_moved_shape_mix(copy, moved_shape_mix);
-    }
     // Both eyeballs are stored in the copy, so both get the turn itself, none a mirrored one.
     const eyeball_turn = { yaw_turns: eye_yaw_turns, pitch_turns: eye_pitch_turns };
     const bone_turns: BoneTurn[] = [{ bone_id: EYEBALL_BONE_ID, ...eyeball_turn }, { bone_id: MIRRORED_EYEBALL_BONE_ID, ...eyeball_turn }];
@@ -749,9 +716,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_bone_turns(copy, bone_turns);
     if (pose_key(copy) === last_drawn_pose) return;
     // The pinned points of a turned copy are in their place already.
-    const pins_moved_vertices = !is_turned_copy(copy) && update_pinned_vertex_positions(copy);
-    const change: DocumentChange = pins_moved_vertices ? "anything" : "only_the_pose";
-    begin_patch_geometry_check_pass(document_patch_geometry_cache(copy), copy, change);
+    begin_patch_geometry_check_pass(document_patch_geometry_cache(copy), copy, "only_the_pose");
   }
   let document_had_animation = false; // what refresh_animation_playback saw last
   let pose_slider_is_held = false; // one of the pose sliders is grabbed by the pointer
@@ -8132,12 +8097,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     debug_apply_animation_frame_at_time: apply_animation_frame_at_time,
     debug_animation_playback: () => animation_playback,
     debug_posed_copy_keys: () => [...posed_copies.keys()],
-    // turned_copy.ts instead of posed_copy.ts, from the next pose on. `keep_rest`: only the poses are made again.
-    debug_set_poses_turn_finished_surfaces: (is_on: boolean, keep_rest: boolean = false) => {
-      poses_turn_finished_surfaces = is_on;
-      if (keep_rest) posed_copies.clear();
-      else forget_posed_copies();
-    },
     // Null: as the page decides (simple_view_is_due).
     debug_set_simple_view: (is_on: boolean | null) => {
       simple_view_asked_for = is_on;

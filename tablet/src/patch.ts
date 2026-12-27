@@ -1097,7 +1097,7 @@ export function take_turned_patch_grids(copy: TabletDocument, rest: TabletDocume
   }
 }
 
-// The lines of a turned copy that bend or lie on a surface, as points at evenly spaced t. A document in here is a turned copy.
+// The lines of a turned copy that bend or lie on a surface, as points at evenly spaced t.
 const turned_line_samples_by_document = new WeakMap<TabletDocument, ReadonlyMap<StrokeId, V3[]>>();
 
 export function set_turned_line_samples(copy: TabletDocument, samples_by_stroke: ReadonlyMap<StrokeId, V3[]>): void {
@@ -1116,31 +1116,11 @@ export function turned_line_tangents(samples: V3[]): V3[] | null {
   return turned_line_tangents_by_samples.get(samples) ?? null;
 }
 
-export function is_turned_copy(tablet_document: TabletDocument): boolean {
-  return turned_line_samples_by_document.has(tablet_document);
-}
-
 // The points a line is drawn through when it is not drawn as its cubic: an on-surface line, or one that
 // bends in a turned copy. Null: it is its cubic. The same array while the line does not change.
 export function line_samples_if_not_cubic(stroke: Stroke, tablet_document: TabletDocument): V3[] | null {
   if (stroke.on_surface === true) return on_surface_stroke_samples(stroke, tablet_document);
   return turned_line_samples_by_document.get(tablet_document)?.get(stroke.id) ?? null;
-}
-
-// set_shared_strokes for a copy with the lines of several copies. The lines that follow the blink, the
-// moved shape or a bone turn get no version: their own copy may have been drawn with other values of
-// those under it.
-export function set_shared_strokes_of_parts(copy: TabletDocument, head_copy: TabletDocument, source_of_stroke: (stroke: Stroke) => TabletDocument): void {
-  // Not asked of `copy`: its bones have no turns yet, and the answer is kept.
-  const followers = pose_followers(head_copy).strokes;
-  const versions = new Map<Stroke, number>();
-  for (const stroke of copy.strokes) {
-    if (followers.has(stroke.id)) continue;
-    const source = source_of_stroke(stroke);
-    const version_in_source = shared_stroke_versions_by_document.get(source)?.get(stroke);
-    versions.set(stroke, version_in_source ?? on_surface_trust(source).version_of_last_edit);
-  }
-  shared_stroke_versions_by_document.set(copy, versions);
 }
 
 // What can look different in another pose (blink, moved shape, bone turns), whatever the pose is

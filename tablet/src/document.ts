@@ -891,7 +891,7 @@ export function stroke_handle_bone_id(stroke: Stroke, tablet_document: TabletDoc
 }
 
 // A stroke's two handle offsets, in world space unless said otherwise.
-export type StrokeHandleOffsets = { d0: V3; d3: V3 };
+type StrokeHandleOffsets = { d0: V3; d3: V3 };
 
 // A bone-space offset in world space: turned (and scaled) by the linear part of the bone's
 // world transform. A transform that neither turns nor scales (every bone at rest so far)

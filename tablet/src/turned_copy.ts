@@ -1,7 +1,7 @@
 // The turned copy: a posed copy (posed_copy.ts) whose surfaces and lines are not made again from the
 // turned points of the drawing. They are finished once, at rest, and a pose turns their points, each by
 // the weights of its place at rest. No pin is put back: a pinned point turns like the line it is on.
-// The page makes every posed copy this way, unless a check switches it off (sketchpad.ts debug_set_poses_turn_finished_surfaces).
+// The page makes every posed copy this way.
 // The blink and the moved shape change her at rest (rest_in_shape), and that is turned. The eyeballs turn with their bone.
 import {
   EYEBALL_BONE_ID, Layer, MIRRORED_EYEBALL_BONE_ID, Patch, PatchId, SKULL_BONE_ID, Stroke, StrokeId, TabletDocument, VertexId,
