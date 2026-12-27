@@ -590,6 +590,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let posed_copies_animations_text: string | null = null; // the animations in that snapshot, as JSON
   let poses_turn_finished_surfaces = false; // turned_copy.ts; only a check switches it on
   let last_turned_point_count = 0;
+  // The simple view, for judging timing and poses: a posed copy's surfaces and the lines the picture view
+  // draws whole, without outlines and without the outline pull. Only a check switches it on.
+  let is_simple_view = false;
+  const SIMPLE_VIEW_SHADING_LEVEL_COUNT = 24; // so many that it looks smooth
+  const NO_PULL_BORDERS: OutlinePullBorders = { stored_side: new Map(), mirrored_side: new Map() };
   function forget_posed_copies(): void {
     posed_copies.clear();
     both_halves_at_rest = null;
@@ -1670,6 +1675,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_surface_camera_forward(renderer, forward);
     set_surface_side_light(renderer, view_camera_basis.right, view_camera_basis.up, forward);
     set_surface_shading_levels(renderer, shading_level_count, darkest_shading_level_color());
+    // Lit from the camera, so that she darkens toward her edges: without outlines nothing else would
+    // set her off from the background, which has the color of her lit skin.
+    if (is_simple_view) {
+      renderer.surface_side_light = { x: -forward.x, y: -forward.y, z: -forward.z };
+      set_surface_shading_levels(renderer, SIMPLE_VIEW_SHADING_LEVEL_COUNT, STROKE_COLOR);
+    }
     set_reference_model_shading(renderer, forward, reference_alpha);
     set_imported_model_camera_forward(renderer, forward);
     const view_projection = camera_view_projection(view_camera, drawn_view.canvas.width / drawn_view.canvas.height);
@@ -2054,7 +2065,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (!is_picture_view && !style_mode_is_on()) line_camera = camera_with_pixel_limit(drawn_view.camera, EDIT_VIEW_PIXEL_LIMIT, drawn_view.canvas.clientHeight);
     set_card_ribbon_camera(renderer, ribbon_camera_basis(line_camera), card_draws_strokes);
     add_frame_timing("strokes.setup", setup_started_ms);
-    const pull_borders = timed("frame.outline_pull_borders", () => current_outline_pull_borders());
+    let pull_borders = NO_PULL_BORDERS;
+    if (!is_simple_view) pull_borders = timed("frame.outline_pull_borders", () => current_outline_pull_borders());
     // The lowest width drawn, of every line in the edit view and of a line shown for picking
     // in the picture view: the default width in the edit view outside style mode, else the
     // width that is HAIRLINE_PIXELS across (a drawn line is its width across, in meters).
@@ -2259,7 +2271,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       }
     }
     add_frame_timing("strokes.spheres", spheres_started_ms);
-    timed("frame.contours", () => append_contour_ribbons(line_camera, pull_borders, vertices));
+    if (!is_simple_view) timed("frame.contours", () => append_contour_ribbons(line_camera, pull_borders, vertices));
     timed("frame.upload", () => {
       if (card_draws_strokes) timed("frame.upload.card", () => finish_card_ribbon_frame(card_stroke_ribbons, renderer));
       timed("frame.upload.outlines", () => set_outline_card_ribbons(
@@ -8011,6 +8023,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       poses_turn_finished_surfaces = is_on;
       if (keep_rest) posed_copies.clear();
       else forget_posed_copies();
+    },
+    debug_set_simple_view: (is_on: boolean) => {
+      is_simple_view = is_on;
+      request_render();
     },
     debug_last_turned_point_count: () => last_turned_point_count,
     debug_posed_copies: () => posed_copies,
