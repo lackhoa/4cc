@@ -184,7 +184,7 @@ export function loop_frame_at_time(animation: DocumentAnimation, seconds_playing
 // pauses them for an edit and plays them again from frame 0 once the pen (or a pose slider) has
 // been let go for this long. Only the decision lives here, as plain data and functions of a
 // time in milliseconds; the page's display-frame callback only passes the time in.
-export const ANIMATION_RESUME_DELAY_MS = 2000;
+export const ANIMATION_RESUME_DELAY_MS = 1000;
 
 export type AnimationPlayback = {
   // The play / stop button: false = stopped, the head at rest and no frame shown until play.

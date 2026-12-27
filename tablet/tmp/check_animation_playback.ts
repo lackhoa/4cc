@@ -179,7 +179,7 @@ if (document_path !== undefined) {
   }
   let changed_frame_count = 0;
   for (const seconds of key_seconds) {
-    const pose_values = pose_values_of_animations(tablet_document.animations, seconds);
+    const pose_values = pose_values_of_animations(tablet_document.animations, seconds, null);
     set_blink_weight(tablet_document, pose_values.blink_weight);
     set_moved_shape_mix(tablet_document, pose_values.moved_shape_mix);
     set_bone_turns(tablet_document, [{ bone_id: EYEBALL_BONE_ID, yaw_turns: pose_values.eye_yaw_turns, pitch_turns: pose_values.eye_pitch_turns }]);
@@ -200,9 +200,9 @@ if (document_path !== undefined) {
   };
   let wrong_count = 0;
   for (let ms = 0; ms < 60000; ms += 7) {
-    const both = pose_values_of_animations([blink, hair], ms / 1000);
-    const blink_alone = pose_values_of_animations([blink], ms / 1000);
-    const hair_alone = pose_values_of_animations([hair], (ms % 5500) / 1000);
+    const both = pose_values_of_animations([blink, hair], ms / 1000, null);
+    const blink_alone = pose_values_of_animations([blink], ms / 1000, null);
+    const hair_alone = pose_values_of_animations([hair], (ms % 5500) / 1000, null);
     if (JSON.stringify(both) !== JSON.stringify({ ...blink_alone, moved_shape_mix: hair_alone.moved_shape_mix })) wrong_count++;
   }
   check(wrong_count === 0, `two loops over 60 s: each plays as it does alone (${wrong_count} moments differ)`);

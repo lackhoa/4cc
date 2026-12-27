@@ -1083,16 +1083,35 @@ function tablet_server_plugin(): Plugin {
 
 // Preview has no live reload, so a rebuild would sit unseen until a manual refresh.
 // Build only: every page gets a script that polls dist/build-id.txt and reloads when
-// the id changes (i.e. after the next build); the reload waits for a held pointer
+// the page's own id in it changes; the reload waits for a held pointer
 // button so a drawing stroke is never cut, and for unsaved edits to be saved. Dev
 // already hot-reloads and is left alone.
+// A page's id is a hash of its built HTML. That names the page's scripts and styles, whose
+// file names hold a hash of their content and of what they import. So a build that changes
+// nothing for a page leaves its id as it was. Files the page only fetches (documents,
+// /reference/ meshes) are not in the id.
+const PAGE_BUILD_ID_PLACEHOLDER = "__PAGE_BUILD_ID__";
+const PAGE_FILE_NAME_PLACEHOLDER = "__PAGE_FILE_NAME__";
 function reload_on_rebuild_plugin(): Plugin {
-  const build_id = Date.now().toString();
   return {
     name: "reload-on-rebuild",
     apply: "build",
-    generateBundle() {
-      this.emitFile({ type: "asset", fileName: "build-id.txt", source: build_id });
+    generateBundle: {
+      // After Vite's own step, which puts the finished HTML files into the bundle.
+      order: "post",
+      handler(_options, bundle) {
+        const build_id_by_page: Record<string, string> = {};
+        for (const file of Object.values(bundle)) {
+          if (file.type !== "asset" || !file.fileName.endsWith(".html")) continue;
+          const html = file.source.toString();
+          if (!html.includes(PAGE_BUILD_ID_PLACEHOLDER)) throw new Error(`${file.fileName} has no reload script`);
+          const build_id = crypto.createHash("sha256").update(html).digest("hex").slice(0, 16);
+          build_id_by_page[file.fileName] = build_id;
+          file.source = html.replace(PAGE_BUILD_ID_PLACEHOLDER, build_id).replace(PAGE_FILE_NAME_PLACEHOLDER, file.fileName);
+        }
+        if (Object.keys(build_id_by_page).length === 0) throw new Error("no built page found: open pages would never reload");
+        this.emitFile({ type: "asset", fileName: "build-id.txt", source: JSON.stringify(build_id_by_page, null, 2) });
+      },
     },
     transformIndexHtml() {
       return [{
@@ -1107,7 +1126,11 @@ function reload_on_rebuild_plugin(): Plugin {
             setInterval(async () => {
               try {
                 const response = await fetch("/build-id.txt", { cache: "no-store" });
-                if (response.ok && (await response.text()) !== "${build_id}") reload_is_pending = true;
+                if (response.ok) {
+                  const build_id = (await response.json())["${PAGE_FILE_NAME_PLACEHOLDER}"];
+                  // Set anew each time: a second build can bring back the page that is open.
+                  reload_is_pending = build_id !== undefined && build_id !== "${PAGE_BUILD_ID_PLACEHOLDER}";
+                }
               } catch {}
               // A sketchpad page with unsaved edits (window.tablet_has_unsaved_edits,
               // src/sketchpad.ts) is not reloaded until they are saved.
