@@ -589,11 +589,18 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let last_posed_copy_built_at_ms = -Infinity;
   let posed_copies_history_snapshot: string | null = null; // the stored drawing they show
   let posed_copies_animations_text: string | null = null; // the animations in that snapshot, as JSON
-  let poses_turn_finished_surfaces = false; // turned_copy.ts; only a check switches it on
+  let poses_turn_finished_surfaces = true; // turned_copy.ts; only a check switches it off
   let last_turned_point_count = 0;
-  // The simple view, for judging timing and poses: a posed copy's surfaces and the lines the picture view
-  // draws whole, without outlines and without the outline pull. Only a check switches it on.
+  // The simple view, for judging timing and poses: the surfaces and the lines the view draws whole,
+  // without outlines and without the outline pull. She plays in it; stopped, held in a pose or at rest
+  // for an edit she is drawn in full. Decided for each frame (render_now).
   let is_simple_view = false;
+  // Set by export_video.mjs and by checks (debug_set_simple_view): this view whatever plays. Null = as above.
+  let simple_view_asked_for: boolean | null = null;
+  function simple_view_is_due(): boolean {
+    if (simple_view_asked_for !== null) return simple_view_asked_for;
+    return document_had_animation && animation_playback.animation_play_is_on && !animation_playback.loop_is_paused_for_edit;
+  }
   const SIMPLE_VIEW_SHADING_LEVEL_COUNT = 24; // so many that it looks smooth
   const NO_PULL_BORDERS: OutlinePullBorders = { stored_side: new Map(), mirrored_side: new Map() };
   function forget_posed_copies(): void {
@@ -1565,6 +1572,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The document does not change while a frame is drawn: on-surface samples checked since
   // the last request are trusted (patch.ts set_on_surface_samples_trusted).
   function render_now(): void {
+    render_in_view(simple_view_is_due());
+  }
+  function render_in_view(in_simple_view: boolean): void {
+    if (in_simple_view !== is_simple_view) next_frame_is_camera_only = false;
+    is_simple_view = in_simple_view;
     judge_frames_shown_since_drawn(); // before this frame takes their place
     const started_ms = performance.now();
     const frame_kind = next_frame_has_new_pose ? "pose" : "following";
@@ -6280,6 +6292,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     last_display_frame_at_ms = now_ms;
     judge_frames_shown_since_drawn();
     apply_animation_frame_at_time(now_ms);
+    // The loops began or paused, and the pose is the one on screen: no other request draws it in its view.
+    if (simple_view_is_due() !== is_simple_view) request_pose_render();
     requestAnimationFrame(play_animation_on_every_display_frame);
   }
   let last_display_frame_at_ms = performance.now();
@@ -6799,7 +6813,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   async function save_paint_over(button: HTMLButtonElement): Promise<void> {
     // NOTE: the WebGL context keeps no drawing buffer after a frame is shown, so the frame is
     // drawn and read in the same task.
-    render_now();
+    // Drawn in full while she plays too; the next display frame goes back to the simple view.
+    render_in_view(/* in_simple_view */ false);
     const render_png_data_url = canvas.toDataURL("image/png");
     const page_name = setup.view_state?.page_name ?? null;
     const document_name = persistence.current_document_name;
@@ -8031,8 +8046,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (keep_rest) posed_copies.clear();
       else forget_posed_copies();
     },
-    debug_set_simple_view: (is_on: boolean) => {
-      is_simple_view = is_on;
+    // Null: as the page decides (simple_view_is_due).
+    debug_set_simple_view: (is_on: boolean | null) => {
+      simple_view_asked_for = is_on;
       request_render();
     },
     debug_last_turned_point_count: () => last_turned_point_count,

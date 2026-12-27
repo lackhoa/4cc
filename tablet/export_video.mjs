@@ -62,6 +62,7 @@ async function open_page_without_saving(browser, link, viewport) {
   });
   await page.goto(link.href, { waitUntil: "load" });
   await page.waitForFunction(() => window.tablet_document?.animations?.length > 0, { timeout: 20000 });
+  await page.evaluate(() => window.debug_set_simple_view(false)); // the full picture, though the loops play
   return page;
 }
 

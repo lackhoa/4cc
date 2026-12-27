@@ -207,6 +207,15 @@ export type ArmJoints = {
   direction_through_wrist: V3;
 };
 
+const ARM_JOINT_POINT_NAMES = ["shoulder_joint", "elbow", "wrist", "middle_finger_tip"];
+
+// Null: the document has no arm, or its joints are not named.
+export function arm_joints_if_named(tablet_document: TabletDocument): ArmJoints | null {
+  const names = new Set(tablet_document.vertices.map((vertex) => vertex.name));
+  if (!ARM_JOINT_POINT_NAMES.every((name) => names.has(name))) return null;
+  return arm_joints_of_document(tablet_document);
+}
+
 export function arm_joints_of_document(tablet_document: TabletDocument): ArmJoints {
   const position_of_named_point = (name: string): V3 => {
     const vertex = tablet_document.vertices.find((candidate) => candidate.name === name);
@@ -291,7 +300,9 @@ const HAND_WEIGHTS: ArmTurnWeights = { elbow: 1, forearm_twist: 1, wrist: 1 };
 export function ball_center(stored: TabletDocument, ball: LoopBall, ball_pose: BallPose, arm_pose: RightArmPose): V3 {
   if (!ball_pose.is_held) return v3(ball.in_air_x, ball.floor_height + ball.radius + ball_pose.height_above_floor, ball.in_air_z);
   const held_at_rest = v3_add(PALM_AT_REST, v3(0, 0, ball.radius));
-  return turned_at_arm_joints(held_at_rest, arm_pose, arm_joints_of_document(stored), HAND_WEIGHTS);
+  const joints = arm_joints_if_named(stored);
+  if (joints === null) return mirrored_across_midline(held_at_rest); // the arm stays at rest (turned_copy.ts)
+  return turned_at_arm_joints(held_at_rest, arm_pose, joints, HAND_WEIGHTS);
 }
 
 // The turn of a point with both weights 1, as a bone.
