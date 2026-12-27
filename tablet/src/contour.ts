@@ -15,6 +15,7 @@
 // Grid indices are the parameter space: u = i, v = j (no rescaling; the
 // zero set and the tangent directions don't care about the units).
 
+import { StiffTurn, directions_turned } from "./turned_from_rest";
 import { StrokeControlPoints } from "./document";
 import { SurfaceGrid } from "./patch";
 import { V3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_scale, v3_sub } from "./math";
@@ -134,6 +135,32 @@ export function surface_partials(grid: SurfaceGrid): SurfacePartials {
     }
   }
   return { s_u, s_v, corner_positions, corner_normals, corner_is_degenerate, cell_touches_degenerate_corner, corner_values: new Float64Array(corner_count) };
+}
+
+// surface_partials of a surface that moved as one stiff piece, from those at rest: the same corners are
+// degenerate and the normals turn along. s_u and s_v are for a field other than the outline's, so they
+// are made only when asked for.
+export function surface_partials_moved(at_rest: SurfacePartials, grid: SurfaceGrid, turn: StiffTurn): SurfacePartials {
+  const corner_positions = new Float64Array(at_rest.corner_positions.length);
+  let k = 0;
+  for (const column of grid.positions) {
+    for (const position of column) {
+      corner_positions[k++] = position.x;
+      corner_positions[k++] = position.y;
+      corner_positions[k++] = position.z;
+    }
+  }
+  let own: SurfacePartials | null = null;
+  const own_partials = (): SurfacePartials => (own ??= surface_partials(grid));
+  return {
+    get s_u() { return own_partials().s_u; },
+    get s_v() { return own_partials().s_v; },
+    corner_positions,
+    corner_normals: directions_turned(at_rest.corner_normals, turn),
+    corner_is_degenerate: at_rest.corner_is_degenerate,
+    cell_touches_degenerate_corner: at_rest.cell_touches_degenerate_corner,
+    corner_values: new Float64Array(at_rest.corner_values.length),
+  };
 }
 
 function evaluate_corner_field(grid: SurfaceGrid, partials: SurfacePartials, field_value: ScalarField): CornerField {

@@ -50,7 +50,7 @@ export function body_pose_key(body_pose: BodyPose): string {
 }
 
 // The bone the eyeballs hang on in the posed copy: it has the head's whole turn.
-const TURNED_HEAD_BONE_ID = "turned_head";
+export const TURNED_HEAD_BONE_ID = "turned_head";
 
 // The head turns about two joints. The skull joint, on the pivot bone at the base of the skull,
 // takes the whole yaw. The base joint, low in the neck, takes most of the nod and the roll, so that
@@ -85,7 +85,7 @@ function smoothstep(value: number): number {
 }
 
 // How much of each joint's rotation a point at rest takes, from 0 to 1.
-type HeadTurnWeights = { skull_joint: number; base_joint: number };
+export type HeadTurnWeights = { skull_joint: number; base_joint: number };
 
 const HEAD_WEIGHTS: HeadTurnWeights = { skull_joint: 1, base_joint: 1 };
 const TRUNK_WEIGHTS: HeadTurnWeights = { skull_joint: 0, base_joint: 0 };
@@ -122,6 +122,31 @@ function skull_joint_weight(position: V3, frontness: number, sideways_fade: numb
   return weight_of_height * pit_of_neck_fade * (1 - sideways_fade_below_jaw);
 }
 
+// head_turn_weights for the turned copy (turned_copy.ts). There a line is not drawn anew through its turned
+// points, so every change in how fast the weight falls shows as a bend: the weight falls in one smooth
+// curve from the jaw to the pit of the neck.
+export function smooth_neck_head_turn_weights(layer: Layer, position: V3): HeadTurnWeights {
+  const weights = head_turn_weights(layer, position);
+  const is_below_jaw = weights !== HEAD_WEIGHTS && weights !== TRUNK_WEIGHTS && position.y < lower_edge_of_jaw_y(position.z);
+  if (!is_below_jaw) return weights;
+  const frontness = Math.min(1, Math.max(0, (position.z - NECK_BACK_Z) / (NECK_FRONT_Z - NECK_BACK_Z)));
+  const sideways_fade = smoothstep((Math.abs(position.x) - SIDEWAYS_FADE_START_X) / SIDEWAYS_FADE_LENGTH);
+  return { skull_joint: smooth_skull_joint_weight(position, frontness, sideways_fade), base_joint: weights.base_joint };
+}
+
+// Over this distance below the jaw the weight begins to fall.
+const SMOOTH_NECK_START_ROUNDING = 0.01;
+
+function smooth_skull_joint_weight(position: V3, frontness: number, sideways_fade: number): number {
+  const jaw_y = lower_edge_of_jaw_y(position.z);
+  const rounded_start = (distance: number): number => Math.hypot(distance, SMOOTH_NECK_START_ROUNDING) - SMOOTH_NECK_START_ROUNDING;
+  const distance_below_jaw = jaw_y - position.y;
+  const share_left = Math.max(0, 1 - rounded_start(distance_below_jaw) / rounded_start(jaw_y - WEIGHT_0_BELOW_Y));
+  const weight_of_height = share_left ** 1.5 * frontness + share_left ** 2 * (1 - frontness);
+  const sideways_fade_below_jaw = sideways_fade * smoothstep(distance_below_jaw / SIDEWAYS_FADE_DEPTH_BELOW_JAW);
+  return weight_of_height * (1 - sideways_fade_below_jaw);
+}
+
 function base_joint_weight(position: V3, frontness: number, sideways_fade: number): number {
   const weight_1_above_y = WEIGHT_1_ABOVE_Y_AT_BACK + (WEIGHT_1_ABOVE_Y_IN_FRONT - WEIGHT_1_ABOVE_Y_AT_BACK) * frontness;
   if (position.y >= weight_1_above_y) return 1;
@@ -144,7 +169,7 @@ function turned_to_side(point: V3, yaw: number): V3 {
 }
 
 // The weights multiply the angles, so the rotation of each joint is interpolated and not the position.
-function turned_with_head(point: V3, head_pose: HeadPose, weights: HeadTurnWeights): V3 {
+export function turned_with_head(point: V3, head_pose: HeadPose, weights: HeadTurnWeights): V3 {
   if (weights.skull_joint === 0 && weights.base_joint === 0) return point;
   const yaw = head_pose.yaw_turns * 2 * Math.PI;
   const nod = head_pose.nod_turns * 2 * Math.PI;
@@ -182,6 +207,15 @@ export type ArmJoints = {
   direction_through_wrist: V3;
 };
 
+const ARM_JOINT_POINT_NAMES = ["shoulder_joint", "elbow", "wrist", "middle_finger_tip"];
+
+// Null: the document has no arm, or its joints are not named.
+export function arm_joints_if_named(tablet_document: TabletDocument): ArmJoints | null {
+  const names = new Set(tablet_document.vertices.map((vertex) => vertex.name));
+  if (!ARM_JOINT_POINT_NAMES.every((name) => names.has(name))) return null;
+  return arm_joints_of_document(tablet_document);
+}
+
 export function arm_joints_of_document(tablet_document: TabletDocument): ArmJoints {
   const position_of_named_point = (name: string): V3 => {
     const vertex = tablet_document.vertices.find((candidate) => candidate.name === name);
@@ -207,7 +241,7 @@ export function arm_joints_of_document(tablet_document: TabletDocument): ArmJoin
 export type ArmTurnWeights = { elbow: number; forearm_twist: number; wrist: number };
 
 // `point_on_stored_side`: a point of the right arm mirrored across x = 0.
-function arm_turn_weights(point_on_stored_side: V3, joints: ArmJoints): ArmTurnWeights {
+export function arm_turn_weights(point_on_stored_side: V3, joints: ArmJoints): ArmTurnWeights {
   if (point_on_stored_side.x < ARM_MIN_DISTANCE_FROM_MIDLINE) return { elbow: 0, forearm_twist: 0, wrist: 0 };
   const from_elbow = v3_sub(point_on_stored_side, joints.elbow);
   const from_wrist = v3_sub(point_on_stored_side, joints.wrist);
@@ -266,11 +300,13 @@ export const HAND_WEIGHTS: ArmTurnWeights = { elbow: 1, forearm_twist: 1, wrist:
 export function ball_center(stored: TabletDocument, ball: LoopBall, ball_pose: BallPose, arm_pose: RightArmPose): V3 {
   if (!ball_pose.is_held) return v3(ball.in_air_x, ball.floor_height + ball.radius + ball_pose.height_above_floor, ball.in_air_z);
   const held_at_rest = v3_add(PALM_AT_REST, v3(0, 0, ball.radius));
-  return turned_at_arm_joints(held_at_rest, arm_pose, arm_joints_of_document(stored), HAND_WEIGHTS);
+  const joints = arm_joints_if_named(stored);
+  if (joints === null) return mirrored_across_midline(held_at_rest); // the arm stays at rest (turned_copy.ts)
+  return turned_at_arm_joints(held_at_rest, arm_pose, joints, HAND_WEIGHTS);
 }
 
 // The turn of a point with both weights 1, as a bone.
-function turned_head_bone(head_pose: HeadPose): Bone {
+export function turned_head_bone(head_pose: HeadPose): Bone {
   const origin = turned_with_head(v3(0, 0, 0), head_pose, HEAD_WEIGHTS);
   const x_axis = v3_sub(turned_with_head(v3(1, 0, 0), head_pose, HEAD_WEIGHTS), origin);
   const y_axis = v3_sub(turned_with_head(v3(0, 1, 0), head_pose, HEAD_WEIGHTS), origin);
@@ -396,7 +432,7 @@ function store_mirrored_half(copy: TabletDocument, stored: TabletDocument): void
 }
 
 // The point a third of the way from `near` to `far`: a handle offset counts from there.
-function third_of_the_way(near: V3, far: V3): V3 {
+export function third_of_the_way(near: V3, far: V3): V3 {
   return v3_scale(v3_add(v3_scale(near, 2), far), 1 / 3);
 }
 

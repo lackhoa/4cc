@@ -29,12 +29,13 @@
 // stroke's ribbon reads (outline_pull_borders_of, ribbon.ts OutlinePullBorder).
 
 import { OrbitCamera, camera_eye } from "./camera";
-import { SurfacePartials, corner_index } from "./contour";
+import { SurfacePartials, corner_index, surface_partials } from "./contour";
 import { Stroke, StrokeId, StrokeWidths, TabletDocument, stroke_control_points_of_side } from "./document";
 import { V3 } from "./math";
-import { PatchFill, Side, SurfaceGrid, on_surface_stroke_samples } from "./patch";
+import { PatchFill, Side, SurfaceGrid, line_samples_if_not_cubic } from "./patch";
 import { CARD_CUT_BORDER_NORMAL_LENGTH } from "./render";
 import { OutlinePullBorder, append_stroke_part_ribbon, append_stroke_ribbon, border_normal_and_inward_at, stroke_length_fractions } from "./ribbon";
+import { SurfaceFromRest, directions_turned, surface_from_rest_of_grid } from "./turned_from_rest";
 import { Rgb, VertexSink, push_vertex_floats } from "./vertex_sink";
 
 // One side of one patch whose border is followed: its fill (which strokes its sides run
@@ -122,11 +123,51 @@ function surface_uses(surface: BorderSurface): SurfaceUses {
   if (known !== undefined && known.fill === surface.fill && known.partials === surface.partials && known.is_mirrored_side === surface.is_mirrored_side) {
     return known;
   }
+  const from_rest = surface_from_rest_of_grid(surface.grid);
+  if (from_rest !== undefined && !surface.is_mirrored_side) {
+    const turned = surface_uses_from_rest(surface, from_rest);
+    surface_uses_by_grid.set(surface.grid, turned);
+    return turned;
+  }
   const stroke_uses: SurfaceUses["stroke_uses"] = [];
   append_surface_uses(surface, (stroke, use) => stroke_uses.push({ stroke, use }));
   const built: SurfaceUses = { fill: surface.fill, partials: surface.partials, is_mirrored_side: surface.is_mirrored_side, stroke_uses, outline_pull_borders: null };
   surface_uses_by_grid.set(surface.grid, built);
   return built;
+}
+
+const uses_at_rest_by_grid = new WeakMap<SurfaceGrid, SurfaceUses>();
+
+// The uses at rest, on the copy's lines and the copy's partials; the outline pull pieces of a surface
+// that does not bend are those at rest, turned.
+function surface_uses_from_rest(surface: BorderSurface, from_rest: SurfaceFromRest): SurfaceUses {
+  const { fill_at_rest, grid_at_rest, surface_turn, copy_stroke_by_id } = from_rest;
+  let at_rest = uses_at_rest_by_grid.get(grid_at_rest);
+  if (at_rest === undefined) {
+    const partials = surface_partials(grid_at_rest);
+    at_rest = { fill: fill_at_rest, partials, is_mirrored_side: false, stroke_uses: [], outline_pull_borders: null };
+    const { stroke_uses } = at_rest;
+    append_surface_uses({ fill: fill_at_rest, grid: grid_at_rest, partials, is_mirrored_side: false }, (stroke, use) => stroke_uses.push({ stroke, use }));
+    at_rest.outline_pull_borders = stroke_uses.map(({ use }) => outline_pull_border_of_use(use));
+    uses_at_rest_by_grid.set(grid_at_rest, at_rest);
+  }
+  const stroke_uses = at_rest.stroke_uses.map(({ stroke, use }) => ({
+    stroke: copy_stroke_by_id.get(stroke.id)!,
+    use: { ...use, partials: surface.partials, knot_values: new Float64Array(use.knot_values.length) },
+  }));
+  let outline_pull_borders: OutlinePullBorder[] | null = null;
+  if (surface_turn.kind === "stays") outline_pull_borders = at_rest.outline_pull_borders;
+  if (surface_turn.kind === "moves") {
+    outline_pull_borders = at_rest.outline_pull_borders!.map((border) => ({
+      ...border,
+      knot_normals: directions_turned(border.knot_normals, surface_turn.turn),
+      knot_inward_directions: directions_turned(border.knot_inward_directions, surface_turn.turn),
+    }));
+  }
+  if (outline_pull_borders === null) outline_pull_borders = stroke_uses.map(({ use }) => outline_pull_border_of_use(use));
+  // The graphics card's cuts read the same pieces.
+  for (let index = 0; index < stroke_uses.length; index++) card_cut_borders.set(stroke_uses[index].use, outline_pull_borders[index]);
+  return { fill: surface.fill, partials: surface.partials, is_mirrored_side: false, stroke_uses, outline_pull_borders };
 }
 
 // The uses of every side of the surface's patch.
@@ -352,14 +393,16 @@ export function kept_border_pieces_new(): KeptBorderPieces {
 }
 
 function side_drawn_line_key(stroke: Stroke, tablet_document: TabletDocument, is_mirrored_side: boolean): SideDrawnLineKey {
-  if (stroke.on_surface === true) return { on_surface_samples: on_surface_stroke_samples(stroke, tablet_document), control_numbers: [] };
+  const line_samples = line_samples_if_not_cubic(stroke, tablet_document);
+  if (line_samples !== null) return { on_surface_samples: line_samples, control_numbers: [] };
   const { p0, p1, p2, p3 } = stroke_control_points_of_side(stroke, tablet_document, is_mirrored_side);
   return { on_surface_samples: null, control_numbers: [p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z] };
 }
 
 // Whether the side's drawn line is still `key`, without making a new key (no arrays every frame).
 function side_drawn_line_matches(key: SideDrawnLineKey, stroke: Stroke, tablet_document: TabletDocument, is_mirrored_side: boolean): boolean {
-  if (stroke.on_surface === true) return key.on_surface_samples === on_surface_stroke_samples(stroke, tablet_document);
+  const line_samples = line_samples_if_not_cubic(stroke, tablet_document);
+  if (line_samples !== null) return key.on_surface_samples === line_samples;
   if (key.on_surface_samples !== null) return false;
   const { p0, p1, p2, p3 } = stroke_control_points_of_side(stroke, tablet_document, is_mirrored_side);
   const n = key.control_numbers;

@@ -32,9 +32,11 @@ import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_thing
 import { BALL_BONE_ID } from "./ball";
 import { BallPose, BodyPose, HeadPose, ball_center, ball_poses_equal, body_pose_key, body_poses_equal, build_all_patches, document_with_both_halves_stored, head_is_at_rest, head_poses_equal, posed_copy_from_parts, posed_copy_of, prepare_both_halves_at_rest, right_arm_is_at_rest } from "./posed_copy";
 import { posed_right_arm_bones } from "./posed_arm_bones";
-import { DocumentChange, PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
+import { parts_that_come_off_in_poses, rest_in_shape, turned_copy_of } from "./turned_copy";
+import { DocumentChange, PatchGeometry, is_turned_copy, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
-import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
+import { SurfacePartials, extract_placed_contour_chains, surface_partials, surface_partials_moved } from "./contour";
+import { surface_from_rest_of_grid } from "./turned_from_rest";
 import {
   BorderContours, BorderPieceLook, CardBorderSide, BorderSurface, KeptBorderPieces, OutlinePullBorders, append_border_contour_ribbons, border_contours_of, kept_border_pieces_new, outline_pull_borders_of,
   outline_pull_borders_of_stroke,
@@ -580,7 +582,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // here keeps its built patches (patch.ts holds them per document object), about 26 MB when its head
   // is new, about 2 MB when it was put together from two other copies (posed_copy_from_parts): only the
   // poses of the animations that are on are kept, and the one on screen.
-  type KeptPosedCopy = { body_pose: BodyPose; copy: TabletDocument };
+  // `turned_in_shape`: only of a turned copy, the shape it was made with; for another one it is made again.
+  type KeptPosedCopy = { body_pose: BodyPose; copy: TabletDocument; turned_in_shape?: { blink_weight: number; moved_shape_mix: number } };
   const posed_copies = new Map<string, KeptPosedCopy>();
   // The posed bones (posed_arm_bones.ts) by body_pose_key with the head at rest, kept as the copies are.
   const posed_right_arm_bones_by_key = new Map<string, ReferenceMesh>();
@@ -589,10 +592,31 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let last_posed_copy_built_at_ms = -Infinity;
   let posed_copies_history_snapshot: string | null = null; // the stored drawing they show
   let posed_copies_animations_text: string | null = null; // the animations in that snapshot, as JSON
+  let poses_turn_finished_surfaces = true; // turned_copy.ts; only a check switches it off
+  let last_turned_point_count = 0;
+  // Of that drawing (turned_copy.ts parts_that_come_off_in_poses). Null: not asked since it last changed.
+  let parts_that_come_off: string[] | null = null;
+  // The simple view, for judging timing and poses: the surfaces and the lines the view draws whole,
+  // without outlines and without the outline pull. She plays in it (unless full_picture_button is on); stopped, held in a pose or at rest
+  // for an edit she is drawn in full. Decided for each frame (render_now).
+  let is_simple_view = false;
+  // Set by export_video.mjs and by checks (debug_set_simple_view): this view whatever plays. Null = as above.
+  let simple_view_asked_for: boolean | null = null;
+  // The page's optional `#full_picture_button`, shown with the play button. Not saved.
+  const full_picture_button = document.getElementById("full_picture_button") as HTMLButtonElement | null;
+  let loops_play_in_full_picture = false;
+  function simple_view_is_due(): boolean {
+    if (simple_view_asked_for !== null) return simple_view_asked_for;
+    if (loops_play_in_full_picture) return false;
+    return document_had_animation && animation_playback.animation_play_is_on && !animation_playback.loop_is_paused_for_edit;
+  }
+  const SIMPLE_VIEW_SHADING_LEVEL_COUNT = 24; // so many that it looks smooth
+  const NO_PULL_BORDERS: OutlinePullBorders = { stored_side: new Map(), mirrored_side: new Map() };
   function forget_posed_copies(): void {
     posed_copies.clear();
     posed_right_arm_bones_by_key.clear();
     both_halves_at_rest = null;
+    parts_that_come_off = null;
   }
   function posed_copy_of_pose(body_pose: BodyPose): TabletDocument {
     // Another animation is chosen, or that is undone: its ball comes and goes with it.
@@ -602,7 +626,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       posed_copies_ball_text = ball_text;
       forget_posed_copies();
     }
-    let copy = posed_copies.get(body_pose_key(body_pose))?.copy;
+    const kept = posed_copies.get(body_pose_key(body_pose));
+    let copy = kept?.copy;
+    const kept_shape = kept?.turned_in_shape;
+    if (kept_shape !== undefined && (kept_shape.blink_weight !== blink_weight || kept_shape.moved_shape_mix !== moved_shape_mix)) copy = undefined;
     if (copy === undefined) {
       forget_posed_copies_not_in_an_animation(body_pose);
       if (both_halves_at_rest === null) {
@@ -619,6 +646,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // pairs few arm poses with many head poses, and each arm pose is built once. The head is turned
   // once too: a later pair with that head takes it from the copy that has it.
   function build_posed_copy(at_rest: TabletDocument, body_pose: BodyPose): TabletDocument {
+    if (poses_turn_finished_surfaces) {
+      const turned = turned_copy_of(rest_in_shape(at_rest, blink_weight, moved_shape_mix), body_pose);
+      last_turned_point_count = turned.turned_point_count;
+      posed_copies.set(body_pose_key(body_pose), { body_pose, copy: turned.copy, turned_in_shape: { blink_weight, moved_shape_mix } });
+      return turned.copy;
+    }
     let copy: TabletDocument;
     if (head_is_at_rest(body_pose.head) || right_arm_is_at_rest(body_pose.right_arm)) {
       copy = posed_copy_of(at_rest, body_pose);
@@ -691,8 +724,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // copy still has those it was last drawn with. Only what follows them is checked and built again.
   function set_shown_pose_values_on_posed_copy(copy: TabletDocument, body_pose: BodyPose): void {
     const last_drawn_pose = pose_key(copy);
-    set_blink_weight(copy, blink_weight);
-    set_moved_shape_mix(copy, moved_shape_mix);
+    // A turned copy is made in its shape already (rest_in_shape).
+    if (!is_turned_copy(copy)) {
+      set_blink_weight(copy, blink_weight);
+      set_moved_shape_mix(copy, moved_shape_mix);
+    }
     // Both eyeballs are stored in the copy, so both get the turn itself, none a mirrored one.
     const eyeball_turn = { yaw_turns: eye_yaw_turns, pitch_turns: eye_pitch_turns };
     const bone_turns: BoneTurn[] = [{ bone_id: EYEBALL_BONE_ID, ...eyeball_turn }, { bone_id: MIRRORED_EYEBALL_BONE_ID, ...eyeball_turn }];
@@ -703,7 +739,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     set_bone_turns(copy, bone_turns);
     if (pose_key(copy) === last_drawn_pose) return;
-    const pins_moved_vertices = update_pinned_vertex_positions(copy);
+    // The pinned points of a turned copy are in their place already.
+    const pins_moved_vertices = !is_turned_copy(copy) && update_pinned_vertex_positions(copy);
     const change: DocumentChange = pins_moved_vertices ? "anything" : "only_the_pose";
     begin_patch_geometry_check_pass(document_patch_geometry_cache(copy), copy, change);
   }
@@ -1560,12 +1597,18 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The document does not change while a frame is drawn: on-surface samples checked since
   // the last request are trusted (patch.ts set_on_surface_samples_trusted).
   function render_now(): void {
+    render_in_view(simple_view_is_due());
+  }
+  function render_in_view(in_simple_view: boolean): void {
+    if (in_simple_view !== is_simple_view) next_frame_is_camera_only = false;
+    is_simple_view = in_simple_view;
     judge_frames_shown_since_drawn(); // before this frame takes their place
     const started_ms = performance.now();
     const frame_kind = next_frame_has_new_pose ? "pose" : "following";
     next_frame_has_new_pose = false;
     const body_pose = shown_body_pose;
     if (body_pose !== null) drawn_document = timed("frame.posed_copy", () => posed_copy_of_pose(body_pose));
+    refresh_come_off_notice();
     set_on_surface_samples_trusted(drawn_document, true);
     try {
       render_frame_now();
@@ -1677,6 +1720,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_surface_camera_forward(renderer, forward);
     set_surface_side_light(renderer, view_camera_basis.right, view_camera_basis.up, forward);
     set_surface_shading_levels(renderer, shading_level_count, darkest_shading_level_color());
+    // Lit from the camera, so that she darkens toward her edges: without outlines nothing else would
+    // set her off from the background, which has the color of her lit skin.
+    if (is_simple_view) {
+      renderer.surface_side_light = { x: -forward.x, y: -forward.y, z: -forward.z };
+      set_surface_shading_levels(renderer, SIMPLE_VIEW_SHADING_LEVEL_COUNT, STROKE_COLOR);
+    }
     set_reference_model_shading(renderer, forward, reference_alpha);
     set_imported_model_camera_forward(renderer, forward);
     const view_projection = camera_view_projection(view_camera, drawn_view.canvas.width / drawn_view.canvas.height);
@@ -2061,7 +2110,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (!is_picture_view && !style_mode_is_on()) line_camera = camera_with_pixel_limit(drawn_view.camera, EDIT_VIEW_PIXEL_LIMIT, drawn_view.canvas.clientHeight);
     set_card_ribbon_camera(renderer, ribbon_camera_basis(line_camera), card_draws_strokes);
     add_frame_timing("strokes.setup", setup_started_ms);
-    const pull_borders = timed("frame.outline_pull_borders", () => current_outline_pull_borders());
+    let pull_borders = NO_PULL_BORDERS;
+    if (!is_simple_view) pull_borders = timed("frame.outline_pull_borders", () => current_outline_pull_borders());
     // The lowest width drawn, of every line in the edit view and of a line shown for picking
     // in the picture view: the default width in the edit view outside style mode, else the
     // width that is HAIRLINE_PIXELS across (a drawn line is its width across, in meters).
@@ -2266,7 +2316,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       }
     }
     add_frame_timing("strokes.spheres", spheres_started_ms);
-    timed("frame.contours", () => append_contour_ribbons(line_camera, pull_borders, vertices));
+    if (!is_simple_view) timed("frame.contours", () => append_contour_ribbons(line_camera, pull_borders, vertices));
     timed("frame.upload", () => {
       if (card_draws_strokes) timed("frame.upload.card", () => finish_card_ribbon_frame(card_stroke_ribbons, renderer));
       timed("frame.upload.outlines", () => set_outline_card_ribbons(
@@ -2481,12 +2531,20 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (layer !== active_layer && !is_picture_view) return OTHER_LAYER_STROKE_COLOR;
     return STROKE_COLOR;
   }
+  // Those of a turned copy's surface that does not bend, from its surface at rest; null for any other.
+  function surface_partials_from_rest(grid: SurfaceGrid): SurfacePartials | null {
+    const from_rest = surface_from_rest_of_grid(grid);
+    if (from_rest === undefined || from_rest.surface_turn.kind === "bends") return null;
+    const at_rest = cached_surface_partials(from_rest.grid_at_rest);
+    if (from_rest.surface_turn.kind === "stays") return at_rest;
+    return surface_partials_moved(at_rest, grid, from_rest.surface_turn.turn);
+  }
   // Keyed on the grid object: invalidating the patch geometry cache makes new grids, so a
   // stale entry is never looked up again (and the WeakMap lets it go).
   function cached_surface_partials(grid: SurfaceGrid): SurfacePartials {
     const cached = surface_partials_by_grid.get(grid);
     if (cached !== undefined) return cached;
-    const partials = surface_partials(grid);
+    const partials = surface_partials_from_rest(grid) ?? surface_partials(grid);
     surface_partials_by_grid.set(grid, partials);
     return partials;
   }
@@ -6261,6 +6319,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     last_display_frame_at_ms = now_ms;
     judge_frames_shown_since_drawn();
     apply_animation_frame_at_time(now_ms);
+    // The loops began or paused, and the pose is the one on screen: no other request draws it in its view.
+    if (simple_view_is_due() !== is_simple_view) request_pose_render();
     requestAnimationFrame(play_animation_on_every_display_frame);
   }
   let last_display_frame_at_ms = performance.now();
@@ -6291,6 +6351,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     refresh_pose_panel();
     if (animation_video_button !== null) animation_video_button.hidden = !document_has_animation;
+    if (full_picture_button !== null) {
+      full_picture_button.hidden = !document_has_animation;
+      full_picture_button.classList.toggle("armed", loops_play_in_full_picture);
+    }
     // After the lines above: a loop that came back plays, and the button says so.
     if (animation_play_button === null) return;
     animation_play_button.hidden = !document_has_animation;
@@ -6314,6 +6378,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       } else {
         animation_playback_play(animation_playback, performance.now() - milliseconds_played_at_held_frame());
       }
+      request_render();
+    });
+  }
+  if (full_picture_button !== null) {
+    full_picture_button.addEventListener("click", () => {
+      loops_play_in_full_picture = !loops_play_in_full_picture;
       request_render();
     });
   }
@@ -6780,7 +6850,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   async function save_paint_over(button: HTMLButtonElement): Promise<void> {
     // NOTE: the WebGL context keeps no drawing buffer after a frame is shown, so the frame is
     // drawn and read in the same task.
-    render_now();
+    // Drawn in full while she plays too; the next display frame goes back to the simple view.
+    render_in_view(/* in_simple_view */ false);
     const render_png_data_url = canvas.toDataURL("image/png");
     const page_name = setup.view_state?.page_name ?? null;
     const document_name = persistence.current_document_name;
@@ -7597,7 +7668,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     #change_notice { background: #33485e; }
     #view_link_bar { display: flex; background: #7a2a2a; }
     #view_link_bar input { font: inherit; width: min(420px, 50vw); }
-    #conflict_bar button { font: inherit; padding: 6px 12px; }`;
+    #conflict_bar button { font: inherit; padding: 6px 12px; }
+    #come_off_notice { flex-basis: 100%; text-align: center; pointer-events: none; }
+    #come_off_notice span { display: inline-block; padding: 8px 12px; border-radius: 8px; font: 14px sans-serif; color: #fff; background: #33485e; }`;
   document.head.appendChild(change_style);
   const conflict_bar = document.createElement("div");
   conflict_bar.id = "conflict_bar";
@@ -7612,6 +7685,29 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   change_notice.id = "change_notice";
   document.body.append(conflict_bar, change_notice);
   persistence.conflict_bar_element = conflict_bar;
+
+  // Which parts come off in the poses (parts_that_come_off), for as long as a loop moves her or a pose is
+  // shown. In the toolbar, as its last row, so that it covers no button and the layer panel goes under it.
+  const COME_OFF_NOTICE_PART_COUNT = 3; // the others are only counted
+  const come_off_notice = document.createElement("div");
+  come_off_notice.id = "come_off_notice";
+  come_off_notice.hidden = true;
+  const come_off_text = document.createElement("span");
+  come_off_notice.append(come_off_text);
+  document.getElementById("toolbar")?.append(come_off_notice);
+  function refresh_come_off_notice(): void {
+    const she_is_posed = shown_body_pose !== null || animations_need_posed_copy(animations_that_are_on(tablet_document.animations));
+    if (she_is_posed && parts_that_come_off === null) parts_that_come_off = parts_that_come_off_in_poses(tablet_document);
+    if (!she_is_posed || parts_that_come_off === null || parts_that_come_off.length === 0) {
+      come_off_notice.hidden = true;
+      return;
+    }
+    come_off_notice.hidden = false;
+    let text = `Comes off when she moves: ${parts_that_come_off.slice(0, COME_OFF_NOTICE_PART_COUNT).join(", ")}`;
+    const further_count = parts_that_come_off.length - COME_OFF_NOTICE_PART_COUNT;
+    if (further_count > 0) text += `, and ${further_count} more`;
+    if (come_off_text.textContent !== text) come_off_text.textContent = text;
+  }
 
   let change_notice_timer: number | null = null;
   function show_change_notice(text: string): void {
@@ -8006,6 +8102,23 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     debug_apply_animation_frame_at_time: apply_animation_frame_at_time,
     debug_animation_playback: () => animation_playback,
     debug_posed_copy_keys: () => [...posed_copies.keys()],
+    // turned_copy.ts instead of posed_copy.ts, from the next pose on. `keep_rest`: only the poses are made again.
+    debug_set_poses_turn_finished_surfaces: (is_on: boolean, keep_rest: boolean = false) => {
+      poses_turn_finished_surfaces = is_on;
+      if (keep_rest) posed_copies.clear();
+      else forget_posed_copies();
+    },
+    // Null: as the page decides (simple_view_is_due).
+    debug_set_simple_view: (is_on: boolean | null) => {
+      simple_view_asked_for = is_on;
+      request_render();
+    },
+    debug_last_turned_point_count: () => last_turned_point_count,
+    debug_posed_copies: () => posed_copies,
+    debug_show_pose: (pose_values: AnimationPoseValues) => {
+      set_pose_values(pose_values, body_pose_of_values(pose_values));
+      request_pose_render();
+    },
   });
   // Read by the page-reload script of the build (vite.config.ts reload_on_rebuild_plugin).
   (window as unknown as { tablet_has_unsaved_edits: unknown }).tablet_has_unsaved_edits = () => has_unsaved_edits(persistence);
