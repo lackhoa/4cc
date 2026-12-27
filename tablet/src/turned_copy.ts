@@ -5,8 +5,8 @@
 // The blink and the moved shape change her at rest (rest_in_shape), and that is turned. The eyeballs turn with their bone.
 import {
   EYEBALL_BONE_ID, Layer, MIRRORED_EYEBALL_BONE_ID, Patch, PatchId, SKULL_BONE_ID, Stroke, StrokeId, TabletDocument, VertexId,
-  bezier_point, bezier_tangent, mirrored_across_midline, patch_layer, set_blink_weight, set_moved_shape_mix, set_stroke_world_handle_offsets,
-  set_vertex_world_position, stroke_control_points, stroke_world_handle_offsets, vertex_by_id, vertex_world_position,
+  bezier_point, bezier_tangent, mirrored_across_midline, patch_has_mirrored_picture, patch_layer, set_blink_weight, set_moved_shape_mix, set_stroke_world_handle_offsets,
+  set_vertex_world_position, stroke_by_id, stroke_control_points, stroke_has_mirrored_picture, stroke_world_handle_offsets, vertex_by_id, vertex_world_position,
 } from "./document";
 import { V3, v3_add, v3_cross, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import {
@@ -57,6 +57,77 @@ function motion_of(weights: PointWeights[]): Motion {
   if (!weights.every((candidate) => weights_equal(candidate, weights[0]))) return { kind: "bends", weights };
   if (weights_are_zero(weights[0])) return { kind: "stays" };
   return { kind: "moves", weights: weights[0] };
+}
+
+// The joints of both parts in one list, so that a point of the head can be compared with one of the arm.
+function weight_of_every_joint(weights: PointWeights): number[] {
+  if (weights.part === "head") return [weights.weights.skull_joint, weights.weights.base_joint, 0, 0, 0];
+  return [0, 0, weights.weights.elbow, weights.weights.forearm_twist, weights.weights.wrist];
+}
+
+// Points whose weights differ by less than this stay together in every pose: about 0.1 mm apart at most.
+const SAME_WEIGHT_TOLERANCE = 1e-3;
+
+// What comes apart when a pose turns her, since a turned copy puts no pin back: the points that two layers share
+// or that are pinned onto another layer, and the surfaces with a line of another layer, where the two layers do
+// not turn alike. As texts with the ids of the selection readout. `stored`: the drawing at rest.
+export function parts_that_come_off_in_poses(stored: TabletDocument): string[] {
+  const joints = arm_joints_if_named(stored);
+  // Only her right arm turns, so a point with a mirrored picture is asked on both sides.
+  const layers_turn_alike = (layer_a: Layer, layer_b: Layer, points: V3[], has_mirrored_picture: boolean): boolean => {
+    if (layer_a === layer_b) return true;
+    const drawn_points = has_mirrored_picture ? [...points, ...points.map(mirrored_across_midline)] : points;
+    return drawn_points.every((point) => {
+      const weights_a = weight_of_every_joint(weights_at(layer_a, point, joints));
+      const weights_b = weight_of_every_joint(weights_at(layer_b, point, joints));
+      return weights_a.every((weight, i) => Math.abs(weight - weights_b[i]) < SAME_WEIGHT_TOLERANCE);
+    });
+  };
+
+  type HeldBy = { layer: Layer; has_mirrored_picture: boolean };
+  const lines_by_vertex = new Map<VertexId, HeldBy[]>();
+  for (const stroke of stored.strokes) {
+    for (const id of [stroke.p0_vertex, stroke.p3_vertex]) {
+      const lines = lines_by_vertex.get(id) ?? [];
+      lines.push({ layer: stroke.layer, has_mirrored_picture: stroke_has_mirrored_picture(stroke, stored) });
+      lines_by_vertex.set(id, lines);
+    }
+  }
+  const parts: string[] = [];
+  const add_vertex_if_it_comes_off = (id: VertexId, from: HeldBy[]): void => {
+    const vertex = vertex_by_id(stored, id);
+    const point = vertex_world_position(stored, vertex);
+    for (const line of lines_by_vertex.get(id) ?? []) {
+      const other = from.find((candidate) => (
+        !layers_turn_alike(line.layer, candidate.layer, [point], line.has_mirrored_picture && candidate.has_mirrored_picture)
+      ));
+      if (other === undefined) continue;
+      const name = vertex.name === undefined ? "" : ` "${vertex.name}"`;
+      parts.push(`vertex ${id}${name} (${line.layer} on ${other.layer})`);
+      return;
+    }
+  };
+  for (const [id, lines] of lines_by_vertex) add_vertex_if_it_comes_off(id, lines);
+  for (const pin of stored.vertex_pins) {
+    const host = stroke_by_id(stored, pin.host_stroke);
+    add_vertex_if_it_comes_off(pin.vertex, [{ layer: host.layer, has_mirrored_picture: stroke_has_mirrored_picture(host, stored) }]);
+  }
+  for (const pin of stored.vertex_surface_pins) {
+    const host = stored.patches.find((patch) => patch.id === pin.patch)!;
+    add_vertex_if_it_comes_off(pin.vertex, [{ layer: patch_layer(host, stored), has_mirrored_picture: patch_has_mirrored_picture(host, stored) }]);
+  }
+  for (const patch of stored.patches) {
+    const layer = patch_layer(patch, stored);
+    for (const id of patch.strokes) {
+      const stroke = stroke_by_id(stored, id);
+      if (stroke.layer === layer) continue;
+      const control_points = stroke_control_points(stroke, stored);
+      const samples = Array.from({ length: LINE_PIECES + 1 }, (_, i) => bezier_point(control_points, i / LINE_PIECES));
+      if (layers_turn_alike(layer, stroke.layer, samples, patch_has_mirrored_picture(patch, stored))) continue;
+      parts.push(`patch ${patch.id} at line ${id} (${layer} on ${stroke.layer})`);
+    }
+  }
+  return parts;
 }
 
 function border_normal_at_rest(point: V3, grid_normal: V3, layer: Layer, joints: ArmJoints | null): BorderNormalAtRest {
@@ -141,7 +212,6 @@ function finish_at_rest(rest: TabletDocument, other_shapes: readonly TabletDocum
     }
     const layer = patch_layer(patch, rest);
     const motion = motion_of(grid.positions.flat().map((point) => weights_at(layer, point, joints)));
-    // TODO: a surface with lines of two layers that a pose turns differently comes apart from one of them; say so on the page.
     let bending_normals: (BorderNormalAtRest | null)[] = [];
     if (motion.kind === "bends" && grid.border_normals !== undefined) {
       const points = grid.positions.flat();

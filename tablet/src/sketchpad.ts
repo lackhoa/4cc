@@ -31,7 +31,7 @@ import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
 import { BALL_BONE_ID } from "./ball";
 import { BallPose, BodyPose, HeadPose, ball_center, ball_poses_equal, body_pose_key, body_poses_equal, build_all_patches, document_with_both_halves_stored, head_is_at_rest, head_poses_equal, posed_copy_from_parts, posed_copy_of, prepare_both_halves_at_rest, right_arm_is_at_rest } from "./posed_copy";
-import { rest_in_shape, turned_copy_of } from "./turned_copy";
+import { parts_that_come_off_in_poses, rest_in_shape, turned_copy_of } from "./turned_copy";
 import { DocumentChange, PatchGeometry, is_turned_copy, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials, surface_partials_moved } from "./contour";
@@ -591,14 +591,20 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let posed_copies_animations_text: string | null = null; // the animations in that snapshot, as JSON
   let poses_turn_finished_surfaces = true; // turned_copy.ts; only a check switches it off
   let last_turned_point_count = 0;
+  // Of that drawing (turned_copy.ts parts_that_come_off_in_poses). Null: not asked since it last changed.
+  let parts_that_come_off: string[] | null = null;
   // The simple view, for judging timing and poses: the surfaces and the lines the view draws whole,
-  // without outlines and without the outline pull. She plays in it; stopped, held in a pose or at rest
+  // without outlines and without the outline pull. She plays in it (unless full_picture_button is on); stopped, held in a pose or at rest
   // for an edit she is drawn in full. Decided for each frame (render_now).
   let is_simple_view = false;
   // Set by export_video.mjs and by checks (debug_set_simple_view): this view whatever plays. Null = as above.
   let simple_view_asked_for: boolean | null = null;
+  // The page's optional `#full_picture_button`, shown with the play button. Not saved.
+  const full_picture_button = document.getElementById("full_picture_button") as HTMLButtonElement | null;
+  let loops_play_in_full_picture = false;
   function simple_view_is_due(): boolean {
     if (simple_view_asked_for !== null) return simple_view_asked_for;
+    if (loops_play_in_full_picture) return false;
     return document_had_animation && animation_playback.animation_play_is_on && !animation_playback.loop_is_paused_for_edit;
   }
   const SIMPLE_VIEW_SHADING_LEVEL_COUNT = 24; // so many that it looks smooth
@@ -606,6 +612,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function forget_posed_copies(): void {
     posed_copies.clear();
     both_halves_at_rest = null;
+    parts_that_come_off = null;
   }
   function posed_copy_of_pose(body_pose: BodyPose): TabletDocument {
     // Another animation is chosen, or that is undone: its ball comes and goes with it.
@@ -1583,6 +1590,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     next_frame_has_new_pose = false;
     const body_pose = shown_body_pose;
     if (body_pose !== null) drawn_document = timed("frame.posed_copy", () => posed_copy_of_pose(body_pose));
+    refresh_come_off_notice();
     set_on_surface_samples_trusted(drawn_document, true);
     try {
       render_frame_now();
@@ -6324,6 +6332,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     refresh_pose_panel();
     if (animation_video_button !== null) animation_video_button.hidden = !document_has_animation;
+    if (full_picture_button !== null) {
+      full_picture_button.hidden = !document_has_animation;
+      full_picture_button.classList.toggle("armed", loops_play_in_full_picture);
+    }
     // After the lines above: a loop that came back plays, and the button says so.
     if (animation_play_button === null) return;
     animation_play_button.hidden = !document_has_animation;
@@ -6347,6 +6359,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       } else {
         animation_playback_play(animation_playback, performance.now() - milliseconds_played_at_held_frame());
       }
+      request_render();
+    });
+  }
+  if (full_picture_button !== null) {
+    full_picture_button.addEventListener("click", () => {
+      loops_play_in_full_picture = !loops_play_in_full_picture;
       request_render();
     });
   }
@@ -7631,7 +7649,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     #change_notice { background: #33485e; }
     #view_link_bar { display: flex; background: #7a2a2a; }
     #view_link_bar input { font: inherit; width: min(420px, 50vw); }
-    #conflict_bar button { font: inherit; padding: 6px 12px; }`;
+    #conflict_bar button { font: inherit; padding: 6px 12px; }
+    #come_off_notice { flex-basis: 100%; text-align: center; pointer-events: none; }
+    #come_off_notice span { display: inline-block; padding: 8px 12px; border-radius: 8px; font: 14px sans-serif; color: #fff; background: #33485e; }`;
   document.head.appendChild(change_style);
   const conflict_bar = document.createElement("div");
   conflict_bar.id = "conflict_bar";
@@ -7646,6 +7666,29 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   change_notice.id = "change_notice";
   document.body.append(conflict_bar, change_notice);
   persistence.conflict_bar_element = conflict_bar;
+
+  // Which parts come off in the poses (parts_that_come_off), for as long as a loop moves her or a pose is
+  // shown. In the toolbar, as its last row, so that it covers no button and the layer panel goes under it.
+  const COME_OFF_NOTICE_PART_COUNT = 3; // the others are only counted
+  const come_off_notice = document.createElement("div");
+  come_off_notice.id = "come_off_notice";
+  come_off_notice.hidden = true;
+  const come_off_text = document.createElement("span");
+  come_off_notice.append(come_off_text);
+  document.getElementById("toolbar")?.append(come_off_notice);
+  function refresh_come_off_notice(): void {
+    const she_is_posed = shown_body_pose !== null || animations_need_posed_copy(animations_that_are_on(tablet_document.animations));
+    if (she_is_posed && parts_that_come_off === null) parts_that_come_off = parts_that_come_off_in_poses(tablet_document);
+    if (!she_is_posed || parts_that_come_off === null || parts_that_come_off.length === 0) {
+      come_off_notice.hidden = true;
+      return;
+    }
+    come_off_notice.hidden = false;
+    let text = `Comes off when she moves: ${parts_that_come_off.slice(0, COME_OFF_NOTICE_PART_COUNT).join(", ")}`;
+    const further_count = parts_that_come_off.length - COME_OFF_NOTICE_PART_COUNT;
+    if (further_count > 0) text += `, and ${further_count} more`;
+    if (come_off_text.textContent !== text) come_off_text.textContent = text;
+  }
 
   let change_notice_timer: number | null = null;
   function show_change_notice(text: string): void {
