@@ -68,7 +68,7 @@ import { FrameJudge, add_drawn_frames, create_frame_judge, frames_played_by_loop
 import { add_frame_to_speed_readout, create_speed_readout, show_judged_frame_count } from "./speed_readout";
 import { AnimationVideoResult, animation_video_length, request_animation_video, show_animation_video } from "./video_player";
 import { FetchedDocument, apply_fetched_document, create_persistence_state, fetch_current_document, fetch_document_if_changed_elsewhere, flush_autosave, fork_document_to_conflict_copy, has_unsaved_edits, list_documents_from_server, load_current_document_on_startup, remember_camera, rename_document, schedule_autosave, switch_document } from "./persistence";
-import { AnimationLoopPart, AnimationPoseBox, AnimationPoseValues, DocumentAnimation, LoopBall, POSE_VALUES_AT_REST, animation_has_poses, animation_with_poses, animations_that_are_on, animations_need_posed_copy, ball_of_animations, held_pose_values_at_frame, loop_frame_at_time, pose_box_index_at_frame, pose_boxes_of_animation, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_edit_started, animation_playback_pen_or_slider_down, animation_playback_pen_or_slider_up, animation_playback_play, animation_playback_stop, animation_playback_wait, create_animation_playback, pose_values_of_animations } from "./animation";
+import { AnimationLoopPart, AnimationPoseBox, AnimationPoseValues, DocumentAnimation, LoopBall, POSE_VALUES_AT_REST, animation_has_poses, animation_with_poses, animations_that_are_on, animations_need_posed_copy, ball_of_animations, held_pose_values_at_frame, loop_frame_at_time, pose_box_index_at_frame, pose_boxes_of_animation, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_of_animations } from "./animation";
 import { NEW_POSE_FRAME_COUNT, PoseValueName, animation_with_in_between_inserted, animation_with_pose_cut, animation_with_pose_inserted, animation_with_pose_length, animation_with_pose_value, animation_without_pose, animations_with_one_chosen, animations_with_one_replaced, loop_part_after_edit, new_animation, unused_animation_name } from "./animation_edit";
 import { NeighborPose, create_pose_panel } from "./pose_panel";
 import { BACKGROUND_COLOR, SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_posed_arm_bones_vertices, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_shading_levels, set_surface_mesh, set_surface_mesh_ranges } from "./render";
@@ -239,7 +239,6 @@ export type SketchpadSetup = {
 // linear -> 0.196 sRGB; we write sRGB straight to the framebuffer).
 const STROKE_COLOR = { r: 0.196, g: 0.196, b: 0.196 };
 const LOW_RES_LOOK_PIXEL_ROWS = 540; // the picture view's height with the "low-res" button on
-const POSES_ARE_BUILT_WITHIN_MS = 1500; // no new pose for this long: the first round of the loops is over
 const HIGHLIGHT_COLOR = { r: 1.0, g: 0.65, b: 0.2 };
 const PATCH_HIGHLIGHT_COLOR = { r: 0.75, g: 0.5, b: 0.2 }; // the selected patch's fill (plan-patch-subcurve-boundary.md Q11)
 // The hot patch's fill: SURFACE_COLOR halfway toward HOT_COLOR, a pale yellow-green
@@ -568,7 +567,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // The loop (plan-native-head-animation.md steps 4-6): a document with at least one entry in
   // `animations` plays all of them side by side, each at its own length, setting the pose
   // values above (and their sliders) frame by frame. "The loop" below means all of them: they
-  // start, pause and stop together. Whether they play, and since when, is decided by animation.ts
+  // start and stop together. Whether they play, and since when, is decided by animation.ts
   // (animation_seconds_playing); apply_animation_frame_at_time applies it. Not saved: every
   // document that gains a loop (a load, a reload, an undo) starts playing it.
   const animation_playback = create_animation_playback();
@@ -589,8 +588,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const posed_right_arm_bones_by_key = new Map<string, ReferenceMesh>();
   let both_halves_at_rest: TabletDocument | null = null; // what the copies are made from
   let posed_copies_ball_text: string | null = null; // the ball that is in them, as JSON
-  const posed_copies_drawn_in_full = new WeakSet<TabletDocument>();
-  let last_posed_copy_built_at_ms = -Infinity; // or first drawn in full, for the loops (hold_loops_back_while_poses_are_built)
   let posed_copies_history_snapshot: string | null = null; // the stored drawing they show
   let posed_copies_animations_text: string | null = null; // the animations in that snapshot, as JSON
   let last_turned_point_count = 0;
@@ -598,19 +595,14 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let parts_that_come_off: string[] | null = null;
   // The simple view, for judging timing and poses: the surfaces and the lines the view draws whole,
   // without outlines and without the outline pull. She plays in it, and follows a dragged slider of the
-  // pose panel in it (unless full_picture_button is on); stopped, held in a pose or at rest for an edit
-  // she is drawn in full. Decided for each frame (render_now).
+  // pose panel in it; stopped or held in a pose she is drawn in full. Decided for each frame (render_now).
   let is_simple_view = false;
   // Set by export_video.mjs and by checks (debug_set_simple_view): this view whatever plays. Null = as above.
   let simple_view_asked_for: boolean | null = null;
-  // The page's optional `#full_picture_button`, shown with the play button. Not saved.
-  const full_picture_button = document.getElementById("full_picture_button") as HTMLButtonElement | null;
-  let loops_play_in_full_picture = false;
   function simple_view_is_due(): boolean {
     if (simple_view_asked_for !== null) return simple_view_asked_for;
-    if (loops_play_in_full_picture) return false;
     if (pose_panel_is_open && panel_slider_hold === "moved") return true;
-    return document_had_animation && animation_playback.animation_play_is_on && !animation_playback.loop_is_paused_for_edit;
+    return document_had_animation && animation_playback.animation_play_is_on;
   }
   const SIMPLE_VIEW_SHADING_LEVEL_COUNT = 24; // so many that it looks smooth
   const NO_PULL_BORDERS: OutlinePullBorders = { stored_side: new Map(), mirrored_side: new Map() };
@@ -639,12 +631,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         prepare_both_halves_at_rest(both_halves_at_rest);
       }
       copy = build_posed_copy(both_halves_at_rest, body_pose);
-      last_posed_copy_built_at_ms = performance.now();
-    }
-    // Its outlines are made now, which takes as long as making the pose.
-    if (!is_simple_view && !posed_copies_drawn_in_full.has(copy)) {
-      posed_copies_drawn_in_full.add(copy);
-      last_posed_copy_built_at_ms = performance.now();
     }
     set_shown_pose_values_on_posed_copy(copy, body_pose);
     return copy;
@@ -719,7 +705,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     begin_patch_geometry_check_pass(document_patch_geometry_cache(copy), copy, "only_the_pose");
   }
   let document_had_animation = false; // what refresh_animation_playback saw last
-  let pose_slider_is_held = false; // one of the pose sliders is grabbed by the pointer
   // The saved view (setup.view_state, src/view_state.ts). Writes start once the view the page
   // opens on is applied (view_state_writes_are_on), so the default camera of a tab still
   // loading never replaces the saved one. A write waits until VIEW_STATE_WRITE_INTERVAL_MS
@@ -5254,9 +5239,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // `pen_orbit_last_screen` and the others) to carry that on. With the line
     // tool armed nothing is added to the document yet.
     on_pen_down: (position) => {
-      // First, so an edit this gesture starts (reset_pose_before_edit, here or in pen move)
-      // waits for the pen-up before the loop's resume wait begins. An orbit pauses nothing.
-      animation_playback_pen_or_slider_down(animation_playback);
       pen_gesture_is_swallowed = false; // a new gesture, whatever became of the last
       // Extrude waits for its drag: the pen drags the new loop wherever it lands, inside
       // the history step the press opened (no new one here, it would drop that snapshot).
@@ -5434,7 +5416,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (pen_gesture_is_swallowed) {
         pen_gesture_is_swallowed = false;
         hover_screen = position;
-        animation_playback_pen_or_slider_up(animation_playback, performance.now());
         request_render();
         return;
       }
@@ -5442,7 +5423,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         // The pen up after a move writes the "extrude" entry; without one it gives up.
         extrude_pen_up(extrude_wait);
         hover_screen = position;
-        animation_playback_pen_or_slider_up(animation_playback, performance.now());
         request_render();
         return;
       }
@@ -5450,7 +5430,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         // A click on a handle selects nothing under it.
         cut_handle_drag = null;
         hover_screen = position;
-        animation_playback_pen_or_slider_up(animation_playback, performance.now());
         request_render();
         return;
       }
@@ -5484,8 +5463,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       selected_vertex_drag_start_lines = null;
       hover_screen = position;
       end_edit_step(pen_history_label, pen_history_merge);
-      // A loop paused by an edit plays again ANIMATION_RESUME_DELAY_MS after this.
-      animation_playback_pen_or_slider_up(animation_playback, performance.now());
       request_render();
     },
     on_pen_hover: (position) => {
@@ -6193,7 +6170,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // Q5: an edit that reads a position on screen and writes it into the document starts by
   // opening the eye, so the lid it reads is the lid in the document, and by putting the moved
   // shape back to rest, for the same reason. Called at the start of
-  // each such edit, before the position is read. While the loop plays it also pauses the
+  // each such edit, before the position is read. While the loop plays it also stops the
   // loop and turns the eyes back to rest (pause_animation_for_edit).
   function reset_pose_before_edit(): void {
     pause_animation_for_edit();
@@ -6236,13 +6213,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_pose_values(POSE_VALUES_AT_REST, null);
     return true;
   }
-  // Step 5: an edit while the loop plays (or waits to play again) pauses it and puts the head
-  // at rest, all pose values, so the edit reads the stored shape. With no loop in the
+  // Step 5: an edit while the loop plays stops it, as the stop button does, and puts the head
+  // at rest, all pose values, so the edit reads the stored shape. With no loop on in the
   // document, or the loop stopped, it does nothing: the edit opens the blink alone
   // (reset_pose_before_edit) and the eye turns stay where their sliders put them.
   // With the pose panel open and the loop stopped, the held pose goes to rest the same way.
   function pause_animation_for_edit(): void {
-    if (tablet_document.animations.length === 0) return;
+    if (animations_that_are_on(tablet_document.animations).length === 0) return;
     if (pose_panel_is_open) marked_pose_index = null;
     if (pose_panel_is_open && !animation_playback.animation_play_is_on) {
       const held_pose_changed = set_pose_to_rest();
@@ -6251,10 +6228,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       return;
     }
     if (!animation_playback.animation_play_is_on) return;
-    animation_playback_edit_started(animation_playback, performance.now());
-    const pose_changed = set_pose_to_rest();
-    if (!pose_changed) return;
-    // Its passes run now, as in reset_pose_before_edit.
+    animation_playback_stop(animation_playback);
+    set_pose_to_rest();
+    // Its passes run now, as in reset_pose_before_edit. The play button follows too.
     request_render();
   }
   // Shows the pose of the playing loops for `now_ms` (performance.now() milliseconds), when it
@@ -6298,25 +6274,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // until it is shown again (a check there calls the debug hook instead).
   function play_animation_on_every_display_frame(): void {
     const now_ms = performance.now();
-    hold_loops_back_while_poses_are_built(now_ms - last_display_frame_at_ms, now_ms);
-    last_display_frame_at_ms = now_ms;
     judge_frames_shown_since_drawn();
     apply_animation_frame_at_time(now_ms);
-    // The loops began or paused, or a slider was let go, and the pose is the one on screen: no other request draws it in its view.
+    // The loops began or stopped, or a slider was let go, and the pose is the one on screen: no other request draws it in its view.
     if (simple_view_is_due() !== is_simple_view) request_pose_render();
     requestAnimationFrame(play_animation_on_every_display_frame);
-  }
-  let last_display_frame_at_ms = performance.now();
-  // A pose shown for the first time takes longer than its frame of the loop. While such poses come,
-  // the loops go on by one of their frames at most per picture, so the first round is slow but skips
-  // no pose, and after it every pose is kept.
-  function hold_loops_back_while_poses_are_built(passed_ms: number, now_ms: number): void {
-    // Counted from the last display frame: the picture drawn since then may itself have taken that long.
-    if (now_ms - passed_ms - last_posed_copy_built_at_ms > POSES_ARE_BUILT_WITHIN_MS) return;
-    const animations = animations_that_are_on(tablet_document.animations).filter(animation_has_poses);
-    if (animations.length === 0) return;
-    const loop_frame_ms = 1000 / Math.max(...animations.map((animation) => animation.frames_per_second));
-    if (passed_ms > loop_frame_ms) animation_playback_wait(animation_playback, passed_ms - loop_frame_ms);
   }
   requestAnimationFrame(play_animation_on_every_display_frame);
   // Called first thing by request_render, after refresh_eye_sliders: the button follows the
@@ -6335,10 +6297,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     refresh_pose_panel();
     if (animation_video_button !== null) animation_video_button.hidden = !document_has_animation;
-    if (full_picture_button !== null) {
-      full_picture_button.hidden = !document_has_animation;
-      full_picture_button.classList.toggle("armed", loops_play_in_full_picture);
-    }
     // After the lines above: a loop that came back plays, and the button says so.
     if (animation_play_button === null) return;
     animation_play_button.hidden = !document_has_animation;
@@ -6350,7 +6308,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       animation_play_button.textContent = "play";
     }
   }
-  // Step 6: stop puts the head at rest and keeps the loop off (no resume after an edit); play
+  // Step 6: stop puts the head at rest and keeps the loop off; play
   // starts it again from frame 0. With the pose panel open stop holds the pose she is at, and play
   // goes on from there.
   if (animation_play_button !== null) {
@@ -6362,12 +6320,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       } else {
         animation_playback_play(animation_playback, performance.now() - milliseconds_played_at_held_frame());
       }
-      request_render();
-    });
-  }
-  if (full_picture_button !== null) {
-    full_picture_button.addEventListener("click", () => {
-      loops_play_in_full_picture = !loops_play_in_full_picture;
       request_render();
     });
   }
@@ -6531,7 +6483,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     animation_playback_stop(animation_playback);
     request_render(); // the play button
   }
-  // A playing loop stops at the pose on screen; at rest for an edit, it stays at rest.
+  // A playing loop stops at the pose on screen; before its first frame none is marked.
   function stop_loop_and_keep_pose(): void {
     if (!animation_playback.animation_play_is_on) return;
     if (marked_pose_index !== null) {
@@ -6692,31 +6644,27 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (loop_was_playing && !animation_playback.animation_play_is_on) animation_play_button?.click();
     });
   }
-  // A grabbed pose slider pauses the loop like the pen (its own value applies, nothing goes to
-  // rest), and the wait starts when it is let go. The release is listened for on the window:
-  // the pointer may leave the slider before it is lifted. A slider moved without the pointer
-  // (keys) pauses in its input handler, with the wait starting at once.
+  // A grabbed pose slider stops a playing loop like an edit. A slider moved without the pointer
+  // (keys) stops it in its input handler, and keeps the value it was moved to.
   // The moved shape's slider does so only when a loop sets the mix.
+  function stop_playing_loop_for_pose_slider(slider: HTMLInputElement): void {
+    if (!animation_playback.animation_play_is_on) return;
+    if (slider === moved_shape_slider && !animations_set_moved_shape_mix(animations_that_are_on(tablet_document.animations))) return;
+    pause_animation_for_edit();
+  }
+  function stop_playing_loop_and_keep_slider_value(slider: HTMLInputElement): void {
+    const moved_to = slider.value;
+    stop_playing_loop_for_pose_slider(slider);
+    slider.value = moved_to;
+  }
   for (const slider of [blink_slider, eye_yaw_slider, eye_pitch_slider, moved_shape_slider]) {
     if (slider === null) continue;
-    slider.addEventListener("pointerdown", () => {
-      if (slider === moved_shape_slider && !animations_set_moved_shape_mix(animations_that_are_on(tablet_document.animations))) return;
-      pose_slider_is_held = true;
-      animation_playback_pen_or_slider_down(animation_playback);
-      animation_playback_edit_started(animation_playback, performance.now());
-    });
+    slider.addEventListener("pointerdown", () => stop_playing_loop_for_pose_slider(slider));
   }
-  function release_pose_slider(): void {
-    if (!pose_slider_is_held) return;
-    pose_slider_is_held = false;
-    animation_playback_pen_or_slider_up(animation_playback, performance.now());
-  }
-  window.addEventListener("pointerup", release_pose_slider);
-  window.addEventListener("pointercancel", release_pose_slider);
   if (blink_slider !== null) {
     blink_slider.value = "0";
     blink_slider.addEventListener("input", () => {
-      animation_playback_edit_started(animation_playback, performance.now());
+      stop_playing_loop_and_keep_slider_value(blink_slider);
       blink_weight = Number(blink_slider.value);
       set_blink_weight(tablet_document, blink_weight);
       request_render();
@@ -6725,7 +6673,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   if (moved_shape_slider !== null) {
     moved_shape_slider.value = "0";
     moved_shape_slider.addEventListener("input", () => {
-      if (animations_set_moved_shape_mix(animations_that_are_on(tablet_document.animations))) animation_playback_edit_started(animation_playback, performance.now());
+      stop_playing_loop_and_keep_slider_value(moved_shape_slider);
       moved_shape_mix = Number(moved_shape_slider.value);
       set_moved_shape_mix(tablet_document, moved_shape_mix);
       request_render();
@@ -6734,7 +6682,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   if (eye_yaw_slider !== null) {
     eye_yaw_slider.value = "0";
     eye_yaw_slider.addEventListener("input", () => {
-      animation_playback_edit_started(animation_playback, performance.now());
+      stop_playing_loop_and_keep_slider_value(eye_yaw_slider);
       eye_yaw_turns = Number(eye_yaw_slider.value);
       apply_eye_turns();
       request_render();
@@ -6743,7 +6691,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   if (eye_pitch_slider !== null) {
     eye_pitch_slider.value = "0";
     eye_pitch_slider.addEventListener("input", () => {
-      animation_playback_edit_started(animation_playback, performance.now());
+      stop_playing_loop_and_keep_slider_value(eye_pitch_slider);
       eye_pitch_turns = Number(eye_pitch_slider.value);
       apply_eye_turns();
       request_render();

@@ -180,25 +180,15 @@ export function loop_frame_at_time(animation: DocumentAnimation, seconds_playing
   return loop_part.first_frame + (frames_played % part_frame_count);
 }
 
-// Playing: the page plays all its document's loops from the moment the document is loaded,
-// pauses them for an edit and plays them again from frame 0 once the pen (or a pose slider) has
-// been let go for this long. Only the decision lives here, as plain data and functions of a
-// time in milliseconds; the page's display-frame callback only passes the time in.
-export const ANIMATION_RESUME_DELAY_MS = 1000;
-
+// Playing: the page plays all its document's loops from the moment the document is loaded, until
+// the stop button or an edit stops them. Only the decision lives here, as plain data and functions
+// of a time in milliseconds; the page's display-frame callback only passes the time in.
 export type AnimationPlayback = {
   // The play / stop button: false = stopped, the head at rest and no frame shown until play.
   animation_play_is_on: boolean;
-  // The pen is down on the canvas, or a pose slider is held.
-  pen_or_slider_is_held: boolean;
-  // An edit paused the loop; it plays again at `resume_at_ms`.
-  loop_is_paused_for_edit: boolean;
-  // When the paused loop plays again: the last release plus ANIMATION_RESUME_DELAY_MS. Null
-  // while the pen or slider is still held (or nothing is paused).
-  resume_at_ms: number | null;
   // When the playing loops were at frame 0, all of them.
   loop_started_at_ms: number;
-  // How many times the loops were started: by play, or again after an edit. A wait is no start.
+  // How many times the loops were started.
   start_count: number;
 };
 
@@ -206,9 +196,6 @@ export type AnimationPlayback = {
 export function create_animation_playback(): AnimationPlayback {
   return {
     animation_play_is_on: true,
-    pen_or_slider_is_held: false,
-    loop_is_paused_for_edit: false,
-    resume_at_ms: null,
     loop_started_at_ms: 0,
     start_count: 0,
   };
@@ -218,66 +205,19 @@ export function create_animation_playback(): AnimationPlayback {
 // With a time in the past it is that far on already.
 export function animation_playback_play(playback: AnimationPlayback, started_at_ms: number): void {
   playback.animation_play_is_on = true;
-  playback.loop_is_paused_for_edit = false;
-  playback.resume_at_ms = null;
   playback.loop_started_at_ms = started_at_ms;
   playback.start_count++;
 }
 
-// The loops stand still for `wait_ms` and go on from the frame they were at.
-export function animation_playback_wait(playback: AnimationPlayback, wait_ms: number): void {
-  playback.loop_started_at_ms += wait_ms;
-}
-
-// The stop button: no frame until play, and no resume after an edit.
+// The stop button, or an edit: no frame until play.
 export function animation_playback_stop(playback: AnimationPlayback): void {
   playback.animation_play_is_on = false;
-  playback.loop_is_paused_for_edit = false;
-  playback.resume_at_ms = null;
 }
 
-// The pen touches the canvas, or a pose slider is grabbed. Not an edit by itself (an orbit
-// starts this way too): a playing loop goes on. A loop waiting to resume waits on, until
-// this is let go.
-export function animation_playback_pen_or_slider_down(playback: AnimationPlayback): void {
-  playback.pen_or_slider_is_held = true;
-  playback.resume_at_ms = null;
-}
-
-// The pen is lifted, or the slider let go: a paused loop resumes ANIMATION_RESUME_DELAY_MS later.
-export function animation_playback_pen_or_slider_up(playback: AnimationPlayback, now_ms: number): void {
-  playback.pen_or_slider_is_held = false;
-  if (!playback.loop_is_paused_for_edit) return;
-  playback.resume_at_ms = now_ms + ANIMATION_RESUME_DELAY_MS;
-}
-
-// An edit starts (the pen, a pose slider, a button or a key): the loop pauses. While the pen
-// or a slider is held the wait starts at its release; an edit with nothing held (a button, a
-// key) starts the wait at once. Does nothing while stopped.
-export function animation_playback_edit_started(playback: AnimationPlayback, now_ms: number): void {
-  if (!playback.animation_play_is_on) return;
-  playback.loop_is_paused_for_edit = true;
-  if (playback.pen_or_slider_is_held) {
-    playback.resume_at_ms = null;
-  } else {
-    playback.resume_at_ms = now_ms + ANIMATION_RESUME_DELAY_MS;
-  }
-}
-
-// How long the loops have played at `now_ms`, in seconds, or null when they do not play:
-// stopped or paused. Paused loops whose wait is over play again from frame 0, counted from
-// the moment the wait ended. One clock for all loops; pose_values_of_animations wraps each at
-// its own length.
+// How long the loops have played at `now_ms`, in seconds, or null when they are stopped. One
+// clock for all loops; pose_values_of_animations wraps each at its own length.
 export function animation_seconds_playing(playback: AnimationPlayback, now_ms: number): number | null {
   if (!playback.animation_play_is_on) return null;
-  if (playback.loop_is_paused_for_edit) {
-    if (playback.resume_at_ms === null) return null;
-    if (now_ms < playback.resume_at_ms) return null;
-    playback.loop_is_paused_for_edit = false;
-    playback.loop_started_at_ms = playback.resume_at_ms;
-    playback.start_count++;
-    playback.resume_at_ms = null;
-  }
   // A display frame's time can lie just before the start: never below 0.
   return Math.max(0, now_ms - playback.loop_started_at_ms) / 1000;
 }

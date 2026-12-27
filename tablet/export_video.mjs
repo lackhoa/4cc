@@ -63,13 +63,6 @@ async function open_page_without_saving(browser, link, viewport) {
   await page.goto(link.href, { waitUntil: "load" });
   await page.waitForFunction(() => window.tablet_document?.animations?.length > 0, { timeout: 20000 });
   await page.evaluate(() => window.debug_set_simple_view(false)); // the full picture, though the loops play
-  // From here on only draw_picture plays the loops: the page's own playing slows them while poses are made.
-  await page.evaluate(async () => {
-    const next_display_frame = window.requestAnimationFrame.bind(window);
-    window.requestAnimationFrame = () => 0;
-    // What the page asked for before still comes, with the next display frame.
-    await new Promise((resolve) => next_display_frame(() => next_display_frame(resolve)));
-  });
   return page;
 }
 
