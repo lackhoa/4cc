@@ -7,6 +7,7 @@
 // fraction along the drawn line, not by the curve parameter. Mesh depends on
 // the camera — rebuild it whenever the camera moves.
 
+import { rest_of_turned_copy } from "./turned_from_rest";
 import { OrbitCamera, camera_basis, camera_eye } from "./camera";
 import {
   DEFAULT_STROKE_WIDTHS, Stroke, StrokeControlPoints, StrokeWidths, TabletDocument,
@@ -405,6 +406,10 @@ export function stroke_length_fraction_at(stroke: Stroke, tablet_document: Table
 // or for an on-surface stroke the samples array (on_surface_stroke_samples hands back the
 // same array until its own signature changes). Callers must not write into the result.
 export function stroke_length_fractions(stroke: Stroke, tablet_document: TabletDocument): Float64Array {
+  // A line of a turned copy keeps the fractions it has at rest, as the outlines' widths do.
+  const turned_from = rest_of_turned_copy(tablet_document);
+  const stroke_at_rest = turned_from?.stroke_at_rest_by_id.get(stroke.id);
+  if (turned_from !== undefined && stroke_at_rest !== undefined) return kept_length_fractions_at_rest(stroke_at_rest, turned_from.rest);
   let cache = length_fractions_cache.get(tablet_document);
   if (cache === undefined) {
     cache = new Map();
@@ -415,6 +420,23 @@ export function stroke_length_fractions(stroke: Stroke, tablet_document: TabletD
   if (cached !== undefined && length_fractions_keys_equal(cached.key, key)) return cached.fractions;
   const fractions = measured_stroke_length_fractions(stroke, tablet_document);
   cache.set(stroke.id, { key, fractions });
+  return fractions;
+}
+
+// Without a look at the line's points: an edit makes a new document at rest.
+const length_fractions_at_rest = new WeakMap<TabletDocument, Map<Stroke, Float64Array>>();
+
+function kept_length_fractions_at_rest(stroke: Stroke, rest: TabletDocument): Float64Array {
+  let fractions_of_rest = length_fractions_at_rest.get(rest);
+  if (fractions_of_rest === undefined) {
+    fractions_of_rest = new Map();
+    length_fractions_at_rest.set(rest, fractions_of_rest);
+  }
+  let fractions = fractions_of_rest.get(stroke);
+  if (fractions === undefined) {
+    fractions = stroke_length_fractions(stroke, rest);
+    fractions_of_rest.set(stroke, fractions);
+  }
   return fractions;
 }
 

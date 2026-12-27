@@ -15,6 +15,7 @@ import {
   ArmJoints, ArmTurnWeights, BodyPose, HeadTurnWeights, TURNED_HEAD_BONE_ID, arm_joints_of_document, arm_turn_weights, smooth_neck_head_turn_weights,
   third_of_the_way, turned_at_arm_joints, turned_head_bone, turned_with_head,
 } from "./posed_copy";
+import { StiffTurn, SurfaceTurn, set_rest_of_copy, set_surface_from_rest } from "./turned_from_rest";
 
 // How much a point takes of the joints of its part, from 0 to 1.
 type PointWeights = { part: "head"; weights: HeadTurnWeights } | { part: "arm"; weights: ArmTurnWeights };
@@ -25,7 +26,7 @@ type LineAtRest = { samples: V3[]; motion: Motion; ahead: { point: V3; weights: 
 // At a border point of a surface that bends: two directions square to its normal, as points a little way along them.
 type BorderNormalAtRest = { point_a: V3; weights_a: PointWeights; point_b: V3; weights_b: PointWeights };
 type SurfaceAtRest = { patch: Patch; fill: PatchFill; grid: SurfaceGrid; motion: Motion; bending_normals: (BorderNormalAtRest | null)[] };
-type FinishedAtRest = { joints: ArmJoints; lines: Map<StrokeId, LineAtRest>; surfaces: Map<PatchId, SurfaceAtRest>; layer_by_vertex: Map<VertexId, Layer> };
+type FinishedAtRest = { joints: ArmJoints; lines: Map<StrokeId, LineAtRest>; surfaces: Map<PatchId, SurfaceAtRest>; layer_by_vertex: Map<VertexId, Layer>; stroke_by_id_at_rest: Map<StrokeId, Stroke> };
 
 const LINE_PIECES = 24; // as a ribbon has (ribbon.ts RIBBON_SAMPLES)
 const NORMAL_STEP = 1e-5; // meters, also along a line
@@ -115,12 +116,11 @@ function finished_at_rest(rest: TabletDocument): FinishedAtRest {
     }
     surfaces.set(patch.id, { patch, fill, grid, motion, bending_normals });
   }
-  const finished = { joints, lines, surfaces, layer_by_vertex };
+  const stroke_by_id_at_rest = new Map(rest.strokes.map((stroke) => [stroke.id, stroke]));
+  const finished = { joints, lines, surfaces, layer_by_vertex, stroke_by_id_at_rest };
   finished_at_rest_by_document.set(rest, finished);
   return finished;
 }
-
-type StiffTurn = { origin: V3; x_axis: V3; y_axis: V3; z_axis: V3 };
 
 function turned_by(turn: StiffTurn, point: V3): V3 {
   const { origin, x_axis, y_axis, z_axis } = turn;
@@ -144,7 +144,7 @@ function grid_of_points(grid: SurfaceGrid, turned: (point: V3, index: number) =>
 export type TurnedCopy = { copy: TabletDocument; turned_point_count: number };
 
 export function turned_copy_of(rest: TabletDocument, body_pose: BodyPose): TurnedCopy {
-  const { joints, lines, surfaces, layer_by_vertex } = finished_at_rest(rest);
+  const { joints, lines, surfaces, layer_by_vertex, stroke_by_id_at_rest } = finished_at_rest(rest);
   let turned_point_count = 0;
   const turned = (point: V3, weights: PointWeights): V3 => {
     if (weights.part === "head") return turned_with_head(point, body_pose.head, weights.weights);
@@ -216,17 +216,24 @@ export function turned_copy_of(rest: TabletDocument, body_pose: BodyPose): Turne
     return { kind: "coons", sides: fill.sides.map(side_of_copy) };
   };
   const turned_grids = new Map<Patch, { fill: PatchFill; grid: SurfaceGrid }>();
+  const add_turned_grid = (patch: Patch, fill_at_rest: PatchFill, grid_at_rest: SurfaceGrid, grid: SurfaceGrid, surface_turn: SurfaceTurn): void => {
+    const fill = fill_of_copy(fill_at_rest);
+    turned_grids.set(patch, { fill, grid });
+    set_surface_from_rest(grid, fill, { rest, fill_at_rest, grid_at_rest, surface_turn, copy_stroke_by_id });
+  };
   for (const { patch, fill, grid, motion, bending_normals } of surfaces.values()) {
     if (motion.kind === "stays") {
       // It still needs the copy's lines: the outlines find the surfaces along a line by the line itself.
       // Its points are the same, but what is kept per grid is of those lines, so the grid is a new one.
       const has_line_of_copy = patch.strokes.some((id) => !shared_strokes.has(copy_stroke_by_id.get(id)!));
-      if (has_line_of_copy) turned_grids.set(patch, { fill: fill_of_copy(fill), grid: { ...grid } });
+      if (has_line_of_copy) add_turned_grid(patch, fill, grid, { ...grid }, { kind: "stays" });
       continue;
     }
     let turned_grid: SurfaceGrid;
+    let surface_turn: SurfaceTurn = { kind: "bends" };
     if (motion.kind === "moves") {
       const turn = stiff_turn_of(motion.weights);
+      surface_turn = { kind: "moves", turn };
       turned_grid = grid_of_points(grid, (point) => turned_by(turn, point), (normal) => v3_sub(turned_by(turn, normal), turn.origin));
     } else {
       turned_grid = grid_of_points(grid, (point, index) => turned(point, motion.weights[index]), (normal_at_rest, index, turned_point) => {
@@ -239,10 +246,11 @@ export function turned_copy_of(rest: TabletDocument, body_pose: BodyPose): Turne
       });
     }
     turned_point_count += (grid.columns + 1) * (grid.rows + 1);
-    turned_grids.set(patch, { fill: fill_of_copy(fill), grid: turned_grid });
+    add_turned_grid(patch, fill, grid, turned_grid, surface_turn);
   }
   take_turned_patch_grids(copy, rest, turned_grids);
   set_shared_strokes(copy, rest, shared_strokes);
   set_turned_line_samples(copy, samples_by_stroke);
+  set_rest_of_copy(copy, rest, stroke_by_id_at_rest);
   return { copy, turned_point_count };
 }
