@@ -586,7 +586,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const posed_copies = new Map<string, KeptPosedCopy>();
   let both_halves_at_rest: TabletDocument | null = null; // what the copies are made from
   let posed_copies_ball_text: string | null = null; // the ball that is in them, as JSON
-  let last_posed_copy_built_at_ms = -Infinity;
+  const posed_copies_drawn_in_full = new WeakSet<TabletDocument>();
+  let last_posed_copy_built_at_ms = -Infinity; // or first drawn in full, for the loops (hold_loops_back_while_poses_are_built)
   let posed_copies_history_snapshot: string | null = null; // the stored drawing they show
   let posed_copies_animations_text: string | null = null; // the animations in that snapshot, as JSON
   let poses_turn_finished_surfaces = true; // turned_copy.ts; only a check switches it off
@@ -594,8 +595,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // Of that drawing (turned_copy.ts parts_that_come_off_in_poses). Null: not asked since it last changed.
   let parts_that_come_off: string[] | null = null;
   // The simple view, for judging timing and poses: the surfaces and the lines the view draws whole,
-  // without outlines and without the outline pull. She plays in it (unless full_picture_button is on); stopped, held in a pose or at rest
-  // for an edit she is drawn in full. Decided for each frame (render_now).
+  // without outlines and without the outline pull. She plays in it, and follows a dragged slider of the
+  // pose panel in it (unless full_picture_button is on); stopped, held in a pose or at rest for an edit
+  // she is drawn in full. Decided for each frame (render_now).
   let is_simple_view = false;
   // Set by export_video.mjs and by checks (debug_set_simple_view): this view whatever plays. Null = as above.
   let simple_view_asked_for: boolean | null = null;
@@ -605,6 +607,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function simple_view_is_due(): boolean {
     if (simple_view_asked_for !== null) return simple_view_asked_for;
     if (loops_play_in_full_picture) return false;
+    if (pose_panel_is_open && panel_slider_hold === "moved") return true;
     return document_had_animation && animation_playback.animation_play_is_on && !animation_playback.loop_is_paused_for_edit;
   }
   const SIMPLE_VIEW_SHADING_LEVEL_COUNT = 24; // so many that it looks smooth
@@ -633,6 +636,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         prepare_both_halves_at_rest(both_halves_at_rest);
       }
       copy = build_posed_copy(both_halves_at_rest, body_pose);
+      last_posed_copy_built_at_ms = performance.now();
+    }
+    // Its outlines are made now, which takes as long as making the pose.
+    if (!is_simple_view && !posed_copies_drawn_in_full.has(copy)) {
+      posed_copies_drawn_in_full.add(copy);
       last_posed_copy_built_at_ms = performance.now();
     }
     set_shown_pose_values_on_posed_copy(copy, body_pose);
@@ -748,6 +756,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   const pose_button = document.getElementById("pose_button") as HTMLButtonElement | null;
   const pose_panel = document.getElementById("pose_panel") as HTMLDivElement | null;
   let pose_panel_is_open = false;
+  // Whether the pointer holds one of the panel's sliders, and has changed its value since.
+  let panel_slider_hold: "none" | "pressed" | "moved" = "none";
   // The box of the pose on screen, held or playing, an index into pose_boxes. Null: at rest after
   // an edit, or a pose of a link, and what the sliders make of either.
   let marked_pose_index: number | null = null;
@@ -6300,7 +6310,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     last_display_frame_at_ms = now_ms;
     judge_frames_shown_since_drawn();
     apply_animation_frame_at_time(now_ms);
-    // The loops began or paused, and the pose is the one on screen: no other request draws it in its view.
+    // The loops began or paused, or a slider was let go, and the pose is the one on screen: no other request draws it in its view.
     if (simple_view_is_due() !== is_simple_view) request_pose_render();
     requestAnimationFrame(play_animation_on_every_display_frame);
   }
@@ -6462,9 +6472,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         const animation = animation_with_pose_value(edited_animation(), marked_pose_index, name, neighbor_pose_values[name]);
         edit_edited_animation(`pose ${marked_pose_index + 1}: ${label} of the ${neighbor} pose`, animation, marked_pose_index);
       },
-      pose_slider_pressed: stop_loop_and_keep_pose,
-      pose_slider_moved: change_shown_pose_value,
+      pose_slider_pressed: () => {
+        panel_slider_hold = "pressed";
+        stop_loop_and_keep_pose();
+      },
+      pose_slider_moved: (name, value) => {
+        if (panel_slider_hold === "pressed" && value !== shown_pose_values[name]) panel_slider_hold = "moved";
+        change_shown_pose_value(name, value);
+      },
       pose_slider_released: (label) => {
+        panel_slider_hold = "none"; // the next display frame draws her in full (play_animation_on_every_display_frame)
         if (marked_pose_index === null || history.pending === null) return;
         end_edit_step(`pose ${marked_pose_index + 1}: ${label}`);
         request_render();
