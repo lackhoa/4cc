@@ -10,7 +10,7 @@ import {
 } from "./document";
 import { V3, v3_add, v3_cross, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import {
-  PatchFill, Side, SurfaceGrid, begin_patch_geometry_check_pass, cached_patch_geometry, document_patch_geometry_cache, on_surface_stroke_samples, set_shared_strokes,
+  PatchFill, Side, SurfaceGrid, begin_patch_geometry_check_pass, cached_patch_geometry, document_patch_geometry_cache, on_surface_stroke_samples, set_on_surface_samples_trusted, set_shared_strokes,
   set_turned_line_samples, set_turned_line_tangents, take_built_patch_geometries, take_turned_patch_grids, update_pinned_vertex_positions,
 } from "./patch";
 import {
@@ -72,14 +72,22 @@ const finished_at_rest_by_document = new WeakMap<TabletDocument, FinishedAtRest>
 function finished_at_rest(rest: TabletDocument): FinishedAtRest {
   let finished = finished_at_rest_by_document.get(rest);
   if (finished === undefined) {
-    finished = finish_at_rest(rest, null);
+    finished = finish_at_rest(rest, []);
     finished_at_rest_by_document.set(rest, finished);
   }
   return finished;
 }
 
-// `unshaped`: what is finished already; the lines and surfaces that `rest` shares with it are taken from it.
-function finish_at_rest(rest: TabletDocument, unshaped: FinishedAtRest | null): FinishedAtRest {
+// Whether every surface of the layer is the same one in both.
+function layer_surfaces_are_shared(a: TabletDocument, b: TabletDocument, layer: Layer): boolean {
+  const cache_a = document_patch_geometry_cache(a);
+  const cache_b = document_patch_geometry_cache(b);
+  return a.patches.every((patch) => patch_layer(patch, a) !== layer || cached_patch_geometry(cache_a, patch, a) === cached_patch_geometry(cache_b, patch, b));
+}
+
+// `other_shapes`: finished already; the lines and surfaces that `rest` shares with one of them are taken from it.
+function finish_at_rest(rest: TabletDocument, other_shapes: readonly TabletDocument[]): FinishedAtRest {
+  const finished_shapes = other_shapes.map((shape) => ({ shape, finished: finished_at_rest(shape) }));
   const joints = arm_joints_of_document(rest);
   const lines = new Map<StrokeId, LineAtRest>();
   // The eyeballs and the ball are moved by their bone.
@@ -94,10 +102,12 @@ function finish_at_rest(rest: TabletDocument, unshaped: FinishedAtRest | null): 
     }
     if (!is_on_skull_bone(stroke)) continue;
     const is_on_surface = stroke.on_surface === true;
-    const unshaped_line = unshaped?.lines.get(stroke.id);
-    // The surface under an on-surface line may be another one now.
-    if (unshaped_line !== undefined && unshaped_line.stroke === stroke && !is_on_surface) {
-      lines.set(stroke.id, unshaped_line);
+    // An on-surface line is the same only on the same surfaces.
+    const with_same_line = finished_shapes.find(({ shape, finished }) => (
+      finished.lines.get(stroke.id)?.stroke === stroke && (!is_on_surface || layer_surfaces_are_shared(rest, shape, stroke.layer))
+    ));
+    if (with_same_line !== undefined) {
+      lines.set(stroke.id, with_same_line.finished.lines.get(stroke.id)!);
       continue;
     }
     const points = stroke_control_points(stroke, rest);
@@ -122,9 +132,9 @@ function finish_at_rest(rest: TabletDocument, unshaped: FinishedAtRest | null): 
     const geometry = cached_patch_geometry(geometry_cache, patch, rest);
     if (geometry === null) continue;
     const { grid, fill } = geometry;
-    const unshaped_surface = unshaped?.surfaces.get(patch.id);
-    if (unshaped_surface !== undefined && unshaped_surface.grid === grid) {
-      surfaces.set(patch.id, unshaped_surface);
+    const with_same_surface = finished_shapes.find(({ finished }) => finished.surfaces.get(patch.id)?.grid === grid);
+    if (with_same_surface !== undefined) {
+      surfaces.set(patch.id, with_same_surface.finished.surfaces.get(patch.id)!);
       continue;
     }
     const layer = patch_layer(patch, rest);
@@ -146,25 +156,38 @@ function finish_at_rest(rest: TabletDocument, unshaped: FinishedAtRest | null): 
   return { joints, lines, surfaces, layer_by_vertex, stroke_at_rest_by_id };
 }
 
-const rests_in_shape = new WeakMap<TabletDocument, Map<string, TabletDocument>>();
+// `blinking`: the document `shaped` got its points from. It blinks beside its stored numbers, as the drawing does.
+type RestInShape = { blink_weight: number; moved_shape_mix: number; blinking: TabletDocument; shaped: TabletDocument };
+const rests_in_shape = new WeakMap<TabletDocument, RestInShape[]>();
+
+function line_is_drawn_the_same(stroke: Stroke, a: TabletDocument, b: TabletDocument): boolean {
+  const points_a = stroke_control_points(stroke, a);
+  const points_b = stroke_control_points(stroke, b);
+  return points_equal(points_a.p0, points_b.p0) && points_equal(points_a.p1, points_b.p1) && points_equal(points_a.p2, points_b.p2) && points_equal(points_a.p3, points_b.p3);
+}
 
 // `rest` with this blink and moved shape worked into its points and handles, finished for turned_copy_of: the
-// copy made from it must not blink again. The lines and surfaces that they leave as they are, are those of `rest`.
+// copy made from it must not blink again. The lines and surfaces that they leave as they are, are those of `rest`,
+// and what only the blink or only the moved shape changes is taken from a shape made before with the same one.
 export function rest_in_shape(rest: TabletDocument, blink_weight: number, moved_shape_mix: number): TabletDocument {
   if (blink_weight === 0 && moved_shape_mix === 0) return rest;
-  let kept_by_shape = rests_in_shape.get(rest);
-  if (kept_by_shape === undefined) {
-    kept_by_shape = new Map();
-    rests_in_shape.set(rest, kept_by_shape);
+  let kept_shapes = rests_in_shape.get(rest);
+  if (kept_shapes === undefined) {
+    kept_shapes = [{ blink_weight: 0, moved_shape_mix: 0, blinking: rest, shaped: rest }];
+    rests_in_shape.set(rest, kept_shapes);
   }
-  const shape_key = `${blink_weight},${moved_shape_mix}`;
-  const kept = kept_by_shape.get(shape_key);
-  if (kept !== undefined) return kept;
+  const with_same_blink = kept_shapes.filter((shape) => shape.blink_weight === blink_weight);
+  const kept = with_same_blink.find((shape) => shape.moved_shape_mix === moved_shape_mix);
+  if (kept !== undefined) return kept.shaped;
+  const sources = [kept_shapes[0]];
+  if (with_same_blink.length > 0) sources.push(with_same_blink[0]);
+  const with_same_moved_shape = kept_shapes.find((shape) => shape.moved_shape_mix === moved_shape_mix);
+  if (with_same_moved_shape !== undefined) sources.push(with_same_moved_shape);
 
-  // It blinks beside its stored numbers, as the drawing does; the shape is read from it below.
   const blinking: TabletDocument = { ...rest };
   set_blink_weight(blinking, blink_weight);
   set_moved_shape_mix(blinking, moved_shape_mix);
+  take_built_patch_geometries(blinking, () => rest);
   update_pinned_vertex_positions(blinking);
 
   const shaped: TabletDocument = { ...rest, vertices: [...rest.vertices], strokes: [...rest.strokes] };
@@ -175,12 +198,13 @@ export function rest_in_shape(rest: TabletDocument, blink_weight: number, moved_
     set_vertex_world_position(shaped, vertex.id, point);
   });
   const unchanged_strokes = new Set<Stroke>();
+  const source_by_stroke = new Map<StrokeId, RestInShape>();
   rest.strokes.forEach((stroke, i) => {
-    const points = stroke_control_points(stroke, blinking);
-    const points_at_rest = stroke_control_points(stroke, rest);
-    const is_unchanged = (["p0", "p1", "p2", "p3"] as const).every((name) => points_equal(points[name], points_at_rest[name]));
-    if (is_unchanged) {
-      unchanged_strokes.add(stroke);
+    const source = sources.find((candidate) => line_is_drawn_the_same(stroke, blinking, candidate.blinking));
+    if (source !== undefined) {
+      source_by_stroke.set(stroke.id, source);
+      shaped.strokes[i] = source.shaped.strokes[i];
+      if (source.shaped === rest) unchanged_strokes.add(stroke);
       return;
     }
     const changed: Stroke = { ...stroke };
@@ -188,12 +212,17 @@ export function rest_in_shape(rest: TabletDocument, blink_weight: number, moved_
     set_stroke_world_handle_offsets(changed, shaped, stroke_world_handle_offsets(stroke, blinking));
     shaped.strokes[i] = changed;
   });
-  take_built_patch_geometries(shaped, () => rest);
+  // Of the shape that a changed line of the patch comes from; the patch is compared with it before it is used.
+  take_built_patch_geometries(shaped, (patch) => {
+    const patch_sources = patch.strokes.map((id) => source_by_stroke.get(id)?.shaped ?? rest);
+    return patch_sources.find((source) => source !== rest) ?? rest;
+  });
   begin_patch_geometry_check_pass(document_patch_geometry_cache(shaped), shaped);
   build_all_patches(shaped);
   set_shared_strokes(shaped, rest, unchanged_strokes);
-  finished_at_rest_by_document.set(shaped, finish_at_rest(shaped, finished_at_rest(rest)));
-  kept_by_shape.set(shape_key, shaped);
+  set_on_surface_samples_trusted(shaped, true); // it does not change any more
+  finished_at_rest_by_document.set(shaped, finish_at_rest(shaped, sources.map((source) => source.shaped)));
+  kept_shapes.push({ blink_weight, moved_shape_mix, blinking, shaped });
   return shaped;
 }
 
@@ -326,7 +355,7 @@ export function turned_copy_of(rest: TabletDocument, body_pose: BodyPose): Turne
       });
     }
     turned_point_count += (grid.columns + 1) * (grid.rows + 1);
-    add_turned_grid(surface, turned_grid,surface_turn);
+    add_turned_grid(surface, turned_grid, surface_turn);
   }
   take_turned_patch_grids(copy, rest, turned_grids);
   set_shared_strokes(copy, rest, shared_strokes);
