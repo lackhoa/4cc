@@ -6319,7 +6319,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // the loops go on by one of their frames at most per picture, so the first round is slow but skips
   // no pose, and after it every pose is kept.
   function hold_loops_back_while_poses_are_built(passed_ms: number, now_ms: number): void {
-    if (now_ms - last_posed_copy_built_at_ms > POSES_ARE_BUILT_WITHIN_MS) return;
+    // Counted from the last display frame: the picture drawn since then may itself have taken that long.
+    if (now_ms - passed_ms - last_posed_copy_built_at_ms > POSES_ARE_BUILT_WITHIN_MS) return;
     const animations = animations_that_are_on(tablet_document.animations).filter(animation_has_poses);
     if (animations.length === 0) return;
     const loop_frame_ms = 1000 / Math.max(...animations.map((animation) => animation.frames_per_second));
