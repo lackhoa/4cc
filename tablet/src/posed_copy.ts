@@ -598,6 +598,11 @@ export function posed_copy_from_parts(head_copy: TabletDocument, arm_copy: Table
     return points_equal(in_head_copy.p0, in_arm_copy.p0) && points_equal(in_head_copy.p1, in_arm_copy.p1)
       && points_equal(in_head_copy.p2, in_arm_copy.p2) && points_equal(in_head_copy.p3, in_arm_copy.p3);
   };
+  // A surface with sides of both parts, and what lies on it, is right only where neither moves its sides.
+  for (const patch of head_copy.patches) {
+    const has_sides_of_both_parts = patch_is_on_arm(patch) && !patch.strokes.every((id) => arm_strokes.has(id));
+    if (has_sides_of_both_parts && !patch.strokes.every(line_is_same_in_both)) return null;
+  }
   // A point of one part pinned on the other part rests where its own copy has it only when the line or
   // the surface it is on is the same in both.
   for (const pin of head_copy.vertex_pins) {

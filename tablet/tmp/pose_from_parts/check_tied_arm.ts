@@ -28,6 +28,7 @@ const ties: Record<string, (d: any) => void> = {
   "a hair line ends on a forearm point": (d) => { free_line(d, "hair").p3_vertex = [...moved][0]; },
   "a hair point is pinned to an arm line": (d) => { d.vertex_pins = [...d.vertex_pins, { ...d.vertex_pins[0], vertex: free_line(d, "hair").p3_vertex, host_stroke: d.strokes.find((s: any) => s.layer === "arm" && moved.has(s.p0_vertex)).id }]; },
   "a hair point is pinned to an arm surface": (d) => { const arm = new Set(d.strokes.filter((s: any) => s.layer === "arm").map((s: any) => s.id)); d.vertex_surface_pins = [...d.vertex_surface_pins, { ...d.vertex_surface_pins[0], vertex: free_line(d, "hair").p3_vertex, patch: d.patches.find((p: any) => p.strokes.every((id: number) => arm.has(id) && moved.has(d.strokes.find((s: any) => s.id === id).p0_vertex))).id, u: 0.5, v: 0.5 }]; },
+  "a moving arm surface has a hair line as a side": (d) => { const by_id = new Map<number, any>(d.strokes.map((s: any) => [s.id, s])); const patch = d.patches.find((p: any) => p.strokes.every((id: number) => by_id.get(id).layer === "arm" && moved.has(by_id.get(id).p0_vertex))); by_id.get(patch.strokes[0]).layer = "hair"; },
 };
 for (const [what, tie] of Object.entries(ties)) { const r = rest_with(tie); const parts = posed_copy_from_parts(pair(arm_only(r, arms[0]), heads[0]), arm_only(r, arms[1])); check(parts === null, `null when ${what}`); }
 console.log(failures === 0 ? "all passed" : `${failures} failed`); process.exit(failures === 0 ? 0 : 1);
