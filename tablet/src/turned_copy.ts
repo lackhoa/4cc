@@ -318,13 +318,9 @@ function grid_of_points(grid: SurfaceGrid, turned: (point: V3, index: number) =>
   return { columns: grid.columns, rows: grid.rows, positions, border_normals };
 }
 
-// `rest`: made ready by prepare_both_halves_at_rest, or that in another shape (rest_in_shape), only read. `turned_point_count`: the points of
-// lines and surfaces that were turned, for the checks.
-export type TurnedCopy = { copy: TabletDocument; turned_point_count: number };
-
-export function turned_copy_of(rest: TabletDocument, body_pose: BodyPose): TurnedCopy {
+// `rest`: made ready by prepare_both_halves_at_rest, or that in another shape (rest_in_shape), only read.
+export function turned_copy_of(rest: TabletDocument, body_pose: BodyPose): TabletDocument {
   const { joints, lines, surfaces, layer_by_vertex, stroke_at_rest_by_id } = finished_at_rest(rest);
-  let turned_point_count = 0;
   const turned = (point: V3, weights: PointWeights): V3 => {
     if (weights.part === "head") return turned_with_head(point, body_pose.head, weights.weights);
     if (joints === null) return point;
@@ -385,7 +381,6 @@ export function turned_copy_of(rest: TabletDocument, body_pose: BodyPose): Turne
       const samples = line.samples.map((point, i) => turned(point, motion.kind === "bends" ? motion.weights[i] : motion.weights));
       if (stroke.on_surface !== true) set_turned_line_tangents(samples, line.ahead.map(({ point, weights }, i) => v3_sub(turned(point, weights), samples[i])));
       samples_by_stroke.set(stroke.id, samples);
-      turned_point_count += line.samples.length;
     }
     return copied;
   });
@@ -422,12 +417,11 @@ export function turned_copy_of(rest: TabletDocument, body_pose: BodyPose): Turne
         return v3_scale(normal, v3_length(normal_at_rest) / v3_length(normal));
       });
     }
-    turned_point_count += (grid.columns + 1) * (grid.rows + 1);
     add_turned_grid(surface, turned_grid);
   }
   take_turned_patch_grids(copy, rest, turned_grids);
   set_shared_strokes(copy, rest, shared_strokes);
   set_turned_line_samples(copy, samples_by_stroke);
   set_strokes_at_rest_of_copy(copy, stroke_at_rest_by_id);
-  return { copy, turned_point_count };
+  return copy;
 }

@@ -30,7 +30,7 @@ import { lines_between_patches, merge_patches_across_lines, merge_patches_refusa
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
 import { BALL_BONE_ID } from "./ball";
-import { BallPose, BodyPose, ball_center, ball_poses_equal, body_pose_key, body_poses_equal, document_with_both_halves_stored, prepare_both_halves_at_rest, right_arm_is_at_rest } from "./posed_copy";
+import { BallPose, BodyPose, RightArmPose, ball_center, ball_poses_equal, body_poses_equal, document_with_both_halves_stored, prepare_both_halves_at_rest, right_arm_is_at_rest, right_arm_poses_equal } from "./posed_copy";
 import { posed_right_arm_bones } from "./posed_arm_bones";
 import { parts_that_come_off_in_poses, rest_in_shape, turned_copy_of } from "./turned_copy";
 import { DocumentChange, PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
@@ -55,7 +55,7 @@ import {
   KeptOutlineCardRibbons, add_card_ribbon, add_kept_outline_card_ribbons, begin_card_ribbon_frame, begin_outline_card_frame, create_card_stroke_ribbons,
   create_outline_card_ribbons, finish_card_ribbon_frame, kept_outline_card_ribbons_since,
 } from "./card_stroke_ribbons";
-import { push_vertex_floats, FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
+import { FLOATS_PER_SHADED_VERTEX, FLOATS_PER_VERTEX, Rgb, VertexSink, create_vertex_sink, push_shaded_surface_vertex, reset_vertex_sink, vertex_sink_view } from "./vertex_sink";
 import { ReferenceMesh, reference_vertices_from_meshes } from "./reference";
 import { fit_strokes, fit_vertex, search_grids_of_reference_meshes } from "./auto_fit";
 import { MeshSearchGrid } from "./mesh_search_grid";
@@ -577,19 +577,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let shown_ball_pose: BallPose | null = null;
   // The pose values on screen, all of them, as set_pose_values last got them.
   let shown_pose_values: AnimationPoseValues = { ...POSE_VALUES_AT_REST };
-  // The posed copies made since the stored drawing last changed, by body_pose_key. A copy kept
-  // here keeps its built patches (patch.ts holds them per document object): only the
-  // poses of the animations that are on are kept, and the one on screen.
-  // `turned_in_shape`: the shape it was made with; for another one it is made again.
-  type KeptPosedCopy = { copy: TabletDocument; turned_in_shape: { blink_weight: number; moved_shape_mix: number } };
-  const posed_copies = new Map<string, KeptPosedCopy>();
-  // The posed bones (posed_arm_bones.ts) by body_pose_key with the head at rest, kept as the copies are.
-  const posed_right_arm_bones_by_key = new Map<string, ReferenceMesh>();
+  // The posed copy on screen, and the pose and shape it was made with: for another one it is made
+  // again. The camera, the eyes and the ball need no new one. Null: the stored drawing changed.
+  type LastPosedCopy = { copy: TabletDocument; body_pose: BodyPose; blink_weight: number; moved_shape_mix: number };
+  let last_posed_copy: LastPosedCopy | null = null;
+  // The posed bones (posed_arm_bones.ts) of the last arm pose; null as above, or their mesh at rest is another one.
+  let last_posed_arm_bones: { bones: ReferenceMesh; arm_pose: RightArmPose } | null = null;
   let both_halves_at_rest: TabletDocument | null = null; // what the copies are made from
-  let posed_copies_ball_text: string | null = null; // the ball that is in them, as JSON
-  let posed_copies_history_snapshot: string | null = null; // the stored drawing they show
-  let posed_copies_animations_text: string | null = null; // the animations in that snapshot, as JSON
-  let last_turned_point_count = 0;
+  let posed_copy_ball_text: string | null = null; // the ball that is in it, as JSON
+  let posed_copy_history_snapshot: string | null = null; // the stored drawing it shows
+  let posed_copy_animations_text: string | null = null; // the animations in that snapshot, as JSON
   // Of that drawing (turned_copy.ts parts_that_come_off_in_poses). Null: not asked since it last changed.
   let parts_that_come_off: string[] | null = null;
   // The simple view, for judging timing and poses: the surfaces and the lines the view draws whole,
@@ -605,9 +602,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   }
   const SIMPLE_VIEW_SHADING_LEVEL_COUNT = 24; // so many that it looks smooth
   const NO_PULL_BORDERS: OutlinePullBorders = { stored_side: new Map(), mirrored_side: new Map() };
-  function forget_posed_copies(): void {
-    posed_copies.clear();
-    posed_right_arm_bones_by_key.clear();
+  function forget_posed_copy(): void {
+    last_posed_copy = null;
+    last_posed_arm_bones = null;
     both_halves_at_rest = null;
     parts_that_come_off = null;
   }
@@ -615,57 +612,29 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // Another animation is chosen, or that is undone: its ball comes and goes with it.
     const ball = shown_loop_ball();
     const ball_text = JSON.stringify(ball);
-    if (ball_text !== posed_copies_ball_text) {
-      posed_copies_ball_text = ball_text;
-      forget_posed_copies();
+    if (ball_text !== posed_copy_ball_text) {
+      posed_copy_ball_text = ball_text;
+      forget_posed_copy();
     }
-    const kept = posed_copies.get(body_pose_key(body_pose));
-    let copy = kept?.copy;
-    const kept_shape = kept?.turned_in_shape;
-    if (kept_shape !== undefined && (kept_shape.blink_weight !== blink_weight || kept_shape.moved_shape_mix !== moved_shape_mix)) copy = undefined;
-    if (copy === undefined) {
-      forget_posed_copies_not_in_an_animation(body_pose);
+    const last_is_the_same = last_posed_copy !== null && body_poses_equal(last_posed_copy.body_pose, body_pose)
+      && last_posed_copy.blink_weight === blink_weight && last_posed_copy.moved_shape_mix === moved_shape_mix;
+    if (last_posed_copy === null || !last_is_the_same) {
       if (both_halves_at_rest === null) {
         both_halves_at_rest = document_with_both_halves_stored(tablet_document, ball);
         prepare_both_halves_at_rest(both_halves_at_rest);
       }
-      copy = build_posed_copy(both_halves_at_rest, body_pose);
+      const copy = turned_copy_of(rest_in_shape(both_halves_at_rest, blink_weight, moved_shape_mix), body_pose);
+      last_posed_copy = { copy, body_pose, blink_weight, moved_shape_mix };
     }
-    set_shown_pose_values_on_posed_copy(copy, body_pose);
-    return copy;
-  }
-  function build_posed_copy(at_rest: TabletDocument, body_pose: BodyPose): TabletDocument {
-    const turned = turned_copy_of(rest_in_shape(at_rest, blink_weight, moved_shape_mix), body_pose);
-    last_turned_point_count = turned.turned_point_count;
-    posed_copies.set(body_pose_key(body_pose), { copy: turned.copy, turned_in_shape: { blink_weight, moved_shape_mix } });
-    return turned.copy;
-  }
-  function with_head_at_rest(body_pose: BodyPose): BodyPose {
-    return { head: body_pose_of_values(POSE_VALUES_AT_REST).head, right_arm: body_pose.right_arm };
-  }
-  // The bones of `next_body_pose` stay too: a turn of the head alone does not make them again.
-  function forget_posed_copies_not_in_an_animation(next_body_pose: BodyPose): void {
-    const keys_in_animations = new Set<string>();
-    for (const animation of animations_that_are_on(tablet_document.animations)) {
-      for (const box of pose_boxes_of_animation(animation)) {
-        const body_pose = body_pose_of_values(held_pose_values_at_frame(animation, box.first_frame));
-        keys_in_animations.add(body_pose_key(body_pose));
-        keys_in_animations.add(body_pose_key(with_head_at_rest(body_pose))); // of the bones
-      }
-    }
-    for (const key of posed_copies.keys()) if (!keys_in_animations.has(key)) posed_copies.delete(key);
-    keys_in_animations.add(body_pose_key(with_head_at_rest(next_body_pose)));
-    for (const key of posed_right_arm_bones_by_key.keys()) if (!keys_in_animations.has(key)) posed_right_arm_bones_by_key.delete(key);
+    set_shown_pose_values_on_posed_copy(last_posed_copy.copy, body_pose);
+    return last_posed_copy.copy;
   }
   // The same object for the same arm pose: rebuild_imported_mesh uploads the bones when an object changes.
-  function posed_right_arm_bones_of_pose(right_arm_mesh: ReferenceMesh, body_pose: BodyPose): ReferenceMesh {
-    const key = body_pose_key(with_head_at_rest(body_pose));
-    let posed_bones = posed_right_arm_bones_by_key.get(key);
-    if (posed_bones === undefined) {
-      posed_bones = posed_right_arm_bones(right_arm_mesh, tablet_document, body_pose.right_arm);
-      posed_right_arm_bones_by_key.set(key, posed_bones);
+  function posed_right_arm_bones_of_pose(right_arm_mesh: ReferenceMesh, arm_pose: RightArmPose): ReferenceMesh {
+    if (last_posed_arm_bones === null || !right_arm_poses_equal(last_posed_arm_bones.arm_pose, arm_pose)) {
+      last_posed_arm_bones = { bones: posed_right_arm_bones(right_arm_mesh, tablet_document, arm_pose), arm_pose };
     }
-    return posed_bones;
+    return last_posed_arm_bones.bones;
   }
   function body_pose_of_values(pose_values: AnimationPoseValues): BodyPose {
     return {
@@ -859,7 +828,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       // (another document opened, an undo).
       if (mesh === null) loaded_meshes_of_side.delete(layer);
       else loaded_meshes_of_side.set(layer, mesh);
-      posed_right_arm_bones_by_key.clear();
+      last_posed_arm_bones = null;
       request_render();
     });
   }
@@ -1453,15 +1422,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     timed("panels.style", refresh_style_panel);
     add_frame_timing("request.refresh_panels", refresh_started_ms);
     persistence.history_snapshot = timed("request.history_snapshot", current_history_snapshot);
-    if (persistence.history_snapshot !== posed_copies_history_snapshot) {
+    if (persistence.history_snapshot !== posed_copy_history_snapshot) {
       // The same animations: then the drawing changed. Comparing the snapshots parses the whole
       // document twice, too slow for every pen stroke.
       const animations_text = JSON.stringify(tablet_document.animations);
-      const animations_changed = animations_text !== posed_copies_animations_text;
-      const drawing_is_the_same = animations_changed && snapshots_differ_only_in_animations(posed_copies_history_snapshot, persistence.history_snapshot);
-      posed_copies_history_snapshot = persistence.history_snapshot;
-      posed_copies_animations_text = animations_text;
-      if (!drawing_is_the_same) forget_posed_copies();
+      const animations_changed = animations_text !== posed_copy_animations_text;
+      const drawing_is_the_same = animations_changed && snapshots_differ_only_in_animations(posed_copy_history_snapshot, persistence.history_snapshot);
+      posed_copy_history_snapshot = persistence.history_snapshot;
+      posed_copy_animations_text = animations_text;
+      if (!drawing_is_the_same) forget_posed_copy();
     }
     timed("request.autosave", () => schedule_autosave(persistence, tablet_document, camera));
     if (setup.on_document_edited !== undefined && persistence.history_snapshot !== last_reported_history_snapshot) {
@@ -2520,11 +2489,6 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // floats: only rebuild_surface_mesh writes it); null while the buffer holds no known
   // slices (nothing uploaded yet), so the next upload is whole.
   let uploaded_surface_slices: SurfaceSlice[] | null = null;
-  // The floats of a posed copy's patch as last written, to copy into the sink when the loop comes
-  // back to the pose. Used only while color and shading are the same; a new geometry has none.
-  // Not for difference colors, and not for the stored document, whose slices above mostly stay.
-  type KeptSurfaceFloats = { color: Rgb; is_flat: boolean; is_one_level_shaded: boolean; floats: Float32Array };
-  const kept_surface_floats_by_geometry = new WeakMap<PatchGeometry, KeptSurfaceFloats>();
 
   function rebuild_surface_mesh(): void {
     const vertices = surface_sink;
@@ -2570,21 +2534,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (is_unchanged) {
         vertices.length = previous.end;
       } else {
-        const can_keep_floats = drawn_document !== tablet_document && !is_drawn_on_mirrored_side && point_colors === null;
-        const kept = can_keep_floats ? kept_surface_floats_by_geometry.get(geometry) : undefined;
-        const kept_is_same = kept !== undefined
-          && kept.color.r === color.r && kept.color.g === color.g && kept.color.b === color.b
-          && kept.is_flat === is_flat
-          && kept.is_one_level_shaded === is_one_level_shaded;
-        if (kept_is_same) {
-          push_vertex_floats(vertices, kept.floats);
-        } else {
-          write();
-          if (can_keep_floats) {
-            const floats = vertices.data.slice(start, vertices.length);
-            kept_surface_floats_by_geometry.set(geometry, { color: { r: color.r, g: color.g, b: color.b }, is_flat, is_one_level_shaded, floats });
-          }
-        }
+        write();
         mark_changed(start, vertices.length);
       }
       slices.push({ geometry, color: { r: color.r, g: color.g, b: color.b }, is_flat, is_one_level_shaded, is_drawn_on_mirrored_side, point_colors, start, end: vertices.length });
@@ -2882,7 +2832,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       const mirrored_side_mesh = layer_imported_meshes_of_mirrored_side.get(layer);
       if (!mirrored_side_bones_are_shown() || mirrored_side_mesh === undefined) continue;
       if (layer === "arm" && shown_body_pose !== null && !right_arm_is_at_rest(shown_body_pose.right_arm)) {
-        posed_arm_bones = posed_right_arm_bones_of_pose(mirrored_side_mesh, shown_body_pose);
+        posed_arm_bones = posed_right_arm_bones_of_pose(mirrored_side_mesh, shown_body_pose.right_arm);
       } else {
         still_meshes.push(mirrored_side_mesh);
       }
@@ -7498,7 +7448,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     document_is_loading = true;
     try {
       await switch_document(persistence, tablet_document, camera, name);
-      forget_posed_copies(); // no history entry of either drawing need say that it changed
+      forget_posed_copy(); // no history entry of either drawing need say that it changed
       // The switched-to document is where undo stops.
       clear_history(history);
     } finally {
@@ -8035,14 +7985,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // performance.now() milliseconds, and read the playback state.
     debug_apply_animation_frame_at_time: apply_animation_frame_at_time,
     debug_animation_playback: () => animation_playback,
-    debug_posed_copy_keys: () => [...posed_copies.keys()],
     // Null: as the page decides (simple_view_is_due).
     debug_set_simple_view: (is_on: boolean | null) => {
       simple_view_asked_for = is_on;
       request_render();
     },
-    debug_last_turned_point_count: () => last_turned_point_count,
-    debug_posed_copies: () => posed_copies,
     debug_show_pose: (pose_values: AnimationPoseValues) => {
       set_pose_values(pose_values, body_pose_of_values(pose_values));
       request_pose_render();

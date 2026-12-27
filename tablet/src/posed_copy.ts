@@ -32,17 +32,13 @@ function head_poses_equal(a: HeadPose, b: HeadPose): boolean {
   return a.yaw_turns === b.yaw_turns && a.nod_turns === b.nod_turns && a.roll_turns === b.roll_turns;
 }
 
-export function body_poses_equal(a: BodyPose | null, b: BodyPose | null): boolean {
-  if (a === null || b === null) return a === b;
-  return head_poses_equal(a.head, b.head)
-    && a.right_arm.elbow_turns === b.right_arm.elbow_turns
-    && a.right_arm.forearm_twist_turns === b.right_arm.forearm_twist_turns
-    && a.right_arm.wrist_turns === b.right_arm.wrist_turns;
+export function right_arm_poses_equal(a: RightArmPose, b: RightArmPose): boolean {
+  return a.elbow_turns === b.elbow_turns && a.forearm_twist_turns === b.forearm_twist_turns && a.wrist_turns === b.wrist_turns;
 }
 
-export function body_pose_key(body_pose: BodyPose): string {
-  const { head, right_arm } = body_pose;
-  return [head.yaw_turns, head.nod_turns, head.roll_turns, right_arm.elbow_turns, right_arm.forearm_twist_turns, right_arm.wrist_turns].join(",");
+export function body_poses_equal(a: BodyPose | null, b: BodyPose | null): boolean {
+  if (a === null || b === null) return a === b;
+  return head_poses_equal(a.head, b.head) && right_arm_poses_equal(a.right_arm, b.right_arm);
 }
 
 // The bone the eyeballs hang on in the posed copy: it has the head's whole turn.
