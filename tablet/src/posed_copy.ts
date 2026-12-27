@@ -5,12 +5,12 @@ import { LoopBall } from "./animation";
 import { add_ball_to_copy } from "./ball";
 import {
   Bone, EYEBALL_BONE_ID, Layer, MIRRORED_EYEBALL_BONE_ID, Patch, PatchId, SKULL_BONE_ID, Stroke, StrokeHandleOffsets, StrokeId, TabletDocument, Vertex, VertexId,
-  mirrored_across_midline, patch_has_mirrored_picture, stroke_has_mirrored_picture, vertex_by_id, vertex_position,
+  mirrored_across_midline, patch_has_mirrored_picture, stroke_control_points, stroke_has_mirrored_picture, vertex_by_id, vertex_position,
 } from "./document";
 import { V3, v3, v3_add, v3_cross, v3_dot, v3_normalize, v3_rotate_about_axis, v3_scale, v3_sub } from "./math";
 import {
   begin_patch_geometry_check_pass, cached_patch_geometry, document_patch_geometry_cache, nearest_point_on_patch, patch_by_id, set_shared_strokes,
-  set_shared_strokes_of_parts, take_built_patch_geometries, take_built_patch_geometries_of_parts, update_pinned_vertex_positions,
+  set_shared_strokes_of_parts, take_built_patch_geometries, update_pinned_vertex_positions,
 } from "./patch";
 
 // In turns, as the eye values are. Yaw turns the face to the side, nod tips it, roll tilts it
@@ -32,9 +32,13 @@ export function right_arm_is_at_rest(arm_pose: RightArmPose): boolean {
   return arm_pose.elbow_turns === 0 && arm_pose.forearm_twist_turns === 0 && arm_pose.wrist_turns === 0;
 }
 
+export function head_poses_equal(a: HeadPose, b: HeadPose): boolean {
+  return a.yaw_turns === b.yaw_turns && a.nod_turns === b.nod_turns && a.roll_turns === b.roll_turns;
+}
+
 export function body_poses_equal(a: BodyPose | null, b: BodyPose | null): boolean {
   if (a === null || b === null) return a === b;
-  return a.head.yaw_turns === b.head.yaw_turns && a.head.nod_turns === b.head.nod_turns && a.head.roll_turns === b.head.roll_turns
+  return head_poses_equal(a.head, b.head)
     && a.right_arm.elbow_turns === b.right_arm.elbow_turns
     && a.right_arm.forearm_twist_turns === b.right_arm.forearm_twist_turns
     && a.right_arm.wrist_turns === b.right_arm.wrist_turns;
@@ -555,7 +559,7 @@ export function posed_copy_of(both_halves_at_rest: TabletDocument, body_pose: Bo
   for (const bone of copy.bones) {
     if (bone.id === EYEBALL_BONE_ID || bone.id === MIRRORED_EYEBALL_BONE_ID) bone.parent_id = TURNED_HEAD_BONE_ID;
   }
-  take_built_patch_geometries(copy, rest);
+  take_built_patch_geometries(copy, () => rest);
   // Until the pins rest: a pin left on its way would move at a later blink or flutter.
   for (let pass = 0; pass < PIN_PASSES_AT_MOST; pass++) {
     const pins_moved_vertices = update_pinned_vertex_positions(copy);
@@ -571,38 +575,60 @@ export function posed_copy_of(both_halves_at_rest: TabletDocument, body_pose: Bo
   return copy;
 }
 
-// Experiment, off by default (sketchpad.ts pose_from_parts_is_on): the copy with the head of `head_copy`
-// and the right arm of `arm_copy`, which has the head at rest. No line and no surface is made: the
-// stroke objects and the built patches are those of the two copies, so nothing may write to them.
-// `wrong_stroke_id`: this line is taken from the other copy, to see that a comparison notices.
-export function posed_copy_from_parts(head_copy: TabletDocument, arm_copy: TabletDocument, wrong_stroke_id: StrokeId | null): TabletDocument {
+// The posed copy with the head of `head_copy` and the right arm of `arm_copy`, which has the head at
+// rest. No line and no surface is made: the copy has the lines and the built patches of those two.
+// Null when the arm carries something of the rest of her along, or the head something of the arm: then
+// neither copy has that in its place.
+export function posed_copy_from_parts(head_copy: TabletDocument, arm_copy: TabletDocument): TabletDocument | null {
   const arm_vertices = new Set<VertexId>();
-  const head_vertices = new Set<VertexId>();
+  const other_vertices = new Set<VertexId>();
   for (const stroke of head_copy.strokes) {
-    const vertices_of_part = stroke.layer === "arm" ? arm_vertices : head_vertices;
+    const vertices_of_part = stroke.layer === "arm" ? arm_vertices : other_vertices;
     vertices_of_part.add(stroke.p0_vertex);
     vertices_of_part.add(stroke.p3_vertex);
   }
-  // The pin pass writes vertices, so the copy has its own.
-  const vertices = head_copy.vertices.map((vertex, i) => {
-    const source_vertex = arm_vertices.has(vertex.id) ? arm_copy.vertices[i] : vertex;
-    if (source_vertex.id !== vertex.id) throw new Error(`vertex ${vertex.id} is not at the same index in both copies`);
-    // Where the arm meets the trunk the two parts share points, which neither may move.
-    const is_on_both_parts = arm_vertices.has(vertex.id) && head_vertices.has(vertex.id);
-    if (is_on_both_parts && !points_equal(vertex.position, source_vertex.position)) throw new Error(`vertex ${vertex.id} is on both parts and one of them moves it`);
-    return { ...source_vertex };
-  });
-  const source_of_stroke = (stroke: Stroke): TabletDocument => {
-    const is_wrong = stroke.id === wrong_stroke_id;
-    if ((stroke.layer === "arm") !== is_wrong) return arm_copy;
-    return head_copy;
+  const arm_strokes = new Set(head_copy.strokes.filter((stroke) => stroke.layer === "arm").map((stroke) => stroke.id));
+  const patch_is_on_arm = (patch: Patch): boolean => patch.strokes.some((id) => arm_strokes.has(id));
+  const stroke_index = new Map(head_copy.strokes.map((stroke, i) => [stroke.id, i]));
+  const line_is_same_in_both = (id: StrokeId): boolean => {
+    const i = stroke_index.get(id);
+    if (i === undefined) throw new Error(`no stroke ${id} in the posed copy`);
+    const in_head_copy = stroke_control_points(head_copy.strokes[i], head_copy);
+    const in_arm_copy = stroke_control_points(arm_copy.strokes[i], arm_copy);
+    return points_equal(in_head_copy.p0, in_arm_copy.p0) && points_equal(in_head_copy.p1, in_arm_copy.p1)
+      && points_equal(in_head_copy.p2, in_arm_copy.p2) && points_equal(in_head_copy.p3, in_arm_copy.p3);
   };
-  const strokes = head_copy.strokes.map((stroke, i) => source_of_stroke(stroke).strokes[i]);
+  // A point of one part pinned on the other part rests where its own copy has it only when the line or
+  // the surface it is on is the same in both.
+  for (const pin of head_copy.vertex_pins) {
+    const vertices_of_other_part = arm_strokes.has(pin.host_stroke) ? other_vertices : arm_vertices;
+    if (vertices_of_other_part.has(pin.vertex) && !line_is_same_in_both(pin.host_stroke)) return null;
+  }
+  for (const pin of head_copy.vertex_surface_pins) {
+    const host = patch_by_id(head_copy, pin.patch);
+    if (host === null) continue;
+    const vertices_of_other_part = patch_is_on_arm(host) ? other_vertices : arm_vertices;
+    if (vertices_of_other_part.has(pin.vertex) && !host.strokes.every(line_is_same_in_both)) return null;
+  }
+  // The pin pass writes vertices, so the copy has its own.
+  const vertices: Vertex[] = [];
+  for (let i = 0; i < head_copy.vertices.length; i++) {
+    const vertex = head_copy.vertices[i];
+    const arm_vertex = arm_copy.vertices[i];
+    if (arm_vertex.id !== vertex.id) throw new Error(`vertex ${vertex.id} is not at the same index in both copies`);
+    // Where the arm meets the trunk the two parts share points, which neither may move.
+    const is_on_both_parts = arm_vertices.has(vertex.id) && other_vertices.has(vertex.id);
+    if (is_on_both_parts && !points_equal(vertex.position, arm_vertex.position)) return null;
+    vertices.push(arm_vertices.has(vertex.id) ? { ...arm_vertex } : { ...vertex });
+  }
+  const copy_with_layer = (layer: Layer): TabletDocument => (layer === "arm" ? arm_copy : head_copy);
+  const strokes = head_copy.strokes.map((stroke, i) => copy_with_layer(stroke.layer).strokes[i]);
+  // Several copies have these lines now: a write to one would change the others too, so it throws.
+  for (const stroke of strokes) Object.freeze(stroke);
   const copy: TabletDocument = { ...head_copy, vertices, strokes, bones: structuredClone(head_copy.bones) };
-  const layer_by_stroke = new Map(strokes.map((stroke) => [stroke.id, stroke.layer]));
-  take_built_patch_geometries_of_parts(copy, (patch) => (patch.strokes.some((id) => layer_by_stroke.get(id) === "arm") ? arm_copy : head_copy));
+  take_built_patch_geometries(copy, (patch) => (patch_is_on_arm(patch) ? arm_copy : head_copy));
   if (update_pinned_vertex_positions(copy)) throw new Error("a pinned point moved in a copy made from parts");
   begin_patch_geometry_check_pass(document_patch_geometry_cache(copy), copy);
-  set_shared_strokes_of_parts(copy, head_copy, source_of_stroke);
+  set_shared_strokes_of_parts(copy, head_copy, (stroke) => copy_with_layer(stroke.layer));
   return copy;
 }

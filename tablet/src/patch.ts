@@ -1067,32 +1067,22 @@ export function set_shared_strokes(copy: TabletDocument, source: TabletDocument,
   shared_stroke_versions_by_document.set(copy, versions);
 }
 
-// The copy starts with the patch surfaces built for `source`. Each is used only after its inputs
+// The copy starts with the patch surfaces built for `source_of_patch`. Each is used only after its inputs
 // (patch_geometry_inputs: the stroke objects, points, pins and knots) compare equal in the copy.
-export function take_built_patch_geometries(copy: TabletDocument, source: TabletDocument): void {
-  const copy_cache = document_patch_geometry_cache(copy);
-  const source_cache = document_patch_geometry_cache(source);
-  for (const patch of copy.patches) {
-    const entry = source_cache.entry_by_patch.get(patch);
-    if (entry !== undefined) copy_cache.entry_by_patch.set(patch, { ...entry, checked_in_pass: NOT_CHECKED_IN_ANY_PASS });
-  }
-}
-const NOT_CHECKED_IN_ANY_PASS = -1;
-
-// Experiment (posed_copy_from_parts): take_built_patch_geometries with a source per patch.
-export function take_built_patch_geometries_of_parts(copy: TabletDocument, source_of_patch: (patch: Patch) => TabletDocument): void {
+export function take_built_patch_geometries(copy: TabletDocument, source_of_patch: (patch: Patch) => TabletDocument): void {
   const copy_cache = document_patch_geometry_cache(copy);
   for (const patch of copy.patches) {
     const entry = document_patch_geometry_cache(source_of_patch(patch)).entry_by_patch.get(patch);
     if (entry !== undefined) copy_cache.entry_by_patch.set(patch, { ...entry, checked_in_pass: NOT_CHECKED_IN_ANY_PASS });
   }
 }
+const NOT_CHECKED_IN_ANY_PASS = -1;
 
-// Experiment (posed_copy_from_parts): set_shared_strokes with a source per stroke. The lines that
-// follow the blink, the moved shape or a bone turn get no version of their source: it may have been
-// drawn with others of those values under that version.
+// set_shared_strokes for a copy with the lines of several copies. The lines that follow the blink, the
+// moved shape or a bone turn get no version: their own copy may have been drawn with other values of
+// those under it.
 export function set_shared_strokes_of_parts(copy: TabletDocument, head_copy: TabletDocument, source_of_stroke: (stroke: Stroke) => TabletDocument): void {
-  // Not of `copy`: its bones have no turns yet, and the answer is kept.
+  // Not asked of `copy`: its bones have no turns yet, and the answer is kept.
   const followers = pose_followers(head_copy).strokes;
   const versions = new Map<Stroke, number>();
   for (const stroke of copy.strokes) {
