@@ -30,7 +30,7 @@ import { lines_between_patches, merge_patches_across_lines, merge_patches_refusa
 import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket_bowl_drawn_grids, sphere_drawn_grids, sphere_drawn_sides } from "./sphere";
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
 import { BALL_BONE_ID } from "./ball";
-import { BallPose, BodyPose, ball_center, ball_poses_equal, body_pose_key, body_poses_equal, build_all_patches, document_with_both_halves_stored, head_is_at_rest, posed_copy_of, prepare_both_halves_at_rest, right_arm_is_at_rest } from "./posed_copy";
+import { BallPose, BodyPose, ball_center, ball_poses_equal, body_pose_key, body_poses_equal, build_all_patches, document_with_both_halves_stored, head_is_at_rest, posed_copy_from_parts, posed_copy_of, prepare_both_halves_at_rest, right_arm_is_at_rest } from "./posed_copy";
 import { DocumentChange, PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
@@ -620,10 +620,23 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       let arm_only_copy = posed_copies.get(body_pose_key(arm_only_pose));
       if (arm_only_copy === undefined) arm_only_copy = build_posed_copy(at_rest, arm_only_pose);
       build_all_patches(arm_only_copy);
-      copy = posed_copy_of(arm_only_copy, { head: body_pose.head, right_arm: body_pose_of_values(POSE_VALUES_AT_REST).right_arm });
+      const same_head_copy = pose_from_parts_is_on ? kept_copy_with_head_of(body_pose) : null;
+      if (same_head_copy !== null) copy = posed_copy_from_parts(same_head_copy, arm_only_copy, pose_from_parts_wrong_stroke_id);
+      else copy = posed_copy_of(arm_only_copy, { head: body_pose.head, right_arm: body_pose_of_values(POSE_VALUES_AT_REST).right_arm });
     }
     posed_copies.set(body_pose_key(body_pose), copy);
     return copy;
+  }
+  // Experiment: posed_copy_from_parts instead of turning the head again. Off, except through the
+  // debug hook `window.debug_pose_from_parts`.
+  let pose_from_parts_is_on = false;
+  let pose_from_parts_wrong_stroke_id: StrokeId | null = null;
+  // A kept copy with this head and another arm, both moved. Null: none.
+  function kept_copy_with_head_of(body_pose: BodyPose): TabletDocument | null {
+    const head_part_of_key = `${body_pose_key(body_pose).split(",").slice(0, 3).join(",")},`;
+    const arm_at_rest_key = body_pose_key({ head: body_pose.head, right_arm: body_pose_of_values(POSE_VALUES_AT_REST).right_arm });
+    for (const [key, copy] of posed_copies) if (key.startsWith(head_part_of_key) && key !== arm_at_rest_key) return copy;
+    return null;
   }
   function with_head_at_rest(body_pose: BodyPose): BodyPose {
     return { head: body_pose_of_values(POSE_VALUES_AT_REST).head, right_arm: body_pose.right_arm };
@@ -7974,6 +7987,16 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     debug_apply_animation_frame_at_time: apply_animation_frame_at_time,
     debug_animation_playback: () => animation_playback,
     debug_posed_copy_keys: () => [...posed_copies.keys()],
+    // Experiment (posed_copy_from_parts).
+    debug_pose_from_parts: (is_on: boolean, wrong_stroke_id: StrokeId | null = null) => {
+      pose_from_parts_is_on = is_on;
+      pose_from_parts_wrong_stroke_id = wrong_stroke_id;
+    },
+    debug_posed_copies: () => posed_copies,
+    debug_show_pose: (pose_values: AnimationPoseValues) => {
+      set_pose_values(pose_values, body_pose_of_values(pose_values));
+      request_pose_render();
+    },
   });
   // Read by the page-reload script of the build (vite.config.ts reload_on_rebuild_plugin).
   (window as unknown as { tablet_has_unsaved_edits: unknown }).tablet_has_unsaved_edits = () => has_unsaved_edits(persistence);

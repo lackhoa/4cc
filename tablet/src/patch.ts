@@ -1079,6 +1079,31 @@ export function take_built_patch_geometries(copy: TabletDocument, source: Tablet
 }
 const NOT_CHECKED_IN_ANY_PASS = -1;
 
+// Experiment (posed_copy_from_parts): take_built_patch_geometries with a source per patch.
+export function take_built_patch_geometries_of_parts(copy: TabletDocument, source_of_patch: (patch: Patch) => TabletDocument): void {
+  const copy_cache = document_patch_geometry_cache(copy);
+  for (const patch of copy.patches) {
+    const entry = document_patch_geometry_cache(source_of_patch(patch)).entry_by_patch.get(patch);
+    if (entry !== undefined) copy_cache.entry_by_patch.set(patch, { ...entry, checked_in_pass: NOT_CHECKED_IN_ANY_PASS });
+  }
+}
+
+// Experiment (posed_copy_from_parts): set_shared_strokes with a source per stroke. The lines that
+// follow the blink, the moved shape or a bone turn get no version of their source: it may have been
+// drawn with others of those values under that version.
+export function set_shared_strokes_of_parts(copy: TabletDocument, head_copy: TabletDocument, source_of_stroke: (stroke: Stroke) => TabletDocument): void {
+  // Not of `copy`: its bones have no turns yet, and the answer is kept.
+  const followers = pose_followers(head_copy).strokes;
+  const versions = new Map<Stroke, number>();
+  for (const stroke of copy.strokes) {
+    if (followers.has(stroke.id)) continue;
+    const source = source_of_stroke(stroke);
+    const version_in_source = shared_stroke_versions_by_document.get(source)?.get(stroke);
+    versions.set(stroke, version_in_source ?? on_surface_trust(source).version_of_last_edit);
+  }
+  shared_stroke_versions_by_document.set(copy, versions);
+}
+
 // What can look different in another pose (blink, moved shape, bone turns), whatever the pose is
 // now; everything else in the document draws the same in every pose.
 type PoseFollowers = { version_of_edit: number; strokes: Set<StrokeId>; patches: Set<Patch> };
