@@ -31,6 +31,7 @@ import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
 import { BALL_BONE_ID } from "./ball";
 import { BallPose, BodyPose, HeadPose, ball_center, ball_poses_equal, body_pose_key, body_poses_equal, build_all_patches, document_with_both_halves_stored, head_is_at_rest, head_poses_equal, posed_copy_from_parts, posed_copy_of, prepare_both_halves_at_rest, right_arm_is_at_rest } from "./posed_copy";
+import { posed_right_arm_bones } from "./posed_arm_bones";
 import { DocumentChange, PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
@@ -581,6 +582,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // poses of the animations that are on are kept, and the one on screen.
   type KeptPosedCopy = { body_pose: BodyPose; copy: TabletDocument };
   const posed_copies = new Map<string, KeptPosedCopy>();
+  // The posed bones (posed_arm_bones.ts) by body_pose_key with the head at rest, kept as the copies are.
+  const posed_right_arm_bones_by_key = new Map<string, ReferenceMesh>();
   let both_halves_at_rest: TabletDocument | null = null; // what the copies are made from
   let posed_copies_ball_text: string | null = null; // the ball that is in them, as JSON
   let last_posed_copy_built_at_ms = -Infinity;
@@ -588,6 +591,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let posed_copies_animations_text: string | null = null; // the animations in that snapshot, as JSON
   function forget_posed_copies(): void {
     posed_copies.clear();
+    posed_right_arm_bones_by_key.clear();
     both_halves_at_rest = null;
   }
   function posed_copy_of_pose(body_pose: BodyPose): TabletDocument {
@@ -600,7 +604,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     let copy = posed_copies.get(body_pose_key(body_pose))?.copy;
     if (copy === undefined) {
-      forget_posed_copies_not_in_an_animation();
+      forget_posed_copies_not_in_an_animation(body_pose);
       if (both_halves_at_rest === null) {
         both_halves_at_rest = document_with_both_halves_stored(tablet_document, ball);
         prepare_both_halves_at_rest(both_halves_at_rest);
@@ -641,7 +645,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   function with_head_at_rest(body_pose: BodyPose): BodyPose {
     return { head: body_pose_of_values(POSE_VALUES_AT_REST).head, right_arm: body_pose.right_arm };
   }
-  function forget_posed_copies_not_in_an_animation(): void {
+  // The bones of `next_body_pose` stay too: a turn of the head alone does not make them again.
+  function forget_posed_copies_not_in_an_animation(next_body_pose: BodyPose): void {
     const keys_in_animations = new Set<string>();
     for (const animation of animations_that_are_on(tablet_document.animations)) {
       for (const box of pose_boxes_of_animation(animation)) {
@@ -651,6 +656,18 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       }
     }
     for (const key of posed_copies.keys()) if (!keys_in_animations.has(key)) posed_copies.delete(key);
+    keys_in_animations.add(body_pose_key(with_head_at_rest(next_body_pose)));
+    for (const key of posed_right_arm_bones_by_key.keys()) if (!keys_in_animations.has(key)) posed_right_arm_bones_by_key.delete(key);
+  }
+  // The same object for the same arm pose: rebuild_imported_mesh uploads the bones when an object changes.
+  function posed_right_arm_bones_of_pose(right_arm_mesh: ReferenceMesh, body_pose: BodyPose): ReferenceMesh {
+    const key = body_pose_key(with_head_at_rest(body_pose));
+    let posed_bones = posed_right_arm_bones_by_key.get(key);
+    if (posed_bones === undefined) {
+      posed_bones = posed_right_arm_bones(right_arm_mesh, tablet_document, body_pose.right_arm);
+      posed_right_arm_bones_by_key.set(key, posed_bones);
+    }
+    return posed_bones;
   }
   function body_pose_of_values(pose_values: AnimationPoseValues): BodyPose {
     return {
@@ -845,6 +862,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       // (another document opened, an undo).
       if (mesh === null) loaded_meshes_of_side.delete(layer);
       else loaded_meshes_of_side.set(layer, mesh);
+      posed_right_arm_bones_by_key.clear();
       request_render();
     });
   }
@@ -2843,18 +2861,19 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
 
   // The document's imported meshes shown now, in draw order. They are part of the drawing:
   // they go with their layer's lines, not with the "ref" button.
-  // The bones do not follow a pose: those of a moved right arm (the mirrored side) would hang in
-  // the air, so they are left out.
   function visible_imported_meshes(): ReferenceMesh[] {
-    const right_arm_is_moved = shown_body_pose !== null && !right_arm_is_at_rest(shown_body_pose.right_arm);
     const meshes: ReferenceMesh[] = [];
     for (const layer of ALL_LAYERS) {
       if (hidden_layers.has(layer)) continue;
       const stored_side_mesh = layer_imported_meshes_of_stored_side.get(layer);
       if (stored_side_mesh !== undefined) meshes.push(stored_side_mesh);
-      if (layer === "arm" && right_arm_is_moved) continue;
       const mirrored_side_mesh = layer_imported_meshes_of_mirrored_side.get(layer);
-      if (mirrored_side_bones_are_shown() && mirrored_side_mesh !== undefined) meshes.push(mirrored_side_mesh);
+      if (!mirrored_side_bones_are_shown() || mirrored_side_mesh === undefined) continue;
+      if (layer === "arm" && shown_body_pose !== null && !right_arm_is_at_rest(shown_body_pose.right_arm)) {
+        meshes.push(posed_right_arm_bones_of_pose(mirrored_side_mesh, shown_body_pose));
+      } else {
+        meshes.push(mirrored_side_mesh);
+      }
     }
     return meshes;
   }

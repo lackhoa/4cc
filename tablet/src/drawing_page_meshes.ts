@@ -243,6 +243,7 @@ function imported_meshes_of_side(obj_world: RawObjMesh, place_vertex_by_object_n
     return positions.length - 1;
   }
   const triangle_indices: number[] = [];
+  const triangle_bone_names: string[] = [];
   obj_world.triangle_object_names.forEach((object_name, triangle) => {
     const place_vertex = place_vertex_by_object_name.get(object_name);
     if (place_vertex === undefined) return;
@@ -253,8 +254,9 @@ function imported_meshes_of_side(obj_world: RawObjMesh, place_vertex_by_object_n
     // triangle's normal pointing out of the bone.
     if (is_mirrored_side) triangle_indices.push(corner_a, corner_c, corner_b);
     else triangle_indices.push(corner_a, corner_b, corner_c);
+    triangle_bone_names.push(object_name);
   });
-  return reference_mesh_from_positions(positions, triangle_indices);
+  return { ...reference_mesh_from_positions(positions, triangle_indices), triangle_bone_names };
 }
 
 // The names of `object_names` that pass `keeps_object_name` and, on the mirrored side, have

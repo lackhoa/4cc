@@ -28,6 +28,8 @@ const REFERENCE_HEIGHT_WORLD_UNITS = 0.2; // meters
 // tablet/tmp/make_head_measuring_copies.ts), or, for a mesh that is part of a bigger one,
 // the whole one (the trunk skin); the page still draws this mesh. One object per
 // load, so the search grid cache (keyed by the mesh) builds its grid once.
+// `triangle_bone_names`: one per triangle, the body-skeleton object it is of, by its stored side's
+// name ("Radius.l") on both sides; only on the document's imported meshes.
 export type ReferenceMesh = {
   triangle_positions: V3[];
   triangle_normals: V3[];
@@ -35,6 +37,7 @@ export type ReferenceMesh = {
   triangle_ranges_with_untrusted_inside_sign?: TriangleRange[];
   triangle_ranges_facing_out?: TriangleRange[];
   measuring_mesh?: ReferenceMesh;
+  triangle_bone_names?: string[];
 };
 
 // Triangles first_triangle .. first_triangle + triangle_count - 1 of a mesh.

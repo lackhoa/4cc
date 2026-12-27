@@ -171,7 +171,7 @@ const FOREARM_TWIST_END_BELOW_ELBOW = 0.17;
 const ARM_MIN_DISTANCE_FROM_MIDLINE = 0.06;
 
 // The joints of the arm at rest, on the stored side (x > 0). The directions have length 1.
-type ArmJoints = {
+export type ArmJoints = {
   elbow: V3;
   wrist: V3;
   forearm_direction: V3;
@@ -182,7 +182,7 @@ type ArmJoints = {
   direction_through_wrist: V3;
 };
 
-function arm_joints_of_document(tablet_document: TabletDocument): ArmJoints {
+export function arm_joints_of_document(tablet_document: TabletDocument): ArmJoints {
   const position_of_named_point = (name: string): V3 => {
     const vertex = tablet_document.vertices.find((candidate) => candidate.name === name);
     if (vertex === undefined) throw new Error(`a loop moves the arm, and the document has no point named ${name}`);
@@ -204,7 +204,7 @@ function arm_joints_of_document(tablet_document: TabletDocument): ArmJoints {
 }
 
 // How much of each joint's angle a point at rest takes, from 0 to 1.
-type ArmTurnWeights = { elbow: number; forearm_twist: number; wrist: number };
+export type ArmTurnWeights = { elbow: number; forearm_twist: number; wrist: number };
 
 // `point_on_stored_side`: a point of the right arm mirrored across x = 0.
 function arm_turn_weights(point_on_stored_side: V3, joints: ArmJoints): ArmTurnWeights {
@@ -223,7 +223,7 @@ function arm_turn_weights(point_on_stored_side: V3, joints: ArmJoints): ArmTurnW
 }
 
 // Right-handed about the line through `center` along `axis` (length 1), in radians.
-function rotated_about_axis(point: V3, center: V3, axis: V3, angle: number): V3 {
+export function rotated_about_axis(point: V3, center: V3, axis: V3, angle: number): V3 {
   return v3_add(center, v3_rotate_about_axis(v3_sub(point, center), axis, angle));
 }
 
@@ -242,7 +242,7 @@ function moved_with_right_arm(point: V3, arm_pose: RightArmPose, joints: ArmJoin
 // From the hand upward, so that each joint is still at its place at rest when it turns. As at the
 // head, the weights multiply the angles: blended positions would make the twisted forearm thin.
 // Takes a point of the right arm mirrored to the stored side, and gives its place on the right.
-function turned_at_arm_joints(on_stored_side: V3, arm_pose: RightArmPose, joints: ArmJoints, weights: ArmTurnWeights): V3 {
+export function turned_at_arm_joints(on_stored_side: V3, arm_pose: RightArmPose, joints: ArmJoints, weights: ArmTurnWeights): V3 {
   const wrist_angle = arm_pose.wrist_turns * 2 * Math.PI * weights.wrist;
   const twist_angle = arm_pose.forearm_twist_turns * 2 * Math.PI * weights.forearm_twist;
   const elbow_angle = arm_pose.elbow_turns * 2 * Math.PI * weights.elbow;
@@ -260,7 +260,7 @@ export function ball_poses_equal(a: BallPose | null, b: BallPose | null): boolea
 
 // The middle of the palm at rest, on the stored side. The palm faces +z there.
 const PALM_AT_REST = v3(0.203, -0.635, -0.002);
-const HAND_WEIGHTS: ArmTurnWeights = { elbow: 1, forearm_twist: 1, wrist: 1 };
+export const HAND_WEIGHTS: ArmTurnWeights = { elbow: 1, forearm_twist: 1, wrist: 1 };
 
 // The ball's centre: held, it touches the palm in every arm pose.
 export function ball_center(stored: TabletDocument, ball: LoopBall, ball_pose: BallPose, arm_pose: RightArmPose): V3 {
