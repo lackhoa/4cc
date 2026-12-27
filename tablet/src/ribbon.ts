@@ -7,7 +7,6 @@
 // fraction along the drawn line, not by the curve parameter. Mesh depends on
 // the camera — rebuild it whenever the camera moves.
 
-import { stroke_at_rest_of_turned_copy } from "./turned_from_rest";
 import { OrbitCamera, camera_basis, camera_eye } from "./camera";
 import {
   DEFAULT_STROKE_WIDTHS, Stroke, StrokeControlPoints, StrokeWidths, TabletDocument,
@@ -407,7 +406,7 @@ export function stroke_length_fraction_at(stroke: Stroke, tablet_document: Table
 // same array until its own signature changes). Callers must not write into the result.
 export function stroke_length_fractions(stroke: Stroke, tablet_document: TabletDocument): Float64Array {
   // A line of a turned copy keeps the fractions it has at rest, as the outlines' widths do.
-  const at_rest = stroke_at_rest_of_turned_copy(tablet_document, stroke.id);
+  const at_rest = strokes_at_rest_of_copy.get(tablet_document)?.get(stroke.id);
   if (at_rest !== undefined) return kept_length_fractions_at_rest(at_rest.stroke, at_rest.rest);
   let cache = length_fractions_cache.get(tablet_document);
   if (cache === undefined) {
@@ -420,6 +419,15 @@ export function stroke_length_fractions(stroke: Stroke, tablet_document: TabletD
   const fractions = measured_stroke_length_fractions(stroke, tablet_document);
   cache.set(stroke.id, { key, fractions });
   return fractions;
+}
+
+// A line as finished at rest, and the document at rest it was finished in, for each line of a turned
+// copy (turned_copy.ts).
+export type StrokeAtRest = { stroke: Stroke; rest: TabletDocument };
+const strokes_at_rest_of_copy = new WeakMap<TabletDocument, Map<Stroke["id"], StrokeAtRest>>();
+
+export function set_strokes_at_rest_of_copy(copy: TabletDocument, stroke_at_rest_by_id: Map<Stroke["id"], StrokeAtRest>): void {
+  strokes_at_rest_of_copy.set(copy, stroke_at_rest_by_id);
 }
 
 // Without a look at the line's points: an edit makes a new document at rest.

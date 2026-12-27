@@ -35,8 +35,7 @@ import { posed_right_arm_bones } from "./posed_arm_bones";
 import { parts_that_come_off_in_poses, rest_in_shape, turned_copy_of } from "./turned_copy";
 import { DocumentChange, PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
-import { SurfacePartials, extract_placed_contour_chains, surface_partials, surface_partials_moved } from "./contour";
-import { surface_from_rest_of_grid } from "./turned_from_rest";
+import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
   BorderContours, BorderPieceLook, CardBorderSide, BorderSurface, KeptBorderPieces, OutlinePullBorders, append_border_contour_ribbons, border_contours_of, kept_border_pieces_new, outline_pull_borders_of,
   outline_pull_borders_of_stroke,
@@ -2492,20 +2491,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (layer !== active_layer && !is_picture_view) return OTHER_LAYER_STROKE_COLOR;
     return STROKE_COLOR;
   }
-  // Those of a turned copy's surface that does not bend, from its surface at rest; null for any other.
-  function surface_partials_from_rest(grid: SurfaceGrid): SurfacePartials | null {
-    const from_rest = surface_from_rest_of_grid(grid);
-    if (from_rest === undefined || from_rest.surface_turn.kind === "bends") return null;
-    const at_rest = cached_surface_partials(from_rest.grid_at_rest);
-    if (from_rest.surface_turn.kind === "stays") return at_rest;
-    return surface_partials_moved(at_rest, grid, from_rest.surface_turn.turn);
-  }
   // Keyed on the grid object: invalidating the patch geometry cache makes new grids, so a
   // stale entry is never looked up again (and the WeakMap lets it go).
   function cached_surface_partials(grid: SurfaceGrid): SurfacePartials {
     const cached = surface_partials_by_grid.get(grid);
     if (cached !== undefined) return cached;
-    const partials = surface_partials_from_rest(grid) ?? surface_partials(grid);
+    const partials = surface_partials(grid);
     surface_partials_by_grid.set(grid, partials);
     return partials;
   }

@@ -24,7 +24,6 @@ import { Stroke, StrokeWidths, TabletDocument, stroke_fade_profile, stroke_width
 import { PatchFill, Side, SurfaceGrid, side_piece_at, trusted_version_of_strokes } from "./patch";
 import { append_chain_ribbon_with_knot_values, length_fraction_at, prepare_card_chain_ribbon, stroke_length_fractions } from "./ribbon";
 import { OutlineCardRibbons, add_outline_card_ribbon } from "./card_stroke_ribbons";
-import { SurfaceFromRest, surface_from_rest_of_fill } from "./turned_from_rest";
 import { Rgb, VertexSink } from "./vertex_sink";
 
 // A width (in stroke_width_profile units) and a fade.
@@ -64,8 +63,6 @@ export function create_contour_width_blend_cache(): ContourWidthBlendCache {
 export function cached_contour_width_blend(
   cache: ContourWidthBlendCache, fill: PatchFill, grid: SurfaceGrid, tablet_document: TabletDocument,
 ): ContourWidthBlend {
-  const from_rest = surface_from_rest_of_fill(fill);
-  if (from_rest !== undefined) return contour_width_blend_from_rest(cache, fill, from_rest);
   const cached = cache.get(fill);
   if (cached !== undefined) {
     const version = trusted_version_of_strokes(tablet_document, cached.key_strokes);
@@ -77,36 +74,6 @@ export function cached_contour_width_blend(
   }
   const blend = contour_width_blend_of(fill, grid, tablet_document);
   blend.checked_in_version = trusted_version_of_strokes(tablet_document, blend.key_strokes);
-  cache.set(fill, blend);
-  return blend;
-}
-
-// The blend at rest, read through the copy's lines: a pose changes no width and no fade. No profile is
-// compared: an edit makes a new document at rest, though a surface can come into it unchanged.
-const blends_at_rest = new WeakMap<TabletDocument, Map<PatchFill, ContourWidthBlend>>();
-
-function contour_width_blend_from_rest(cache: ContourWidthBlendCache, fill: PatchFill, from_rest: SurfaceFromRest): ContourWidthBlend {
-  const kept = cache.get(fill);
-  if (kept !== undefined) return kept;
-  const { rest, fill_at_rest, grid_at_rest, copy_stroke_by_id } = from_rest;
-  let blends_of_rest = blends_at_rest.get(rest);
-  if (blends_of_rest === undefined) {
-    blends_of_rest = new Map();
-    blends_at_rest.set(rest, blends_of_rest);
-  }
-  let at_rest = blends_of_rest.get(fill_at_rest);
-  if (at_rest === undefined) {
-    at_rest = contour_width_blend_of(fill_at_rest, grid_at_rest, rest);
-    blends_of_rest.set(fill_at_rest, at_rest);
-  }
-  const length_fractions_by_stroke = new Map<Stroke, Float64Array>();
-  const profiles_by_stroke = new Map<Stroke, StrokeProfiles>();
-  for (const stroke of at_rest.key_strokes) {
-    const copied = copy_stroke_by_id.get(stroke.id)!;
-    length_fractions_by_stroke.set(copied, at_rest.length_fractions_by_stroke.get(stroke)!);
-    profiles_by_stroke.set(copied, at_rest.profiles_by_stroke.get(stroke)!);
-  }
-  const blend = { ...at_rest, fill, length_fractions_by_stroke, profiles_by_stroke, key_strokes: [...profiles_by_stroke.keys()] };
   cache.set(fill, blend);
   return blend;
 }
