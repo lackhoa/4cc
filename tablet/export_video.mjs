@@ -63,6 +63,13 @@ async function open_page_without_saving(browser, link, viewport) {
   await page.goto(link.href, { waitUntil: "load" });
   await page.waitForFunction(() => window.tablet_document?.animations?.length > 0, { timeout: 20000 });
   await page.evaluate(() => window.debug_set_simple_view(false)); // the full picture, though the loops play
+  // From here on only draw_picture plays the loops: the page's own playing slows them while poses are made.
+  await page.evaluate(async () => {
+    const next_display_frame = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = () => 0;
+    // What the page asked for before still comes, with the next display frame.
+    await new Promise((resolve) => next_display_frame(() => next_display_frame(resolve)));
+  });
   return page;
 }
 
@@ -197,6 +204,10 @@ async function main() {
     const pictures = [];
     for (const frame of first_frames) {
       pictures.push(await draw_picture(page, loop_started_at_ms + (frame * 1000) / frames_per_second + AFTER_FRAME_START_MS));
+    }
+    const loop_started_at_ms_after = await page.evaluate(() => window.debug_animation_playback().loop_started_at_ms);
+    if (loop_started_at_ms_after !== loop_started_at_ms) {
+      throw new Error(`the loops were moved by ${loop_started_at_ms_after - loop_started_at_ms} ms while the pictures were drawn: poses come at the wrong time`);
     }
     console.log("pictures drawn, writing the video");
     await write_video(pictures, first_frames, frame_count, frames_per_second, output_path);
