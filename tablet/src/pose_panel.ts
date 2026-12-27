@@ -238,6 +238,10 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
   }
   window.addEventListener("pointerup", release_pressed_slider);
   window.addEventListener("pointercancel", release_pressed_slider);
+  // Let go where the page did not hear of it, for example over another window.
+  window.addEventListener("pointermove", (event) => {
+    if (event.buttons === 0) release_pressed_slider();
+  });
   const sliders = POSE_SLIDERS.map((slider) => {
     const input = document.createElement("input");
     input.type = "range";
