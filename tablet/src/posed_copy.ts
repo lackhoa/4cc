@@ -189,9 +189,9 @@ export function turned_with_head(point: V3, head_pose: HeadPose, weights: HeadTu
 // Half the length along the arm over which the elbow's and the wrist's weights go from 0 to 1.
 const ELBOW_BAND_HALF_LENGTH = 0.03;
 const WRIST_BAND_HALF_LENGTH = 0.02;
-// The forearm twist is spread evenly between these distances below the elbow.
-const FOREARM_TWIST_START_BELOW_ELBOW = 0.02;
-const FOREARM_TWIST_END_BELOW_ELBOW = 0.17;
+// The twist weight is the square of the distance below the elbow, and 1 from this distance on. Real
+// forearms turn like that, little near the elbow and most near the wrist (plan-forearm-twist.md Q2).
+const FOREARM_TWIST_END_BELOW_ELBOW = 0.18;
 // Nearer to the midline than this nothing belongs to the arm.
 const ARM_MIN_DISTANCE_FROM_MIDLINE = 0.06;
 
@@ -248,10 +248,9 @@ export function arm_turn_weights(point_on_stored_side: V3, joints: ArmJoints): A
   const distance_through_elbow = v3_dot(from_elbow, joints.direction_through_elbow);
   const distance_through_wrist = v3_dot(from_wrist, joints.direction_through_wrist);
   const distance_below_elbow = v3_dot(from_elbow, joints.forearm_direction);
-  const twist_length = FOREARM_TWIST_END_BELOW_ELBOW - FOREARM_TWIST_START_BELOW_ELBOW;
   return {
     elbow: smoothstep((distance_through_elbow + ELBOW_BAND_HALF_LENGTH) / (2 * ELBOW_BAND_HALF_LENGTH)),
-    forearm_twist: Math.min(1, Math.max(0, (distance_below_elbow - FOREARM_TWIST_START_BELOW_ELBOW) / twist_length)),
+    forearm_twist: Math.min(1, Math.max(0, distance_below_elbow / FOREARM_TWIST_END_BELOW_ELBOW)) ** 2,
     wrist: smoothstep((distance_through_wrist + WRIST_BAND_HALF_LENGTH) / (2 * WRIST_BAND_HALF_LENGTH)),
   };
 }

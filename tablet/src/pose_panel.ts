@@ -63,7 +63,8 @@ const POSE_SLIDERS: readonly PoseSlider[] = [
   { pose_value: "eye_yaw_turns", label: "eyes \u2194", ...EYE_SLIDER_RANGE, title: "eyes left-right" },
   { pose_value: "eye_pitch_turns", label: "eyes \u2195", ...EYE_SLIDER_RANGE, title: "eyes up-down" },
   { pose_value: "arm_elbow_turns", label: "elbow", shown_per_value: DEGREES_PER_TURN, min: 0, max: 140, step: 1, unit: "\u00b0", title: "right arm: bends the elbow" },
-  { pose_value: "arm_forearm_twist_turns", label: "forearm", shown_per_value: DEGREES_PER_TURN, min: -20, max: 180, step: 1, unit: "\u00b0", title: "right arm: turns the palm from front to back" },
+  // Beyond 155 degrees her forearm looks lumpy, and a real one hardly turns further (plan-forearm-twist.md Q3).
+  { pose_value: "arm_forearm_twist_turns", label: "forearm", shown_per_value: DEGREES_PER_TURN, min: -20, max: 155, step: 1, unit: "\u00b0", title: "right arm: turns the palm from front to back" },
   { pose_value: "arm_wrist_turns", label: "wrist", shown_per_value: DEGREES_PER_TURN, min: -60, max: 60, step: 1, unit: "\u00b0", title: "right arm: bends the hand, positive = toward the palm" },
 ];
 // A dragged value is stored with this many decimals: 10 / 360 has no end.
