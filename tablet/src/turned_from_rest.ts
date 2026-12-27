@@ -19,7 +19,9 @@ export type SurfaceFromRest = {
 
 const surface_from_rest_by_grid = new WeakMap<SurfaceGrid, SurfaceFromRest>();
 const surface_from_rest_by_fill = new WeakMap<PatchFill, SurfaceFromRest>();
-const rest_of_copy = new WeakMap<TabletDocument, { rest: TabletDocument; stroke_at_rest_by_id: Map<StrokeId, Stroke> }>();
+// A line as finished at rest, and the document at rest it was finished in.
+export type StrokeAtRest = { stroke: Stroke; rest: TabletDocument };
+const strokes_at_rest_of_copy = new WeakMap<TabletDocument, Map<StrokeId, StrokeAtRest>>();
 
 export function set_surface_from_rest(grid: SurfaceGrid, fill: PatchFill, from_rest: SurfaceFromRest): void {
   surface_from_rest_by_grid.set(grid, from_rest);
@@ -34,12 +36,12 @@ export function surface_from_rest_of_fill(fill: PatchFill): SurfaceFromRest | un
   return surface_from_rest_by_fill.get(fill);
 }
 
-export function set_rest_of_copy(copy: TabletDocument, rest: TabletDocument, stroke_at_rest_by_id: Map<StrokeId, Stroke>): void {
-  rest_of_copy.set(copy, { rest, stroke_at_rest_by_id });
+export function set_strokes_at_rest_of_copy(copy: TabletDocument, stroke_at_rest_by_id: Map<StrokeId, StrokeAtRest>): void {
+  strokes_at_rest_of_copy.set(copy, stroke_at_rest_by_id);
 }
 
-export function rest_of_turned_copy(copy: TabletDocument): { rest: TabletDocument; stroke_at_rest_by_id: Map<StrokeId, Stroke> } | undefined {
-  return rest_of_copy.get(copy);
+export function stroke_at_rest_of_turned_copy(copy: TabletDocument, stroke_id: StrokeId): StrokeAtRest | undefined {
+  return strokes_at_rest_of_copy.get(copy)?.get(stroke_id);
 }
 
 // Directions stored x, y, z after each other, each turned.

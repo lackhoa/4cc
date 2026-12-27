@@ -31,7 +31,7 @@ import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
 import { BALL_BONE_ID } from "./ball";
 import { BallPose, BodyPose, HeadPose, ball_center, ball_poses_equal, body_pose_key, body_poses_equal, build_all_patches, document_with_both_halves_stored, head_is_at_rest, head_poses_equal, posed_copy_from_parts, posed_copy_of, prepare_both_halves_at_rest, right_arm_is_at_rest } from "./posed_copy";
-import { turned_copy_of } from "./turned_copy";
+import { rest_in_shape, turned_copy_of } from "./turned_copy";
 import { DocumentChange, PatchGeometry, is_turned_copy, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials, surface_partials_moved } from "./contour";
@@ -581,7 +581,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // here keeps its built patches (patch.ts holds them per document object), about 26 MB when its head
   // is new, about 2 MB when it was put together from two other copies (posed_copy_from_parts): only the
   // poses of the animations that are on are kept, and the one on screen.
-  type KeptPosedCopy = { body_pose: BodyPose; copy: TabletDocument };
+  // `turned_in_shape`: only of a turned copy, the shape it was made with; for another one it is made again.
+  type KeptPosedCopy = { body_pose: BodyPose; copy: TabletDocument; turned_in_shape?: { blink_weight: number; moved_shape_mix: number } };
   const posed_copies = new Map<string, KeptPosedCopy>();
   let both_halves_at_rest: TabletDocument | null = null; // what the copies are made from
   let posed_copies_ball_text: string | null = null; // the ball that is in them, as JSON
@@ -607,7 +608,10 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       posed_copies_ball_text = ball_text;
       forget_posed_copies();
     }
-    let copy = posed_copies.get(body_pose_key(body_pose))?.copy;
+    const kept = posed_copies.get(body_pose_key(body_pose));
+    let copy = kept?.copy;
+    const kept_shape = kept?.turned_in_shape;
+    if (kept_shape !== undefined && (kept_shape.blink_weight !== blink_weight || kept_shape.moved_shape_mix !== moved_shape_mix)) copy = undefined;
     if (copy === undefined) {
       forget_posed_copies_not_in_an_animation();
       if (both_halves_at_rest === null) {
@@ -625,9 +629,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // once too: a later pair with that head takes it from the copy that has it.
   function build_posed_copy(at_rest: TabletDocument, body_pose: BodyPose): TabletDocument {
     if (poses_turn_finished_surfaces) {
-      const turned = turned_copy_of(at_rest, body_pose);
+      const turned = turned_copy_of(rest_in_shape(at_rest, blink_weight, moved_shape_mix), body_pose);
       last_turned_point_count = turned.turned_point_count;
-      posed_copies.set(body_pose_key(body_pose), { body_pose, copy: turned.copy });
+      posed_copies.set(body_pose_key(body_pose), { body_pose, copy: turned.copy, turned_in_shape: { blink_weight, moved_shape_mix } });
       return turned.copy;
     }
     let copy: TabletDocument;
@@ -689,8 +693,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // copy still has those it was last drawn with. Only what follows them is checked and built again.
   function set_shown_pose_values_on_posed_copy(copy: TabletDocument, body_pose: BodyPose): void {
     const last_drawn_pose = pose_key(copy);
-    set_blink_weight(copy, blink_weight);
-    set_moved_shape_mix(copy, moved_shape_mix);
+    // A turned copy is made in its shape already (rest_in_shape).
+    if (!is_turned_copy(copy)) {
+      set_blink_weight(copy, blink_weight);
+      set_moved_shape_mix(copy, moved_shape_mix);
+    }
     // Both eyeballs are stored in the copy, so both get the turn itself, none a mirrored one.
     const eyeball_turn = { yaw_turns: eye_yaw_turns, pitch_turns: eye_pitch_turns };
     const bone_turns: BoneTurn[] = [{ bone_id: EYEBALL_BONE_ID, ...eyeball_turn }, { bone_id: MIRRORED_EYEBALL_BONE_ID, ...eyeball_turn }];

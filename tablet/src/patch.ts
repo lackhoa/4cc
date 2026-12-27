@@ -1097,7 +1097,7 @@ export function take_turned_patch_grids(copy: TabletDocument, rest: TabletDocume
   }
 }
 
-// The lines of a turned copy that bend, as points at evenly spaced t. A document in here is a turned copy.
+// The lines of a turned copy that bend or lie on a surface, as points at evenly spaced t. A document in here is a turned copy.
 const turned_line_samples_by_document = new WeakMap<TabletDocument, ReadonlyMap<StrokeId, V3[]>>();
 
 export function set_turned_line_samples(copy: TabletDocument, samples_by_stroke: ReadonlyMap<StrokeId, V3[]>): void {
@@ -1247,6 +1247,9 @@ function layer_signature(layer: Layer, tablet_document: TabletDocument): string 
 // The stroke's cubic sampled at ON_SURFACE_STROKE_SAMPLES + 1 points and each
 // moved onto the nearest patch of its layer, skipping patches it bounds (Q17).
 export function on_surface_stroke_samples(stroke: Stroke, tablet_document: TabletDocument): V3[] {
+  // In a turned copy they are those at rest, turned.
+  const turned_samples = turned_line_samples_by_document.get(tablet_document)?.get(stroke.id);
+  if (turned_samples !== undefined) return turned_samples;
   let cache = on_surface_cache.get(tablet_document);
   if (cache === undefined) {
     cache = new Map();
