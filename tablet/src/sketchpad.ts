@@ -31,7 +31,8 @@ import { SPHERE_COLOR, SphereOutlineSinks, append_sphere_outline_ribbons, socket
 import { DrawnThing, DrawnThingKind, DrawnThingNames, DrawnThingTag, drawn_things_at } from "./what_is_drawn";
 import { BALL_BONE_ID } from "./ball";
 import { BallPose, BodyPose, HeadPose, ball_center, ball_poses_equal, body_pose_key, body_poses_equal, build_all_patches, document_with_both_halves_stored, head_is_at_rest, head_poses_equal, posed_copy_from_parts, posed_copy_of, prepare_both_halves_at_rest, right_arm_is_at_rest } from "./posed_copy";
-import { DocumentChange, PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
+import { turned_copy_of } from "./turned_copy";
+import { DocumentChange, PatchGeometry, is_turned_copy, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
@@ -586,6 +587,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   let last_posed_copy_built_at_ms = -Infinity;
   let posed_copies_history_snapshot: string | null = null; // the stored drawing they show
   let posed_copies_animations_text: string | null = null; // the animations in that snapshot, as JSON
+  let poses_turn_finished_surfaces = false; // turned_copy.ts; only a check switches it on
+  let last_turned_point_count = 0;
   function forget_posed_copies(): void {
     posed_copies.clear();
     both_halves_at_rest = null;
@@ -615,6 +618,12 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // pairs few arm poses with many head poses, and each arm pose is built once. The head is turned
   // once too: a later pair with that head takes it from the copy that has it.
   function build_posed_copy(at_rest: TabletDocument, body_pose: BodyPose): TabletDocument {
+    if (poses_turn_finished_surfaces) {
+      const turned = turned_copy_of(at_rest, body_pose);
+      last_turned_point_count = turned.turned_point_count;
+      posed_copies.set(body_pose_key(body_pose), { body_pose, copy: turned.copy });
+      return turned.copy;
+    }
     let copy: TabletDocument;
     if (head_is_at_rest(body_pose.head) || right_arm_is_at_rest(body_pose.right_arm)) {
       copy = posed_copy_of(at_rest, body_pose);
@@ -686,7 +695,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     }
     set_bone_turns(copy, bone_turns);
     if (pose_key(copy) === last_drawn_pose) return;
-    const pins_moved_vertices = update_pinned_vertex_positions(copy);
+    // The pinned points of a turned copy are in their place already.
+    const pins_moved_vertices = !is_turned_copy(copy) && update_pinned_vertex_positions(copy);
     const change: DocumentChange = pins_moved_vertices ? "anything" : "only_the_pose";
     begin_patch_geometry_check_pass(document_patch_geometry_cache(copy), copy, change);
   }
@@ -7987,6 +7997,18 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     debug_apply_animation_frame_at_time: apply_animation_frame_at_time,
     debug_animation_playback: () => animation_playback,
     debug_posed_copy_keys: () => [...posed_copies.keys()],
+    // turned_copy.ts instead of posed_copy.ts, from the next pose on. `keep_rest`: only the poses are made again.
+    debug_set_poses_turn_finished_surfaces: (is_on: boolean, keep_rest: boolean = false) => {
+      poses_turn_finished_surfaces = is_on;
+      if (keep_rest) posed_copies.clear();
+      else forget_posed_copies();
+    },
+    debug_last_turned_point_count: () => last_turned_point_count,
+    debug_posed_copies: () => posed_copies,
+    debug_show_pose: (pose_values: AnimationPoseValues) => {
+      set_pose_values(pose_values, body_pose_of_values(pose_values));
+      request_pose_render();
+    },
   });
   // Read by the page-reload script of the build (vite.config.ts reload_on_rebuild_plugin).
   (window as unknown as { tablet_has_unsaved_edits: unknown }).tablet_has_unsaved_edits = () => has_unsaved_edits(persistence);

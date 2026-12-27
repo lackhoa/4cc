@@ -14,7 +14,7 @@ import {
 } from "./document";
 import { DEFAULT_LINE_HALF_WIDTH, LINE_DEPTH_STEEPEST_PUSHED_TILT_DEGREES, OUTLINE_LINE_DEPTH_PULL } from "./line_depth";
 import { V3, v3_lerp } from "./math";
-import { on_surface_stroke_samples } from "./patch";
+import { line_samples_if_not_cubic, turned_line_tangents } from "./patch";
 import { BACKGROUND_COLOR, CARD_RIBBON_BORDER_SLOTS, CARD_RIBBON_FLOATS_PER_VERTEX } from "./render";
 import { Rgb, VertexSink, push_vertex_components } from "./vertex_sink";
 
@@ -69,8 +69,9 @@ export function append_stroke_ribbon(
   outline_pull_borders: OutlinePullBorder[] | null = null, has_depth_pull: boolean = true,
 ): void {
   const points_started_ms = performance.now();
-  if (stroke.on_surface === true) {
-    let centers = on_surface_stroke_samples(stroke, tablet_document);
+  const line_samples = line_samples_if_not_cubic(stroke, tablet_document);
+  if (line_samples !== null) {
+    let centers = line_samples;
     if (is_mirrored_side) centers = centers.map(mirrored_across_midline);
     ribbon_milliseconds.points += performance.now() - points_started_ms;
     // On-surface sample i is at t = i / (count - 1) (drawn_stroke_points).
@@ -380,10 +381,8 @@ export function polyline_length_fractions(points: Float64Array, point_count: num
 // stroke's projected samples, otherwise the cubic at DRAWN_STROKE_POINT_SAMPLES + 1 evenly spaced t.
 // Either way point i is at t = i / (point count - 1). The mirrored side has the same lengths.
 export function drawn_stroke_points(stroke: Stroke, tablet_document: TabletDocument): Float64Array {
-  let centers: V3[];
-  if (stroke.on_surface === true) {
-    centers = on_surface_stroke_samples(stroke, tablet_document);
-  } else {
+  let centers = line_samples_if_not_cubic(stroke, tablet_document);
+  if (centers === null) {
     const points = stroke_control_points(stroke, tablet_document);
     centers = Array.from({ length: DRAWN_STROKE_POINT_SAMPLES + 1 }, (_, i) =>
       bezier_point(points, i / DRAWN_STROKE_POINT_SAMPLES),
@@ -427,7 +426,8 @@ type LengthFractionsCacheEntry = { key: LengthFractionsKey; fractions: Float64Ar
 const length_fractions_cache = new WeakMap<TabletDocument, Map<Stroke["id"], LengthFractionsCacheEntry>>();
 
 function length_fractions_key(stroke: Stroke, tablet_document: TabletDocument): LengthFractionsKey {
-  if (stroke.on_surface === true) return { on_surface_samples: on_surface_stroke_samples(stroke, tablet_document), control_numbers: [] };
+  const line_samples = line_samples_if_not_cubic(stroke, tablet_document);
+  if (line_samples !== null) return { on_surface_samples: line_samples, control_numbers: [] };
   const { p0, p1, p2, p3 } = stroke_control_points(stroke, tablet_document);
   return { on_surface_samples: null, control_numbers: [p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z] };
 }
@@ -470,8 +470,8 @@ export function append_stroke_part_ribbon(
 ): void {
   const taper_window: TaperWindow = { start: length_fraction_at(length_fractions, t_start), end: length_fraction_at(length_fractions, t_end) };
   const has_outline_pull = outline_pull_borders !== null && outline_pull_borders.length > 0;
-  if (stroke.on_surface === true) {
-    const all_centers = on_surface_stroke_samples(stroke, tablet_document);
+  const all_centers = line_samples_if_not_cubic(stroke, tablet_document);
+  if (all_centers !== null) {
     let centers = samples_between(all_centers, t_start, t_end);
     if (is_mirrored_side) centers = centers.map(mirrored_across_midline);
     let outline_pull = NO_OUTLINE_PULL;
@@ -574,7 +574,7 @@ export function append_sampled_ribbon(
 }
 
 // ribbon_samples.centers / .tangents from sample points on the curve: tangents by finite
-// differences between them.
+// differences between them, unless the samples have their own.
 function fill_sampled_ribbon_samples(centers: V3[]): void {
   ensure_ribbon_sample_room(centers.length);
   const sample_centers = ribbon_samples.centers;
@@ -591,6 +591,13 @@ function fill_sampled_ribbon_samples(centers: V3[]): void {
     sample_tangents[3 * i + 1] = ahead.y - behind.y;
     sample_tangents[3 * i + 2] = ahead.z - behind.z;
   }
+  const own_tangents = turned_line_tangents(centers);
+  if (own_tangents === null) return;
+  own_tangents.forEach((tangent, i) => {
+    sample_tangents[3 * i] = tangent.x;
+    sample_tangents[3 * i + 1] = tangent.y;
+    sample_tangents[3 * i + 2] = tangent.z;
+  });
 }
 
 function linear_from_srgb(value: number): number {
@@ -915,11 +922,12 @@ export { ribbon_camera_basis };
 
 // A stroke side's line, as the card ribbon is built from it: a planar stroke's control
 // points on that side (mirrored on the mirrored side), or an on-surface stroke's projected
-// samples (on_surface_stroke_samples, the same array while they do not change), not mirrored.
+// samples (line_samples_if_not_cubic, the same array while they do not change), not mirrored.
 export type CardRibbonShape = { kind: "cubic"; points: StrokeControlPoints } | { kind: "sampled"; samples: V3[] };
 
 export function card_ribbon_shape(stroke: Stroke, tablet_document: TabletDocument, is_mirrored_side: boolean): CardRibbonShape {
-  if (stroke.on_surface === true) return { kind: "sampled", samples: on_surface_stroke_samples(stroke, tablet_document) };
+  const line_samples = line_samples_if_not_cubic(stroke, tablet_document);
+  if (line_samples !== null) return { kind: "sampled", samples: line_samples };
   // As append_stroke_ribbon: the mirrored side's own points, then mirrored.
   let points = stroke_control_points_of_side(stroke, tablet_document, is_mirrored_side);
   if (is_mirrored_side) {

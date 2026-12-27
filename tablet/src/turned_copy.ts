@@ -1,0 +1,248 @@
+// The turned copy: a posed copy (posed_copy.ts) whose surfaces and lines are not made again from the
+// turned points of the drawing. They are finished once, at rest, and a pose turns their points, each by
+// the weights of its place at rest. No pin is put back: a pinned point turns like the line it is on.
+// Off unless the page is told otherwise (sketchpad.ts debug_set_poses_turn_finished_surfaces).
+// TODO: the blink, the moved shape and the eyes are not turned from their shape at rest yet.
+import {
+  EYEBALL_BONE_ID, Layer, MIRRORED_EYEBALL_BONE_ID, Patch, PatchId, SKULL_BONE_ID, Stroke, StrokeId, TabletDocument, VertexId,
+  bezier_point, bezier_tangent, mirrored_across_midline, patch_layer, stroke_by_id, stroke_control_points, vertex_by_id,
+} from "./document";
+import { V3, v3_add, v3_cross, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
+import {
+  PatchFill, Side, SurfaceGrid, cached_patch_geometry, document_patch_geometry_cache, set_shared_strokes, set_turned_line_samples, set_turned_line_tangents, take_turned_patch_grids,
+} from "./patch";
+import {
+  ArmJoints, ArmTurnWeights, BodyPose, HeadTurnWeights, TURNED_HEAD_BONE_ID, arm_joints_of_document, arm_turn_weights, smooth_neck_head_turn_weights,
+  third_of_the_way, turned_at_arm_joints, turned_head_bone, turned_with_head,
+} from "./posed_copy";
+
+// How much a point takes of the joints of its part, from 0 to 1.
+type PointWeights = { part: "head"; weights: HeadTurnWeights } | { part: "arm"; weights: ArmTurnWeights };
+// Which way a line or a surface goes in a pose: it stays, it moves as one stiff piece, or it bends.
+type Motion = { kind: "stays" } | { kind: "moves"; weights: PointWeights } | { kind: "bends"; weights: PointWeights[] };
+// `ahead`: for a line that bends, a point a little way along the line from each sample.
+type LineAtRest = { samples: V3[]; motion: Motion; ahead: { point: V3; weights: PointWeights }[] };
+// At a border point of a surface that bends: two directions square to its normal, as points a little way along them.
+type BorderNormalAtRest = { point_a: V3; weights_a: PointWeights; point_b: V3; weights_b: PointWeights };
+type SurfaceAtRest = { patch: Patch; fill: PatchFill; grid: SurfaceGrid; motion: Motion; bending_normals: (BorderNormalAtRest | null)[] };
+type FinishedAtRest = { joints: ArmJoints; lines: Map<StrokeId, LineAtRest>; surfaces: Map<PatchId, SurfaceAtRest>; layer_by_vertex: Map<VertexId, Layer> };
+
+const LINE_PIECES = 24; // as a ribbon has (ribbon.ts RIBBON_SAMPLES)
+const NORMAL_STEP = 1e-5; // meters, also along a line
+
+function weights_at(layer: Layer, point: V3, joints: ArmJoints): PointWeights {
+  if (layer === "arm") return { part: "arm", weights: arm_turn_weights(mirrored_across_midline(point), joints) };
+  return { part: "head", weights: smooth_neck_head_turn_weights(layer, point) };
+}
+
+function weights_equal(a: PointWeights, b: PointWeights): boolean {
+  if (a.part === "head" && b.part === "head") return a.weights.skull_joint === b.weights.skull_joint && a.weights.base_joint === b.weights.base_joint;
+  if (a.part === "arm" && b.part === "arm") {
+    return a.weights.elbow === b.weights.elbow && a.weights.forearm_twist === b.weights.forearm_twist && a.weights.wrist === b.weights.wrist;
+  }
+  return false;
+}
+
+function weights_are_zero(weights: PointWeights): boolean {
+  return Object.values(weights.weights).every((weight) => weight === 0);
+}
+
+function motion_of(weights: PointWeights[]): Motion {
+  if (!weights.every((candidate) => weights_equal(candidate, weights[0]))) return { kind: "bends", weights };
+  if (weights_are_zero(weights[0])) return { kind: "stays" };
+  return { kind: "moves", weights: weights[0] };
+}
+
+function border_normal_at_rest(point: V3, grid_normal: V3, layer: Layer, joints: ArmJoints): BorderNormalAtRest {
+  const normal = v3_normalize(grid_normal); // a grid's is not of length 1
+  const least_along_normal = Math.abs(normal.x) < 0.6 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 };
+  const direction_a = v3_normalize(v3_cross(normal, least_along_normal));
+  const direction_b = v3_cross(normal, direction_a);
+  const point_a = v3_add(point, v3_scale(direction_a, NORMAL_STEP));
+  const point_b = v3_add(point, v3_scale(direction_b, NORMAL_STEP));
+  return { point_a, weights_a: weights_at(layer, point_a, joints), point_b, weights_b: weights_at(layer, point_b, joints) };
+}
+
+const finished_at_rest_by_document = new WeakMap<TabletDocument, FinishedAtRest>();
+
+function finished_at_rest(rest: TabletDocument): FinishedAtRest {
+  const kept = finished_at_rest_by_document.get(rest);
+  if (kept !== undefined) return kept;
+  const joints = arm_joints_of_document(rest);
+  const lines = new Map<StrokeId, LineAtRest>();
+  // The eyeballs and the ball are moved by their bone.
+  const is_on_skull_bone = (stroke: Stroke): boolean => (
+    vertex_by_id(rest, stroke.p0_vertex).bone_id === SKULL_BONE_ID && vertex_by_id(rest, stroke.p3_vertex).bone_id === SKULL_BONE_ID
+  );
+  const layer_by_vertex = new Map<VertexId, Layer>();
+  for (const stroke of rest.strokes) {
+    for (const id of [stroke.p0_vertex, stroke.p3_vertex]) {
+      const known_layer = layer_by_vertex.get(id);
+      if (known_layer === undefined || known_layer === "hair") layer_by_vertex.set(id, stroke.layer);
+    }
+    if (!is_on_skull_bone(stroke)) continue;
+    const points = stroke_control_points(stroke, rest);
+    const samples = Array.from({ length: LINE_PIECES + 1 }, (_, i) => bezier_point(points, i / LINE_PIECES));
+    const motion = motion_of(samples.map((point) => weights_at(stroke.layer, point, joints)));
+    let ahead: LineAtRest["ahead"] = [];
+    if (motion.kind === "bends") {
+      ahead = samples.map((sample, i) => {
+        const direction = v3_normalize(bezier_tangent(points, i / LINE_PIECES));
+        const point = v3_add(sample, v3_scale(direction, NORMAL_STEP));
+        return { point, weights: weights_at(stroke.layer, point, joints) };
+      });
+    }
+    lines.set(stroke.id, { samples, motion, ahead });
+  }
+  const surfaces = new Map<PatchId, SurfaceAtRest>();
+  const geometry_cache = document_patch_geometry_cache(rest);
+  for (const patch of rest.patches) {
+    if (!patch.strokes.every((id) => lines.has(id))) continue;
+    const geometry = cached_patch_geometry(geometry_cache, patch, rest);
+    if (geometry === null) continue;
+    const layer = patch_layer(patch, rest);
+    const { grid, fill } = geometry;
+    const motion = motion_of(grid.positions.flat().map((point) => weights_at(layer, point, joints)));
+    // A surface with lines of two layers has to stay, whichever layer's weights are asked.
+    for (const id of patch.strokes) {
+      const line_layer = stroke_by_id(rest, id).layer;
+      if (line_layer !== layer && (motion.kind !== "stays" || lines.get(id)!.motion.kind !== "stays")) throw new Error(`surface ${patch.id} has lines of ${layer} and ${line_layer}, and a pose moves it`);
+    }
+    let bending_normals: (BorderNormalAtRest | null)[] = [];
+    if (motion.kind === "bends" && grid.border_normals !== undefined) {
+      const points = grid.positions.flat();
+      bending_normals = grid.border_normals.flat().map((normal, i) => (normal === null ? null : border_normal_at_rest(points[i], normal, layer, joints)));
+    }
+    surfaces.set(patch.id, { patch, fill, grid, motion, bending_normals });
+  }
+  const finished = { joints, lines, surfaces, layer_by_vertex };
+  finished_at_rest_by_document.set(rest, finished);
+  return finished;
+}
+
+type StiffTurn = { origin: V3; x_axis: V3; y_axis: V3; z_axis: V3 };
+
+function turned_by(turn: StiffTurn, point: V3): V3 {
+  const { origin, x_axis, y_axis, z_axis } = turn;
+  return {
+    x: origin.x + x_axis.x * point.x + y_axis.x * point.y + z_axis.x * point.z,
+    y: origin.y + x_axis.y * point.x + y_axis.y * point.y + z_axis.y * point.z,
+    z: origin.z + x_axis.z * point.x + y_axis.z * point.y + z_axis.z * point.z,
+  };
+}
+
+function grid_of_points(grid: SurfaceGrid, turned: (point: V3, index: number) => V3, turned_normal: (normal: V3, point_index: number, turned_point: V3) => V3): SurfaceGrid {
+  const row_length = grid.rows + 1;
+  const positions = grid.positions.map((column, i) => column.map((point, j) => turned(point, i * row_length + j)));
+  if (grid.border_normals === undefined) return { columns: grid.columns, rows: grid.rows, positions };
+  const border_normals = grid.border_normals.map((column, i) => column.map((normal, j) => (normal === null ? null : turned_normal(normal, i * row_length + j, positions[i][j]))));
+  return { columns: grid.columns, rows: grid.rows, positions, border_normals };
+}
+
+// `rest`: made ready by prepare_both_halves_at_rest, only read. `turned_point_count`: the points of
+// lines and surfaces that were turned, for the checks.
+export type TurnedCopy = { copy: TabletDocument; turned_point_count: number };
+
+export function turned_copy_of(rest: TabletDocument, body_pose: BodyPose): TurnedCopy {
+  const { joints, lines, surfaces, layer_by_vertex } = finished_at_rest(rest);
+  let turned_point_count = 0;
+  const turned = (point: V3, weights: PointWeights): V3 => {
+    if (weights.part === "head") return turned_with_head(point, body_pose.head, weights.weights);
+    return turned_at_arm_joints(mirrored_across_midline(point), body_pose.right_arm, joints, weights.weights);
+  };
+  // Nearly all stiff pieces have the same few weights: the whole head, the whole hand.
+  const stiff_turns = new Map<string, StiffTurn>();
+  const stiff_turn_of = (weights: PointWeights): StiffTurn => {
+    const key = weights.part + Object.values(weights.weights).join();
+    const known_turn = stiff_turns.get(key);
+    if (known_turn !== undefined) return known_turn;
+    const origin = turned({ x: 0, y: 0, z: 0 }, weights);
+    const turn = {
+      origin,
+      x_axis: v3_sub(turned({ x: 1, y: 0, z: 0 }, weights), origin),
+      y_axis: v3_sub(turned({ x: 0, y: 1, z: 0 }, weights), origin),
+      z_axis: v3_sub(turned({ x: 0, y: 0, z: 1 }, weights), origin),
+    };
+    stiff_turns.set(key, turn);
+    return turn;
+  };
+
+  const copy: TabletDocument = { ...rest, vertices: rest.vertices.map((vertex) => ({ ...vertex })), bones: structuredClone(rest.bones) };
+  for (const vertex of copy.vertices) {
+    if (vertex.bone_id !== SKULL_BONE_ID) continue;
+    const weights = weights_at(layer_by_vertex.get(vertex.id) ?? "skin", vertex.position, joints);
+    if (!weights_are_zero(weights)) vertex.position = turned(vertex.position, weights);
+  }
+  copy.bones.push(turned_head_bone(body_pose.head));
+  for (const bone of copy.bones) {
+    if (bone.id === EYEBALL_BONE_ID || bone.id === MIRRORED_EYEBALL_BONE_ID) bone.parent_id = TURNED_HEAD_BONE_ID;
+  }
+
+  const shared_strokes = new Set<Stroke>();
+  const copy_stroke_by_id = new Map<StrokeId, Stroke>();
+  const samples_by_stroke = new Map<StrokeId, V3[]>();
+  copy.strokes = rest.strokes.map((stroke) => {
+    const line = lines.get(stroke.id);
+    const follows_pose_values = stroke.on_surface === true || stroke.moved_shape_handle_offsets !== undefined || stroke.closes_onto_stroke !== undefined;
+    if (line !== undefined && line.motion.kind === "stays" && !follows_pose_values) {
+      shared_strokes.add(stroke);
+      copy_stroke_by_id.set(stroke.id, stroke);
+      return stroke;
+    }
+    const copied: Stroke = { ...stroke };
+    copy_stroke_by_id.set(stroke.id, copied);
+    if (line === undefined || line.motion.kind === "stays") return copied;
+    // A stiff line stays an exact cubic. One that bends has these handles only for whoever asks for some.
+    const { motion } = line;
+    const points = stroke_control_points(stroke, rest);
+    const weights_of_handle = (point: V3): PointWeights => (motion.kind === "moves" ? motion.weights : weights_at(stroke.layer, point, joints));
+    const p0 = vertex_by_id(copy, stroke.p0_vertex).position;
+    const p3 = vertex_by_id(copy, stroke.p3_vertex).position;
+    copied.d0 = v3_sub(turned(points.p1, weights_of_handle(points.p1)), third_of_the_way(p0, p3));
+    copied.d3 = v3_sub(turned(points.p2, weights_of_handle(points.p2)), third_of_the_way(p3, p0));
+    delete copied.has_one_handle;
+    if (motion.kind === "bends" && stroke.on_surface !== true) {
+      const samples = line.samples.map((point, i) => turned(point, motion.weights[i]));
+      set_turned_line_tangents(samples, line.ahead.map(({ point, weights }, i) => v3_sub(turned(point, weights), samples[i])));
+      samples_by_stroke.set(stroke.id, samples);
+      turned_point_count += line.samples.length;
+    }
+    return copied;
+  });
+
+  const side_of_copy = (side: Side): Side => side.map((piece) => ({ ...piece, stroke: copy_stroke_by_id.get(piece.stroke.id)! }));
+  const fill_of_copy = (fill: PatchFill): PatchFill => {
+    if (fill.kind === "loft") return { kind: "loft", side_a: side_of_copy(fill.side_a), side_b: side_of_copy(fill.side_b) };
+    return { kind: "coons", sides: fill.sides.map(side_of_copy) };
+  };
+  const turned_grids = new Map<Patch, { fill: PatchFill; grid: SurfaceGrid }>();
+  for (const { patch, fill, grid, motion, bending_normals } of surfaces.values()) {
+    if (motion.kind === "stays") {
+      // It still needs the copy's lines: the outlines find the surfaces along a line by the line itself.
+      // Its points are the same, but what is kept per grid is of those lines, so the grid is a new one.
+      const has_line_of_copy = patch.strokes.some((id) => !shared_strokes.has(copy_stroke_by_id.get(id)!));
+      if (has_line_of_copy) turned_grids.set(patch, { fill: fill_of_copy(fill), grid: { ...grid } });
+      continue;
+    }
+    let turned_grid: SurfaceGrid;
+    if (motion.kind === "moves") {
+      const turn = stiff_turn_of(motion.weights);
+      turned_grid = grid_of_points(grid, (point) => turned_by(turn, point), (normal) => v3_sub(turned_by(turn, normal), turn.origin));
+    } else {
+      turned_grid = grid_of_points(grid, (point, index) => turned(point, motion.weights[index]), (normal_at_rest, index, turned_point) => {
+        const { point_a, weights_a, point_b, weights_b } = bending_normals[index]!;
+        const along_a = v3_sub(turned(point_a, weights_a), turned_point);
+        const along_b = v3_sub(turned(point_b, weights_b), turned_point);
+        const normal = v3_cross(along_a, along_b);
+        // As long as at rest: the shading takes a very short one for none.
+        return v3_scale(normal, v3_length(normal_at_rest) / v3_length(normal));
+      });
+    }
+    turned_point_count += (grid.columns + 1) * (grid.rows + 1);
+    turned_grids.set(patch, { fill: fill_of_copy(fill), grid: turned_grid });
+  }
+  take_turned_patch_grids(copy, rest, turned_grids);
+  set_shared_strokes(copy, rest, shared_strokes);
+  set_turned_line_samples(copy, samples_by_stroke);
+  return { copy, turned_point_count };
+}

@@ -1078,6 +1078,55 @@ export function take_built_patch_geometries(copy: TabletDocument, source_of_patc
 }
 const NOT_CHECKED_IN_ANY_PASS = -1;
 
+// The turned copy (turned_copy.ts) starts with the finished surfaces of `rest`, and with `turned_grids` in the
+// place of those that a pose moves. Its points are moved already, so nothing is compared, except what a
+// blink, the moved shape or a bone turn may change later.
+export function take_turned_patch_grids(copy: TabletDocument, rest: TabletDocument, turned_grids: ReadonlyMap<Patch, { fill: PatchFill; grid: SurfaceGrid }>): void {
+  const copy_cache = document_patch_geometry_cache(copy);
+  begin_patch_geometry_check_pass(copy_cache, copy);
+  const followers = pose_followers(rest).patches;
+  const NOT_COMPARED: PatchGeometryInputs = { strokes: [], numbers: [] };
+  for (const patch of copy.patches) {
+    const entry_at_rest = document_patch_geometry_cache(rest).entry_by_patch.get(patch);
+    if (entry_at_rest === undefined) throw new Error(`patch ${patch.id} is not built at rest`);
+    const turned = turned_grids.get(patch);
+    let geometry = entry_at_rest.geometry;
+    if (turned !== undefined) geometry = { fill: turned.fill, grid: turned.grid, loft_rails: null, mirrored_grid: null };
+    const inputs = followers.has(patch) ? patch_geometry_inputs(patch, copy) : NOT_COMPARED;
+    copy_cache.entry_by_patch.set(patch, { inputs, geometry, checked_in_pass: copy_cache.pass });
+  }
+}
+
+// The lines of a turned copy that bend, as points at evenly spaced t. A document in here is a turned copy.
+const turned_line_samples_by_document = new WeakMap<TabletDocument, ReadonlyMap<StrokeId, V3[]>>();
+
+export function set_turned_line_samples(copy: TabletDocument, samples_by_stroke: ReadonlyMap<StrokeId, V3[]>): void {
+  turned_line_samples_by_document.set(copy, samples_by_stroke);
+}
+
+// The curve's direction at each of a bending line's samples, by the samples' array.
+const turned_line_tangents_by_samples = new WeakMap<V3[], V3[]>();
+
+export function set_turned_line_tangents(samples: V3[], tangents: V3[]): void {
+  turned_line_tangents_by_samples.set(samples, tangents);
+}
+
+// Null: none are known, as for an on-surface line.
+export function turned_line_tangents(samples: V3[]): V3[] | null {
+  return turned_line_tangents_by_samples.get(samples) ?? null;
+}
+
+export function is_turned_copy(tablet_document: TabletDocument): boolean {
+  return turned_line_samples_by_document.has(tablet_document);
+}
+
+// The points a line is drawn through when it is not drawn as its cubic: an on-surface line, or one that
+// bends in a turned copy. Null: it is its cubic. The same array while the line does not change.
+export function line_samples_if_not_cubic(stroke: Stroke, tablet_document: TabletDocument): V3[] | null {
+  if (stroke.on_surface === true) return on_surface_stroke_samples(stroke, tablet_document);
+  return turned_line_samples_by_document.get(tablet_document)?.get(stroke.id) ?? null;
+}
+
 // set_shared_strokes for a copy with the lines of several copies. The lines that follow the blink, the
 // moved shape or a bone turn get no version: their own copy may have been drawn with other values of
 // those under it.

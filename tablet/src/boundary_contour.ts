@@ -32,7 +32,7 @@ import { OrbitCamera, camera_eye } from "./camera";
 import { SurfacePartials, corner_index } from "./contour";
 import { Stroke, StrokeId, StrokeWidths, TabletDocument, stroke_control_points_of_side } from "./document";
 import { V3 } from "./math";
-import { PatchFill, Side, SurfaceGrid, on_surface_stroke_samples } from "./patch";
+import { PatchFill, Side, SurfaceGrid, line_samples_if_not_cubic } from "./patch";
 import { CARD_CUT_BORDER_NORMAL_LENGTH } from "./render";
 import { OutlinePullBorder, append_stroke_part_ribbon, append_stroke_ribbon, border_normal_and_inward_at, stroke_length_fractions } from "./ribbon";
 import { Rgb, VertexSink, push_vertex_floats } from "./vertex_sink";
@@ -352,14 +352,16 @@ export function kept_border_pieces_new(): KeptBorderPieces {
 }
 
 function side_drawn_line_key(stroke: Stroke, tablet_document: TabletDocument, is_mirrored_side: boolean): SideDrawnLineKey {
-  if (stroke.on_surface === true) return { on_surface_samples: on_surface_stroke_samples(stroke, tablet_document), control_numbers: [] };
+  const line_samples = line_samples_if_not_cubic(stroke, tablet_document);
+  if (line_samples !== null) return { on_surface_samples: line_samples, control_numbers: [] };
   const { p0, p1, p2, p3 } = stroke_control_points_of_side(stroke, tablet_document, is_mirrored_side);
   return { on_surface_samples: null, control_numbers: [p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z] };
 }
 
 // Whether the side's drawn line is still `key`, without making a new key (no arrays every frame).
 function side_drawn_line_matches(key: SideDrawnLineKey, stroke: Stroke, tablet_document: TabletDocument, is_mirrored_side: boolean): boolean {
-  if (stroke.on_surface === true) return key.on_surface_samples === on_surface_stroke_samples(stroke, tablet_document);
+  const line_samples = line_samples_if_not_cubic(stroke, tablet_document);
+  if (line_samples !== null) return key.on_surface_samples === line_samples;
   if (key.on_surface_samples !== null) return false;
   const { p0, p1, p2, p3 } = stroke_control_points_of_side(stroke, tablet_document, is_mirrored_side);
   const n = key.control_numbers;
