@@ -1545,6 +1545,8 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     frame_requested = true;
     requestAnimationFrame(() => {
       frame_requested = false;
+      // During a switch the drawing is empty until the new one is fetched, and has no arm or head to pose.
+      if (document_is_loading && shown_body_pose !== null) return;
       render_now();
     });
   }
@@ -7499,6 +7501,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     try {
       await switch_document(persistence, tablet_document, camera, name);
       forget_posed_copies(); // no history entry of either drawing need say that it changed
+      set_pose_to_rest(); // the next frame may come before the new drawing's loops set a pose
       // The switched-to document is where undo stops.
       clear_history(history);
     } finally {
