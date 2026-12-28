@@ -29,6 +29,11 @@ const LOFT_SAMPLES_ALONG_RAILS = 12;
 const LOFT_ROWS_ACROSS = 4;
 const COONS_GRID = 8; // grid cells per side
 
+// Level of detail: a small patch is drawn on a coarse grid. Only drawn: what is fitted, stored or
+// projected reads the full grid (PatchGeometry `grid`, patch_surface_grid).
+const SMALL_PATCH_LONGEST_SIDE = 0.02; // meters: a patch whose longest side is shorter is small
+const COARSE_GRID = 4; // grid cells per side of a small patch; COONS_GRID is a multiple of it
+
 // A vertex where the loop may switch from one stroke to another: one of the
 // stroke's endpoints (t = 0 / 1) or a vertex pinned to it
 // (plan-patch-subcurve-boundary.md Q1).
@@ -326,12 +331,6 @@ function append_loft_mesh_from_rails(rails: LoftRails, camera: OrbitCamera, colo
 // their seam.
 export type SurfaceGrid = { columns: number; rows: number; positions: V3[][]; border_normals?: (V3 | null)[][] };
 
-// A Coons patch's level of detail: the grid cells along each of its sides. The one place that
-// decides it; everything else reads `columns` and `rows` of the patch's own grid.
-function coons_patch_cells_per_side(): number {
-  return COONS_GRID;
-}
-
 // Cubically blended Coons surface over four sides in loop order (plan-shading-seams: the
 // cubic blend). Sample-based: each side is presampled on the grid resolution and blended
 // directly, so the patch hugs the drawn boundaries exactly at the borders. Sides share
@@ -340,7 +339,7 @@ function coons_patch_cells_per_side(): number {
 // which the blend degenerates into a triangle fan there (zero-area cells,
 // normal falls back to flat shading).
 function coons_surface_grid(sides: Side[], tablet_document: TabletDocument): SurfaceGrid {
-  const cells = coons_patch_cells_per_side();
+  const cells = COONS_GRID;
   // Loop traversal order: bottom (s 0→1), right (t 0→1), top and left run
   // backwards along the loop, so index from the far end when reading them.
   const samples = (side: Side) => sample_side(side, tablet_document, cells);
@@ -1090,6 +1089,7 @@ const NOT_CHECKED_IN_ANY_PASS = -1;
 export function take_turned_patch_grids(copy: TabletDocument, rest: TabletDocument, turned_grids: ReadonlyMap<Patch, { fill: PatchFill; grid: SurfaceGrid }>): void {
   const copy_cache = document_patch_geometry_cache(copy);
   begin_patch_geometry_check_pass(copy_cache, copy);
+  set_stored_document_of_copy(copy, rest);
   const followers = pose_followers(rest).patches;
   const NOT_COMPARED: PatchGeometryInputs = { strokes: [], numbers: [] };
   for (const patch of copy.patches) {
@@ -1097,7 +1097,7 @@ export function take_turned_patch_grids(copy: TabletDocument, rest: TabletDocume
     if (entry_at_rest === undefined) throw new Error(`patch ${patch.id} is not built at rest`);
     const turned = turned_grids.get(patch);
     let geometry = entry_at_rest.geometry;
-    if (turned !== undefined) geometry = { fill: turned.fill, grid: turned.grid, loft_rails: null, mirrored_grid: null };
+    if (turned !== undefined) geometry = { fill: turned.fill, grid: turned.grid, drawn_grid: turned.grid, loft_rails: null, mirrored_grid: null };
     const inputs = followers.has(patch) ? patch_geometry_inputs(patch, copy) : NOT_COMPARED;
     copy_cache.entry_by_patch.set(patch, { inputs, geometry, checked_in_pass: copy_cache.pass });
   }
@@ -1367,7 +1367,9 @@ export function append_mirrored_patch_mesh(patch: Patch, tablet_document: Tablet
 // append_patch_mesh and append_mirrored_patch_mesh, so the meshes come out the same.
 // `fill` is the resolved fill the grid was sampled from (project_onto_surface evaluates
 // it between the grid nodes).
-export type PatchGeometry = { fill: PatchFill; grid: SurfaceGrid; loft_rails: LoftRails | null; mirrored_grid: SurfaceGrid | null };
+// `drawn_grid`: what is drawn and picked, the coarse grid for a small patch, else `grid` itself;
+// `mirrored_grid` is its mirror image.
+export type PatchGeometry = { fill: PatchFill; grid: SurfaceGrid; drawn_grid: SurfaceGrid; loft_rails: LoftRails | null; mirrored_grid: SurfaceGrid | null };
 
 // Everything resolve_patch_fill and the grid builders read from the document for one
 // patch: the stroke objects it lists (an undo or a reload makes new ones), and as numbers
@@ -1486,13 +1488,54 @@ function patch_geometry(patch: Patch, tablet_document: TabletDocument): PatchGeo
   if (fill === null) return null;
   if (fill.kind === "loft") {
     const loft_rails = sample_loft_rails(fill.side_a, fill.side_b, tablet_document);
-    return { fill, grid: loft_surface_grid_from_rails(loft_rails), loft_rails, mirrored_grid: null };
+    const loft_grid = loft_surface_grid_from_rails(loft_rails);
+    return { fill, grid: loft_grid, drawn_grid: loft_grid, loft_rails, mirrored_grid: null };
   }
-  return { fill, grid: coons_surface_grid(fill.sides, tablet_document), loft_rails: null, mirrored_grid: null };
+  const grid = coons_surface_grid(fill.sides, tablet_document);
+  let drawn_grid = grid;
+  if (small_patches_have_coarse_grid && patch_is_small(patch, tablet_document)) drawn_grid = coarse_grid_of(grid);
+  return { fill, grid, drawn_grid, loft_rails: null, mirrored_grid: null };
+}
+
+// For comparing the two looks (debug_set_coarse_grid); the caller forgets what was built before.
+let small_patches_have_coarse_grid = true;
+export function set_small_patches_have_coarse_grid(is_on: boolean): void {
+  small_patches_have_coarse_grid = is_on;
+}
+
+// The document as stored that a copy in another shape or pose was made from.
+const stored_document_of_copy = new WeakMap<TabletDocument, TabletDocument>();
+
+// The copy's patches are small when they are small in `source` as stored.
+export function set_stored_document_of_copy(copy: TabletDocument, source: TabletDocument): void {
+  stored_document_of_copy.set(copy, stored_document_of_copy.get(source) ?? source);
+}
+
+// Measured as stored, so that a blink, the moved shape or a pose never switches a patch's grid.
+function patch_is_small(patch: Patch, tablet_document: TabletDocument): boolean {
+  // NOTE: the pose is kept per document object (blink, moved shape, bone turns), so this new object has none.
+  const as_stored: TabletDocument = { ...(stored_document_of_copy.get(tablet_document) ?? tablet_document) };
+  const fill = resolve_patch_fill(patch, as_stored);
+  if (fill === null || fill.kind === "loft") return false;
+  return fill.sides.every((side) => {
+    const samples = sample_side(side, as_stored, COONS_GRID);
+    let length = 0;
+    for (let i = 1; i < samples.length; i++) length += v3_length(v3_sub(samples[i].position, samples[i - 1].position));
+    return length < SMALL_PATCH_LONGEST_SIDE;
+  });
+}
+
+// Every so many points of a full Coons grid: the points a grid of COARSE_GRID cells samples.
+function coarse_grid_of(grid: SurfaceGrid): SurfaceGrid {
+  const step = COONS_GRID / COARSE_GRID;
+  const is_kept = (_: unknown, index: number): boolean => index % step === 0;
+  const positions = grid.positions.filter(is_kept).map((column) => column.filter(is_kept));
+  const border_normals = grid.border_normals?.filter(is_kept).map((column) => column.filter(is_kept));
+  return { columns: COARSE_GRID, rows: COARSE_GRID, positions, border_normals };
 }
 
 export function cached_mirrored_grid(geometry: PatchGeometry): SurfaceGrid {
-  if (geometry.mirrored_grid === null) geometry.mirrored_grid = mirrored_surface_grid(geometry.grid);
+  if (geometry.mirrored_grid === null) geometry.mirrored_grid = mirrored_surface_grid(geometry.drawn_grid);
   return geometry.mirrored_grid;
 }
 
@@ -1500,7 +1543,7 @@ export function cached_mirrored_grid(geometry: PatchGeometry): SurfaceGrid {
 export function append_patch_geometry_mesh(geometry: PatchGeometry, camera: OrbitCamera, color: Color, out: VertexSink): void {
   // The loft keeps its analytic-partial shading; Coons shades per triangle.
   if (geometry.loft_rails !== null) append_loft_mesh_from_rails(geometry.loft_rails, camera, color, out);
-  else append_grid_mesh(geometry.grid, camera, color, out);
+  else append_grid_mesh(geometry.drawn_grid, camera, color, out);
 }
 
 // append_patch_geometry_mesh in the shaded-surface layout (no camera: the shader lights it).
@@ -1508,11 +1551,11 @@ export function append_patch_geometry_mesh_with_normals(geometry: PatchGeometry,
   append_patch_geometry_mesh_with_normals_and_point_colors(geometry, () => color, out);
 }
 
-// append_patch_geometry_mesh_with_normals with a base color per point of geometry.grid
+// append_patch_geometry_mesh_with_normals with a base color per point of geometry.drawn_grid
 // (difference shading).
 export function append_patch_geometry_mesh_with_normals_and_point_colors(geometry: PatchGeometry, color_of_point: (i: number, j: number) => Color, out: VertexSink): void {
   if (geometry.loft_rails !== null) append_loft_mesh_from_rails_with_normals(geometry.loft_rails, color_of_point, out);
-  else append_grid_mesh_with_normals_and_point_colors(geometry.grid, color_of_point, out);
+  else append_grid_mesh_with_normals_and_point_colors(geometry.drawn_grid, color_of_point, out);
 }
 
 // Locks (plan-patch-subcurve-boundary.md Q3/Q7): a patch owns its boundary.

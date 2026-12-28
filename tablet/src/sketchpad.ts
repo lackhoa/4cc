@@ -33,7 +33,7 @@ import { BALL_BONE_ID } from "./ball";
 import { BallPose, BodyPose, RightArmPose, ball_center, ball_poses_equal, body_poses_equal, document_with_both_halves_stored, prepare_both_halves_at_rest, right_arm_is_at_rest, right_arm_poses_equal } from "./posed_copy";
 import { posed_right_arm_bones } from "./posed_arm_bones";
 import { parts_that_come_off_in_poses, rest_in_shape, turned_copy_of } from "./turned_copy";
-import { DocumentChange, PatchGeometry, SurfaceGrid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
+import { DocumentChange, PatchGeometry, SurfaceGrid, invalidate_patch_geometry_cache, set_small_patches_have_coarse_grid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
@@ -1208,7 +1208,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
 
   // The fill of a patch on `layers` under the pen, on the sides that are drawn, or null.
   function pick_drawn_patch(screen: V2, layers: ReadonlySet<Layer>): PatchPick | null {
-    const grid_of_patch = (patch: Patch): SurfaceGrid | null => cached_patch_geometry(patch_geometry_cache, patch, tablet_document)?.grid ?? null;
+    const grid_of_patch = (patch: Patch): SurfaceGrid | null => cached_patch_geometry(patch_geometry_cache, patch, tablet_document)?.drawn_grid ?? null;
     const mirrored_grid_of_patch = (patch: Patch): SurfaceGrid | null => {
       const geometry = cached_patch_geometry(patch_geometry_cache, patch, tablet_document);
       if (geometry === null) return null;
@@ -2278,7 +2278,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     for (let index = 0; index < frame_outline_pull_geometries.length; index++) {
       const geometry = frame_outline_pull_geometries[index];
       if (geometry === null) continue;
-      surfaces.push({ fill: geometry.fill, grid: geometry.grid, partials: cached_surface_partials(geometry.grid), is_mirrored_side: false });
+      surfaces.push({ fill: geometry.fill, grid: geometry.drawn_grid, partials: cached_surface_partials(geometry.drawn_grid), is_mirrored_side: false });
       if (!frame_outline_pull_mirroring[index]) continue;
       const mirrored_grid = cached_mirrored_grid(geometry);
       surfaces.push({ fill: geometry.fill, grid: mirrored_grid, partials: cached_surface_partials(mirrored_grid), is_mirrored_side: true });
@@ -2318,7 +2318,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       const is_mirrored = patch_mirrored_picture_is_drawn(patch);
       frame_contour_geometries[frame_contour_geometries.length - 1] = geometry;
       frame_contour_mirroring[frame_contour_mirroring.length - 1] = is_mirrored;
-      const grid = geometry.grid;
+      const grid = geometry.drawn_grid;
       const color = stroke_color_of_layer(layer);
       // Width and fade from the patch's boundary strokes (plan Q8), the same on both sides.
       const blend = timed("contours.widths", () => cached_contour_width_blend(contour_width_blends, geometry.fill, grid, drawn_document));
@@ -2416,7 +2416,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       const geometry = frame_contour_geometries[index];
       const is_mirrored = frame_contour_mirroring[index];
       if (geometry === null) continue;
-      surfaces.push({ fill: geometry.fill, grid: geometry.grid, partials: cached_surface_partials(geometry.grid), is_mirrored_side: false });
+      surfaces.push({ fill: geometry.fill, grid: geometry.drawn_grid, partials: cached_surface_partials(geometry.drawn_grid), is_mirrored_side: false });
       if (!is_mirrored) continue;
       const mirrored_grid = cached_mirrored_grid(geometry);
       surfaces.push({ fill: geometry.fill, grid: mirrored_grid, partials: cached_surface_partials(mirrored_grid), is_mirrored_side: true });
@@ -2614,13 +2614,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (is_drawn_on_stored_side) {
         if (fill_color !== undefined && stored_side_marked_color === null) {
           write_slice(patch, geometry, fill_color, /* is_flat */ true, /* is_drawn_on_mirrored_side */ false, is_skin, /* point_colors */ null, () => {
-            if (is_picture_view && patch.fill_color === undefined) append_one_level_shaded_grid_mesh(geometry.grid, fill_color, vertices);
-            else append_flat_grid_mesh_with_normals(geometry.grid, fill_color, vertices);
+            if (is_picture_view && patch.fill_color === undefined) append_one_level_shaded_grid_mesh(geometry.drawn_grid, fill_color, vertices);
+            else append_flat_grid_mesh_with_normals(geometry.drawn_grid, fill_color, vertices);
           });
         } else {
           const color = stored_side_marked_color ?? own_shaded_color;
           const has_stored_side_difference_shading = has_difference_shading && stored_side_marked_color === null;
-          const point_colors = difference_colors_of_side(geometry.grid, difference_shading_meshes.stored_side, has_stored_side_difference_shading);
+          const point_colors = difference_colors_of_side(geometry.drawn_grid, difference_shading_meshes.stored_side, has_stored_side_difference_shading);
           write_slice(patch, geometry, color, /* is_flat */ false, /* is_drawn_on_mirrored_side */ false, is_skin, point_colors, () => {
             if (point_colors === null) append_patch_geometry_mesh_with_normals(geometry, color, vertices);
             else append_patch_geometry_mesh_with_normals_and_point_colors(geometry, (i, j) => point_colors[i][j] ?? color, vertices);
@@ -2746,7 +2746,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (!layer_is_drawn(patch_layer(patch, drawn_document))) continue;
       const geometry = cached_patch_geometry(document_patch_geometry_cache(drawn_document), patch, drawn_document);
       if (geometry === null) continue;
-      grids.push(geometry.grid);
+      grids.push(geometry.drawn_grid);
       if (patch_mirrored_picture_is_drawn(patch)) grids.push(cached_mirrored_grid(geometry));
     }
     return grids;
@@ -7991,6 +7991,13 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     // Null: as the page decides (simple_view_is_due).
     debug_set_simple_view: (is_on: boolean | null) => {
       simple_view_asked_for = is_on;
+      request_render();
+    },
+    // Off: small patches are drawn on the full grid, as every other patch.
+    debug_set_coarse_grid: (is_on: boolean) => {
+      set_small_patches_have_coarse_grid(is_on);
+      invalidate_patch_geometry_cache(patch_geometry_cache);
+      forget_posed_copy();
       request_render();
     },
     debug_show_pose: (pose_values: AnimationPoseValues) => {

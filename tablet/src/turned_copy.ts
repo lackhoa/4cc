@@ -10,7 +10,7 @@ import {
 } from "./document";
 import { V3, v3_add, v3_cross, v3_length, v3_normalize, v3_scale, v3_sub } from "./math";
 import {
-  PatchFill, Side, SurfaceGrid, begin_patch_geometry_check_pass, cached_patch_geometry, document_patch_geometry_cache, on_surface_stroke_samples, set_on_surface_samples_trusted, set_shared_strokes,
+  PatchFill, Side, SurfaceGrid, begin_patch_geometry_check_pass, cached_patch_geometry, document_patch_geometry_cache, on_surface_stroke_samples, set_on_surface_samples_trusted, set_shared_strokes, set_stored_document_of_copy,
   set_turned_line_samples, set_turned_line_tangents, take_built_patch_geometries, take_turned_patch_grids, update_pinned_vertex_positions,
 } from "./patch";
 import {
@@ -204,7 +204,7 @@ function finish_at_rest(rest: TabletDocument, other_shapes: readonly TabletDocum
     if (!patch.strokes.every((id) => lines.has(id))) continue;
     const geometry = cached_patch_geometry(geometry_cache, patch, rest);
     if (geometry === null) continue;
-    const { grid, fill } = geometry;
+    const { drawn_grid: grid, fill } = geometry;
     const with_same_surface = finished_shapes.find(({ finished }) => finished.surfaces.get(patch.id)?.grid === grid);
     if (with_same_surface !== undefined) {
       surfaces.set(patch.id, with_same_surface.finished.surfaces.get(patch.id)!);
@@ -253,12 +253,14 @@ export function rest_in_shape(rest: TabletDocument, blink_weight: number, moved_
   if (with_same_moved_shape !== undefined) sources.push(with_same_moved_shape);
 
   const blinking: TabletDocument = { ...rest };
+  set_stored_document_of_copy(blinking, rest);
   set_blink_weight(blinking, blink_weight);
   set_moved_shape_mix(blinking, moved_shape_mix);
   take_built_patch_geometries(blinking, () => rest);
   update_pinned_vertex_positions(blinking);
 
   const shaped: TabletDocument = { ...rest, vertices: [...rest.vertices], strokes: [...rest.strokes] };
+  set_stored_document_of_copy(shaped, rest);
   rest.vertices.forEach((vertex, i) => {
     const point = vertex_world_position(blinking, vertex);
     if (points_equal(point, vertex_world_position(rest, vertex))) return;
