@@ -160,7 +160,7 @@ const ELBOW_BAND_HALF_LENGTH = 0.03;
 const WRIST_BAND_HALF_LENGTH = 0.02;
 // The elbow curve (with_elbow_curve) is full from this depth behind the joint on.
 const ELBOW_CURVE_FULL_DEPTH = 0.03;
-// The share of the curve's length, at each end, over which it is mixed in.
+// The share of the band's length, at each end, over which the curve is mixed in.
 const ELBOW_CURVE_END_SHARE = 0.3;
 // How strongly the corner between the two edges pulls the curve: more makes a sharper elbow.
 const ELBOW_CURVE_SHARPNESS = 1.3;
@@ -257,16 +257,22 @@ function with_elbow_curve(unbent: V3, turned: V3, bend: number, joints: ArmJoint
   const corner_distance = depth * Math.tan(Math.min(bend / 2, ELBOW_CURVE_MAX_HALF_BEND));
   const corner = v3_scale(v3_add(on_upper_arm_edge(corner_distance), on_forearm_edge(-corner_distance)), 0.5);
 
-  const t = (distance_along + ELBOW_BAND_HALF_LENGTH) / (2 * ELBOW_BAND_HALF_LENGTH);
+  // NOTE: with t even along the arm, the points near the curve's ends would slide along the arm toward the corner.
+  // Two neighbouring surfaces have their border points at different places of their shared line, so the slide opens
+  // a gap between them, seen as a light line. With this speed at the ends, no point slides there.
+  const corner_pull = 1 + ELBOW_CURVE_SHARPNESS * Math.sin(bend / 2);
+  const speed_at_ends = ELBOW_BAND_HALF_LENGTH / (corner_pull * (ELBOW_BAND_HALF_LENGTH + corner_distance));
+  const share_along_arm = (distance_along + ELBOW_BAND_HALF_LENGTH) / (2 * ELBOW_BAND_HALF_LENGTH);
+  const t = speed_at_ends * share_along_arm + (1 - speed_at_ends) * smoothstep(share_along_arm);
   const start_share = (1 - t) ** 2;
-  const corner_share = 2 * t * (1 - t) * (1 + ELBOW_CURVE_SHARPNESS * Math.sin(bend / 2));
+  const corner_share = 2 * t * (1 - t) * corner_pull;
   const end_share = t * t;
   const start_part = v3_scale(on_upper_arm_edge(-ELBOW_BAND_HALF_LENGTH), start_share);
   const corner_part = v3_scale(corner, corner_share);
   const end_part = v3_scale(on_forearm_edge(ELBOW_BAND_HALF_LENGTH), end_share);
   const on_curve = v3_scale(v3_add(v3_add(start_part, corner_part), end_part), 1 / (start_share + corner_share + end_share));
 
-  const mix = smoothstep(depth / ELBOW_CURVE_FULL_DEPTH) * smoothstep(Math.min(t, 1 - t) / ELBOW_CURVE_END_SHARE);
+  const mix = smoothstep(depth / ELBOW_CURVE_FULL_DEPTH) * smoothstep(Math.min(share_along_arm, 1 - share_along_arm) / ELBOW_CURVE_END_SHARE);
   return v3_add(v3_scale(turned, 1 - mix), v3_scale(on_curve, mix));
 }
 
