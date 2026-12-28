@@ -326,6 +326,12 @@ function append_loft_mesh_from_rails(rails: LoftRails, camera: OrbitCamera, colo
 // their seam.
 export type SurfaceGrid = { columns: number; rows: number; positions: V3[][]; border_normals?: (V3 | null)[][] };
 
+// A Coons patch's level of detail: the grid cells along each of its sides. The one place that
+// decides it; everything else reads `columns` and `rows` of the patch's own grid.
+function coons_patch_cells_per_side(): number {
+  return COONS_GRID;
+}
+
 // Cubically blended Coons surface over four sides in loop order (plan-shading-seams: the
 // cubic blend). Sample-based: each side is presampled on the grid resolution and blended
 // directly, so the patch hugs the drawn boundaries exactly at the borders. Sides share
@@ -334,15 +340,15 @@ export type SurfaceGrid = { columns: number; rows: number; positions: V3[][]; bo
 // which the blend degenerates into a triangle fan there (zero-area cells,
 // normal falls back to flat shading).
 function coons_surface_grid(sides: Side[], tablet_document: TabletDocument): SurfaceGrid {
+  const cells = coons_patch_cells_per_side();
   // Loop traversal order: bottom (s 0→1), right (t 0→1), top and left run
   // backwards along the loop, so index from the far end when reading them.
-  const samples = (side: Side) => sample_side(side, tablet_document, COONS_GRID);
+  const samples = (side: Side) => sample_side(side, tablet_document, cells);
   const bottom = samples(sides[0]);
   const right = samples(sides[1]);
   const top_backwards = samples(sides[2]);
   const left_backwards = sides.length === 4 ? samples(sides[3]) : null;
   const frame = coons_frame(sides, tablet_document);
-  const cells = COONS_GRID;
   const left_position = (j: number): V3 => (left_backwards === null ? frame.corner_00 : left_backwards[cells - j].position);
   // The crossing directions depend on u only (bottom and top) or on v only (left and right):
   // computed once per column and row, not at every grid point.
