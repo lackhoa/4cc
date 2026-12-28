@@ -3037,12 +3037,15 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       const move_handle_is_dragged = edit_state.moving_lines !== null;
       push_marker(move_handle.handle, anchor_half_pixels, move_handle_is_dragged ? HIGHLIGHT_COLOR : MOVE_HANDLE_COLOR, move_handle_is_hot);
     }
-    // Endpoints that are smooth knots show in the knot color so it is clear the
-    // neighbour handle will follow. Pinned vertices get no color of their own.
+    // Endpoints where the selected line itself is smooth show in the knot color so it is
+    // clear the neighbour handle will follow; a knot of two other lines there does not count.
+    // Pinned vertices get no color of their own.
     const anchor_color = (vertex: VertexId) => {
       // A selected vertex at an end: this marker sits over its disc, so it takes its color.
       if (vertex === selected_vertex || vertex === extra_vertex) return SELECTED_POINT_COLOR;
-      if (smooth_knots_at_vertex(drawn_document, vertex).length > 0) return KNOT_COLOR;
+      const selected_stroke_is_smooth_here = smooth_knots_at_vertex(drawn_document, vertex)
+        .some((knot) => knot.stroke_a === selected_stroke.id || knot.stroke_b === selected_stroke.id);
+      if (selected_stroke_is_smooth_here) return KNOT_COLOR;
       return ANCHOR_COLOR;
     };
     push_marker(points.p0, anchor_half_pixels, anchor_color(selected_stroke.p0_vertex), is_hot_vertex(selected_stroke.p0_vertex));
