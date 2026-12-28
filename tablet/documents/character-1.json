@@ -2,13 +2,13 @@
  "version": 7,
  "camera": {
   "pivot": {
-   "x": -0.12522482646920238,
-   "y": -0.19523663906137534,
-   "z": -0.1569877550014625
+   "x": 0.03290922414071713,
+   "y": -0.23082293027757927,
+   "z": 0.3100887205767392
   },
-  "yaw": -0.38999999999999957,
-  "pitch": 0.336,
-  "distance": 1.193410171777944
+  "yaw": 5.968999999999999,
+  "pitch": -0.12300000000000014,
+  "distance": 0.8837961372732894
  },
  "document": {
   "next_vertex_id": 1150,
@@ -2286,15 +2286,6 @@
      "z": 0.001343361804194523
     },
     "width": 0.001
-   },
-   {
-    "id": 354,
-    "bone_id": "skull",
-    "position": {
-     "x": 2.200833661156427e-8,
-     "y": -0.595330871234983,
-     "z": 0.05979031125405606
-    }
    },
    {
     "id": 355,
@@ -9686,11 +9677,6 @@
     "vertex": 342,
     "host_stroke": 375,
     "t": 0.650957465984195
-   },
-   {
-    "vertex": 354,
-    "host_stroke": 378,
-    "t": 0.9999988252786726
    },
    {
     "vertex": 360,
@@ -17914,7 +17900,7 @@
     "id": 552,
     "layer": "leg",
     "p0_vertex": 401,
-    "p3_vertex": 354,
+    "p3_vertex": 345,
     "d0": {
      "x": -0.0001986171410225917,
      "y": -0.0006988512752744089,
@@ -17930,7 +17916,7 @@
    {
     "id": 553,
     "layer": "leg",
-    "p0_vertex": 354,
+    "p0_vertex": 345,
     "p3_vertex": 328,
     "d0": {
      "x": -4.964973321773296e-10,
@@ -41681,6 +41667,50 @@
      "in_air_x": -0.14,
      "in_air_z": 0.235
     }
+   },
+   {
+    "name": "test",
+    "frames_per_second": 12,
+    "frame_count": 12,
+    "tracks": [
+     {
+      "pose_value": "head_yaw_turns",
+      "keys": [
+       {
+        "frame": 0,
+        "value": 0
+       }
+      ]
+     },
+     {
+      "pose_value": "arm_wrist_turns",
+      "keys": [
+       {
+        "frame": 0,
+        "value": 0.005556
+       }
+      ]
+     },
+     {
+      "pose_value": "arm_elbow_turns",
+      "keys": [
+       {
+        "frame": 0,
+        "value": 0
+       }
+      ]
+     },
+     {
+      "pose_value": "arm_forearm_twist_turns",
+      "keys": [
+       {
+        "frame": 0,
+        "value": 0.430556
+       }
+      ]
+     }
+    ],
+    "is_off": true
    }
   ],
   "is_mirrored_across_midline": true,
