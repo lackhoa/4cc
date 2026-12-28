@@ -5,7 +5,7 @@ import { LoopBall } from "./animation";
 import { add_ball_to_copy } from "./ball";
 import {
   Bone, EYEBALL_BONE_ID, Layer, MIRRORED_EYEBALL_BONE_ID, Patch, PatchId, SKULL_BONE_ID, Stroke, StrokeId, TabletDocument, Vertex, VertexId,
-  mirrored_across_midline, patch_has_mirrored_picture, stroke_has_mirrored_picture, vertex_by_id, vertex_position,
+  mirrored_across_midline, patch_has_mirrored_picture, stroke_by_id, stroke_has_mirrored_picture, vertex_by_id, vertex_position,
 } from "./document";
 import { V3, v3, v3_add, v3_cross, v3_dot, v3_normalize, v3_rotate_about_axis, v3_scale, v3_sub } from "./math";
 import {
@@ -158,6 +158,14 @@ export function turned_with_head(point: V3, head_pose: HeadPose, weights: HeadTu
 // Half the length along the arm over which the elbow's and the wrist's weights go from 0 to 1.
 const ELBOW_BAND_HALF_LENGTH = 0.03;
 const WRIST_BAND_HALF_LENGTH = 0.02;
+// The elbow curve (with_elbow_curve) is full from this depth behind the joint on.
+const ELBOW_CURVE_FULL_DEPTH = 0.03;
+// The share of the band's length, at each end, over which the curve is mixed in.
+const ELBOW_CURVE_END_SHARE = 0.3;
+// How strongly the corner between the two edges pulls the curve: more makes a sharper elbow.
+const ELBOW_CURVE_SHARPNESS = 1.3;
+// Half the bend counts as at most this for the corner, which would go far out in a sharp bend.
+const ELBOW_CURVE_MAX_HALF_BEND = 50 / 180 * Math.PI;
 // The twist weight is the square of the distance below the elbow, and 1 from this distance on. Real
 // forearms turn like that, little near the elbow and most near the wrist (plan-forearm-twist.md Q2).
 const FOREARM_TWIST_END_BELOW_ELBOW = 0.18;
@@ -229,6 +237,45 @@ export function rotated_about_axis(point: V3, center: V3, axis: V3, angle: numbe
   return v3_add(center, v3_rotate_about_axis(v3_sub(point, center), axis, angle));
 }
 
+// Turning about the joint alone lays the skin at the back of the elbow on an arc. The elbow curve gives it a
+// soft corner: a rational Bezier from the back edge of the upper arm to that of the bent forearm. Its control
+// point is where the two edges meet, so it never goes out past them.
+// `unbent`: the point on the stored side before the elbow bends; `turned`: the same point after.
+function with_elbow_curve(unbent: V3, turned: V3, bend: number, joints: ArmJoints): V3 {
+  if (bend <= 0) return turned;
+  const along_arm = joints.direction_through_elbow;
+  const across_arm = v3_normalize(v3_cross(joints.hinge_axis, along_arm));
+  const toward_back = v3_scale(across_arm, across_arm.z < 0 ? 1 : -1);
+  const from_elbow = v3_sub(unbent, joints.elbow);
+  const distance_along = v3_dot(from_elbow, along_arm);
+  const depth = v3_dot(from_elbow, toward_back);
+  if (depth <= 0 || Math.abs(distance_along) >= ELBOW_BAND_HALF_LENGTH) return turned;
+
+  // The edges: the line along the arm through the point, unbent and with the whole bend.
+  const on_upper_arm_edge = (distance: number): V3 => v3_add(unbent, v3_scale(along_arm, distance - distance_along));
+  const on_forearm_edge = (distance: number): V3 => rotated_about_axis(on_upper_arm_edge(distance), joints.elbow, joints.hinge_axis, bend);
+  const corner_distance = depth * Math.tan(Math.min(bend / 2, ELBOW_CURVE_MAX_HALF_BEND));
+  const corner = v3_scale(v3_add(on_upper_arm_edge(corner_distance), on_forearm_edge(-corner_distance)), 0.5);
+
+  // NOTE: with t even along the arm, the points near the curve's ends would slide along the arm toward the corner.
+  // Two neighbouring surfaces have their border points at different places of their shared line, so the slide opens
+  // a gap between them, seen as a light line. With this speed at the ends, no point slides there.
+  const corner_pull = 1 + ELBOW_CURVE_SHARPNESS * Math.sin(bend / 2);
+  const speed_at_ends = ELBOW_BAND_HALF_LENGTH / (corner_pull * (ELBOW_BAND_HALF_LENGTH + corner_distance));
+  const share_along_arm = (distance_along + ELBOW_BAND_HALF_LENGTH) / (2 * ELBOW_BAND_HALF_LENGTH);
+  const t = speed_at_ends * share_along_arm + (1 - speed_at_ends) * smoothstep(share_along_arm);
+  const start_share = (1 - t) ** 2;
+  const corner_share = 2 * t * (1 - t) * corner_pull;
+  const end_share = t * t;
+  const start_part = v3_scale(on_upper_arm_edge(-ELBOW_BAND_HALF_LENGTH), start_share);
+  const corner_part = v3_scale(corner, corner_share);
+  const end_part = v3_scale(on_forearm_edge(ELBOW_BAND_HALF_LENGTH), end_share);
+  const on_curve = v3_scale(v3_add(v3_add(start_part, corner_part), end_part), 1 / (start_share + corner_share + end_share));
+
+  const mix = smoothstep(depth / ELBOW_CURVE_FULL_DEPTH) * smoothstep(Math.min(share_along_arm, 1 - share_along_arm) / ELBOW_CURVE_END_SHARE);
+  return v3_add(v3_scale(turned, 1 - mix), v3_scale(on_curve, mix));
+}
+
 // From the hand upward, so that each joint is still at its place at rest when it turns. As at the
 // head, the weights multiply the angles: blended positions would make the twisted forearm thin.
 // Takes a point of the right arm mirrored to the stored side, and gives its place on the right.
@@ -238,7 +285,12 @@ export function turned_at_arm_joints(on_stored_side: V3, arm_pose: RightArmPose,
   const elbow_angle = arm_pose.elbow_turns * 2 * Math.PI * weights.elbow;
   const bent_at_wrist = rotated_about_axis(on_stored_side, joints.wrist, joints.hinge_axis, wrist_angle);
   const twisted = rotated_about_axis(bent_at_wrist, joints.elbow, joints.forearm_direction, twist_angle);
-  return mirrored_across_midline(rotated_about_axis(twisted, joints.elbow, joints.hinge_axis, elbow_angle));
+  const bent_at_elbow = rotated_about_axis(twisted, joints.elbow, joints.hinge_axis, elbow_angle);
+  // NOTE: with elbow weight 0 or 1 a point stays off the elbow curve wherever the twist takes it. A stiff piece
+  // (stiff_turn_of in turned_copy.ts) is turned as four points far from it are, and one of them can come to lie
+  // in the curve's reach: the whole hand would be torn.
+  if (weights.elbow === 0 || weights.elbow === 1) return mirrored_across_midline(bent_at_elbow);
+  return mirrored_across_midline(with_elbow_curve(twisted, bent_at_elbow, arm_pose.elbow_turns * 2 * Math.PI, joints));
 }
 
 export type BallPose = { is_held: boolean; height_above_floor: number };
@@ -305,12 +357,20 @@ function store_mirrored_half(copy: TabletDocument, stored: TabletDocument): void
   const eyeball = copy.bones.find((bone) => bone.id === EYEBALL_BONE_ID);
   if (eyeball !== undefined) copy.bones.push(mirrored_eyeball_bone(eyeball));
 
+  // A point has one pin, so both halves cannot share one that is pinned to a line with a
+  // mirrored half: the mirrored patch would find no point on the mirrored line, and not close.
+  const vertices_on_mirrored_lines = new Set<VertexId>();
+  for (const pin of stored.vertex_pins) {
+    if (stroke_has_mirrored_picture(stroke_by_id(stored, pin.host_stroke), stored)) vertices_on_mirrored_lines.add(pin.vertex);
+  }
+
   const mirrored_vertex_ids = new Map<VertexId, VertexId>();
   const mirrored_vertex_of = (id: VertexId): VertexId => {
     const known_id = mirrored_vertex_ids.get(id);
     if (known_id !== undefined) return known_id;
     const vertex = vertex_by_id(copy, id);
-    if (vertex.bone_id === SKULL_BONE_ID && Math.abs(vertex.position.x) < ON_MIDLINE_EPSILON) return id;
+    const is_on_midline = vertex.bone_id === SKULL_BONE_ID && Math.abs(vertex.position.x) < ON_MIDLINE_EPSILON;
+    if (is_on_midline && !vertices_on_mirrored_lines.has(id)) return id;
     const mirrored: Vertex = { ...vertex, id: copy.next_vertex_id++, position: mirrored_across_midline(vertex.position) };
     delete mirrored.name;
     if (vertex.bone_id === EYEBALL_BONE_ID) mirrored.bone_id = MIRRORED_EYEBALL_BONE_ID;
