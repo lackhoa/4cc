@@ -341,8 +341,8 @@ export type LineRenderer = {
   stroke_buffer: WebGLBuffer; // committed stroke ribbons, triangle list
   stroke_buffer_capacity_bytes: number; // see upload_into_growing_buffer
   stroke_vertex_count: number;
-  // Patch fills and spheres, triangle list in the shaded-surface layout, drawn with
-  // surface_program and lit from surface_camera_forward.
+  // Patch fills and spheres in the shaded-surface layout, a triangle list or vertices that
+  // surface_index_buffer makes triangles of, drawn with surface_program and lit from surface_camera_forward.
   surface_program: WebGLProgram;
   surface_u_view_projection: WebGLUniformLocation;
   surface_cross_section_uniforms: CrossSectionUniforms;
@@ -364,13 +364,18 @@ export type LineRenderer = {
   surface_buffer: WebGLBuffer;
   surface_buffer_capacity_bytes: number; // see upload_into_growing_buffer
   surface_vertex_count: number;
-  // The vertex ranges of surface_buffer that are skin: every patch and sphere not on the
+  // The triangles' corners as vertices of surface_buffer (set_surface_indices), all of them
+  // in one list; none while surface_buffer is itself a triangle list.
+  surface_index_buffer: WebGLBuffer;
+  surface_index_count: number; // 0 = surface_buffer is a triangle list
+  // The ranges of the surface triangles' corners (indices when there are any, else vertices)
+  // that are skin: every patch and sphere not on the
   // eyeball bone (set_skin_surface_ranges). An eyeball line has no head start against them.
-  skin_surface_vertex_ranges: VertexRange[];
-  // The vertex ranges of surface_buffer drawn only where their triangles face the camera,
+  skin_surface_ranges: VertexRange[];
+  // The ranges of the surface triangles' corners drawn only where the triangles face the camera,
   // in ranges of their own: the eyeball's socket bowls, seen only from inside
-  // (set_inside_only_surface_ranges). They are skin too, but not in skin_surface_vertex_ranges.
-  inside_only_surface_vertex_ranges: VertexRange[];
+  // (set_inside_only_surface_ranges). They are skin too, but not in skin_surface_ranges.
+  inside_only_surface_ranges: VertexRange[];
   // The ribbons of the strokes on the eyeball bone, both sides, triangle lists: as drawn
   // (pulled toward the camera like every ribbon) and at the line's own depth (unpulled,
   // the same triangles on screen). Drawn by draw_eyeball_lines.
@@ -485,8 +490,10 @@ export function create_line_renderer(gl: WebGLRenderingContext): LineRenderer {
     surface_buffer: gl.createBuffer()!,
     surface_buffer_capacity_bytes: 0,
     surface_vertex_count: 0,
-    skin_surface_vertex_ranges: [],
-    inside_only_surface_vertex_ranges: [],
+    surface_index_buffer: gl.createBuffer()!,
+    surface_index_count: 0,
+    skin_surface_ranges: [],
+    inside_only_surface_ranges: [],
     eyeball_stroke_buffer: gl.createBuffer()!,
     eyeball_stroke_buffer_capacity_bytes: 0,
     eyeball_stroke_vertex_count: 0,
@@ -782,8 +789,9 @@ export function set_stroke_mesh(renderer: LineRenderer, vertices: Float32Array):
   renderer.stroke_vertex_count = vertices.length / 6;
 }
 
-// vertices: triangle list of all patch fills and spheres in the shaded-surface layout
-// (vertex_sink.ts FLOATS_PER_SHADED_VERTEX: position, base color, unit normal).
+// vertices: all patch fills and spheres in the shaded-surface layout
+// (vertex_sink.ts FLOATS_PER_SHADED_VERTEX: position, base color, unit normal): a triangle
+// list, unless set_surface_indices gave the triangles.
 export function set_surface_mesh(renderer: LineRenderer, vertices: Float32Array): void {
   renderer.surface_buffer_capacity_bytes = upload_into_growing_buffer(renderer.gl, renderer.surface_buffer, renderer.surface_buffer_capacity_bytes, vertices);
   renderer.surface_vertex_count = vertices.length / FLOATS_PER_SHADED_VERTEX;
@@ -809,20 +817,37 @@ export function set_surface_mesh_ranges(renderer: LineRenderer, vertices: Float3
   renderer.surface_vertex_count = vertices.length / FLOATS_PER_SHADED_VERTEX;
 }
 
-// A run of vertices [first, first + count) of a mesh, by vertex index.
-export type VertexRange = { first: number; count: number };
-
-// The vertex ranges of the surface mesh that are skin (LineRenderer
-// skin_surface_vertex_ranges), kept until the next call.
-export function set_skin_surface_ranges(renderer: LineRenderer, ranges: VertexRange[]): void {
-  renderer.skin_surface_vertex_ranges = ranges;
+// The surface mesh's triangles, three vertices of it each, kept until the next call; an empty
+// list = the mesh is a triangle list.
+export function set_surface_indices(renderer: LineRenderer, indices: Uint32Array): void {
+  const gl = renderer.gl;
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, renderer.surface_index_buffer);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.DYNAMIC_DRAW);
+  renderer.surface_index_count = indices.length;
 }
 
-// The vertex ranges of the surface mesh drawn only where their triangles face the camera
-// (LineRenderer inside_only_surface_vertex_ranges), in mesh order, not overlapping, kept
+// A run of vertices [first, first + count) of a mesh, by vertex index (the surface mesh's
+// ranges: by place in its index list, when it has one).
+export type VertexRange = { first: number; count: number };
+
+// The ranges of the surface mesh's triangles that are skin (LineRenderer
+// skin_surface_ranges), kept until the next call.
+export function set_skin_surface_ranges(renderer: LineRenderer, ranges: VertexRange[]): void {
+  renderer.skin_surface_ranges = ranges;
+}
+
+// The ranges of the surface mesh's triangles drawn only where they face the camera
+// (LineRenderer inside_only_surface_ranges), in mesh order, not overlapping, kept
 // until the next call. They are skin as well.
 export function set_inside_only_surface_ranges(renderer: LineRenderer, ranges: VertexRange[]): void {
-  renderer.inside_only_surface_vertex_ranges = ranges;
+  renderer.inside_only_surface_ranges = ranges;
+}
+
+// A run of the surface mesh's triangles, by index when the mesh has indices.
+function draw_surface_run(renderer: LineRenderer, first: number, count: number): void {
+  const gl = renderer.gl;
+  if (renderer.surface_index_count > 0) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first * Uint32Array.BYTES_PER_ELEMENT);
+  else gl.drawArrays(gl.TRIANGLES, first, count);
 }
 
 // The surface mesh's triangles: every one, but those of the inside-only ranges only where
@@ -831,19 +856,19 @@ function draw_surface_triangles(renderer: LineRenderer, first: number, count: nu
   const gl = renderer.gl;
   let next = first;
   const end = first + count;
-  for (const range of renderer.inside_only_surface_vertex_ranges) {
+  for (const range of renderer.inside_only_surface_ranges) {
     const range_end = range.first + range.count;
     if (range_end <= next || range.first >= end) continue;
-    if (range.first > next) gl.drawArrays(gl.TRIANGLES, next, range.first - next);
+    if (range.first > next) draw_surface_run(renderer, next, range.first - next);
     const culled_first = Math.max(range.first, next);
     const culled_end = Math.min(range_end, end);
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
-    gl.drawArrays(gl.TRIANGLES, culled_first, culled_end - culled_first);
+    draw_surface_run(renderer, culled_first, culled_end - culled_first);
     gl.disable(gl.CULL_FACE);
     next = culled_end;
   }
-  if (next < end) gl.drawArrays(gl.TRIANGLES, next, end - next);
+  if (next < end) draw_surface_run(renderer, next, end - next);
 }
 
 // The eyeball bone's stroke ribbons, both interleaved [x,y,z, r,g,b] triangle lists of the
@@ -1050,6 +1075,7 @@ function use_shaded_surface_program(renderer: LineRenderer, view_projection: Mat
   gl.uniform3f(renderer.surface_u_darkest_level_color, darkest.r, darkest.g, darkest.b);
   set_cross_section_uniforms(gl, renderer.surface_cross_section_uniforms, cross_section);
   const stride = FLOATS_PER_SHADED_VERTEX * 4;
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, renderer.surface_index_buffer);
   gl.bindBuffer(gl.ARRAY_BUFFER, renderer.surface_buffer);
   gl.enableVertexAttribArray(renderer.surface_a_position);
   gl.vertexAttribPointer(renderer.surface_a_position, 3, gl.FLOAT, false, stride, 0);
@@ -1062,7 +1088,8 @@ function use_shaded_surface_program(renderer: LineRenderer, view_projection: Mat
 function draw_shaded_surfaces(renderer: LineRenderer, view_projection: Mat4, cross_section: CrossSection | null): void {
   const gl = renderer.gl;
   use_shaded_surface_program(renderer, view_projection, cross_section, 1);
-  draw_surface_triangles(renderer, 0, renderer.surface_vertex_count);
+  const corner_count = renderer.surface_index_count > 0 ? renderer.surface_index_count : renderer.surface_vertex_count;
+  draw_surface_triangles(renderer, 0, corner_count);
   // The other programs read two attributes: leave no third array enabled behind them.
   gl.disableVertexAttribArray(renderer.surface_a_normal);
 }
@@ -1072,10 +1099,10 @@ function draw_shaded_surfaces(renderer: LineRenderer, view_projection: Mat4, cro
 function has_eyeball_line_pass(renderer: LineRenderer): boolean {
   if (!renderer.has_stencil) return false;
   if (renderer.surface_vertex_count === 0) return false;
-  return renderer.skin_surface_vertex_ranges.length > 0 || renderer.inside_only_surface_vertex_ranges.length > 0;
+  return renderer.skin_surface_ranges.length > 0 || renderer.inside_only_surface_ranges.length > 0;
 }
 
-// The eyeball bone's lines: no head start against the skin (skin_surface_vertex_ranges),
+// The eyeball bone's lines: no head start against the skin (skin_surface_ranges),
 // tested at their own depth against its own depth; against everything else (the eyeball's
 // own surfaces, the other lines, the reference) drawn as every other line, pulled toward
 // the camera against the fills' push (line_depth.ts).
@@ -1114,11 +1141,11 @@ function draw_eyeball_lines(renderer: LineRenderer, view_projection: Mat4, cross
   // 3. Unmark behind the skin.
   gl.stencilOp(gl.KEEP, gl.KEEP, gl.ZERO);
   use_shaded_surface_program(renderer, view_projection, cross_section, 0);
-  for (const range of renderer.skin_surface_vertex_ranges) {
-    gl.drawArrays(gl.TRIANGLES, range.first, range.count);
+  for (const range of renderer.skin_surface_ranges) {
+    draw_surface_run(renderer, range.first, range.count);
   }
   // The inside-only ranges are skin too, drawn as draw_surface_triangles draws them.
-  for (const range of renderer.inside_only_surface_vertex_ranges) {
+  for (const range of renderer.inside_only_surface_ranges) {
     draw_surface_triangles(renderer, range.first, range.count);
   }
   gl.disableVertexAttribArray(renderer.surface_a_normal);

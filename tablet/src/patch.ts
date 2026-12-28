@@ -645,7 +645,9 @@ export function append_flat_grid_mesh_with_normals(grid: SurfaceGrid, color: Col
 // grid point (the cross of the grid's two directions there, one-sided at the rims), of length
 // ONE_LEVEL_SHADED_NORMAL_LENGTH, so the shader's light test runs on a normal that turns
 // smoothly across the triangles. Its sign follows the triangles' (b - a) x (c - a).
-export function append_one_level_shaded_grid_mesh(grid: SurfaceGrid, color: Color, out: VertexSink): void {
+// `is_indexed`: each grid point is written once, column by column, for the triangles of
+// write_grid_indices; otherwise the mesh is a triangle list.
+export function append_one_level_shaded_grid_mesh(grid: SurfaceGrid, color: Color, is_indexed: boolean, out: VertexSink): void {
   const positions = grid.positions;
   const normals: V3[][] = [];
   for (let i = 0; i <= grid.columns; i++) {
@@ -662,10 +664,34 @@ export function append_one_level_shaded_grid_mesh(grid: SurfaceGrid, color: Colo
     normals.push(column);
   }
   const push_corner = (i: number, j: number) => push_shaded_surface_vertex(out, positions[i][j], color, normals[i][j]);
+  if (is_indexed) {
+    for (let i = 0; i <= grid.columns; i++) {
+      for (let j = 0; j <= grid.rows; j++) push_corner(i, j);
+    }
+    return;
+  }
   for (let j = 0; j < grid.rows; j++) {
     for (let i = 0; i < grid.columns; i++) {
       push_corner(i, j); push_corner(i + 1, j); push_corner(i + 1, j + 1);
       push_corner(i, j); push_corner(i + 1, j + 1); push_corner(i, j + 1);
+    }
+  }
+}
+
+// Writes the triangles of a grid whose points are vertices `first_vertex` on, column by column
+// (append_one_level_shaded_grid_mesh), into `indices` from place `at`: two per cell, in the
+// triangle list's order.
+export function write_grid_indices(grid: SurfaceGrid, first_vertex: number, indices: Uint32Array, at: number): void {
+  const vertex_of = (i: number, j: number): number => first_vertex + i * (grid.rows + 1) + j;
+  let cursor = at;
+  for (let j = 0; j < grid.rows; j++) {
+    for (let i = 0; i < grid.columns; i++) {
+      indices[cursor++] = vertex_of(i, j);
+      indices[cursor++] = vertex_of(i + 1, j);
+      indices[cursor++] = vertex_of(i + 1, j + 1);
+      indices[cursor++] = vertex_of(i, j);
+      indices[cursor++] = vertex_of(i + 1, j + 1);
+      indices[cursor++] = vertex_of(i, j + 1);
     }
   }
 }

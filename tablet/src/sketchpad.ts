@@ -33,7 +33,7 @@ import { BALL_BONE_ID } from "./ball";
 import { BallPose, BodyPose, RightArmPose, ball_center, ball_poses_equal, body_poses_equal, document_with_both_halves_stored, prepare_both_halves_at_rest, right_arm_is_at_rest, right_arm_poses_equal } from "./posed_copy";
 import { posed_right_arm_bones } from "./posed_arm_bones";
 import { parts_that_come_off_in_poses, rest_in_shape, turned_copy_of } from "./turned_copy";
-import { DocumentChange, PatchGeometry, SurfaceGrid, invalidate_patch_geometry_cache, set_small_patches_have_coarse_grid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
+import { DocumentChange, PatchGeometry, SurfaceGrid, invalidate_patch_geometry_cache, set_small_patches_have_coarse_grid, loop_normal, loop_to_extrude, append_grid_mesh_with_normals, append_flat_grid_mesh_with_normals, append_one_level_shaded_grid_mesh, append_patch_geometry_mesh_with_normals, append_patch_geometry_mesh_with_normals_and_point_colors, append_grid_mesh_with_normals_and_point_colors, begin_patch_geometry_check_pass, cached_mirrored_grid, cached_patch_geometry, document_patch_geometry_cache, drop_unused_patch_strokes, PatchPick, pick_patch, patch_junction_vertices, patches_with_junction_at_vertex, ProjectedGrid, project_grid, resolve_patch_fill, pin_is_locked, patch_by_id, point_is_visible_past_surfaces, stroke_bounds_a_patch, update_pinned_vertex_positions, settle_lines_after_vertex_drag, drag_surface_pin, nearest_point_on_patch, pin_vertex_to_surface, refit_on_surface_stroke_control_points, vertex_can_pin_to_selected_surface, write_grid_indices, set_on_surface_samples_trusted, trusted_version_of_last_edit, trusted_version_of_strokes } from "./patch";
 import { CROSS_SECTION_DIRECTIONS, CrossSection, CrossSectionCuts, CrossSectionDirection, CutName, cross_section_of_cuts, cross_section_of_side, drawn_part_of_segment, is_cut_away } from "./cross_section";
 import { SurfacePartials, extract_placed_contour_chains, surface_partials } from "./contour";
 import {
@@ -70,7 +70,7 @@ import { FetchedDocument, apply_fetched_document, create_persistence_state, fetc
 import { AnimationLoopPart, AnimationPoseBox, AnimationPoseValues, DocumentAnimation, LoopBall, POSE_VALUES_AT_REST, animation_has_poses, animation_with_poses, animations_that_are_on, animations_need_posed_copy, ball_of_animations, held_pose_values_at_frame, loop_frame_at_time, pose_box_index_at_frame, pose_boxes_of_animation, animation_seconds_playing, animations_set_moved_shape_mix, animation_playback_play, animation_playback_stop, create_animation_playback, pose_values_of_animations } from "./animation";
 import { NEW_POSE_FRAME_COUNT, PoseValueName, animation_with_in_between_inserted, animation_with_pose_cut, animation_with_pose_inserted, animation_with_pose_length, animation_with_pose_value, animation_without_pose, animations_with_one_chosen, animations_with_one_replaced, loop_part_after_edit, new_animation, unused_animation_name } from "./animation_edit";
 import { NeighborPose, create_pose_panel } from "./pose_panel";
-import { BACKGROUND_COLOR, SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_posed_arm_bones_vertices, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_shading_levels, set_surface_mesh, set_surface_mesh_ranges } from "./render";
+import { BACKGROUND_COLOR, SHADING_LEVEL_COUNT_HIGHEST, SHADING_LEVEL_COUNT_LOWEST, FloatRange, VertexRange, create_line_renderer, draw_reference_model_translucent, render_frame, set_card_ribbon_camera, set_outline_card_ribbons, set_eyeball_stroke_meshes, set_imported_model_camera_forward, set_imported_model_vertices, set_lines_hidden, set_only_reference_drawn, set_overlay_lines, set_overlay_triangles, set_posed_arm_bones_vertices, set_preview_line, set_inside_only_surface_ranges, set_reference_model_shading, set_reference_model_vertices, set_skin_surface_ranges, set_stroke_mesh, set_surface_camera_forward, set_surface_side_light, set_surface_shading_levels, set_surface_indices, set_surface_mesh, set_surface_mesh_ranges } from "./render";
 
 // The camera as the contour ribbons read it (the eye the chains are found from, the screen
 // plane they are widened in, the view rays they are pulled along, the pixel limit of their
@@ -2486,11 +2486,54 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
   // mirrored side.
   // `point_colors`: the difference colors per grid point the slice was drawn in
   // (difference_shading.ts, a cached array never changed in place), null = drawn in `color`.
-  type SurfaceSlice = { geometry: PatchGeometry; color: Rgb; is_flat: boolean; is_one_level_shaded: boolean; is_drawn_on_mirrored_side: boolean; point_colors: GridPointDifferenceColors | null; start: number; end: number };
+  // `is_indexed`: the slice holds each point of its grid once (patch.ts write_grid_indices);
+  // otherwise it is a triangle list.
+  type SurfaceSlice = { geometry: PatchGeometry; color: Rgb; is_flat: boolean; is_one_level_shaded: boolean; is_indexed: boolean; is_drawn_on_mirrored_side: boolean; point_colors: GridPointDifferenceColors | null; start: number; end: number };
   // The slices the surface buffer holds now, in mesh order (the sink holds the same
   // floats: only rebuild_surface_mesh writes it); null while the buffer holds no known
   // slices (nothing uploaded yet), so the next upload is whole.
   let uploaded_surface_slices: SurfaceSlice[] | null = null;
+
+  // How many corners the slice's triangles have, three each.
+  function triangle_corner_count(slice: SurfaceSlice): number {
+    const grid = slice.geometry.drawn_grid;
+    return slice.is_indexed ? grid.columns * grid.rows * 6 : (slice.end - slice.start) / FLOATS_PER_SHADED_VERTEX;
+  }
+
+  // Whether the two meshes' slices have the same triangles between the same vertices, wherever
+  // those vertices are.
+  function slices_have_same_layout(slices: SurfaceSlice[], others: SurfaceSlice[]): boolean {
+    if (slices.length !== others.length) return false;
+    return slices.every((slice, index) => {
+      const other = others[index];
+      return slice.start === other.start && slice.end === other.end
+        && slice.is_indexed === other.is_indexed
+        && slice.geometry.drawn_grid.rows === other.geometry.drawn_grid.rows;
+    });
+  }
+
+  // The surface mesh's indices (render.ts set_surface_indices): the slices' triangles, then
+  // the rest of the mesh (from `slices_end` on), a triangle list. Empty when no slice is indexed.
+  function surface_indices(slices: SurfaceSlice[], slices_end: number, mesh_end: number): Uint32Array {
+    if (!slices.some((slice) => slice.is_indexed)) return new Uint32Array(0);
+    let corner_count = (mesh_end - slices_end) / FLOATS_PER_SHADED_VERTEX;
+    for (const slice of slices) corner_count += triangle_corner_count(slice);
+    const indices = new Uint32Array(corner_count);
+    let cursor = 0;
+    const write_triangle_list = (start: number, end: number): void => {
+      for (let vertex = start / FLOATS_PER_SHADED_VERTEX; vertex < end / FLOATS_PER_SHADED_VERTEX; vertex++) indices[cursor++] = vertex;
+    };
+    for (const slice of slices) {
+      if (slice.is_indexed) {
+        write_grid_indices(slice.geometry.drawn_grid, slice.start / FLOATS_PER_SHADED_VERTEX, indices, cursor);
+        cursor += triangle_corner_count(slice);
+      } else {
+        write_triangle_list(slice.start, slice.end);
+      }
+    }
+    write_triangle_list(slices_end, mesh_end);
+    return indices;
+  }
 
   function rebuild_surface_mesh(): void {
     const vertices = surface_sink;
@@ -2505,17 +2548,19 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (last !== undefined && last.end === start) last.end = end;
       else changed_ranges.push({ start, end });
     };
-    // The skin: the vertices of every patch and sphere not on the eyeball bone, while the
+    // The corners of the triangles written so far (LineRenderer skin_surface_ranges counts in them).
+    let corner_count = 0;
+    // The skin: the triangles of every patch and sphere not on the eyeball bone, while the
     // surfaces are on (render.ts set_skin_surface_ranges). Adjacent runs are joined.
     const skin_ranges: VertexRange[] = [];
-    const mark_skin = (start: number, end: number): void => {
-      const first = start / FLOATS_PER_SHADED_VERTEX;
-      const count = (end - start) / FLOATS_PER_SHADED_VERTEX;
+    const mark_skin = (first: number, count: number): void => {
       if (count === 0) return;
       const last = skin_ranges[skin_ranges.length - 1];
       if (last !== undefined && last.first + last.count === first) last.count += count;
       else skin_ranges.push({ first, count });
     };
+    // The drawn-thing tags' reader takes every fill as a triangle list (what_is_drawn.ts).
+    const one_level_shading_is_indexed = drawn_thing_tags === null;
     // Writes the patch's floats unless the slice at the same place last frame was written
     // from the same inputs: then its floats are still in the sink and in the buffer.
     // A skin slice (`is_skin`) is also marked as skin.
@@ -2523,6 +2568,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       // A flat fill is written with one-level shading in the picture view when it is the
       // patch's background-color fill (it has no fill color of its own).
       const is_one_level_shaded = is_flat && is_picture_view && patch.fill_color === undefined;
+      const is_indexed = is_one_level_shaded && one_level_shading_is_indexed;
       const start = vertices.length;
       const previous = previous_slices === null ? undefined : previous_slices[slices.length];
       const is_unchanged = previous !== undefined
@@ -2531,6 +2577,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         && previous.color.r === color.r && previous.color.g === color.g && previous.color.b === color.b
         && previous.is_flat === is_flat
         && previous.is_one_level_shaded === is_one_level_shaded
+        && previous.is_indexed === is_indexed
         && previous.is_drawn_on_mirrored_side === is_drawn_on_mirrored_side
         && previous.point_colors === point_colors;
       if (is_unchanged) {
@@ -2539,8 +2586,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
         write();
         mark_changed(start, vertices.length);
       }
-      slices.push({ geometry, color: { r: color.r, g: color.g, b: color.b }, is_flat, is_one_level_shaded, is_drawn_on_mirrored_side, point_colors, start, end: vertices.length });
-      if (is_skin) mark_skin(start, vertices.length);
+      const slice: SurfaceSlice = { geometry, color: { r: color.r, g: color.g, b: color.b }, is_flat, is_one_level_shaded, is_indexed, is_drawn_on_mirrored_side, point_colors, start, end: vertices.length };
+      slices.push(slice);
+      const slice_corner_count = triangle_corner_count(slice);
+      if (is_skin) mark_skin(corner_count, slice_corner_count);
+      corner_count += slice_corner_count;
       if (drawn_thing_tags !== null) drawn_thing_tags.push(drawn_fill_tag("patch_fill", patch.id, is_drawn_on_mirrored_side, is_skin, start));
     };
     const selected_vertex_surface_pin = selected_vertex === null ? null : surface_pin_by_vertex(drawn_document, selected_vertex);
@@ -2614,7 +2664,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (is_drawn_on_stored_side) {
         if (fill_color !== undefined && stored_side_marked_color === null) {
           write_slice(patch, geometry, fill_color, /* is_flat */ true, /* is_drawn_on_mirrored_side */ false, is_skin, /* point_colors */ null, () => {
-            if (is_picture_view && patch.fill_color === undefined) append_one_level_shaded_grid_mesh(geometry.drawn_grid, fill_color, vertices);
+            if (is_picture_view && patch.fill_color === undefined) append_one_level_shaded_grid_mesh(geometry.drawn_grid, fill_color, one_level_shading_is_indexed, vertices);
             else append_flat_grid_mesh_with_normals(geometry.drawn_grid, fill_color, vertices);
           });
         } else {
@@ -2630,7 +2680,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
       if (!is_drawn_on_mirrored_side) return;
       if (fill_color !== undefined && mirrored_side_marked_color === null) {
         write_slice(patch, geometry, fill_color, /* is_flat */ true, /* is_drawn_on_mirrored_side */ true, is_skin, /* point_colors */ null, () => {
-          if (is_picture_view && patch.fill_color === undefined) append_one_level_shaded_grid_mesh(cached_mirrored_grid(geometry), fill_color, vertices);
+          if (is_picture_view && patch.fill_color === undefined) append_one_level_shaded_grid_mesh(cached_mirrored_grid(geometry), fill_color, one_level_shading_is_indexed, vertices);
           else append_flat_grid_mesh_with_normals(cached_mirrored_grid(geometry), fill_color, vertices);
         });
       } else {
@@ -2649,6 +2699,9 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     if (difference_shading_budget.work_was_left) request_difference_shading_render();
     // The spheres are rebuilt from the document each frame: always written.
     const spheres_start = vertices.length;
+    // From here on the mesh is a triangle list: the corner at the vertex that starts at float `at`.
+    const slices_corner_count = corner_count;
+    const corner_at = (at: number): number => slices_corner_count + (at - spheres_start) / FLOATS_PER_SHADED_VERTEX;
     // The socket bowls' runs (render.ts set_inside_only_surface_ranges).
     const inside_only_ranges: VertexRange[] = [];
     if (surface_drawn) {
@@ -2664,7 +2717,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
           if (drawn_thing_tags !== null) drawn_thing_tags.push(drawn_fill_tag("sphere_fill", sphere.id, is_mirrored_grid, sphere_is_skin, grid_start));
           is_mirrored_grid = true;
         }
-        if (sphere_is_skin) mark_skin(sphere_start, vertices.length);
+        if (sphere_is_skin) mark_skin(corner_at(sphere_start), corner_at(vertices.length) - corner_at(sphere_start));
         // The eyeball's socket bowl (sphere.ts socket_bowl_drawn_grids): fixed to the
         // skull, so skin, which the eyeball lines get no head start against; drawn only
         // where seen from inside (render.ts set_inside_only_surface_ranges), so its outside
@@ -2679,7 +2732,7 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
           is_mirrored_bowl = true;
         }
         const bowl_vertex_count = (vertices.length - bowl_start) / FLOATS_PER_SHADED_VERTEX;
-        if (bowl_vertex_count > 0) inside_only_ranges.push({ first: bowl_start / FLOATS_PER_SHADED_VERTEX, count: bowl_vertex_count });
+        if (bowl_vertex_count > 0) inside_only_ranges.push({ first: corner_at(bowl_start), count: bowl_vertex_count });
       }
     }
     // The page's comparison fills (SketchpadSetup.comparison_overlay's triangles) last, written
@@ -2698,6 +2751,11 @@ export function start_sketchpad(setup: SketchpadSetup): () => void {
     set_skin_surface_ranges(renderer, skin_ranges);
     set_inside_only_surface_ranges(renderer, inside_only_ranges);
     uploaded_surface_slices = slices;
+    // The indices depend on the mesh's layout alone, so a new pose keeps them.
+    const layout_is_unchanged = previous_slices !== null
+      && slices_have_same_layout(slices, previous_slices)
+      && vertices.length / FLOATS_PER_SHADED_VERTEX === renderer.surface_vertex_count;
+    if (!layout_is_unchanged) timed("frame.upload", () => set_surface_indices(renderer, surface_indices(slices, spheres_start, vertices.length)));
     if (previous_slices === null) timed("frame.upload", () => set_surface_mesh(renderer, vertex_sink_view(vertices)));
     else timed("frame.upload", () => set_surface_mesh_ranges(renderer, vertex_sink_view(vertices), changed_ranges));
   }
