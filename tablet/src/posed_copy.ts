@@ -5,7 +5,7 @@ import { LoopBall } from "./animation";
 import { add_ball_to_copy } from "./ball";
 import {
   Bone, EYEBALL_BONE_ID, Layer, MIRRORED_EYEBALL_BONE_ID, Patch, PatchId, SKULL_BONE_ID, Stroke, StrokeId, TabletDocument, Vertex, VertexId,
-  mirrored_across_midline, patch_has_mirrored_picture, stroke_has_mirrored_picture, vertex_by_id, vertex_position,
+  mirrored_across_midline, patch_has_mirrored_picture, stroke_by_id, stroke_has_mirrored_picture, vertex_by_id, vertex_position,
 } from "./document";
 import { V3, v3, v3_add, v3_cross, v3_dot, v3_normalize, v3_rotate_about_axis, v3_scale, v3_sub } from "./math";
 import {
@@ -305,12 +305,20 @@ function store_mirrored_half(copy: TabletDocument, stored: TabletDocument): void
   const eyeball = copy.bones.find((bone) => bone.id === EYEBALL_BONE_ID);
   if (eyeball !== undefined) copy.bones.push(mirrored_eyeball_bone(eyeball));
 
+  // A point has one pin, so both halves cannot share one that is pinned to a line with a
+  // mirrored half: the mirrored patch would find no point on the mirrored line, and not close.
+  const vertices_on_mirrored_lines = new Set<VertexId>();
+  for (const pin of stored.vertex_pins) {
+    if (stroke_has_mirrored_picture(stroke_by_id(stored, pin.host_stroke), stored)) vertices_on_mirrored_lines.add(pin.vertex);
+  }
+
   const mirrored_vertex_ids = new Map<VertexId, VertexId>();
   const mirrored_vertex_of = (id: VertexId): VertexId => {
     const known_id = mirrored_vertex_ids.get(id);
     if (known_id !== undefined) return known_id;
     const vertex = vertex_by_id(copy, id);
-    if (vertex.bone_id === SKULL_BONE_ID && Math.abs(vertex.position.x) < ON_MIDLINE_EPSILON) return id;
+    const is_on_midline = vertex.bone_id === SKULL_BONE_ID && Math.abs(vertex.position.x) < ON_MIDLINE_EPSILON;
+    if (is_on_midline && !vertices_on_mirrored_lines.has(id)) return id;
     const mirrored: Vertex = { ...vertex, id: copy.next_vertex_id++, position: mirrored_across_midline(vertex.position) };
     delete mirrored.name;
     if (vertex.bone_id === EYEBALL_BONE_ID) mirrored.bone_id = MIRRORED_EYEBALL_BONE_ID;
