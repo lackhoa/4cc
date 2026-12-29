@@ -33,6 +33,7 @@
 import { Mat4, V3, mat4_has_identity_linear_part, mat4_identity, mat4_invert, mat4_multiply, mat4_transform_direction, mat4_transform_point, v3, v3_add, v3_cross, v3_dot, v3_length, v3_lerp, v3_normalize, v3_rotate_between_directions, v3_scale, v3_sub } from "./math";
 import type { Rgb } from "./vertex_sink";
 import type { DocumentAnimation } from "./animation";
+import type { PartWeights } from "./animation_moves";
 // NOTE: ribbon.ts imports this module too (a cycle). It is safe because neither module
 // uses the other's exports while it is first evaluated, only inside functions.
 import { stroke_length_fraction_at } from "./ribbon";
@@ -531,6 +532,9 @@ export type TabletDocument = {
     forearm_twist_length: number;
     palm: V3;
   };
+  // How heavy the parts of her body are, for the overshoot of every animation
+  // (animation_moves.ts). Absent = PART_WEIGHTS_WHEN_NOT_SET.
+  part_weights?: PartWeights;
   // The document stores one side plus the midline; the app draws the other side as the
   // mirror image across x = 0. Absent = both sides are stored.
   is_mirrored_across_midline?: boolean;

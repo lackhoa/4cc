@@ -1,7 +1,9 @@
 // Stored loops over the page's pose values (the eye turns, the blink and the moved shape's mix), kept in the
 // document's `animations` list and saved, loaded and undone with it. A loop is key frames:
 // a value holds from its key until the next key of its track, then jumps, as the native
-// head's loops do (game/driver/driver_animate.kc, game/game_anime.cpp shot_go).
+// head's loops do (game/driver/driver_animate.kc, game/game_anime.cpp shot_go). A pose move
+// (animation_moves.ts) puts a movement in place of the jump.
+import { PartWeights, PoseMove, moving_track_value_at_frame } from "./animation_moves";
 
 // One key frame: from `frame` on, the track's pose value is `value`, until the next key.
 export type AnimationKey = { frame: number; value: number };
@@ -20,6 +22,9 @@ export type DocumentAnimation = {
   frames_per_second: number;
   frame_count: number;
   tracks: AnimationTrack[];
+  // How she gets into the poses, sorted by frame. A pose without one holds, then jumps. One also marks
+  // the start of a pose in which no value has a key. Absent = none.
+  pose_moves?: PoseMove[];
   // The ball this loop plays with. Absent = none. Only the loop describes it: the document's
   // points, lines and spheres hold nothing of it (ball.ts).
   ball?: LoopBall;
@@ -57,7 +62,7 @@ export const POSE_VALUES_AT_REST: Readonly<AnimationPoseValues> = {
   ball_is_held: 0, ball_height_above_floor: 0,
 };
 
-// The value of the last key at or before `frame`; 0 before the first key.
+// The value of the last key at or before `frame`, without the moves; 0 before the first key.
 export function track_value_at_frame(track: AnimationTrack, frame: number): number {
   let value = 0;
   for (const key of track.keys) {
@@ -71,13 +76,13 @@ export function track_value_at_frame(track: AnimationTrack, frame: number): numb
 // frame floor(seconds_playing * frames_per_second), wrapped by its own `frame_count` (frame 29
 // of a 29-frame loop is frame 0). The loop that `loop_part` names plays only that part. A pose
 // value with no track is 0; of two loops with a track for the same pose value the later one counts.
-export function pose_values_of_animations(animations: readonly DocumentAnimation[], seconds_playing: number, loop_part: AnimationLoopPart | null): AnimationPoseValues {
+export function pose_values_of_animations(animations: readonly DocumentAnimation[], part_weights: PartWeights, seconds_playing: number, loop_part: AnimationLoopPart | null): AnimationPoseValues {
   const pose_values: AnimationPoseValues = { ...POSE_VALUES_AT_REST };
   for (const animation of animations) {
     const has_loop_part = loop_part !== null && loop_part.animation_name === animation.name;
     const frame_in_loop = loop_frame_at_time(animation, seconds_playing, has_loop_part ? loop_part : null);
     for (const track of animation.tracks) {
-      pose_values[track.pose_value] = track_value_at_frame(track, frame_in_loop);
+      pose_values[track.pose_value] = moving_track_value_at_frame(animation, track, part_weights, frame_in_loop);
     }
   }
   return pose_values;
@@ -133,7 +138,7 @@ export function animation_with_poses(animations: readonly DocumentAnimation[]): 
 export type AnimationPoseBox = { first_frame: number; last_frame: number };
 
 // The loop's poses in order. A new one starts at each frame where any track but the moved shape's
-// has a key; together they cover the whole loop.
+// has a key, and at each pose move; together they cover the whole loop.
 export function pose_boxes_of_animation(animation: DocumentAnimation): AnimationPoseBox[] {
   const first_frames = new Set<number>([0]);
   for (const track of animation.tracks) {
@@ -142,6 +147,7 @@ export function pose_boxes_of_animation(animation: DocumentAnimation): Animation
       if (key.frame < animation.frame_count) first_frames.add(key.frame);
     }
   }
+  for (const move of animation.pose_moves ?? []) first_frames.add(move.frame);
   const sorted_first_frames = [...first_frames].sort((a, b) => a - b);
   return sorted_first_frames.map((first_frame, i) => {
     const next_first_frame = sorted_first_frames[i + 1] ?? animation.frame_count;
@@ -149,12 +155,22 @@ export function pose_boxes_of_animation(animation: DocumentAnimation): Animation
   });
 }
 
-// The pose values of one loop alone at one of its frames, the moved shape at rest.
+// The pose values that hold at one frame of one loop alone, without the moves, the moved shape at rest.
 export function held_pose_values_at_frame(animation: DocumentAnimation, frame: number): AnimationPoseValues {
   const pose_values: AnimationPoseValues = { ...POSE_VALUES_AT_REST };
   for (const track of animation.tracks) {
     if (track.pose_value === "moved_shape_mix") continue;
     pose_values[track.pose_value] = track_value_at_frame(track, frame);
+  }
+  return pose_values;
+}
+
+// The pose values that one loop alone shows at one of its frames, the moved shape at rest.
+export function shown_pose_values_at_frame(animation: DocumentAnimation, part_weights: PartWeights, frame: number): AnimationPoseValues {
+  const pose_values: AnimationPoseValues = { ...POSE_VALUES_AT_REST };
+  for (const track of animation.tracks) {
+    if (track.pose_value === "moved_shape_mix") continue;
+    pose_values[track.pose_value] = moving_track_value_at_frame(animation, track, part_weights, frame);
   }
   return pose_values;
 }

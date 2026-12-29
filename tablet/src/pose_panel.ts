@@ -3,6 +3,7 @@
 // document and to the pose on screen is the sketchpad's.
 import { AnimationPoseBox, AnimationPoseValues } from "./animation";
 import { PoseValueName } from "./animation_edit";
+import { BodyPart, FramesBeforePose, MoveKind, PartWeight, PartWeights, PoseMoveSettings } from "./animation_moves";
 
 export const SLOWEST_FRAMES_PER_SECOND = 1;
 export const FASTEST_FRAMES_PER_SECOND = 60;
@@ -15,7 +16,14 @@ export type PosePanelState = {
   marked_pose: number | null; // index into boxes
   shown_frame: number; // of the marked pose
   loop_part: LoopPartFrames | null; // the frames that play; null = all
-  pose_values: AnimationPoseValues; // on screen
+  pose_values: AnimationPoseValues; // of the marked pose, or on screen while the loop plays or none is marked
+  // Of the marked pose; null = none is marked.
+  marked_pose_values: AnimationPoseValues | null;
+  set_values: PoseValueName[] | null; // the others run through from the pose before
+  move: PoseMoveSettings | null; // how she gets into it
+  frames_before_pose: FramesBeforePose | null; // null also when no value moves into it
+  moves_in_timeline: LoopPartFrames[]; // the frames of the moves into all poses
+  part_weights: PartWeights;
   // Of the poses before and after the marked one; null = none is marked.
   previous_pose_values: AnimationPoseValues | null;
   next_pose_values: AnimationPoseValues | null;
@@ -46,6 +54,12 @@ export type PosePanelActions = {
   pose_slider_moved: (name: PoseValueName, value: number) => void;
   pose_slider_released: (label: string) => void;
   copy_value_from_neighbor_pose: (neighbor: NeighborPose, name: PoseValueName, label: string) => void;
+  // Sets the value in the marked pose as it is there, or lets it go: then it runs through again.
+  change_value_is_set: (name: PoseValueName, is_set: boolean, label: string) => void;
+  change_pose_move: (move: PoseMoveSettings, label: string) => void;
+  // A slider of the move, between pose_slider_pressed and pose_slider_released.
+  pose_move_slider_moved: (move: PoseMoveSettings) => void;
+  change_part_weight: (part: BodyPart, weight: PartWeight) => void;
 };
 
 // One slider. Its own value is in the unit shown beside it: the pose value times `shown_per_value`.
@@ -69,6 +83,19 @@ const POSE_SLIDERS: readonly PoseSlider[] = [
 ];
 // A dragged value is stored with this many decimals: 10 / 360 has no end.
 const STORED_DECIMALS = 6;
+
+const MOVE_KINDS: readonly { kind: MoveKind; label: string }[] = [
+  { kind: "hold_then_jump", label: "hold, then jump" },
+  { kind: "even", label: "even" },
+  { kind: "slow_start", label: "slow start, sudden stop" },
+  { kind: "slow_start_and_end", label: "slow start and end" },
+];
+const LARGEST_WIND_UP_PERCENT = 40;
+const LARGEST_OVERSHOOT_PERCENT = 40;
+const MOST_MOVE_FRAMES = 24;
+const MOST_WIND_UP_FRAMES = 12;
+const BODY_PARTS: readonly BodyPart[] = ["head", "eyes", "arm", "hand"];
+const PART_WEIGHT_CHOICES: readonly PartWeight[] = ["light", "normal", "heavy"];
 
 // How near the pointer must be to an end of the loop bar to grab it. Less than half a frame of a
 // short animation, so the middle of a one-frame bar still takes a click.
@@ -226,16 +253,30 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
 
   // One box per pose, as wide as the frames it is held.
   const timeline = add_row("pose_timeline");
-  let timeline_text = ""; // the boxes it was made from
+  let timeline_text = ""; // the boxes and moves it was made from
+  let timeline_boxes: HTMLButtonElement[] = [];
 
   const slider_grid = add_row("pose_sliders");
-  let pressed_slider: PoseSlider | null = null;
+  let pressed_slider_label: string | null = null;
   // NOTE: not the slider's `change`: it does not come when a drag ends where it began. On the
   // window, because the pointer may leave the slider before it is lifted.
   function release_pressed_slider(): void {
-    if (pressed_slider === null) return;
-    actions.pose_slider_released(pressed_slider.label);
-    pressed_slider = null;
+    if (pressed_slider_label === null) return;
+    actions.pose_slider_released(pressed_slider_label);
+    pressed_slider_label = null;
+  }
+  // One drag of a slider, or one key press on it, is one undo.
+  function connect_slider(input: HTMLInputElement, label: string, on_moved: () => void): void {
+    input.addEventListener("pointerdown", () => {
+      pressed_slider_label = label;
+      actions.pose_slider_pressed();
+    });
+    input.addEventListener("input", on_moved);
+    // After a drag this comes after the release above; alone it is a key press on the slider.
+    input.addEventListener("change", () => {
+      input.blur(); // else the arrow keys move the slider and the selected point
+      if (pressed_slider_label === null) actions.pose_slider_released(label);
+    });
   }
   window.addEventListener("pointerup", release_pressed_slider);
   window.addEventListener("pointercancel", release_pressed_slider);
@@ -257,31 +298,153 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
     const copy_previous_button = add_button(label, "prev", copy_previous_title, () => actions.copy_value_from_neighbor_pose("previous", slider.pose_value, slider.label));
     const copy_next_title = `${slider.label}: the same as in the next pose (after the last: the first)`;
     const copy_next_button = add_button(label, "next", copy_next_title, () => actions.copy_value_from_neighbor_pose("next", slider.pose_value, slider.label));
+    // Drawn before the name (draw/index.html).
+    const set_dot = add_button(label, "", "", () => actions.change_value_is_set(slider.pose_value, !set_dot.classList.contains("is_set"), slider.label));
+    set_dot.className = "pose_set_dot";
     slider_grid.append(label);
-    input.addEventListener("pointerdown", () => {
-      pressed_slider = slider;
-      actions.pose_slider_pressed();
-    });
-    input.addEventListener("input", () => {
+    connect_slider(input, slider.label, () => {
       const value = Number((Number(input.value) / slider.shown_per_value).toFixed(STORED_DECIMALS));
       actions.pose_slider_moved(slider.pose_value, value + 0); // + 0: -0 becomes 0
     });
-    // After a drag this comes after the release below; alone it is a key press on the slider.
-    input.addEventListener("change", () => {
-      input.blur(); // else the arrow keys move the slider and the selected point
-      if (pressed_slider === null) actions.pose_slider_released(slider.label);
-    });
-    return { slider, input, number, copy_previous_button, copy_next_button };
+    return { slider, label, input, number, copy_previous_button, copy_next_button, set_dot };
   });
 
-  function make_timeline(boxes: readonly AnimationPoseBox[]): void {
+  // How she gets into the marked pose.
+  const move_box = add_row("pose_move_box");
+  const move_title = document.createElement("div");
+  move_box.append(move_title);
+  let shown_move: PoseMoveSettings | null = null;
+  function add_move_row(): HTMLElement {
+    const row = document.createElement("div");
+    row.className = "pose_panel_row";
+    move_box.append(row);
+    return row;
+  }
+  function add_text(row: HTMLElement, text: string): HTMLElement {
+    const span = document.createElement("span");
+    span.textContent = text;
+    row.append(span);
+    return span;
+  }
+  function change_move(change: Partial<PoseMoveSettings>, label: string): void {
+    if (shown_move !== null) actions.change_pose_move({ ...shown_move, ...change }, label);
+  }
+  const kind_row = add_move_row();
+  const kind_buttons = MOVE_KINDS.map(({ kind, label }) => ({ kind, button: add_button(kind_row, label, "", () => change_move({ kind }, label)) }));
+  let shown_move_frame_count = 0;
+  const fewer_move_frames_button = add_button(kind_row, "\u2212", "the move takes one frame less", () => change_move({ move_frame_count: shown_move_frame_count - 1 }, "shorter move"));
+  fewer_move_frames_button.classList.add("pose_panel_at_end");
+  const move_frames_text = add_text(kind_row, "");
+  const more_move_frames_button = add_button(kind_row, "+", "the move takes one more of the frames before this pose", () => change_move({ move_frame_count: shown_move_frame_count + 1 }, "longer move"));
+
+  function add_move_slider(row: HTMLElement, label: string, title: string, largest_percent: number, changed_move: (fraction: number) => Partial<PoseMoveSettings>): HTMLInputElement {
+    add_text(row, label).title = title;
+    const input = document.createElement("input");
+    input.type = "range";
+    input.min = "0";
+    input.max = String(largest_percent);
+    input.step = "1";
+    input.title = title;
+    row.append(input);
+    connect_slider(input, label, () => {
+      if (shown_move !== null) actions.pose_move_slider_moved({ ...shown_move, ...changed_move(Number(input.value) / 100) });
+    });
+    return input;
+  }
+  const swing_row = add_move_row();
+  const wind_up_input = add_move_slider(swing_row, "wind-up", "first a little the other way", LARGEST_WIND_UP_PERCENT, (fraction) => ({ wind_up_fraction: fraction }));
+  const wind_up_text = add_text(swing_row, "");
+  let shown_wind_up_frame_count = 0;
+  const fewer_wind_up_frames_button = add_button(swing_row, "\u2212", "the wind-up takes one frame less", () => change_move({ wind_up_frame_count: shown_wind_up_frame_count - 1 }, "shorter wind-up"));
+  const wind_up_frames_text = add_text(swing_row, "");
+  const more_wind_up_frames_button = add_button(swing_row, "+", "the wind-up takes one frame more", () => change_move({ wind_up_frame_count: shown_wind_up_frame_count + 1 }, "longer wind-up"));
+  const overshoot_input = add_move_slider(swing_row, "overshoot", "a little too far, then back; the weights below say how fast", LARGEST_OVERSHOOT_PERCENT, (fraction) => ({ overshoot_fraction: fraction }));
+  const overshoot_text = add_text(swing_row, "");
+
+  const weight_row = add_row("pose_panel_row pose_weights");
+  add_text(weight_row, "weight").title = "in every animation of this drawing: a heavy part takes longer to come back from an overshoot";
+  const weight_selects = BODY_PARTS.map((part) => {
+    const label = document.createElement("label");
+    const select = document.createElement("select");
+    select.replaceChildren(...PART_WEIGHT_CHOICES.map((weight) => new Option(weight)));
+    select.addEventListener("change", () => {
+      select.blur(); // else the page's hotkeys choose another weight
+      actions.change_part_weight(part, PART_WEIGHT_CHOICES[select.selectedIndex]);
+    });
+    label.append(part, " ", select);
+    weight_row.append(label);
+    return { part, select };
+  });
+
+  // The largest way of a value that is set in the marked pose, in the unit of its slider.
+  function largest_way_into_pose(state: PosePanelState): { size: number; unit: string } | null {
+    if (state.set_values === null || state.marked_pose_values === null || state.previous_pose_values === null) return null;
+    let largest: { size: number; unit: string } | null = null;
+    for (const slider of POSE_SLIDERS) {
+      if (!state.set_values.includes(slider.pose_value)) continue;
+      const way = state.marked_pose_values[slider.pose_value] - state.previous_pose_values[slider.pose_value];
+      const size = Math.abs(way * slider.shown_per_value);
+      if (size > (largest?.size ?? 0)) largest = { size, unit: slider.unit };
+    }
+    return largest;
+  }
+  function frames_text(frame_count: number): string {
+    return `${frame_count} ${frame_count === 1 ? "frame" : "frames"}`;
+  }
+  function show_move(state: PosePanelState): void {
+    const { move, frames_before_pose } = state;
+    shown_move = move;
+    move_box.classList.toggle("has_no_pose", move === null);
+    move_title.textContent = move === null ? "How she gets into a pose: choose one" : `How she gets into pose ${state.marked_pose! + 1}`;
+    for (const { kind, button } of kind_buttons) {
+      button.disabled = move === null;
+      button.classList.toggle("current", kind === move?.kind);
+    }
+    wind_up_input.disabled = move === null;
+    overshoot_input.disabled = move === null;
+
+    // What fits before this pose, or what is stored while nothing moves into it.
+    const has_move_frames = move !== null && move.kind !== "hold_then_jump";
+    const has_wind_up = move !== null && move.wind_up_fraction > 0;
+    shown_move_frame_count = frames_before_pose !== null && has_move_frames ? frames_before_pose.move_frame_count : move?.move_frame_count ?? 0;
+    shown_wind_up_frame_count = frames_before_pose !== null && has_wind_up ? frames_before_pose.wind_up_frame_count : move?.wind_up_frame_count ?? 0;
+    let has_free_frame = true;
+    if (frames_before_pose !== null) has_free_frame = frames_before_pose.move_frame_count + frames_before_pose.wind_up_frame_count < frames_before_pose.room;
+    move_frames_text.textContent = has_move_frames ? frames_text(shown_move_frame_count) : "no frames";
+    fewer_move_frames_button.disabled = !has_move_frames || shown_move_frame_count <= 1;
+    more_move_frames_button.disabled = !has_move_frames || !has_free_frame || shown_move_frame_count >= MOST_MOVE_FRAMES;
+    wind_up_frames_text.textContent = has_wind_up ? frames_text(shown_wind_up_frame_count) : "no frames";
+    fewer_wind_up_frames_button.disabled = !has_wind_up || shown_wind_up_frame_count <= 1;
+    more_wind_up_frames_button.disabled = !has_wind_up || !has_free_frame || shown_wind_up_frame_count >= MOST_WIND_UP_FRAMES;
+
+    const largest_way = largest_way_into_pose(state);
+    function show_fraction(input: HTMLInputElement, text: HTMLElement, fraction: number): void {
+      const percent = Math.round(fraction * 100);
+      input.value = String(percent);
+      text.textContent = `${percent}%`;
+      if (largest_way !== null && percent > 0) text.textContent += ` = ${Math.round(largest_way.size * fraction)}${largest_way.unit}`;
+    }
+    show_fraction(wind_up_input, wind_up_text, move?.wind_up_fraction ?? 0);
+    show_fraction(overshoot_input, overshoot_text, move?.overshoot_fraction ?? 0);
+    for (const { part, select } of weight_selects) select.selectedIndex = PART_WEIGHT_CHOICES.indexOf(state.part_weights[part]);
+  }
+
+  function make_timeline(boxes: readonly AnimationPoseBox[], moves: readonly LoopPartFrames[]): void {
     const frame_count = boxes[boxes.length - 1].last_frame + 1;
     timeline.style.gridTemplateColumns = `repeat(${frame_count}, minmax(0, 1fr))`;
     timeline.replaceChildren();
+    timeline_boxes = [];
     for (const [i, box] of boxes.entries()) {
       const box_button = add_button(timeline, String(i + 1), pose_box_frames_text(box), () => actions.hold_pose(i));
       // Grid lines count from 1, and the end line is the one after the last frame.
       box_button.style.gridColumn = `${box.first_frame + 1} / ${box.last_frame + 2}`;
+      timeline_boxes.push(box_button);
+    }
+    for (const move of moves) {
+      const stripes = document.createElement("div");
+      stripes.className = "pose_move_stripes";
+      stripes.style.gridColumn = `${move.first_frame + 1} / ${move.last_frame + 2}`;
+      timeline.append(stripes);
     }
   }
 
@@ -295,12 +458,12 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
     if (document.activeElement !== speed_input || shown_frames_per_second !== state.frames_per_second) speed_input.value = String(state.frames_per_second);
     shown_frames_per_second = state.frames_per_second;
 
-    const boxes_text = JSON.stringify(state.boxes);
+    const boxes_text = JSON.stringify([state.boxes, state.moves_in_timeline]);
     if (boxes_text !== timeline_text) {
       timeline_text = boxes_text;
-      make_timeline(state.boxes);
+      make_timeline(state.boxes, state.moves_in_timeline);
     }
-    for (const [i, box_button] of Array.from(timeline.children).entries()) box_button.classList.toggle("current", i === state.marked_pose);
+    for (const [i, box_button] of timeline_boxes.entries()) box_button.classList.toggle("current", i === state.marked_pose);
     const marked_box = state.marked_pose === null ? null : state.boxes[state.marked_pose];
     // The line at the shown frame (draw/index.html).
     const frame_count = state.boxes[state.boxes.length - 1].last_frame + 1;
@@ -321,7 +484,15 @@ export function create_pose_panel(panel: HTMLElement, actions: PosePanelActions)
     longer_button.disabled = marked_box === null;
     shorter_button.disabled = marked_box === null || marked_box.first_frame === marked_box.last_frame;
 
-    for (const { slider, input, number, copy_previous_button, copy_next_button } of sliders) {
+    show_move(state);
+    for (const { slider, label, input, number, copy_previous_button, copy_next_button, set_dot } of sliders) {
+      const is_set = state.set_values === null || state.set_values.includes(slider.pose_value);
+      label.classList.toggle("runs_through", !is_set);
+      set_dot.classList.toggle("is_set", is_set);
+      set_dot.disabled = state.set_values === null || state.marked_pose === 0;
+      if (state.marked_pose === 0) set_dot.title = "the first pose sets every value";
+      else if (is_set) set_dot.title = "set in this pose, exact in its first frame; click: it runs through from the pose before";
+      else set_dot.title = "runs through from the pose before; click or move the slider: set in this pose";
       // Off where there is nothing to copy: the two poses have the same value.
       const previous_value = state.previous_pose_values?.[slider.pose_value] ?? null;
       copy_previous_button.disabled = previous_value === null || previous_value === state.pose_values[slider.pose_value];

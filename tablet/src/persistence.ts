@@ -160,6 +160,7 @@ export function clear_document_in_place(tablet_document: TabletDocument): void {
   delete tablet_document.imported_meshes;
   delete tablet_document.landmark_fits;
   delete tablet_document.pose_rig;
+  delete tablet_document.part_weights;
 }
 
 // v1 stroke: d0 a free V3 defining the plane, d3 in the (u2 = p3 - p1, v)
@@ -445,6 +446,7 @@ export function apply_document_state(json: string, tablet_document: TabletDocume
   // Files saved before animations carry no `animations` key: no loops.
   tablet_document.animations.push(...(parsed.document.animations ?? []));
   if (parsed.document.pose_rig !== undefined) tablet_document.pose_rig = parsed.document.pose_rig;
+  if (parsed.document.part_weights !== undefined) tablet_document.part_weights = parsed.document.part_weights;
   for (const loft of parsed.document.lofts ?? []) add_patch(tablet_document, [loft.stroke_a, loft.stroke_b]);
   for (const coons of parsed.document.coons ?? []) add_patch(tablet_document, [...coons.strokes]);
   const repaired_patch_count = drop_unused_patch_strokes(tablet_document);

@@ -113,9 +113,9 @@
     #pose_panel select { flex: 0 1 200px; min-width: 0; }
     #pose_panel input[type=number] { width: 56px; padding: 0 4px; box-sizing: border-box; }
     #pose_panel .pose_sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; }
-    #pose_panel .pose_sliders label { display: grid; grid-template-columns: 52px 1fr 38px 32px 32px; align-items: center; gap: 6px; height: 36px; }
-    #pose_panel .pose_sliders button { min-width: 0; height: 26px; padding: 0; font-size: 12px; }
-    #pose_panel .pose_sliders input { width: 100%; height: 36px; margin: 0; touch-action: none; }
+    #pose_panel .pose_sliders label { display: grid; grid-template-columns: 16px 52px 1fr 38px 32px 32px; align-items: center; gap: 6px; height: 29px; }
+    #pose_panel .pose_sliders button { min-width: 0; height: 24px; padding: 0; font-size: 12px; }
+    #pose_panel .pose_sliders input { width: 100%; height: 29px; margin: 0; touch-action: none; }
     #pose_panel .pose_sliders output { text-align: right; font-variant-numeric: tabular-nums; }
     /* pose_panel.ts gives it one column per frame of the loop. */
     /* Narrow enough for the row of the poses to fit on one line. */
@@ -133,6 +133,23 @@
                                                      left: var(--shown_frame_left); width: var(--shown_frame_width);
                                                      background: #ffff66; border-radius: 2px; }
     #pose_panel .pose_timeline button { min-width: 0; padding: 0; font-size: 12px; border-radius: 4px; }
+    #pose_panel .pose_timeline > * { grid-row: 1; }
+    /* The frames of a move into the next pose. */
+    #pose_panel .pose_move_stripes { pointer-events: none; border-radius: 4px;
+                                     background: repeating-linear-gradient(135deg, #0000 0 4px, #f0a35a66 4px 7px); }
+    #pose_panel .pose_sliders .pose_set_dot { order: -1; width: 14px; height: 14px; border-radius: 50%; background: none; border: 2px solid #777; }
+    #pose_panel .pose_sliders .pose_set_dot.is_set { background: #f0a35a; border-color: #f0a35a; }
+    #pose_panel .pose_sliders .runs_through input, #pose_panel .pose_sliders .runs_through output { opacity: 0.5; }
+    #pose_panel .pose_move_box { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid #4a5a72; border-radius: 6px; }
+    #pose_panel .pose_move_box.has_no_pose { color: #777; }
+    #pose_panel .pose_move_box button { min-width: 28px; height: 28px; font-size: 13px; }
+    #pose_panel .pose_move_box button.current { color: #fff; background: #3a5a8a; border-color: #6a9ad0; }
+    #pose_panel .pose_move_box input { flex: 1 1 0; min-width: 60px; height: 28px; margin: 0; touch-action: none; }
+    #pose_panel .pose_move_box span { font-size: 13px; font-variant-numeric: tabular-nums; }
+    #pose_panel .pose_move_box button + span { min-width: 56px; text-align: center; }
+    #pose_panel .pose_move_box input + span { min-width: 68px; }
+    #pose_panel .pose_weights { justify-content: space-between; }
+    #pose_panel .pose_weights select { height: 28px; padding: 0 4px; font-size: 13px; }
     #pose_panel .pose_timeline button.current { color: #fff; background: #3a5a8a; border-color: #6a9ad0; }
     #animation_video { position: fixed; inset: 0; z-index: 100; background: #111; }
     #animation_video video { width: 100%; height: 100%; object-fit: contain; }

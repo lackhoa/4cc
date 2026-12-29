@@ -57,6 +57,7 @@ function restore_document_in_place(tablet_document: TabletDocument, snapshot: st
   tablet_document.spheres.push(...(parsed.spheres ?? []));
   tablet_document.animations.push(...parsed.animations);
   if (parsed.pose_rig !== undefined) tablet_document.pose_rig = parsed.pose_rig;
+  if (parsed.part_weights !== undefined) tablet_document.part_weights = parsed.part_weights;
   if (parsed.is_mirrored_across_midline === true) tablet_document.is_mirrored_across_midline = true;
   // An undo takes the record back with the pieces it describes.
   if (parsed.bone_making_by_name !== undefined) tablet_document.bone_making_by_name = parsed.bone_making_by_name;

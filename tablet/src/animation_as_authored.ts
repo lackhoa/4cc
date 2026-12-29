@@ -11,6 +11,7 @@
 // Loops that run late by the same time throughout lose nothing: only the time between draws is read.
 // NOTE: a dropped pose usually leaves the one before it on screen too long: one dropped, one mistimed.
 import { AnimationLoopPart, AnimationTrack, DocumentAnimation, loop_frames_played, track_value_at_frame } from "./animation";
+import { PartWeights, moving_track_value_at_frame } from "./animation_moves";
 
 export const ALLOWED_TIME_OFF_MS = 40; // about half a frame at 12 frames a second
 export const JUDGED_WINDOW_MS = 5000;
@@ -36,7 +37,7 @@ export type FrameJudge = {
 export type JudgedFrameCount = { due: number; as_authored: number; dropped: number; mistimed: number };
 
 // `animations`: the loops that are on. `loop_part`: the part that plays of the loop it names.
-export function create_frame_judge(animations: readonly DocumentAnimation[], loop_part: AnimationLoopPart | null): FrameJudge {
+export function create_frame_judge(animations: readonly DocumentAnimation[], part_weights: PartWeights, loop_part: AnimationLoopPart | null): FrameJudge {
   const loops = animations.map((animation, i): JudgedLoop => {
     // Of two loops with a track for the same pose value the later one is on screen.
     const later_tracks = animations.slice(i + 1).flatMap((later_animation) => later_animation.tracks);
@@ -50,7 +51,7 @@ export function create_frame_judge(animations: readonly DocumentAnimation[], loo
     return {
       animation,
       played_frame_count,
-      new_pose_frames: new_pose_frames_of_tracks(shown_tracks, first_frame, played_frame_count),
+      new_pose_frames: new_pose_frames_of_tracks(animation, shown_tracks, part_weights, first_frame, played_frame_count),
       drawn_pose_number: null,
       drawn_at_ms: 0,
       drawn_pose_is_first: true,
@@ -60,11 +61,11 @@ export function create_frame_judge(animations: readonly DocumentAnimation[], loo
 }
 
 // The frames whose values differ from the frame before; the one before the first is the last.
-function new_pose_frames_of_tracks(tracks: readonly AnimationTrack[], first_frame: number, played_frame_count: number): number[] {
+function new_pose_frames_of_tracks(animation: DocumentAnimation, tracks: readonly AnimationTrack[], part_weights: PartWeights, first_frame: number, played_frame_count: number): number[] {
   const new_pose_frames: number[] = [];
-  let previous_values = shown_values_at_frame(tracks, first_frame + played_frame_count - 1);
+  let previous_values = shown_values_at_frame(animation, tracks, part_weights, first_frame + played_frame_count - 1);
   for (let i = 0; i < played_frame_count; i++) {
-    const values = shown_values_at_frame(tracks, first_frame + i);
+    const values = shown_values_at_frame(animation, tracks, part_weights, first_frame + i);
     if (values !== previous_values) new_pose_frames.push(i);
     previous_values = values;
   }
@@ -72,10 +73,10 @@ function new_pose_frames_of_tracks(tracks: readonly AnimationTrack[], first_fram
 }
 
 // As text, to compare. A held ball is under the palm whatever its height is.
-function shown_values_at_frame(tracks: readonly AnimationTrack[], frame: number): string {
+function shown_values_at_frame(animation: DocumentAnimation, tracks: readonly AnimationTrack[], part_weights: PartWeights, frame: number): string {
   const ball_is_held = tracks.some((track) => track.pose_value === "ball_is_held" && track_value_at_frame(track, frame) === 1);
   const shown_tracks = ball_is_held ? tracks.filter((track) => track.pose_value !== "ball_height_above_floor") : tracks;
-  return shown_tracks.map((track) => `${track.pose_value} ${track_value_at_frame(track, frame)}`).join(",");
+  return shown_tracks.map((track) => `${track.pose_value} ${moving_track_value_at_frame(animation, track, part_weights, frame)}`).join(",");
 }
 
 // The frame each loop of the judge is at, counted on over the rounds: what add_drawn_frames takes.
