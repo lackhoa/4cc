@@ -88,26 +88,26 @@ function lower_edge_of_jaw_y(z: number): number {
 // For the turned copy (turned_copy.ts). There a line is not drawn anew through its turned
 // points, so every change in how fast the weight falls shows as a bend: the weight falls in one smooth
 // curve from the jaw to the pit of the neck.
-export function smooth_neck_head_turn_weights(layer: Layer, position: V3): HeadTurnWeights {
+export function smooth_neck_head_turn_weights(layer: Layer, position: V3, weight_start_y = WEIGHT_0_BELOW_Y): HeadTurnWeights {
   if (layer === "hair") return HEAD_WEIGHTS;
   if (layer === "arm" || layer === "leg") return TRUNK_WEIGHTS;
   const frontness = Math.min(1, Math.max(0, (position.z - NECK_BACK_Z) / (NECK_FRONT_Z - NECK_BACK_Z)));
   const sideways_fade = smoothstep((Math.abs(position.x) - SIDEWAYS_FADE_START_X) / SIDEWAYS_FADE_LENGTH);
   return {
-    skull_joint: smooth_skull_joint_weight(position, frontness, sideways_fade),
-    base_joint: base_joint_weight(position, frontness, sideways_fade),
+    skull_joint: smooth_skull_joint_weight(position, frontness, sideways_fade, weight_start_y),
+    base_joint: base_joint_weight(position, frontness, sideways_fade, weight_start_y),
   };
 }
 
 // Over this distance below the jaw the weight begins to fall.
 const SMOOTH_NECK_START_ROUNDING = 0.01;
 
-function smooth_skull_joint_weight(position: V3, frontness: number, sideways_fade: number): number {
+function smooth_skull_joint_weight(position: V3, frontness: number, sideways_fade: number, weight_start_y: number): number {
   const jaw_y = lower_edge_of_jaw_y(position.z);
   if (position.y >= jaw_y) return 1;
   const rounded_start = (distance: number): number => Math.hypot(distance, SMOOTH_NECK_START_ROUNDING) - SMOOTH_NECK_START_ROUNDING;
   const distance_below_jaw = jaw_y - position.y;
-  const share_left = Math.max(0, 1 - rounded_start(distance_below_jaw) / rounded_start(jaw_y - WEIGHT_0_BELOW_Y));
+  const share_left = Math.max(0, 1 - rounded_start(distance_below_jaw) / rounded_start(jaw_y - weight_start_y));
   // At the back most of the twist is right under the skull, as in a real neck, where the top joint
   // makes about half of the turn. Spread evenly there, the nape swings out over the shoulders.
   const weight_of_height = share_left ** 1.5 * frontness + share_left ** 2 * (1 - frontness);
@@ -116,10 +116,10 @@ function smooth_skull_joint_weight(position: V3, frontness: number, sideways_fad
   return weight_of_height * (1 - sideways_fade_below_jaw);
 }
 
-function base_joint_weight(position: V3, frontness: number, sideways_fade: number): number {
+function base_joint_weight(position: V3, frontness: number, sideways_fade: number, weight_start_y: number): number {
   const weight_1_above_y = WEIGHT_1_ABOVE_Y_AT_BACK + (WEIGHT_1_ABOVE_Y_IN_FRONT - WEIGHT_1_ABOVE_Y_AT_BACK) * frontness;
   if (position.y >= weight_1_above_y) return 1;
-  const height = Math.max(0, (position.y - WEIGHT_0_BELOW_Y) / (weight_1_above_y - WEIGHT_0_BELOW_Y));
+  const height = Math.max(0, (position.y - weight_start_y) / (weight_1_above_y - weight_start_y));
   const weight_of_height = smoothstep(height) * frontness + height ** 3 * (1 - frontness);
   // The power makes the weight rise soon above the joint, so that the neck leans as a whole.
   return 1 - (1 - weight_of_height * (1 - sideways_fade)) ** 3;
@@ -138,7 +138,7 @@ function turned_to_side(point: V3, yaw: number): V3 {
 }
 
 // The weights multiply the angles, so the rotation of each joint is interpolated and not the position.
-export function turned_with_head(point: V3, head_pose: HeadPose, weights: HeadTurnWeights): V3 {
+export function turned_with_head(point: V3, head_pose: HeadPose, weights: HeadTurnWeights, base_joint = BASE_JOINT): V3 {
   if (weights.skull_joint === 0 && weights.base_joint === 0) return point;
   const yaw = head_pose.yaw_turns * 2 * Math.PI;
   const nod = head_pose.nod_turns * 2 * Math.PI;
@@ -150,9 +150,9 @@ export function turned_with_head(point: V3, head_pose: HeadPose, weights: HeadTu
 
   // The base joint tilts every point about the same axes, those of the head after its whole yaw.
   const base_joint_share = BASE_JOINT_SHARE_OF_TILT * weights.base_joint;
-  const in_head_axes = turned_to_side(v3_sub(turned_at_skull_joint, BASE_JOINT), -yaw);
+  const in_head_axes = turned_to_side(v3_sub(turned_at_skull_joint, base_joint), -yaw);
   const tilted_at_base_joint = tilted(in_head_axes, nod * base_joint_share, roll * base_joint_share);
-  return v3_add(turned_to_side(tilted_at_base_joint, yaw), BASE_JOINT);
+  return v3_add(turned_to_side(tilted_at_base_joint, yaw), base_joint);
 }
 
 // Half the length along the arm over which the elbow's and the wrist's weights go from 0 to 1.
@@ -174,6 +174,7 @@ const ARM_MIN_DISTANCE_FROM_MIDLINE = 0.06;
 
 // The joints of the arm at rest, on the stored side (x > 0). The directions have length 1.
 export type ArmJoints = {
+  forearm_twist_length: number;
   elbow: V3;
   wrist: V3;
   forearm_direction: V3;
@@ -208,6 +209,7 @@ export function arm_joints_of_document(tablet_document: TabletDocument): ArmJoin
   const hand_direction = v3_normalize(v3_sub(fingertip, wrist));
   return {
     elbow, wrist, forearm_direction,
+    forearm_twist_length: tablet_document.pose_rig?.forearm_twist_length ?? FOREARM_TWIST_END_BELOW_ELBOW,
     hinge_axis: v3_normalize(v3_cross(upper_arm_direction, v3(0, 0, 1))),
     direction_through_elbow: v3_normalize(v3_add(upper_arm_direction, forearm_direction)),
     direction_through_wrist: v3_normalize(v3_add(forearm_direction, hand_direction)),
@@ -227,7 +229,7 @@ export function arm_turn_weights(point_on_stored_side: V3, joints: ArmJoints): A
   const distance_below_elbow = v3_dot(from_elbow, joints.forearm_direction);
   return {
     elbow: smoothstep((distance_through_elbow + ELBOW_BAND_HALF_LENGTH) / (2 * ELBOW_BAND_HALF_LENGTH)),
-    forearm_twist: Math.min(1, Math.max(0, distance_below_elbow / FOREARM_TWIST_END_BELOW_ELBOW)) ** 2,
+    forearm_twist: Math.min(1, Math.max(0, distance_below_elbow / joints.forearm_twist_length)) ** 2,
     wrist: smoothstep((distance_through_wrist + WRIST_BAND_HALF_LENGTH) / (2 * WRIST_BAND_HALF_LENGTH)),
   };
 }
@@ -307,18 +309,19 @@ export const HAND_WEIGHTS: ArmTurnWeights = { elbow: 1, forearm_twist: 1, wrist:
 // The ball's centre: held, it touches the palm in every arm pose.
 export function ball_center(stored: TabletDocument, ball: LoopBall, ball_pose: BallPose, arm_pose: RightArmPose): V3 {
   if (!ball_pose.is_held) return v3(ball.in_air_x, ball.floor_height + ball.radius + ball_pose.height_above_floor, ball.in_air_z);
-  const held_at_rest = v3_add(PALM_AT_REST, v3(0, 0, ball.radius));
+  const held_at_rest = v3_add(stored.pose_rig?.palm ?? PALM_AT_REST, v3(0, 0, ball.radius));
   const joints = arm_joints_if_named(stored);
   if (joints === null) return mirrored_across_midline(held_at_rest); // the arm stays at rest (turned_copy.ts)
   return turned_at_arm_joints(held_at_rest, arm_pose, joints, HAND_WEIGHTS);
 }
 
 // The turn of a point with both weights 1, as a bone.
-export function turned_head_bone(head_pose: HeadPose): Bone {
-  const origin = turned_with_head(v3(0, 0, 0), head_pose, HEAD_WEIGHTS);
-  const x_axis = v3_sub(turned_with_head(v3(1, 0, 0), head_pose, HEAD_WEIGHTS), origin);
-  const y_axis = v3_sub(turned_with_head(v3(0, 1, 0), head_pose, HEAD_WEIGHTS), origin);
-  const z_axis = v3_sub(turned_with_head(v3(0, 0, 1), head_pose, HEAD_WEIGHTS), origin);
+export function turned_head_bone(head_pose: HeadPose, base_joint = BASE_JOINT): Bone {
+  const turn = (point: V3): V3 => turned_with_head(point, head_pose, HEAD_WEIGHTS, base_joint);
+  const origin = turn(v3(0, 0, 0));
+  const x_axis = v3_sub(turn(v3(1, 0, 0)), origin);
+  const y_axis = v3_sub(turn(v3(0, 1, 0)), origin);
+  const z_axis = v3_sub(turn(v3(0, 0, 1)), origin);
   const parent_from_bone = [
     x_axis.x, x_axis.y, x_axis.z, 0,
     y_axis.x, y_axis.y, y_axis.z, 0,

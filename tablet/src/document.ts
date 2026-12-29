@@ -524,6 +524,13 @@ export type TabletDocument = {
   patches: Patch[];
   spheres: Sphere[];
   animations: DocumentAnimation[]; // stored loops over the page's pose values (animation.ts)
+  // Positions in meters at rest. Drawings without a rig use the original joint settings.
+  pose_rig?: {
+    neck_base: V3;
+    neck_weight_start_y: number;
+    forearm_twist_length: number;
+    palm: V3;
+  };
   // The document stores one side plus the midline; the app draws the other side as the
   // mirror image across x = 0. Absent = both sides are stored.
   is_mirrored_across_midline?: boolean;
