@@ -1,5 +1,9 @@
 # Reference models
 
+The `z-anatomy-*` files are under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), like the Z-Anatomy model
+they are made from. That model is based on BodyParts3D, (c) The Database Center for Life Science, licensed under CC
+Attribution 4.0 International.
+
 ## `z-anatomy-head-*.obj` (skull, mandible, teeth-upper, eyeball, facial_muscles, skin_head)
 
 Source: Z-Anatomy (https://github.com/Z-Anatomy/Models-of-human-anatomy), whose human
