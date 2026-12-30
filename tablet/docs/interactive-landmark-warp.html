@@ -25,7 +25,7 @@
       The <strong>yellow dot</strong> is where it must end up on the target.
       <strong>Drag a yellow dot.</strong> The skin, the skull and the grid all follow.</p>
     <div class="controls">
-      <button id="preset_girl">move landmarks to a teenage girl</button>
+      <button id="preset_girl">move landmarks to another head</button>
       <button id="preset_reset">reset</button>
     </div>
     <div class="controls">
@@ -63,7 +63,7 @@
   <section>
     <h2>3 · The rule has two parts</h2>
     <p>Press this button, then switch between the two modes in section 1.</p>
-    <div class="controls"><button class="preset_girl_button">move landmarks to a teenage girl</button></div>
+    <div class="controls"><button class="preset_girl_button">move landmarks to another head</button></div>
     <p><strong>Affine part.</strong> Affine = a linear transform plus a shift. A linear
       transform alone keeps the origin fixed, so it cannot slide the head.
       One scale, stretch, shear and shift for the whole head,
@@ -87,7 +87,7 @@
     <h2>4 · Computing the affine part</h2>
     <p>The affine part is six numbers: a, b, c, d, e, f. They move any point (x, y) like this:</p>
     <div class="formula">new x = a + b·x + c·y<br>new y = d + e·x + f·y</div>
-    <div class="controls"><button class="preset_girl_button">move landmarks to a teenage girl</button></div>
+    <div class="controls"><button class="preset_girl_button">move landmarks to another head</button></div>
     <p>With the landmarks as they are now in section 1, the six numbers are:</p>
     <div class="formula" id="affine_formula"></div>
     <p><strong>How the six numbers are chosen.</strong> It is the trend line of a spreadsheet,
@@ -119,7 +119,7 @@
       </label>
       <label>push away from best <input type="range" id="bowl_offset" min="-1" max="1" step="0.01" value="0"></label>
       <button id="bowl_back_to_best">back to best</button>
-      <button class="preset_girl_button">move landmarks to a teenage girl</button>
+      <button class="preset_girl_button">move landmarks to another head</button>
     </div>
     <canvas id="bowl_scene_canvas" height="380"></canvas>
     <canvas id="bowl_plot_canvas" height="190"></canvas>
@@ -148,7 +148,7 @@
       landmark ends up a little off. The leftover of a landmark is the step still missing:
       from where the affine part put it, to where it must be.</p>
     <div class="formula">leftover = target − affine result</div>
-    <p>Example, the nose tip with the teenage girl landmarks. Its target is (198.0, 284.0).
+    <p>Example, the nose tip with the landmarks of the other head. Its target is (198.0, 284.0).
       The affine part puts it at (188.5, 279.4). So its leftover is (9.5, 4.6): it still has
       to go 9.5 px right and 4.6 px down. A leftover of (0, 0) would mean the affine part
       already hit the target.</p>
@@ -426,7 +426,7 @@
       is moved by the terms of all the other landmarks. The equations untangle that. Compare
       the two columns:</p>
     <table class="numbers" id="weight_table"></table>
-    <div class="controls"><button class="preset_girl_button">move landmarks to a teenage girl</button></div>
+    <div class="controls"><button class="preset_girl_button">move landmarks to another head</button></div>
     <p><strong>One point, worked out as a picture.</strong> The point is the teal probe. You
       can drag it here too.</p>
     <p>Top picture, the distances. It shows the template, not the warped head, because r is
@@ -786,7 +786,7 @@ function draw_terms(warp) {
   if (Math.max(max_x - min_x, max_y - min_y) < 0.05) {
     chain.fillStyle = "#9aa0b4";
     chain.fillText("Every arrow has zero length: the landmarks sit on their targets.", 16, 28);
-    chain.fillText("Press \"move landmarks to a teenage girl\" above.", 16, 46);
+    chain.fillText("Press \"move landmarks to another head\" above.", 16, 46);
     return;
   }
   const margin = 44;
